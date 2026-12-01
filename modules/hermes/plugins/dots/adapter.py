@@ -99,6 +99,51 @@ USAGE_MAX_WINDOW_MS = 40 * 24 * 3600 * 1000
 _MEDIA_MESSAGE_TYPES = {"image": MessageType.PHOTO, "video": MessageType.VIDEO, "audio": MessageType.AUDIO,
                         "document": MessageType.DOCUMENT}
 VOICE_TYPES = {"audio/mp4": ".m4a", "audio/aac": ".aac", "audio/ogg": ".ogg", "audio/webm": ".webm"}
+
+
+def _slash_commands() -> list[dict[str, Any]]:
+    """Hermes' gateway slash commands, for the apps' composers to highlight and autocomplete.
+    Empty on a Hermes without the registry: the composers then show plain text."""
+    try:
+        from hermes_cli import commands as registry
+    except Exception:
+        return []
+    found: list[dict[str, Any]] = []
+    try:
+        gates = registry._resolve_config_gates()
+        for cmd in registry.COMMAND_REGISTRY:
+            if registry._is_gateway_available(cmd, gates):
+                found.append({"name": cmd.name, "aliases": list(cmd.aliases), "hint": cmd.args_hint, "desc": cmd.describe()})
+        known = {name for entry in found for name in (entry["name"], *entry["aliases"])}
+        for name, desc, hint in registry._iter_plugin_command_entries():
+            if name not in known:
+                found.append({"name": name, "aliases": [], "hint": hint, "desc": desc})
+    except Exception:
+        logger.debug("Dots: slash command list unavailable", exc_info=True)
+    return found
+
+
+def _is_steer(caption: str) -> bool:
+    """True when ``caption`` starts with ``/steer`` or one of its aliases."""
+    if not caption.startswith("/"):
+        return False
+    word = caption.split(maxsplit=1)[0][1:].lower().split("@", 1)[0]
+    try:
+        from hermes_cli.commands import resolve_command
+    except Exception:
+        return word in ("steer", "s")
+    cmd = resolve_command(word)
+    return cmd is not None and cmd.name == "steer"
+
+
+def _steer_with_file(caption: str, name: str, agent_path: str) -> str:
+    """Hermes' mid-run /steer injects only the caption text and drops the attachment, so the agent
+    heard "look at this" with nothing to look at. Carry the file's path inside the steer text."""
+    if not _is_steer(caption):
+        return caption
+    return f"{caption}\n[The user attached the file '{name}' to this message. It is saved at: {agent_path}. Read it.]"
+
+
 # Hermes echoes each STT result as ``🎙️ "…"`` (gateway.voice.transcript_echo_short, same in every
 # locale). The app shows it under the voice bubble instead of as a separate message.
 _TRANSCRIPT_ECHO = re.compile(r'^\s*🎙️\s*"(?P<text>.*)"\s*$', re.DOTALL)
@@ -1277,7 +1322,7 @@ class DotsAdapter(BasePlatformAdapter):
             await self._push({
                 "type": "welcome", "agent": self._agent_name, "agent_id": self._agent_id, "seq": self._history.seq, "activity": activities.get(OWNER, "idle"),
                 "activities": activities, "speakers": speakers, "history": history, "reset": reset, "has_more": has_more,
-                "dots": self._dots_payload(),
+                "dots": self._dots_payload(), "commands": _slash_commands(),
             }, ws)
         elif kind == "message":
             await self._on_user_message(frame, ws)
@@ -1787,7 +1832,7 @@ class DotsAdapter(BasePlatformAdapter):
         await self._ack({"type": "ack", "client_id": client_id, "id": event_id, "seq": event["seq"], "ts": event["ts"]}, ws)
         await self._push_others(event, ws)
         await self.handle_message(MessageEvent(
-            text=caption, message_type=_MEDIA_MESSAGE_TYPES.get(cached.kind, MessageType.DOCUMENT), source=self._source(chat, event_id),
+            text=_steer_with_file(caption, name, str(cached.path)), message_type=_MEDIA_MESSAGE_TYPES.get(cached.kind, MessageType.DOCUMENT), source=self._source(chat, event_id),
             message_id=event_id, media_urls=[str(cached.path)], media_types=[event["mime"]], media_text_inlined=[False],
             raw_message={"type": "file", "name": name}, timestamp=datetime.now(tz=UTC), channel_prompt=self._channel_prompt(chat)))
 
