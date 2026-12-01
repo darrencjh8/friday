@@ -1193,11 +1193,35 @@ app.patch("/transactions/:id", async (req, res) => {
         if (Object.keys(fields).length === 0) {
             return res.status(400).json({ error: "No fields to update" });
         }
-        const knownBudget = await withBudget(req, () =>
-            actual.updateTransaction(req.params.id, fields),
-        );
+        // Actual's updateTransaction on a line inside a split zeroes that
+        // line's amount even when only notes are sent, leaving the split short
+        // of its parent. Refuse such edits; the caller deletes the split and
+        // inserts it again instead.
+        const SPLIT_LINE = Symbol("split-line");
+        const knownBudget = await withBudget(req, async () => {
+            const rows =
+                (await actual.getTransactions(
+                    undefined,
+                    "1970-01-01",
+                    "9999-12-31",
+                )) || [];
+            const isSplitLine = rows.some(
+                (row) =>
+                    (row.id === req.params.id && row.is_child) ||
+                    (row.subtransactions || []).some(
+                        (line) => line.id === req.params.id,
+                    ),
+            );
+            if (isSplitLine) return SPLIT_LINE;
+            return actual.updateTransaction(req.params.id, fields);
+        });
         if (knownBudget === UNKNOWN_BUDGET) {
             return res.status(400).json({ error: "Unknown budget" });
+        }
+        if (knownBudget === SPLIT_LINE) {
+            return res.status(409).json({
+                error: "This is a line inside a split transaction; editing it would zero its amount. Delete the split (DELETE its parent) and insert it again.",
+            });
         }
         res.json({ status: "updated", id: req.params.id });
     } catch (e) {
