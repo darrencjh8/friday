@@ -324,7 +324,7 @@ describe("hold behaviour for person-name movements (#584 / #585)", () => {
     // Owner ruling: a movement to or from the holder's own legal name whose
     // other side no account identifies books as Misc with no category, and
     // the notification says why. It is no longer held.
-    function expectOwnNameMisc({ phase2, result, calls }, accountId) {
+    function expectOwnNameMisc({ phase2, result, calls }, accountId, { linkedTo = null } = {}) {
         expect(phase2).toMatchObject({ payee_name: "Misc", account_id: accountId });
         expect(phase2.category_id ?? null).toBe(null);
         expect(phase2._hold_unresolved_transfer).toBeUndefined();
@@ -333,9 +333,15 @@ describe("hold behaviour for person-name movements (#584 / #585)", () => {
         expect(insert).toBeTruthy();
         expect(insert.args.category_id ?? null).toBe(null);
         const text = calls.find((c) => c.name === "notify_user")?.args?.message || "";
+        expect(text).not.toMatch(/^Held/);
+        if (linkedTo) {
+            // Once linked, the far account is known: never say it is not.
+            expect(text).toMatch(new RegExp(`as a transfer (?:to|from) ${linkedTo}, linked`));
+            expect(text).not.toMatch(/couldn't tell/);
+            return;
+        }
         expect(text).toMatch(/own name/i);
         expect(text).toMatch(/Misc/);
-        expect(text).not.toMatch(/^Held/);
     }
 
     // Standard Chartered savings accounts and their transfer payees, for the
@@ -404,7 +410,7 @@ describe("hold behaviour for person-name movements (#584 / #585)", () => {
             linkCandidates: { "ryt-bank": { candidate: { id: "credit-1", account_id: "ryt-bank" }, matches: 1 } },
         });
 
-        expectOwnNameMisc(run, "ocbc-360");
+        expectOwnNameMisc(run, "ocbc-360", { linkedTo: "Ryt Bank" });
         const lookup = run.calls.find((c) => c.name === "find_link_candidate" && c.args.account_id === "ryt-bank");
         expect(lookup.args.amount_cents).toBeLessThan(0);
         expect(lookup.args.notes_contains).toBeUndefined();

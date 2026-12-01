@@ -387,10 +387,16 @@ function matchCategory(categories, name, { exact = false } = {}) {
 
 /** Normalize a holder name for equality without turning a partial match into one. */
 /** The why for an own-name row booked as Misc (owner ruling); "" otherwise. */
-function ownNameNote(output) {
-    return output?._own_name_misc
-        ? " as Misc: a transfer in your own name, and I couldn't tell which of your accounts is the other side"
-        : "";
+export function ownNameNote(output) {
+    if (!output?._own_name_misc) return "";
+    // Linked to the other leg after booking: the far account is known now, so
+    // saying it is unknown would ask the user a question already answered.
+    if (output._paired_account_id) {
+        const far = output._pair_account_names?.[output._paired_account_id] || "your other account";
+        const way = Number(output.amount_cents) < 0 ? "to" : "from";
+        return ` as a transfer ${way} ${far}, linked to the matching leg already booked there`;
+    }
+    return " as Misc: a transfer in your own name, and I couldn't tell which of your accounts is the other side";
 }
 
 function normalizeIdentityName(value) {
@@ -1349,6 +1355,9 @@ export class AgentOrchestrator {
                           _pair_other_accounts: accounts
                               .filter((a) => !a.closed && a.id !== source.id)
                               .map((a) => a.id),
+                          _pair_account_names: Object.fromEntries(
+                              accounts.filter((a) => !a.closed && a.id !== source.id).map((a) => [a.id, a.name]),
+                          ),
                           _pair_untagged: true,
                       }),
             };
@@ -1846,6 +1855,7 @@ export class AgentOrchestrator {
                 incoming_id: outgoing ? found[0].id : bookedRowId,
             });
             if (!linked || linked.error) return false;
+            llmOutput._paired_account_id = found[0].account_id || null;
             await this._tools.executeTool("log_decision", {
                 action: "transfer_pair_linked",
                 reasoning: outgoing

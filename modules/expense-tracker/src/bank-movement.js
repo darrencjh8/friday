@@ -674,7 +674,11 @@ export function parseBankMovement(text, { senderBank = null, receivedAt } = {}) 
 
   if (!from) return null;
   const ownAccount = namedAccount(from, senderBank);
-  const destination = namedAccount(to, bankFromText(to));
+  // No fallback bank: the raw "To" value can run into the DBS footer ("call
+  // our DBS hotline"), and a bank read from there would tag another bank's own
+  // account as DBS, so its suffix fact is dropped by the bank scope.
+  // `namedAccount` reads the bank from the value trimmed at its digits.
+  const destination = namedAccount(to);
   const payNow = /PayNow\s+transfer/i.test(body) && !to;
   const merchantMatch = body.match(/made to\s+(.+?)\s+using their\s+Unique Entity Number/i);
   const payNowRecipient = body.match(
