@@ -182,6 +182,8 @@ jobs:
               run: python -m unittest modules/hermes/tests/test_ikea.py
             - name: Test home CLI
               run: python -m unittest modules/hermes/tests/test_home.py
+            - name: Test monthly bill relay
+              run: python -m unittest modules/hermes/tests/test_bill_share_relay.py
             - name: Test Tuya CLI
               run: python -m unittest modules/hermes/tests/test_tuya.py
             - name: Test Broadlink CLI
