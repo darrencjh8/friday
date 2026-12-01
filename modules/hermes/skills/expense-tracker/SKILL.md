@@ -136,6 +136,19 @@ The owner's statement IS the confirmation.
   that names neither a masked suffix nor a recipient bank stays one-row-only:
   do not invent a fact shape for it.
 
+#### Closed or closing accounts
+
+- Owner says a product or account is being cancelled or closed →
+  `learn_fact` `<Name> is closed` in the same turn, no second question; say
+  what was saved. If the owner later says it reopened, `delete_fact` or
+  `update_fact` it.
+- Before recommending a card or booking a transfer, pick from
+  `fetch_accounts` / `fetch_context` — closed ones are already excluded. If
+  the owner names a destination that is not in that list, name the closure
+  in plain words and offer the listed open alternatives instead of
+  attempting the booking.
+- Never `learn_fact` a Jev pick, never on silence, never `Misc`.
+
 ### Must not
 
 - Guess an account for a user, or store a fact the user did not confirm.

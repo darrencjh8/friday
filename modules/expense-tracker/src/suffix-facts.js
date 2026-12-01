@@ -32,6 +32,7 @@ export const STRUCTURED_PATTERNS = [
   { re: /^(.+?)\s+maps\s+to\s+(.+?)\s+category$/i, rel: "->category" },
   { re: /^(.+?)\s+is\s+(?:a|an)\s+(.+?)\s+account$/i, rel: "is-account" },
   { re: CANONICAL_SUFFIX_RE, rel: "suffix->account" },
+  { re: /^(.+?)\s+is\s+(closed)$/i, rel: "is-closed" },
 ];
 
 /** Words that carry no discriminating power in an account name. */
@@ -359,4 +360,34 @@ export function accountAliases(facts, accounts) {
     aliases.set(alias, live.name);
   }
   return aliases;
+}
+
+/**
+ * Account ids the owner said are closed, from `is-closed` facts
+ * (`<Name> is closed`). Each name resolves against the FULL account list —
+ * including Actual-closed accounts — so a closed twin forces ambiguity
+ * instead of letting the fact land on a live sibling (see
+ * `matchAccountByName`). Only a matched, unambiguous result excludes;
+ * unmatched, ambiguous or refused names exclude nothing.
+ *
+ * @param {Array<{text?: string}|string>} facts records from `listFacts`
+ * @param {Array<{id: string, name: string, closed?: boolean}>} accounts full pre-filter list
+ * @returns {Set<string>} ids to exclude from the served account list
+ */
+export function rememberedClosedAccounts(facts, accounts) {
+  const closed = new Set();
+  const pattern = STRUCTURED_PATTERNS.find((p) => p.rel === "is-closed");
+  if (!pattern) return closed;
+  const aliases = accountAliases(facts, accounts);
+  for (const record of facts || []) {
+    const text = typeof record === "string" ? record : record?.text;
+    // Search results carry a score; a low-confidence hit must not close
+    // an account — the same floor the alias reader uses.
+    if (typeof record?.score === "number" && record.score < 0.5) continue;
+    const m = String(text || "").match(pattern.re);
+    if (!m) continue;
+    const resolved = matchAccountByName(m[1], accounts, aliases);
+    if (resolved.matched) closed.add(resolved.id);
+  }
+  return closed;
 }

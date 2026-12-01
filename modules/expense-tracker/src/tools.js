@@ -12,6 +12,7 @@ import { DedupJournal } from "./dedup.js";
 import { isBookableAmountCents } from "./amounts.js";
 import { extractPdfFromBuffer, extractEmailContent } from "./extractors.js";
 import { factNamesMerchant } from "./memory.js";
+import { rememberedClosedAccounts } from "./suffix-facts.js";
 import {
   JEV_PROMPT_VARIANTS,
   alertContext,
@@ -1217,8 +1218,11 @@ export class ToolRegistry {
    * memory. Review round 2 on #561.
    */
   async _identityAccounts(budget_id) {
+    // The fact-validation path passes the remembered filter off, so the
+    // self-identity check keeps seeing the full Actual-open list.
     const accounts = await this._handle_fetch_accounts({
       budget_id: budget_id || this._config.primaryBudgetFile,
+      skipRememberedClosed: true,
     });
     if (!Array.isArray(accounts)) {
       throw new Error("account list unavailable for fact validation");
@@ -1290,13 +1294,32 @@ export class ToolRegistry {
     return this._get("/budgets", "");
   }
 
-  async _handle_fetch_accounts({ budget_id }) {
+  /**
+   * Ids the owner said are closed, resolved against the full pre-filter
+   * account list. Null when there is no memory store to read, so callers
+   * keep today's behaviour. The fact-validation path never calls this
+   * (see _identityAccounts).
+   */
+  _rememberedClosedIds(accounts) {
+    if (!this._memory?.listFacts) return null;
+    return rememberedClosedAccounts(this._memory.listFacts(), accounts);
+  }
+
+  async _handle_fetch_accounts({ budget_id, skipRememberedClosed = false }) {
     if (!budget_id) return { error: "budget_id is required" };
     const accounts = await this._get("/accounts", budget_id);
     if (!Array.isArray(accounts)) return accounts;
     // Filter out closed accounts — LLM should only see active ones
     const active = accounts.filter((a) => !a.closed);
-    return this._enrichWithBalances(active, budget_id);
+    // Owner-stated closures too: an account the owner said is closing
+    // stays Actual-open until Actual learns it, so it is dropped here.
+    const closedIds = skipRememberedClosed
+      ? null
+      : this._rememberedClosedIds(accounts);
+    const served = closedIds
+      ? active.filter((a) => !closedIds.has(a.id))
+      : active;
+    return this._enrichWithBalances(served, budget_id);
   }
 
   async _handle_fetch_categories({ budget_id }) {
@@ -1372,8 +1395,13 @@ export class ToolRegistry {
       return { accounts, categories, payees };
 
     const activeAccounts = accounts.filter((a) => !a.closed);
+    // Owner-stated closures too (see _handle_fetch_accounts).
+    const closedIds = this._rememberedClosedIds(accounts);
+    const servedAccounts = closedIds
+      ? activeAccounts.filter((a) => !closedIds.has(a.id))
+      : activeAccounts;
     const enriched = await this._enrichWithBalances(
-      activeAccounts,
+      servedAccounts,
       budget_id,
     );
     return { accounts: enriched, categories, payees };
@@ -2833,6 +2861,21 @@ export class ToolRegistry {
       return "Transfer destination cannot be its source account.";
     if (!accounts.some((account) => account.id === payee.transfer_acct && !account.closed))
       return "Transfer destination is closed or unavailable.";
+    // Owner-stated closure: the destination is Actual-open but the owner
+    // said it is closing. Name the closure and list the accounts a
+    // transfer could still go to — open ones, remembered-closed excluded,
+    // so the alternatives are actually pickable.
+    const rememberedIds = this._rememberedClosedIds(accounts);
+    if (rememberedIds?.has(payee.transfer_acct)) {
+      const target = accounts.find((a) => a.id === payee.transfer_acct);
+      const name = target?.name || payee.transfer_acct;
+      const open = accounts.filter(
+        (a) => !a.closed && !rememberedIds.has(a.id),
+      );
+      if (!open.length)
+        return `Transfer destination ${name} is closed. No open accounts available.`;
+      return `Transfer destination ${name} is closed. Open alternatives: ${open.map((a) => a.name).join(", ")}.`;
+    }
     return null;
   }
 
