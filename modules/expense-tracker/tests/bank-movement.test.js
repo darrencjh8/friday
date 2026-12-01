@@ -1803,3 +1803,55 @@ To: Some Biller (Ref ending 1234)
     ]);
   });
 });
+
+describe("DBS FAST transfer to an own account at another bank", () => {
+  // The flattened DBS body runs "To: NAME A/C ending NNNN" into the footer,
+  // which names DBS. That footer must not become the destination's bank, or a
+  // remembered "Account ending NNNN belongs to <OCBC account>" fact is dropped
+  // by the bank scope and the own-to-own leg is booked as Misc.
+  const alert =
+    "Transaction Ref: REF-DBS-FAST Dear Customer, We refer to your FAST Interbank Funds Transfer transaction dated 02 Dec. " +
+    "We are pleased to confirm that the transaction was completed. Date & Time: 02 Dec 00:10 (SGT) Amount: SGD996.92 " +
+    "From: POSB Cashback A/C ending 4380 To: Alex Tan A/C ending 9001 If unauthorised, please call our DBS hotline. " +
+    "To view transaction details, please login to digibank Thank you for banking with us. Yours faithfully DBS Bank Ltd";
+
+  it("does not read the DBS footer as the destination's bank", () => {
+    const movement = parseBankMovement(alert, {
+      senderBank: "DBS",
+      receivedAt: "2026-12-02T00:10:48+08:00",
+    });
+    expect(movement).toMatchObject({
+      direction: "outgoing",
+      amount_cents: -99692,
+      own_account: { bank: "DBS", suffix: "4380" },
+      counterparty: { name: "Alex Tan", suffix: "9001", bank: null },
+    });
+  });
+
+  it("resolves the destination from the remembered suffix fact as a transfer", () => {
+    const own = [
+      { id: "posb", name: "POSB Cashback", closed: false },
+      { id: "ocbc", name: "OCBC 360", closed: false },
+    ];
+    const movement = parseBankMovement(alert, {
+      senderBank: "DBS",
+      receivedAt: "2026-12-02T00:10:48+08:00",
+    });
+    const mappings = identityMappingsFromFacts(
+      [
+        "Account ending 4380 belongs to POSB Cashback",
+        "Account ending 9001 belongs to OCBC 360",
+      ],
+      own,
+    );
+    const resolved = resolveMovementAccounts(
+      movement,
+      own,
+      [{ id: "to-ocbc", transfer_acct: "ocbc" }, { id: "to-posb", transfer_acct: "posb" }],
+      mappings,
+    );
+    expect(resolved.source_account?.id).toBe("posb");
+    expect(resolved.destination_account?.id).toBe("ocbc");
+    expect(resolved.internal).toBe(true);
+  });
+});
