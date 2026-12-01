@@ -184,6 +184,7 @@ class SyncScriptTests(unittest.TestCase):
         message = (tmp / "mail").read_text()
         self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
         self.assertIn(str(tmp / "state" / "laptop_ssh_key"), message)
+        self.assertEqual(1, message.count("missing or empty"))
         self.assertNotIn("the laptop is down", message)
 
     def test_missing_key_file_sends_login_alert(self):
@@ -215,6 +216,63 @@ class SyncScriptTests(unittest.TestCase):
         self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
         self.assertIn("the laptop rejected the sync key", message)
         self.assertNotIn("the laptop is down", message)
+        # A rejected key proves the laptop answered, so no ping is consulted.
+        self.assertFalse([c for c in calls if c.startswith("ping ")])
+
+    def test_key_warning_before_permission_denied_names_the_key_file(self):
+        # ssh warns about the key and still ends with Permission denied, so
+        # the stderr the alert branch sees is multi-line.
+        for stderr, reason in (
+            ("UNPROTECTED PRIVATE KEY FILE!\nPermission denied (publickey)",
+             "the sync key file has the wrong permissions"),
+            ('Load key "/state/laptop_ssh_key": invalid format\nPermission denied (publickey)',
+             "the sync key file has invalid content"),
+        ):
+            with self.subTest(stderr=stderr):
+                calls, _, tmp = self.run_sync(
+                    runs=10, failing=True, SSH_DOWN="1", SSH_STDERR=stderr, **self.MAIL)
+                mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+                self.assertEqual(1, len(mails), calls)
+                message = (tmp / "mail").read_text()
+                self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+                self.assertIn(reason, message)
+                self.assertNotIn("the laptop rejected the sync key", message)
+                self.assertNotIn("the laptop is down", message)
+
+    def test_login_failure_sends_login_alert_even_when_ping_fails(self):
+        # These stderr results prove the laptop answered; a laptop that drops
+        # ICMP must not turn them into a laptop-down alert.
+        for stderr, reason in (
+            ("Permission denied (publickey)", "the laptop rejected the sync key"),
+            ("Host key verification failed", "the laptop's host key changed"),
+            ("Connection refused", "the laptop refused the SSH connection"),
+        ):
+            with self.subTest(stderr=stderr):
+                calls, _, tmp = self.run_sync(
+                    runs=10, failing=True, SSH_DOWN="1", SSH_STDERR=stderr,
+                    PING_DOWN="1", **self.MAIL)
+                mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+                self.assertEqual(1, len(mails), calls)
+                message = (tmp / "mail").read_text()
+                self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+                self.assertIn(reason, message)
+                self.assertNotIn("the laptop is down", message)
+                self.assertFalse([c for c in calls if c.startswith("ping ")])
+
+    def test_timeout_still_uses_the_ping(self):
+        # Only a timeout (and the unknown fallback) consults the ping.
+        calls, _, tmp = self.run_sync(
+            runs=10, failing=True, SSH_DOWN="1",
+            SSH_STDERR="Connection timed out", PING_DOWN="1", **self.MAIL)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: the laptop is down", message)
+        self.assertTrue([c for c in calls if c.startswith("ping ")])
+        calls, _, tmp = self.run_sync(
+            runs=10, failing=True, SSH_DOWN="1",
+            SSH_STDERR="Connection timed out", **self.MAIL)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+        self.assertIn("the SSH connection to the laptop timed out", message)
 
     def test_no_hermes_unreachable_claim_without_a_check(self):
         # Guards the acceptance criterion against a future reword reintroducing

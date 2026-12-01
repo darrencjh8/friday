@@ -170,7 +170,7 @@ while :; do
       KEY="$STATE_DIR/laptop_ssh_key"
       if [ ! -f "$KEY" ] || [ ! -s "$KEY" ]; then
         # A missing or empty key is a certain local fault, not a down laptop.
-        notify "hermes-sync cannot log in to the laptop: the sync key file is missing or empty. The folders are not syncing. The sync key file $KEY is missing or empty — fix or redeploy the key and the sync resumes on its own." \
+        notify "hermes-sync cannot log in to the laptop: the sync key file $KEY is missing or empty. The folders are not syncing — fix or redeploy the key and the sync resumes on its own." \
           "Friday: hermes-sync cannot log in to the laptop"
       elif ssh_err=$($SSH "$REMOTE" true 2>&1 >/dev/null); then
         notify "hermes-sync has failed for $ALERT_AFTER minutes in a row: expense-tracker data is not reaching the laptop and wiki account mappings are not reaching the server. See docker logs modules-hermes-sync-1 on the server." \
@@ -179,22 +179,28 @@ while :; do
         # SSH failed: tell a login failure apart from a down laptop with one
         # plain network check. The reason comes from a fixed mapping of known
         # stderr fragments to plain words, never raw stderr (notify builds its
-        # JSON by hand, so no quotes may reach it).
+        # JSON by hand, so no quotes may reach it). Key-file reasons come
+        # first: ssh still ends with "Permission denied" after warning about
+        # the key, so testing that first would blame the laptop. Only a
+        # timeout or an unknown failure needs the ping: the other reasons
+        # already prove the laptop answered.
+        needs_ping=0
         case "$ssh_err" in
-          *"Permission denied (publickey)"*) reason="the laptop rejected the sync key" ;;
-          *"not accessible"*|*"No such file"*) reason="the sync key file could not be read" ;;
           *"bad permissions"*|*"UNPROTECTED PRIVATE KEY"*) reason="the sync key file has the wrong permissions" ;;
+          *"not accessible"*|*"No such file"*) reason="the sync key file could not be read" ;;
+          *"invalid format"*) reason="the sync key file has invalid content" ;;
+          *"Permission denied (publickey)"*) reason="the laptop rejected the sync key" ;;
           *"Host key verification failed"*) reason="the laptop's host key changed" ;;
           *"Connection refused"*) reason="the laptop refused the SSH connection on port $LAPTOP_SSH_PORT" ;;
-          *"Connection timed out"*) reason="the SSH connection to the laptop timed out" ;;
-          *) reason="SSH to the laptop failed for an unknown reason" ;;
+          *"Connection timed out"*) reason="the SSH connection to the laptop timed out"; needs_ping=1 ;;
+          *) reason="SSH to the laptop failed for an unknown reason"; needs_ping=1 ;;
         esac
-        if ping -c1 -W2 "$LAPTOP_LAN_HOST" >/dev/null 2>&1; then
-          notify "hermes-sync cannot log in to the laptop: $reason. The folders are not syncing." \
-            "Friday: hermes-sync cannot log in to the laptop"
-        else
+        if [ "$needs_ping" = 1 ] && ! ping -c1 -W2 "$LAPTOP_LAN_HOST" >/dev/null 2>&1; then
           notify "The laptop has not answered for $ALERT_AFTER minutes, and hermes-sync is stalled. It may be off, asleep or off the network." \
             "Friday: the laptop is down"
+        else
+          notify "hermes-sync cannot log in to the laptop: $reason. The folders are not syncing." \
+            "Friday: hermes-sync cannot log in to the laptop"
         fi
       fi
     fi
