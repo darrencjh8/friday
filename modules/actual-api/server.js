@@ -401,7 +401,40 @@ function buildTransaction(body) {
     // Pass payee ID through to addTransactions (needed for transfers)
     if (payee) txn.payee = payee;
     if (category) txn.category = category;
+    // Split lines pass through with numeric amounts; the route validates them
+    // (integer cents, summing to the parent) before anything is written. A line
+    // with a transfer payee becomes a transfer leg under runTransfers.
+    if (Array.isArray(body?.subtransactions)) {
+        txn.subtransactions = body.subtransactions.map((line) => {
+            const sub = { amount: Number(line?.amount) };
+            if (line?.category) sub.category = line.category;
+            if (line?.payee) sub.payee = line.payee;
+            if (line?.notes) sub.notes = line.notes;
+            return sub;
+        });
+    }
     return txn;
+}
+
+/**
+ * Why a split request is invalid, or null when it is valid or not a split.
+ * Every line must carry integer cents and the lines must sum exactly to the
+ * parent, or Actual would book a split whose remainder is uncategorised.
+ */
+function splitError(body) {
+    if (body?.subtransactions === undefined) return null;
+    const lines = body.subtransactions;
+    if (!Array.isArray(lines) || lines.length === 0) {
+        return "subtransactions must be a non-empty array";
+    }
+    if (!lines.every((line) => isSafeIntegerAmount(line?.amount))) {
+        return "Each subtransaction amount must be an integer number of cents";
+    }
+    const sum = lines.reduce((total, line) => total + Number(line.amount), 0);
+    if (sum !== Number(body.amount)) {
+        return `subtransactions sum to ${sum}, not the parent amount ${body.amount}`;
+    }
+    return null;
 }
 
 // The insert is identified by diffing transaction ids around it, so the
@@ -530,6 +563,33 @@ app.get("/budget-month", async (req, res) => {
             return res.status(400).json({ error: "Unknown budget" });
         }
         res.json(budgetMonth);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Sets one category's budgeted amount (integer cents) for a month.
+app.post("/budget-amount", async (req, res) => {
+    try {
+        const { month, category, amount } = req.body || {};
+        if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+            return res.status(400).json({ error: "month must be YYYY-MM" });
+        }
+        if (typeof category !== "string" || !category.trim()) {
+            return res.status(400).json({ error: "category is required" });
+        }
+        if (!isSafeIntegerAmount(amount)) {
+            return res
+                .status(400)
+                .json({ error: "Amount must be an integer number of cents" });
+        }
+        const result = await withBudget(req, () =>
+            actual.setBudgetAmount(month, category, Number(amount)),
+        );
+        if (result === UNKNOWN_BUDGET) {
+            return res.status(400).json({ error: "Unknown budget" });
+        }
+        res.json({ month, category, amount: Number(amount) });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -696,6 +756,10 @@ app.post("/transactions", async (req, res) => {
             return res
                 .status(400)
                 .json({ error: "Amount must be an integer number of cents" });
+        }
+        const invalidSplit = splitError(req.body);
+        if (invalidSplit) {
+            return res.status(400).json({ error: invalidSplit });
         }
         // The snapshot is account-scoped, so the account must be present or the
         // read-back could match a row in a different account.

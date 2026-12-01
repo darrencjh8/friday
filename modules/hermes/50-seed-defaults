@@ -1317,6 +1317,74 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
+# Seed sgd-myr-monthly (MANAGED prompt/skills; schedule, enabled and deliver
+# stay dashboard-owned): on the 1st, propose how last month's SGD to MYR
+# transfer is allocated in both Actual budgets plus the forex revaluation, per
+# the sgd-myr-monthly skill (installed from codex-router). Proposal only: the
+# run writes nothing, and the user approves in the attached session.
+python3 <<'PYEOF' || true
+import os, json, uuid, datetime
+jobs_path = "/opt/data/cron/jobs.json"
+os.makedirs(os.path.dirname(jobs_path), exist_ok=True)
+try:
+    with open(jobs_path) as f:
+        data = json.load(f)
+    jobs = data.get("jobs", []) if isinstance(data, dict) else data
+except FileNotFoundError:
+    jobs = []
+except json.JSONDecodeError as error:
+    # Never treat an unreadable file as empty: rewriting it wipes every cron job.
+    raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
+
+PROMPT = """Monthly SGD to MYR allocation proposal. Follow the sgd-myr-monthly skill.
+
+1. Find last month's SGD to MYR transfer in both Actual budgets (Darren SGD and Darren MYR) and read last month's budgets, as the skill describes.
+2. Build the proposal from the skill and the previous months' pattern: the SGD split (Malaysia categories plus the transfer to Malaysia Backup), the MYR recategorisation to Income and the budget amounts (Emergency absorbs the shortfall or surplus), and the forex revaluation of Malaysia Debts and Malaysia Backup at today's XE mid-market rate.
+3. Send one short message with the proposal as tables and ask for approval.
+
+Do not write anything to Actual Budget in this run. Writes happen only after the user approves in this session; then apply exactly what was approved, following the skill's apply steps, and report the result.
+
+If no transfer is found for last month, say so in one line and ask whether it is still pending.
+
+FAILURE: when a required step failed (a tool or script error, a listed skill not found, actual-api unreachable), make the first line of your reply exactly [CRON_FAILURE], then report what failed.
+"""
+
+MANAGED = {
+    "prompt": PROMPT,
+    "skills": ["sgd-myr-monthly"],
+    "skill": "sgd-myr-monthly",
+    "attach_to_session": True,
+}
+DEFAULTS = {
+    "schedule": {"kind": "cron", "expr": "0 9 1 * *", "display": "1st of the month 9am"},
+    "schedule_display": "1st of the month 9am",
+    "enabled": True,
+    "deliver": "dots",
+}
+
+existing = next((j for j in jobs if isinstance(j, dict) and j.get("name") == "sgd-myr-monthly"), None)
+if existing is None:
+    jobs.append({
+        "id": uuid.uuid4().hex[:12],
+        "name": "sgd-myr-monthly",
+        "context_from": ["self"],
+        "next_run_at": None,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        **DEFAULTS,
+        **MANAGED,
+    })
+    print("cron: sgd-myr-monthly seeded")
+else:
+    changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
+    for key in changed:
+        existing[key] = MANAGED[key]
+    print("cron: sgd-myr-monthly migrated: " + ", ".join(sorted(changed)) if changed else "cron: sgd-myr-monthly unchanged")
+
+with open(jobs_path + ".tmp", "w") as f:
+    json.dump({"jobs": jobs, "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f, indent=2)
+os.replace(jobs_path + ".tmp", jobs_path)
+PYEOF
+
 # Seed daily log issue triage. The workdir is deliberately artifact-only: the
 # main agent may run the fixed wrappers but cannot browse a source checkout.
 mkdir -p /opt/data/log-issue-triage/snapshots
