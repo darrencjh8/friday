@@ -372,7 +372,7 @@ graph TB
 | wiki-due-reminders | `15 8 * * *` (daily 08:15) | Wiki due-date reminders |
 | skills-merge-proposals | `15 4 * * 0` (every sunday 4:15am) | Skill merge proposals (no_agent) |
 | gtasks-clear-completed | `0 7 1 * *` (1st of the month 07:00) | Clear completed Google Tasks (no_agent) |
-| sgd-myr-monthly | `0 9 1 * *` (1st of the month 09:00) | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
+| sgd-myr-monthly | `0 20 25-31 * *` gated to the last weekday of the month, 20:00 | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
 | notion-monthly-bills-reset | `0 0 1 * *` (1st of the month 00:00) | Reset monthly bills in Notion |
 | actual-backup | `0 0 1 * *` (1st of the month 00:00) | Back up Actual Budget data |
 | proactive-tick | `0 8-21 * * *` (hourly 08:00–21:00) | Proactive check-in tick |
