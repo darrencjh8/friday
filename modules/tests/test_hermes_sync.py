@@ -1,6 +1,6 @@
 """hermes-sync: the server <-> laptop folder sync (move-runtime-to-laptop.md, change 4).
 
-The script runs against stub rsync/ssh/sqlite3/curl/openssl/sleep on PATH, so
+The script runs against stub rsync/ssh/sqlite3/curl/openssl/sleep/ping on PATH, so
 these tests check what it would run, never touching a network or a real host.
 """
 import json
@@ -27,10 +27,14 @@ STUBS = {
         '|| { echo "Permission denied (13)" >&2; exit 23; };; esac'
     ),
     # The refused-request scan prints $REFUSED, the hermes log lines a test sets.
+    # When SSH_DOWN=1 the probe's stderr is $SSH_STDERR, so a test can set the
+    # failure the alert branch sees.
     "ssh": (
-        'echo "ssh $*" >> "$CALLS"; [ -z "${SSH_DOWN:-}" ] || exit 255; '
+        'echo "ssh $*" >> "$CALLS"; [ -z "${SSH_DOWN:-}" ] || '
+        '{ printf "%s\\n" "${SSH_STDERR:-}" >&2; exit 255; }; '
         'case "$*" in *"Dots] Refused"*) cat "$REFUSED" 2>/dev/null || true;; esac'
     ),
+    "ping": 'echo "ping $*" >> "$CALLS"; [ -z "${PING_DOWN:-}" ] || exit 1',
     "sqlite3": 'echo "sqlite3 $*" >> "$CALLS"',
     "curl": (
         'echo "curl $*" >> "$CALLS"; '
@@ -48,7 +52,7 @@ ACCOUNTS = "/home/runner/data/hermes/data/home/wiki/entities/accounts"
 
 
 class SyncScriptTests(unittest.TestCase):
-    def run_sync(self, target="friday-laptop", runs=1, failing=False, **env):
+    def run_sync(self, target="friday-laptop", runs=1, failing=False, key="KEY", **env):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         bin_dir = tmp / "bin"
@@ -61,6 +65,13 @@ class SyncScriptTests(unittest.TestCase):
         et.mkdir()
         (et / "dedup.db").write_text("")
         (et / "wiki-proposals.jsonl").write_text("")
+        # The alert branch pre-checks the sync key, so the harness gives the
+        # script a non-empty key by default; key="" empties it, key=None
+        # removes it entirely.
+        state = tmp / "state"
+        if key is not None:
+            state.mkdir()
+            (state / "laptop_ssh_key").write_text(key)
         if failing:
             (tmp / "fail").touch()
         result = subprocess.run(
@@ -149,8 +160,9 @@ class SyncScriptTests(unittest.TestCase):
 
     def test_emails_when_the_laptop_does_not_answer(self):
         # NOTIFY_URL is hermes on the laptop, so a down laptop must reach Darren by email.
+        # Laptop-down now needs the network check to fail too, not just SSH.
         calls, _, tmp = self.run_sync(
-            runs=10, failing=True, SSH_DOWN="1", NOTIFY_URL="http://hermes:8644/webhooks/notify",
+            runs=10, failing=True, SSH_DOWN="1", PING_DOWN="1", NOTIFY_URL="http://hermes:8644/webhooks/notify",
             SMTP_USERNAME="friday@example.com", SMTP_PASSWORD="pw", ALERT_EMAIL_TO="owner@example.com",
         )
         mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
@@ -160,6 +172,54 @@ class SyncScriptTests(unittest.TestCase):
         message = (tmp / "mail").read_text()
         self.assertIn("Subject: Friday: the laptop is down", message)
         self.assertIn("To: owner@example.com", message)
+        # Nothing ever checked Hermes itself, so the alert must not claim it.
+        self.assertNotIn("Hermes is unreachable", message)
+
+    def test_empty_key_file_sends_login_alert_not_laptop_down(self):
+        # The reported incident: a deploy left the key file empty while the
+        # laptop was fine. The pre-check fires before any SSH probe.
+        calls, _, tmp = self.run_sync(runs=10, failing=True, key="", **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(1, len(mails), calls)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+        self.assertIn(str(tmp / "state" / "laptop_ssh_key"), message)
+        self.assertNotIn("the laptop is down", message)
+
+    def test_missing_key_file_sends_login_alert(self):
+        calls, _, tmp = self.run_sync(runs=10, failing=True, key=None, **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(1, len(mails), calls)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+        self.assertIn(str(tmp / "state" / "laptop_ssh_key"), message)
+        self.assertNotIn("the laptop is down", message)
+
+    def test_laptop_off_network_still_sends_laptop_down(self):
+        calls, _, tmp = self.run_sync(
+            runs=10, failing=True, SSH_DOWN="1", PING_DOWN="1", **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(1, len(mails), calls)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: the laptop is down", message)
+        self.assertNotIn("Hermes is unreachable", message)
+        self.assertIn("may be off, asleep or off the network", message)
+
+    def test_ssh_fails_but_laptop_answers_sends_login_alert_with_reason(self):
+        calls, _, tmp = self.run_sync(
+            runs=10, failing=True, SSH_DOWN="1",
+            SSH_STDERR="Permission denied (publickey)", **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(1, len(mails), calls)
+        message = (tmp / "mail").read_text()
+        self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
+        self.assertIn("the laptop rejected the sync key", message)
+        self.assertNotIn("the laptop is down", message)
+
+    def test_no_hermes_unreachable_claim_without_a_check(self):
+        # Guards the acceptance criterion against a future reword reintroducing
+        # the claim: no alert string in sync.sh may say Hermes is unreachable.
+        self.assertNotIn("Hermes is unreachable", SCRIPT.read_text(encoding="utf-8"))
 
     MAIL = {"SMTP_USERNAME": "friday@example.com", "SMTP_PASSWORD": "pw", "ALERT_EMAIL_TO": "owner@example.com"}
 
