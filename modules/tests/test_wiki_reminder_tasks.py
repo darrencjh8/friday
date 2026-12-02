@@ -64,6 +64,13 @@ class WikiReminderTaskTests(unittest.TestCase):
         seed = text.split("# Seed wiki-due-reminders cron job")[1].split("PYEOF")[1]
         self.assertIn('"gmail-readonly", "gcal-readonly"', seed)
 
+    def test_step6_gated_on_step4a_checks(self):
+        text = SEED.read_text(encoding="utf-8")
+        due = text.split('"name": "wiki-due-reminders"')[0].rsplit("PROMPT = ", 1)[1]
+        self.assertIn("Do not run step 6 until the 4a check table above is complete", due)
+        self.assertIn("A due non-habit item with no 4a check line is not a candidate", due)
+        self.assertIn("Step 6 is the only way a task is created in this run", due)
+
 
 if __name__ == "__main__":
     unittest.main()
