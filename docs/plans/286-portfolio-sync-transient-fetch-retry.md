@@ -2,7 +2,7 @@
 
 QUESTIONS
 q: Retry the Graph/download (pull) and resolve/upload (push) fetches with the token fetched once before the loop, and retry the two flex fetch steps from SendRequest — or retry each individual fetch inside them? | assumption: token once, then the Graph/download or resolve/upload fetches in one loop (the token fetch takes the leg's retryDelays via getAccessToken, so the token hop gets the same 30s/60s backoff without re-exchanging after success); flex retries both steps from SendRequest. Whole-function retry was rejected in review round 1: it would re-call getAccessToken per attempt.
-q: Does the IBKR Flex query cover a multi-day window, so a missed day's trades are re-imported by the next successful run — or is it a single-day query, making a missed day permanently lost? | assumption: multi-day window (the standing daily statement query); the implementation confirms the query's period from the IBKR configuration and says so in the PR; if it is single-day, the plan is revised before building.
+q: Does the IBKR Flex query cover a multi-day window, so a missed day's trades are re-imported by the next successful run — or is it a single-day query, making a missed day permanently lost? | assumption: multi-day window (the standing daily statement query). The period is a property of the Flex Query definition in IBKR Account Management, not of this repo — pullFlexXml sends only token + queryId, so no code here can read it. Before the skipped branch is written, the period is confirmed from that definition (Darren reads it in IBKR Account Management — the builder has no IBKR UI access) and recorded in the PR; if it is single-day, 1003 stays an error, the skipped branch and its tests are dropped, and the plan is revised before building.
 q: When the pull fails, should the sync still push the local file (current behavior — risks overwriting a newer remote file) or skip the push? | assumption: unchanged — push still runs; the retry removes the observed trigger, and skipping the push would leave the Actual Budget balance updates unsaved for the day. Changing push gating is a separate decision, not this fix.
 q: Should the shell script (portfolio-sync.sh) also retry the whole sync once? | assumption: no — the retry belongs in the service legs where the failure is; a shell-level retry would re-run the whole sync including a second push.
 q: Retry delays — reuse the existing shapes (getAccessToken: 2s, 4s; fetchBudget: 1s, 2s, 4s)? | a: No — 3 attempts total with 30s then 60s delays (attempts at t=0, 30s, 90s), spanning the observed recovery of up to about 86 seconds; the 90s is per LEG, shared across the leg's token and Graph loops on one elapsed clock, so a fully degraded run is ~270s plus AB/taxonomy — inside curl's 300s budget but tight. Delays must not grow beyond 30s/60s without revisiting that budget. Tests inject short delays via the retryDelays option so the suite stays fast.
@@ -16,6 +16,15 @@ Node message `fetch failed`, and neither leg retried. After this change a
 blip lasting up to about 90 seconds is absorbed by bounded retries, and
 if the legs still fail, the error names the underlying cause instead of the
 bare `fetch failed`.
+
+The 2026-11-21 14:30 SGT run is the current failure mode the plan must
+also cover: pull ok, push ok, but `flex_pull: error (IBKR Flex error 1003:
+Statement is not available.)` — runs 11-17 to 11-19 were all ok. 1003 is
+not a network blip: IBKR has no statement for the dates asked for, so
+retrying it cannot succeed, and refusals count toward IBKR's 1025 lock.
+The fix treats 1003 as not-a-failure (`skipped`) — conditional on the
+multi-day window in QUESTIONS q2 — and prints one `skipped` line so the
+daily summary still shows the leg.
 
 ## Fact-checks (verified 2026-11-21 in a fresh clone at HEAD 78863e7)
 
@@ -52,6 +61,32 @@ bare `fetch failed`.
   network (`actual-api:3000`) succeeded and the targets computed. External
   fetches failed, internal worked, and the external path recovered within
   about 86 seconds.
+- IBKR error 1003, from the 2026-11-21 14:30 SGT run (Claude, read-only on
+  the host): `flex_pull: error (IBKR Flex error 1003: Statement is not
+  available.)`, with pull and push ok; runs 11-17 to 11-19 were all ok.
+  1003 arrives as an IBKR `<Status>Fail</Status>` response, parsed by
+  `checkFlexError` (`src/ibkr_flex.js`) into `{success: false, error:
+  "IBKR Flex error 1003: ..."}` — returned, not thrown, through the same
+  path as the plan's 1012 example, so the retry loop (which retries thrown
+  transient errors only) never retries it by construction; the plan names
+  1003 explicitly so the boundary is visible rather than implied.
+  Third-party Flex docs agree 1003 ("Statement is not available" — IBKR
+  has no statement for the dates asked for) is not retryable, and that
+  refusals like this count toward the 1025 lock ("Too many failed
+  attempts"; a lock observed at ~14h, extended by retrying during it) —
+  stockstats.pro Flex Web Service error-code table and the ibkr-conduit
+  Flex setup guide, checked 2026-12-02. The query window cannot be
+  confirmed from this repo: the Flex Query period is set in IBKR Account
+  Management and `pullFlexXml` sends only token + queryId (see QUESTIONS
+  q2).
+- Visibility today: a skipped flex leg prints nothing on either surface.
+  The shell parser (`modules/hermes/scripts/portfolio-sync.sh`)
+  `continue`s the skipped branch without printing, and the MCP renderer
+  (`formatSyncResult`, `src/mcp-server.js`) excludes any `flex_pull` with
+  `skipped: true` from its warning lines. So a 1003 returned as `skipped`
+  would vanish from the daily summary entirely — the plan prints one line
+  for it in the shell parser (Change §3) and leaves the MCP renderer
+  unchanged, with reasons.
 - Retry gaps, read from the code: `getAccessToken` already retries 3 times
   with 2s/4s backoff (`src/onedrive.js:37-72`), but the Graph
   resolve/children/download fetches in `pullFromOneDrive` and the
@@ -91,12 +126,24 @@ bare `fetch failed`.
    step 1 (`SendRequest`), not from the `GetStatement` step, because a
    reference code may be single-use. Never retry the not-configured
    sentinel (`NOT_CONFIGURED_ERROR`), an IBKR `<Status>Fail</Status>`
-   response (e.g. error 1012, token expired), or HTTP 4xx. On final
+   response (e.g. error 1012, token expired — and error 1003, Statement is
+   not available, named explicitly), or HTTP 4xx. On final
    failure, include the underlying cause in the returned error:
    `fetch failed (<cause message>)` when `e.cause` is present, so the next
    incident names the hop and the reason. Signature:
    `pullFlexXml({ retryDelays = [30000, 60000], retryBudgetMs = 90000 } = {})`; existing callers
    pass no arguments and get the defaults.
+
+   Error 1003 is a Fail response, so it is never retried — and, conditional
+   on QUESTIONS q2, it is not a failure either. When the query window is
+   confirmed multi-day, `pullFlexXml` returns `{success: false, skipped:
+   true, error: "IBKR Flex error 1003: Statement is not available."}` for a
+   1003 Fail response: the missed day's trades are re-imported by the next
+   successful run, so failing the run would be noise. Only 1003 gets the
+   `skipped` flag; every other Fail code (1012, 1019, …) keeps the plain
+   `{success: false, error}` return. If q2 confirms a single-day query,
+   1003 keeps the plain error return, the skipped branch and its tests are
+   dropped, and the plan is revised before building.
 
    Transient classifier (one small `isTransientFetchError(e)` predicate,
    written identically in both modules — the repo hand-rolls per-site retry
@@ -152,14 +199,23 @@ bare `fetch failed`.
    callers pass at most the path and get the defaults. `pullFlexXml` takes
    the same options shape: `pullFlexXml({ retryDelays = [30000, 60000],
    retryBudgetMs = 90000 } = {})`.
-3. No change to `tools.js`, `portfolio-sync.sh`, `50-seed-defaults`, or the
-   cron schedule. No change to the shell parser's leg rendering — it prints
-   `detail`/`error` verbatim, so the richer message flows through
-   unchanged, and the `ONEDRIVE_RELOGGED` re-login path (which keys off
-   `Token HTTP 400` / `OneDrive refresh token not found`) is unaffected
-   because 4xx is never retried — including in the token loop, where the
-   classifier applies before sleeping — and its message wording is
-   unchanged; the signal now arrives after 1 token call instead of 3.
+3. No change to `tools.js`, `50-seed-defaults`, or the cron schedule. One
+   change to the shell parser (`modules/hermes/scripts/portfolio-sync.sh`):
+   in the skipped branch, print `  flex_pull: skipped (<detail>)` when the
+   skip carries a real error detail (the 1003 case) — the not-configured
+   case (`detail == 'Not configured'`) stays silent, as today. The skipped
+   line does not match the script's FAILED grep (`: error (`), so the run
+   still exits 0, and it is the leg's only trace in the daily summary: a
+   skipped 1003 would otherwise print nothing on either surface. No change
+   to the MCP renderer (`formatSyncResult`): `skipped` stays out of its
+   warning lines — a 1003-skip is expected (weekend / not-yet-generated),
+   not a warning, and the raw payload still carries `skipped: true` plus
+   the error for anyone reading the JSON. The `ONEDRIVE_RELOGGED` re-login
+   path (which keys off `Token HTTP 400` / `OneDrive refresh token not
+   found`) is unaffected because 4xx is never retried — including in the
+   token loop, where the classifier applies before sleeping — and its
+   message wording is unchanged; the signal now arrives after 1 token call
+   instead of 3.
 4. No new dependency, no config change, no credential handling. Worst-case
    latency, corrected to count the per-attempt timeouts as well as the
    delays (the earlier draft counted delays only): when attempts fail fast
@@ -180,8 +236,9 @@ bare `fetch failed`.
 
 ## Tests
 
-- New file `modules/portfolio-tracker/tests/sync-retry-286.test.js` (already
-  written as the RED control; see below): 18 tests —
+- New file `modules/portfolio-tracker/tests/sync-retry-286.test.js` (18 tests
+  already written as the RED control; the 1003 test is added at build time;
+  see below): 19 tests —
   `sync.retry.286.flex.pull.retries.transient.fetch.failure`,
   `sync.retry.286.onedrive.pull.retries.transient.fetch.failure`,
   `sync.retry.286.onedrive.push.retries.transient.fetch.failure`,
@@ -191,6 +248,7 @@ bare `fetch failed`.
   `sync.retry.286.flex.pull.retries.timeout.abort`,
   `sync.retry.286.onedrive.pull.retries.http.503`,
   `sync.retry.286.flex.pull.does.not.retry.expired.token`,
+  `sync.retry.286.flex.pull.does.not.retry.error.1003.statement.not.available`,
   `sync.retry.286.onedrive.pull.does.not.retry.http.400`,
   `sync.retry.286.flex.pull.retries.getstatement.after.referencecode`,
   `sync.retry.286.onedrive.pull.retries.download.failure`,
@@ -200,9 +258,9 @@ bare `fetch failed`.
   `sync.retry.286.onedrive.pull.does.not.retry.token.http.400`,
   `sync.retry.286.onedrive.pull.error.names.underlying.cause`,
   `sync.retry.286.onedrive.pull.token.and.graph.share.one.budget`.
-  The first fourteen fail at base (the retry/cause tests, the three
-  second-fetch tests, the token-delay test, the elapsed-guard test, and
-  the two new OneDrive cause/token-400 tests); the three never-retry
+  The first fifteen fail at base (the retry/cause tests, the three
+  second-fetch tests, the token-delay test, the elapsed-guard test, the
+  two new OneDrive cause/token-400 tests, and the 1003 no-retry test); the three never-retry
   guards pass at base and pin the boundary, and the shared-budget guard
   test passes at base (slowly, ~2s via `getAccessToken`'s internal
   retry) and at HEAD (fast, via the shared clock) — it pins the design,
@@ -225,7 +283,11 @@ bare `fetch failed`.
   The token-400 test mocks the token endpoint returning HTTP 400 and
   asserts the pull fails with an error containing `Token HTTP 400` after
   exactly 1 fetch call — at base `getAccessToken` retries unconditionally
-  and calls fetch 3 times. The OneDrive cause test mocks the download
+  and calls fetch 3 times. The 1003 test mocks SendRequest returning
+  `<Status>Fail</Status>` with ErrorCode 1003 and asserts exactly 1 fetch
+  call and a result with `skipped: true` and an error containing `1003` —
+  at base the Fail path returns no `skipped` flag, so it fails there.
+  The OneDrive cause test mocks the download
   throwing `TypeError("fetch failed")` with cause `read ECONNRESET` on
   every attempt and asserts the returned error contains `ECONNRESET` —
   at base the error is the bare `fetch failed`. The shared-budget test
@@ -236,6 +298,15 @@ bare `fetch failed`.
   after exactly 3 fetch calls (token ×2, resolve ×1); with a fresh
   clock per loop the Graph loop would retry and the leg would succeed
   (5 calls).
+- Shell test `test_1003_skipped_flex_pull_prints_skipped_and_exits_zero` in
+  `modules/tests/test_portfolio_sync_exit.py`: a body with `flex_pull:
+  {success: false, skipped: true, error: "IBKR Flex error 1003: Statement
+  is not available."}` exits 0 and prints `  flex_pull: skipped (IBKR Flex
+  error 1003: Statement is not available.)`. `run_sync` is extended to
+  return stdout as well as the exit code so the line is pinned, not just
+  the exit. At base the exit-0 half already passes (a skipped leg exits 0
+  today) and the printed-line half fails (nothing is printed) — the line
+  is the RED.
 - RED control, recorded in the dev-loop run (phase `REPRODUCED`, base
   78863e7): `cd modules/portfolio-tracker && npm install --ignore-scripts
   --no-audit --no-fund --loglevel=error && npx vitest run
@@ -245,9 +316,10 @@ bare `fetch failed`.
   throwaway worktree has no `node_modules`; `--ignore-scripts` is required
   because the better-sqlite3 native build fails in this environment, and
   `TMPDIR` must point off `/tmp` (a 512M tmpfs that fills with the worktree
-  plus `node_modules`). The full file (all 18 tests) is run at the tests
+  plus `node_modules`). The full file (all 19 tests) is run at the tests
   gate; the existing `onedrive.test.js` and `onedrive-legs.test.js` files
-  are run alongside to confirm no regression.
+  are run alongside to confirm no regression, as is
+  `modules/tests/test_portfolio_sync_exit.py` for the shell change.
 - No live-service verification is possible from this VM (no host access;
   `portfolio-tracker:8081` and IBKR are production): the fix is verified by
   the stubbed-`fetch` tests above, not a live run. The next daily 14:30
@@ -266,3 +338,6 @@ bare `fetch failed`.
   now applies the transient classifier so a 4xx fails after one call
   (see Change §2).
 - Alerting changes: the scheduler health finding worked — it filed #286.
+- Changing the MCP renderer's `skipped` handling: decided against in
+  Change §3 (a 1003-skip is not a warning; the shell summary is the
+  record).
