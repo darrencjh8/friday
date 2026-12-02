@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:stable@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08
+FROM nousresearch/hermes-agent:stable@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
 # gh and ntn live in the persisted /opt/data volume, installed by the
 # "Ensure Hermes container tooling" step in .github/workflows/deploy.yml, so
 # rebuilding this image does not reinstall them.
@@ -74,7 +74,7 @@ RUN uv_bin="$(python3 -c 'from pm import uv_launcher; print(uv_launcher("uv"))')
 # added the close hook) leaves them open, and prune only deletes ended rows. Add
 # webhook to the automatic stale-open sweep. Fails the build on upstream drift.
 COPY patches/patch-stale-open-webhook.py /tmp/patch-stale-open-webhook.py
-RUN python3 /tmp/patch-stale-open-webhook.py /opt/hermes/hermes_state.py \
+RUN python3 /tmp/patch-stale-open-webhook.py /opt/hermes/persistence/housekeeping/maintenance.py \
     && rm /tmp/patch-stale-open-webhook.py
 # Auto-prune only bounds sessions by age. Also cap the session count and state.db size
 # (sessions.max_sessions / sessions.max_db_mb). Fails the build on upstream drift.

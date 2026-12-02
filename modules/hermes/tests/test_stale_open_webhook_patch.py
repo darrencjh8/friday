@@ -1,7 +1,9 @@
 """Stale open webhook sessions must be reaped by upstream's automatic sweep.
 
-Applies patches/patch-stale-open-webhook.py to a verbatim copy of upstream v0.23.0
-hermes_state.py and checks the resulting source-level allowlist.
+Applies patches/patch-stale-open-webhook.py to a verbatim copy of upstream
+persistence/housekeeping/maintenance.py (stable image
+sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854) and checks the
+resulting source-level allowlist.
 """
 
 import ast
@@ -11,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PATCH_PATH = HERE.parent / "patches" / "patch-stale-open-webhook.py"
-FIXTURE = HERE / "fixtures" / "upstream_hermes_state_v0.23.0.py"
+FIXTURE = HERE / "fixtures" / "upstream_persistence_housekeeping_maintenance_stable.py"
 
 LIVE_CONVERSATION_SOURCES = {"slack", "telegram", "discord", "whatsapp", "signal", "webui"}
 
@@ -25,9 +27,9 @@ def load_patch_module():
 
 def stale_sources(source: str):
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "_AUTO_PRUNE_STALE_OPEN_SOURCES":
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "AUTO_PRUNE_STALE_OPEN_SOURCES":
             return ast.literal_eval(node.value)
-    raise AssertionError("_AUTO_PRUNE_STALE_OPEN_SOURCES not found")
+    raise AssertionError("AUTO_PRUNE_STALE_OPEN_SOURCES not found")
 
 
 class StaleOpenWebhookPatchTest(unittest.TestCase):
@@ -43,7 +45,7 @@ class StaleOpenWebhookPatchTest(unittest.TestCase):
     def test_patched_source_still_compiles_and_only_that_block_changed(self):
         text = FIXTURE.read_text()
         patched = load_patch_module().patch_source(text)
-        compile(patched, "hermes_state_patched", "exec")
+        compile(patched, "maintenance_patched", "exec")
         self.assertEqual(len(patched.splitlines()) - len(text.splitlines()), 1)
 
     def test_patch_is_idempotent_and_fails_loudly_on_drift(self):
@@ -51,7 +53,7 @@ class StaleOpenWebhookPatchTest(unittest.TestCase):
         once = mod.patch_source(FIXTURE.read_text())
         self.assertEqual(mod.patch_source(once), once)
         with self.assertRaises(mod.PatchError):
-            mod.patch_source("class SessionDB:\n    pass\n")
+            mod.patch_source("ORPHAN_REAP_END_REASON = \"startup_orphan_reap\"\n")
 
 
 if __name__ == "__main__":
