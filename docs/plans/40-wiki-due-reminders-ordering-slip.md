@@ -1,8 +1,8 @@
 QUESTIONS
-q: Was the 2026-12-02 task created via the step-6 helper or a direct `gtasks add` call? | assumption: not provable from the repo; the gate below covers both paths (it precedes any creation and names step 6 the only creation path). Build confirms from the host run output `/opt/data/cron/output/b3c34ce5335e/2026-12-02_08-*.md`; if the task came from outside this job, stop and re-plan.
+q: Was the 2026-12-02 task created via the step-6 helper or a direct `gtasks add` call? | assumption: the task was created through this job's own creation path (the step-6 helper or a direct gtasks call by the run's agent); the gate covers both, and build confirms the path from the host run output before landing.
 q: Does the live laptop job prompt match the repo seed, so a repo fix reaches the host? | a: yes — Claude verified 2026-12-02 the live job carries step 4a and the gmail-readonly/gcal-readonly skills (friday-persona#13, Claude reply 2026-12-02T02:09:47Z); the MANAGED seed migrates prompt/skills on boot.
-q: Is the fix repo-side or host-side? | a: repo — the prompt and helper live in darrencjh8/friday (`modules/hermes/50-seed-defaults`, `modules/hermes/scripts/wiki-reminder-tasks.py`); the host job definition is seeded from that file, so no host edit is needed.
-q: Which item was the mistimed task about? | assumption: a Microsoft 365 claim/collect item (per #40); the exact item needs the host log and the fix does not depend on it.
+q: Is the fix repo-side or host-side? | a: repo — the prompt and helper live in darrencjh8/friday; the host job definition is seeded from modules/hermes/50-seed-defaults, so no host edit is needed.
+q: Which item was the mistimed task about? | assumption: a Microsoft 365 claim/collect item, per #40's wording; the exact item does not change the fix.
 
 # Plan: gate wiki-due-reminders task creation on the step 4a checks
 
