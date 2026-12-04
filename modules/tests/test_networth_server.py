@@ -726,6 +726,17 @@ class NewRoutesTests(unittest.TestCase):
         self.assertEqual(page.count("prompt("), 1)
         self.assertIn("_bip.prompt()", page)
 
+    def test_settings_tables_scroll_inside_card(self):
+        # The Cross-checks table (5 columns of currency values) is wider
+        # than a phone viewport; without a scroll wrapper it stretches the
+        # whole page, clipping the left labels and displacing the fixed
+        # bottom tab bar. Both Settings tables must scroll inside the card.
+        page = self.m.PAGE
+        self.assertIn(".tblwrap{overflow-x:auto}", page)
+        self.assertIn('Cross-checks</h2><div class="tblwrap"><table>',
+                      page)
+        self.assertIn('<div class="tblwrap"><table><tbody>', page)
+
 
 class SWRTests(unittest.TestCase):
     def setUp(self):
