@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from http.server import HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SERVER = Path(__file__).parents[1] / "hermes" / "scripts" / "reminders-server.py"
@@ -625,3 +625,73 @@ class HabitsEditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworthProxyTests(unittest.TestCase):
+    """/networth/* is forwarded to the net worth app, so it needs no port."""
+
+    def setUp(self):
+        seen = self.seen = []
+
+        class Upstream(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                seen.append(self.path)
+                if self.path.startswith("/missing"):
+                    body, status = b"not found", 404
+                else:
+                    body, status = json.dumps({"path": self.path}).encode(), 200
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.upstream = HTTPServer(("127.0.0.1", 0), Upstream)
+        threading.Thread(target=self.upstream.serve_forever,
+                         daemon=True).start()
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "reminders.json"
+        path.write_text("{}")
+        self.module, server = load_server(path)
+        self.module.NETWORTH_UPSTREAM = (
+            "http://127.0.0.1:%d" % self.upstream.server_address[1])
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.base = "http://127.0.0.1:%d" % server.server_address[1]
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=10) as resp:
+            return resp.status, resp.headers.get("Content-Type"), resp.read()
+
+    def test_forwards_with_prefix_stripped_and_query_kept(self):
+        status, ctype, body = self.get("/networth/api/networth?refresh=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(ctype, "application/json")
+        self.assertEqual(json.loads(body), {"path": "/api/networth?refresh=1"})
+        self.get("/networth")
+        self.get("/networth/")
+        self.assertEqual(self.seen[1:], ["/", "/"])
+
+    def test_upstream_status_passes_through(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/networth/missing")
+        self.assertEqual(ctx.exception.code, 404)
+
+    def test_upstream_down_is_502(self):
+        self.module.NETWORTH_UPSTREAM = "http://127.0.0.1:9"
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/networth/api/networth")
+        self.assertEqual(ctx.exception.code, 502)
+
+    def test_other_paths_untouched(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.get("/networthx")
+        self.assertEqual(ctx.exception.code, 404)
+        self.assertEqual(self.seen, [])

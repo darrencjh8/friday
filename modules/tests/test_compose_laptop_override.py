@@ -36,9 +36,11 @@ class LaptopOverrideTests(unittest.TestCase):
         self.assertIn("198.51.100.10", str(hosts))
 
         published = {(p.get("host_ip"), p["published"]) for p in hermes["ports"]}
-        for port in ("8642", "8300", "8301", "8788", "9120"):
+        for port in ("8642", "8300", "8788", "9120"):
             self.assertIn(("198.51.100.20", port), published)
             self.assertIn(("127.0.0.1", port), published)
+        # The net worth app shares 8300 (reminders proxies /networth).
+        self.assertNotIn(("198.51.100.20", "8301"), published)
 
     def test_module_docker_reaches_the_server_over_ssh(self):
         result = self.config(SERVER_LAN_HOST="198.51.100.10", LAPTOP_LAN_HOST="198.51.100.20",

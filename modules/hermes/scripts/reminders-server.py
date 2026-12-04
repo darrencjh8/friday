@@ -8,7 +8,10 @@ GET /api/habits lists the live daily-habits wiki table. POST
 /api/habits ({"action": "add"|"edit"|"remove"}) rewrites that table
 atomically
 and requires `Authorization: Bearer $REMINDERS_EDIT_TOKEN`; an unset
-token disables editing (403, fail closed). Everything else is 404.
+token disables editing (403, fail closed). GET /networth and
+/networth/* are forwarded to the net worth app ($NETWORTH_UPSTREAM, in the
+same container) with the prefix stripped, so it shares this port instead of
+needing its own. Everything else is 404.
 No secrets, tokens, or task data are logged — only the startup line
 and 4xx/5xx statuses hit stderr.
 """
@@ -18,6 +21,9 @@ import json
 import os
 import re
 import sys
+import threading
+import urllib.error
+import urllib.request
 
 PORT = int(os.environ.get("REMINDERS_PORT", "8300"))
 SNAPSHOT = os.environ.get("REMINDERS_SNAPSHOT",
@@ -27,6 +33,10 @@ HABITS = os.environ.get(
     "/opt/data/home/wiki/entities/accounts/daily-habits.md")
 EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
 MAX_BODY = 16384
+NETWORTH_UPSTREAM = os.environ.get("NETWORTH_UPSTREAM",
+                                   "http://127.0.0.1:8301")
+NETWORTH_TIMEOUT = 300
+_HABITS_LOCK = threading.Lock()
 SECTIONS = {"daily": "## Daily candidates",
             "weekly": "## Weekly candidates",
             "monthly": "## Monthly candidate"}
@@ -735,8 +745,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def _proxy_networth(self, path):
+        rest = path[len("/networth"):] or "/"
+        query = self.path.partition("?")[2]
+        url = NETWORTH_UPSTREAM + rest + ("?" + query if query else "")
+        try:
+            with urllib.request.urlopen(url, timeout=NETWORTH_TIMEOUT) as r:
+                status, ctype, body = (r.status, r.headers.get(
+                    "Content-Type", "text/plain"), r.read())
+        except urllib.error.HTTPError as exc:
+            status, ctype, body = (exc.code, exc.headers.get(
+                "Content-Type", "text/plain"), exc.read())
+        except (OSError, ValueError):
+            sys.stderr.write("reminders 502 /networth: upstream down\n")
+            status, ctype, body = 502, "text/plain", b"net worth app down"
+        self._send(status, body, ctype)
+
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path == "/networth" or path.startswith("/networth/"):
+            self._proxy_networth(path)
+            return
         if path == "/":
             self._send(200, PAGE, "text/html; charset=utf-8")
         elif path == "/api/reminders":
@@ -801,19 +830,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             section = payload.get("section", "daily")
-            if payload.get("action") == "add":
-                add_habit(section, payload.get("title"),
-                          payload.get("note", ""), payload.get("when", ""))
-            elif payload.get("action") == "remove":
-                remove_habit(section, payload.get("key"))
-            elif payload.get("action") == "edit":
-                edit_habit(section, payload.get("key"),
-                           payload.get("title"), payload.get("note", ""),
-                           payload.get("when", ""))
-            else:
+            action = payload.get("action")
+            if action not in ("add", "remove", "edit"):
                 self._send(400, '{"error":"unknown action"}',
                            "application/json")
                 return
+            # One edit at a time: the server is threaded.
+            with _HABITS_LOCK:
+                if action == "add":
+                    add_habit(section, payload.get("title"),
+                              payload.get("note", ""),
+                              payload.get("when", ""))
+                elif action == "remove":
+                    remove_habit(section, payload.get("key"))
+                else:
+                    edit_habit(section, payload.get("key"),
+                               payload.get("title"), payload.get("note", ""),
+                               payload.get("when", ""))
         except ValueError as exc:
             self._send(400, json.dumps({"error": str(exc)}),
                        "application/json")
@@ -841,7 +874,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    server = http.server.HTTPServer(("0.0.0.0", PORT), Handler)
+    # Threading: a slow net worth build must not block the reminders page.
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     # 0.0.0.0 bind is deliberate: compose
     # publishes 127.0.0.1:8300 on the host and Docker forwards to the
     # container interface, not its loopback. Tailnet-only via serve.
