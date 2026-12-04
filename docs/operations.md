@@ -91,7 +91,7 @@ tailscale serve --bg --https=8788 http://127.0.0.1:8788
 tailscale serve --bg --https=8789 http://127.0.0.1:8789
 tailscale serve --bg --https=9120 http://127.0.0.1:9120
 tailscale serve --bg --https=443 --set-path /reminders http://127.0.0.1:8300
-tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8301
+tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8300/networth
 ```
 
 Dots web app: the deploy secret `DOTS_WEB_ORIGINS` must be exactly
@@ -118,7 +118,9 @@ custom refresh steps) live in `/opt/data/networth/config.json`, never
 in the repo; the shape is documented at the top of
 `modules/hermes/scripts/networth-server.py`. Each complete build stores one
 snapshot a day in `/opt/data/networth/history.json` for the trend. Shows
-balances, so tailnet-only. Verify with `tailscale serve status`.
+balances, so tailnet-only. It has no port of its own on the network: the
+reminders server on 8300 forwards `/networth/*` to it inside the container.
+Verify with `tailscale serve status`.
 
 Editing daily habits from the page requires the edit token. Generate it
 once and store it as a GitHub secret (deploy.yml passes it into the
