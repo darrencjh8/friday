@@ -32,6 +32,7 @@ GET /api/summary           Home projection (small, from one model)
 GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
+POST /api/forecast         save forecast assumptions (Bearer $REMINDERS_EDIT_TOKEN)
 GET /api/account?key=K     one account: history, transactions or holdings
 GET /health                ok
 
@@ -64,14 +65,18 @@ Config shape (every field optional except budgets):
    "fresh_days": 30, "stale_days": 90}
 Each complete build writes one snapshot a day to $NETWORTH_HISTORY.
 The S&P 500 daily closes are cached in $NETWORTH_SPX_CACHE (24 h TTL).
-Read-only towards both sources; nothing is logged except errors.
+Read-only towards both sources; the only write is POST /api/forecast to
+the local config file, and only the forecast keys. Nothing is logged
+except errors.
 """
 import argparse
 import csv
 import datetime as dt
+import hmac
 import http.server
 import io
 import json
+import math
 import os
 import re
 import struct
@@ -101,6 +106,11 @@ CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
 ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
     "NETWORTH_ALLOWED_CLIENTS", "").split(",") if ip.strip()}
+# Edit token for POST /api/forecast: the reminders edit token, reused so
+# there is one password. Empty/unset disables editing (403).
+EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
+MAX_BODY = 16384
+_CONFIG_LOCK = threading.Lock()
 HTTP_TIMEOUT = 180
 TREND_MONTHS = 24
 RECENT_TXNS = 60
@@ -1141,6 +1151,60 @@ def _atomic_write_json(path, data):
     os.replace(tmp, path)
 
 
+def _read_config_strict():
+    """Config for a write: {} when the file is missing.
+
+    Raises ValueError when the file is present but is not a valid JSON
+    object — writing over it would destroy the rest of the config.
+    """
+    try:
+        with open(CONFIG) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise ValueError("config unreadable")
+    if not isinstance(data, dict):
+        raise ValueError("config unreadable")
+    return data
+
+
+def apply_forecast_update(config, payload):
+    """New config with only the forecast keys from payload applied.
+
+    Pure function: returns a new dict, never mutates its input. Raises
+    ValueError on an unknown key, an empty payload, or a value that is
+    not a finite number in range.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("object expected")
+    if not payload:
+        raise ValueError("nothing to save")
+    for key in payload:
+        if key not in ("annual_contribution", "expected_return"):
+            raise ValueError("unknown key: %s" % key)
+    if "annual_contribution" in payload:
+        c = payload["annual_contribution"]
+        if (isinstance(c, bool) or not isinstance(c, (int, float))
+                or not math.isfinite(c) or c < 0):
+            raise ValueError("annual_contribution must be a number >= 0")
+    if "expected_return" in payload:
+        r = payload["expected_return"]
+        if (isinstance(r, bool) or not isinstance(r, (int, float))
+                or not math.isfinite(r) or not -1 <= r <= 1):
+            raise ValueError(
+                "expected_return must be a number between -1 and 1")
+    new = dict(config)
+    fc = new.get("forecast")
+    fc = dict(fc) if isinstance(fc, dict) else {}
+    if "annual_contribution" in payload:
+        fc["annual_contribution"] = payload["annual_contribution"]
+    if "expected_return" in payload:
+        fc["expected_return"] = payload["expected_return"]
+    new["forecast"] = fc
+    return new
+
+
 def fetch_sources(config):
     errors = []
     actual_data = []
@@ -1566,22 +1630,35 @@ def forecast_projection(model, config):
     labelled as assumptions, never presented as fact.
     """
     total = model["total"]
-    fc = (config or {}).get("forecast") or {}
+    fc = (config or {}).get("forecast")
+    if not isinstance(fc, dict):
+        fc = {}
+    # Expected return: the config value when it parses, else the default.
     try:
         r = float(fc.get("expected_return", 0.04))
     except (TypeError, ValueError):
         r = 0.04
+        return_source = "default"
+    else:
+        return_source = ("config" if "expected_return" in fc
+                         else "default")
     # Annual contribution: from config, else the recent net-worth pace
-    # (total change over the available daily snapshots, annualised), else 0.
+    # (total change over the available daily snapshots, annualised),
+    # else unset — a 0 is shown only when the owner actually set 0.
+    # Parse first, then decide the source: a garbage config value falls
+    # through instead of becoming 0 labelled "config".
     history = model.get("history") or []
-    if fc.get("annual_contribution") is not None:
+    contrib = None
+    source = "unset"
+    window_days = None
+    if "annual_contribution" in fc:
         try:
             contrib = float(fc["annual_contribution"])
         except (TypeError, ValueError):
-            contrib = 0.0
-        source = "config"
-        window_days = None
-    elif len(history) >= 2:
+            contrib = None
+        else:
+            source = "config"
+    if contrib is None and len(history) >= 2:
         try:
             first = dt.date.fromisoformat(history[0]["date"])
             last = dt.date.fromisoformat(history[-1]["date"])
@@ -1593,14 +1670,9 @@ def forecast_projection(model, config):
                             * 365 / days, 2)
             source = "history"
             window_days = days
-        else:
-            contrib = 0.0
-            source = "none"
-            window_days = None
-    else:
+    if contrib is None:
         contrib = 0.0
-        source = "none"
-        window_days = None
+        source = "unset"
     horizons = []
     for n in (5, 10, 20):
         if r != 0:
@@ -1610,7 +1682,8 @@ def forecast_projection(model, config):
         horizons.append({"years": n, "total": round(value, 2)})
     assumptions = {"annual_contribution": contrib,
                    "expected_return": r,
-                   "contribution_source": source}
+                   "contribution_source": source,
+                   "return_source": return_source}
     if window_days is not None:
         assumptions["history_days"] = window_days
     return {"current": round(total, 2), "assumptions": assumptions,
@@ -1864,7 +1937,91 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
-        self._send("method not allowed", "text/plain", 405)
+        try:
+            # Error returns below never read the request body, so the
+            # connection must close — otherwise the unread body would be
+            # parsed as the next request line on this keep-alive
+            # connection. Restored once auth passes and the body is read.
+            keep_alive = self.close_connection
+            self.close_connection = True
+            if not client_allowed(self.client_address[0], ALLOWED_CLIENTS,
+                                  default_gateway()):
+                self._send("forbidden", "text/plain", 403)
+                return
+            u = urllib.parse.urlparse(self.path)
+            path = u.path.rstrip("/") or "/"
+            # The reminders proxy strips /networth; tolerate it if kept.
+            if path.startswith("/networth"):
+                path = path[len("/networth"):] or "/"
+            if path != "/api/forecast":
+                self._send("method not allowed", "text/plain", 405)
+                return
+            # Auth before the body is read; fail closed when unset.
+            if not EDIT_TOKEN:
+                self._json({"error": "editing disabled"}, 403)
+                return
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Bearer "):
+                self._json({"error": "token required"}, 401)
+                return
+            token = header[len("Bearer "):]
+            if not token.isascii() or not hmac.compare_digest(
+                    token, EDIT_TOKEN):
+                sys.stderr.write("networth 403 /api/forecast: bad token\n")
+                self._json({"error": "wrong token"}, 403)
+                return
+            self.close_connection = keep_alive
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self.close_connection = True
+                self._json({"error": "bad Content-Length"}, 400)
+                return
+            if length < 0 or length > MAX_BODY:
+                self.close_connection = True
+                self._json({"error": "body too large"}, 413)
+                return
+            try:
+                payload = json.loads(self.rfile.read(length))
+            except ValueError:
+                self._json({"error": "malformed JSON"}, 400)
+                return
+            if not isinstance(payload, dict):
+                self._json({"error": "object expected"}, 400)
+                return
+            # One edit at a time: the server is threaded. Validate,
+            # then re-read strictly, write atomically, and verify by
+            # re-reading — a config that cannot be read is never written.
+            with _CONFIG_LOCK:
+                try:
+                    cfg = _read_config_strict()
+                except ValueError:
+                    self._json({"error": "config unreadable"}, 500)
+                    return
+                try:
+                    new = apply_forecast_update(cfg, payload)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                try:
+                    _atomic_write_json(CONFIG, new)
+                    fc = (load_config().get("forecast") or {})
+                    for key in payload:
+                        if fc.get(key) != payload[key]:
+                            raise OSError("verify mismatch")
+                except OSError:
+                    sys.stderr.write(
+                        "networth 500 /api/forecast: config write error\n")
+                    self._json({"error": "config unwritable"}, 500)
+                    return
+            model = _current_model_dict()
+            self._json(forecast_projection(model, load_config()))
+        except Exception as e:  # noqa: BLE001 - never crash the server
+            traceback.print_exc()
+            try:
+                self._json({"error": str(e)}, 500)
+            except Exception:
+                pass
 
 
 def main():

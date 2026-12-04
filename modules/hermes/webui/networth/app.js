@@ -842,14 +842,54 @@ async function viewPlan(view) {
       </div>
     </div>`;
   try {
-    const f = await getJSON("/forecast");
-    const a = f.assumptions || {};
-    $("#forecast").innerHTML = `<div class="card-head"><h2>Net worth forecast</h2></div>
-      <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
-      <p class="tiny muted" style="margin:10px 0 0">Assumes ${amt(a.annual_contribution)} added a year and ${((a.expected_return || 0) * 100).toFixed(1)}% growth a year. Change these in settings.</p>`;
+    renderForecast(await getJSON("/forecast"));
   } catch (e) {
     $("#forecast").innerHTML = `<p class="muted small">Forecast not available.</p>`;
   }
+}
+
+/** Forecast card with the editable savings rate and expected return. */
+function renderForecast(f) {
+  const a = f.assumptions || {};
+  const contribNote = a.contribution_source === "config" ? "from your saved setting"
+    : a.contribution_source === "history" ? `based on your recent net-worth change over the last ${a.history_days || "–"} days`
+    : "not set yet — enter your savings rate below";
+  const returnNote = a.return_source === "config" ? "your setting" : "default";
+  const field = (id, label, attrs) => `<label class="small muted" style="display:block;margin-top:10px">${label}
+    <span class="search" style="margin-top:4px"><input id="${id}" ${attrs}></span></label>`;
+  $("#forecast").innerHTML = `<div class="card-head"><h2>Net worth forecast</h2></div>
+    <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
+    <p class="tiny muted" style="margin:10px 0 0">Assumes ${amt(a.annual_contribution)} added a year (${esc(contribNote)}) and ${((a.expected_return || 0) * 100).toFixed(1)}% growth a year (${esc(returnNote)}). A projection, not advice.</p>
+    ${field("fContrib", "Savings rate (S$/year)", `type="number" min="0" step="1" placeholder="e.g. 12000" ${a.contribution_source === "unset" ? "" : `value="${esc(a.annual_contribution)}"`}`)}
+    ${field("fReturn", "Expected return (%/year)", `type="number" step="0.1" value="${((a.expected_return || 0) * 100).toFixed(1)}"`)}
+    <details style="margin-top:10px"><summary class="small muted">Edit token</summary>
+      <span class="search" style="margin-top:6px"><input id="fToken" type="password" placeholder="edit token" aria-label="Edit token"></span></details>
+    <div class="row" style="margin-top:12px;gap:10px"><button class="btn primary" id="fSave">Save</button><span id="fMsg" class="small muted" role="status"></span></div>`;
+  const tok = $("#fToken");
+  tok.value = pref.get("edit-token", "");
+  tok.onchange = () => pref.set("edit-token", tok.value);
+  $("#fSave").onclick = async () => {
+    const msg = $("#fMsg");
+    const c = $("#fContrib").value.trim(), r = $("#fReturn").value.trim();
+    if (c === "" || r === "" || isNaN(+c) || isNaN(+r)) { msg.textContent = "Enter a savings rate and a return first."; return; }
+    if (!tok.value) { tok.closest("details").open = true; tok.focus(); msg.textContent = "Edit token missing or wrong — set it above."; return; }
+    msg.textContent = "Saving…";
+    let res, body = null;
+    try {
+      res = await fetch(API + "/forecast", {method: "POST",
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + tok.value},
+        body: JSON.stringify({annual_contribution: +c, expected_return: +r / 100})});
+      try { body = await res.json(); } catch (e) {}
+    } catch (e) { msg.textContent = "Could not save — try again."; return; }
+    if (res.ok && body) { renderForecast(body); return; }
+    const err = body && body.error;
+    if (res.status === 403 && err === "editing disabled")
+      msg.textContent = "Editing is disabled on the server — set REMINDERS_EDIT_TOKEN, or set forecast in /opt/data/networth/config.json.";
+    else if (res.status === 401 || res.status === 403) msg.textContent = "Edit token missing or wrong — set it above.";
+    else if (res.status === 404) msg.textContent = "Could not reach the forecast service — the app may need a redeploy.";
+    else if (res.status === 400) msg.textContent = err || "Could not save — try again.";
+    else msg.textContent = "Could not save — try again.";
+  };
 }
 
 /* ---------- More ---------- */
@@ -976,7 +1016,7 @@ async function viewSettings(view) {
       <div class="row between"><div><b>Install as an app</b><div class="small muted">Add it to your home screen</div></div>
       <button class="btn" id="installBtn">Install</button></div>
     </section>
-    <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them.</p>`;
+    <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Plan.</p>`;
   $$("#thSeg button").forEach((b) => b.onclick = () => { applyTheme(b.dataset.t); $$("#thSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#hdSeg button").forEach((b) => b.onclick = () => { hidden = b.dataset.h === "1"; pref.set("hide", hidden ? "1" : "0"); applyHidden(); $$("#hdSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $("#installBtn").onclick = async () => {
