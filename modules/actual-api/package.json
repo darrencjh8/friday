@@ -11,5 +11,10 @@
   },
   "devDependencies": {
     "jest": "^30.2.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.6",
+    "test-exclude": "^8.0.0"
   }
 }
