@@ -293,7 +293,7 @@ with open('$TMPDIR/cron/jobs.json') as f:
     data = json.load(f)
 print(data.get('jobs', [])[0].get('script', 'ABSENT'))
 ")
-[ "$hb_script" = "ABSENT" ] && ok "script is absent (agent job, no pre-script)" || nope "script absent" "got: $hb_script"
+[ "$hb_script" = "hermes-board-gate.py" ] && ok "script is hermes-board-gate.py" || nope "script" "got: $hb_script"
 
 hb_prompt=$(python3 -c "
 import json
@@ -314,8 +314,8 @@ for needle in "move the agent: label" "Skip an issue when Hermes has already rep
     esac
 done
 case "$hb_prompt" in
-    *"--limit 20"*) ok "prompt list command has --limit 20" ;;
-    *) nope "prompt list command has --limit 20" "missing from prompt" ;;
+    *"data block above"*) ok "prompt works from the gate's data block" ;;
+    *) nope "prompt works from the gate's data block" "missing from prompt" ;;
 esac
 
 hb_raw_check=$(python3 -c "
@@ -352,6 +352,7 @@ with open(path) as f:
     data = json.load(f)
 jobs = data.get('jobs', [])
 jobs[0]['prompt'] = 'stale prompt'
+jobs[0]['script'] = 'stale-gate.py'
 jobs[0]['schedule'] = {'kind': 'interval', 'minutes': 30, 'display': 'every 30m'}
 jobs[0]['schedule_display'] = 'every 30m'
 with open(path, 'w') as f:
@@ -370,6 +371,12 @@ with open('$TMPDIR/cron/jobs.json') as f:
     data = json.load(f)
 print(data.get('jobs', [])[0].get('schedule', {}).get('minutes', 'missing'))
 ")
+hb_mig_script=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('script', 'missing'))
+")
 hb_mig_count=$(python3 -c "
 import json
 with open('$TMPDIR/cron/jobs.json') as f:
@@ -380,6 +387,7 @@ case "$hb_mig_prompt" in
     *"Hermes reply:"*) ok "migration restores MANAGED prompt" ;;
     *) nope "migration restores MANAGED prompt" "got stale prompt" ;;
 esac
+[ "$hb_mig_script" = "hermes-board-gate.py" ] && ok "migration restores MANAGED script" || nope "migration restores script" "got: $hb_mig_script"
 [ "$hb_mig_minutes" = "30" ] && ok "migration preserves operator schedule (30m)" || nope "migration preserves schedule" "got: $hb_mig_minutes"
 [ "$hb_mig_count" -eq 1 ] && ok "migration keeps exactly 1 job" || nope "migration job count" "got $hb_mig_count jobs"
 
