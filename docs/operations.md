@@ -104,12 +104,17 @@ written by the daily job) plus authenticated editing of the Daily
 candidates table in `daily-habits.md`. No account data beyond your own
 task titles; tailnet-only. Verify with `tailscale serve status`.
 
-Net worth dashboard (`/networth`): read-only stdlib page that adds up
+Net worth app (`/networth`): read-only stdlib web app that adds up
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
-Performance. Personal settings (budget names, mirrored accounts to leave out,
-group overrides, cross-checks) live in `/opt/data/networth/config.json`, never
+Performance. Click a group or an account to drill down to its balance history,
+recent transactions (with which are reconciled) or holdings. A "To refresh"
+list shows each account that needs updating, why (age, or a card statement
+that has closed since the last reconcile), and the step to take, usually
+sending the statement to Friday. Personal settings (budget names, mirrored
+accounts to leave out, group overrides, cross-checks, statement days,
+custom refresh steps) live in `/opt/data/networth/config.json`, never
 in the repo; the shape is documented at the top of
 `modules/hermes/scripts/networth-server.py`. Each complete build stores one
 snapshot a day in `/opt/data/networth/history.json` for the trend. Shows
