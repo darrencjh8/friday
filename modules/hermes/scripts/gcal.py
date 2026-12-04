@@ -322,7 +322,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "events":
-            print(json.dumps(list_events(min(args.days, 31)), indent=2, ensure_ascii=False))
+            print(json.dumps(list_events(min(args.days, 90)), indent=2, ensure_ascii=False))
         elif args.command == "delete":
             print(json.dumps(delete_event(args.id), ensure_ascii=False))
         else:
