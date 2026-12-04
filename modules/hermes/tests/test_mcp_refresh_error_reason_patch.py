@@ -1,7 +1,7 @@
 """A failed MCP OAuth token refresh must log the provider's error reason, not just the status.
 
 Applies patches/patch-mcp-refresh-error-reason.py to a verbatim copy of the stable image's
-tools/mcp_oauth_provider.py and checks the patched warning line.
+tools/mcp/oauth_provider.py and checks the patched warning line.
 """
 
 import importlib.util
@@ -30,6 +30,10 @@ class McpRefreshErrorReasonPatchTest(unittest.TestCase):
         self.assertNotIn(UPSTREAM_LINE, patched)
         self.assertIn('"Token refresh failed: %s %s", response.status_code,', patched)
         self.assertIn("_sanitize_error(", patched)
+        # The helper moved with the MCP package; a stale import only fails at refresh time.
+        # Upstream already imports it once, for the code exchange.
+        imp = "from tools.mcp.common import _sanitize_error"
+        self.assertEqual(patched.count(imp), FIXTURE.read_text().count(imp) + 1)
         compile(patched, "mcp_oauth_provider_patched", "exec")
 
     def test_patch_is_idempotent_and_fails_loudly_on_drift(self):

@@ -240,6 +240,7 @@ class TelegramReplyContextPatchTest(unittest.TestCase):
             result = adapter._reply_context(message)
 
         self.assertEqual(result, ("7", "heading\n| one |\n| two |"))
+        self.assertIn("carries no recoverable text", patched)
 
     def test_explicit_partial_quote_remains_authoritative(self):
         source = self.load_patch().patch_adapter(REPLY_FIXTURE.read_text(encoding="utf-8"))

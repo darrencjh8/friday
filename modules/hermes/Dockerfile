@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:stable@sha256:276d44685c65c0cb2a25f190b63c65c8906f9dc76486fb1c05ae71b5826bda08
+FROM nousresearch/hermes-agent:stable@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
 # gh and ntn live in the persisted /opt/data volume, installed by the
 # "Ensure Hermes container tooling" step in .github/workflows/deploy.yml, so
 # rebuilding this image does not reinstall them.
@@ -74,12 +74,12 @@ RUN uv_bin="$(python3 -c 'from pm import uv_launcher; print(uv_launcher("uv"))')
 # added the close hook) leaves them open, and prune only deletes ended rows. Add
 # webhook to the automatic stale-open sweep. Fails the build on upstream drift.
 COPY patches/patch-stale-open-webhook.py /tmp/patch-stale-open-webhook.py
-RUN python3 /tmp/patch-stale-open-webhook.py /opt/hermes/hermes_state.py \
+RUN python3 /tmp/patch-stale-open-webhook.py /opt/hermes/persistence/housekeeping/maintenance.py \
     && rm /tmp/patch-stale-open-webhook.py
 # Auto-prune only bounds sessions by age. Also cap the session count and state.db size
 # (sessions.max_sessions / sessions.max_db_mb). Fails the build on upstream drift.
 COPY patches/patch-session-caps.py /tmp/patch-session-caps.py
-RUN python3 /tmp/patch-session-caps.py /opt/hermes/hermes_state_maintenance.py \
+RUN python3 /tmp/patch-session-caps.py /opt/hermes/session_retention.py \
     && rm /tmp/patch-session-caps.py
 # Slack: upstream's block fallback misses msg_blocks_too_long (rich_blocks > 50 blocks) and has none
 # for cannot_reply_to_message (gone thread parent), so those replies were dropped. Retry once as plain
@@ -94,7 +94,7 @@ RUN python3 /tmp/patch-telegram-reply-context.py /opt/hermes/plugins/platforms/t
 # A failed MCP OAuth refresh logs only its status; also log the provider's redacted error reason
 # (e.g. invalid_grant) so a dead grant can be told from a blocked request. Fails the build on upstream drift.
 COPY patches/patch-mcp-refresh-error-reason.py /tmp/patch-mcp-refresh-error-reason.py
-RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp_oauth_provider.py \
+RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp/oauth_provider.py \
     && rm /tmp/patch-mcp-refresh-error-reason.py
 COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/
