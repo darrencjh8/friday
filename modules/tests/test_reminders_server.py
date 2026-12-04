@@ -646,6 +646,28 @@ class NetworthProxyTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length)
+                seen.append(("POST", self.path, body,
+                             self.headers.get("Content-Type"),
+                             self.headers.get("Authorization")))
+                if self.path.startswith("/deny"):
+                    payload, status = b'{"error":"wrong token"}', 403
+                else:
+                    payload = json.dumps({
+                        "method": "POST", "path": self.path,
+                        "body": body.decode(),
+                        "content_type": self.headers.get("Content-Type"),
+                        "authorization": self.headers.get("Authorization"),
+                    }).encode()
+                    status = 200
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
             def log_message(self, *args):
                 pass
 
@@ -670,6 +692,23 @@ class NetworthProxyTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + path, timeout=10) as resp:
             return resp.status, resp.headers.get("Content-Type"), resp.read()
 
+    def post(self, path, body=None, token="proxy-token", raw=None):
+        data = raw if raw is not None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            text = exc.read().decode()
+            try:
+                return exc.code, json.loads(text)
+            except ValueError:
+                return exc.code, {}
+
     def test_forwards_with_prefix_stripped_and_query_kept(self):
         status, ctype, body = self.get("/networth/api/networth?refresh=1")
         self.assertEqual(status, 200)
@@ -689,6 +728,34 @@ class NetworthProxyTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get("/networth/api/networth")
         self.assertEqual(ctx.exception.code, 502)
+
+    def test_post_forwards_method_body_and_headers(self):
+        status, body = self.post("/networth/api/forecast",
+                                 {"annual_contribution": 12000})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["method"], "POST")
+        self.assertEqual(body["path"], "/api/forecast")
+        self.assertEqual(json.loads(body["body"]),
+                         {"annual_contribution": 12000})
+        self.assertEqual(body["content_type"], "application/json")
+        self.assertEqual(body["authorization"], "Bearer proxy-token")
+        method, path, raw, ctype, auth = self.seen[-1]
+        self.assertEqual((method, path), ("POST", "/api/forecast"))
+        self.assertEqual(json.loads(raw), {"annual_contribution": 12000})
+        self.assertEqual(ctype, "application/json")
+        self.assertEqual(auth, "Bearer proxy-token")
+
+    def test_post_upstream_status_passes_through(self):
+        status, body = self.post("/networth/deny",
+                                 {"annual_contribution": 12000})
+        self.assertEqual(status, 403)
+        self.assertEqual(body, {"error": "wrong token"})
+
+    def test_post_upstream_down_is_502(self):
+        self.module.NETWORTH_UPSTREAM = "http://127.0.0.1:9"
+        status, _ = self.post("/networth/api/forecast",
+                              {"annual_contribution": 12000})
+        self.assertEqual(status, 502)
 
     def test_other_paths_untouched(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:

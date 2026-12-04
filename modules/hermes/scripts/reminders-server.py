@@ -8,10 +8,10 @@ GET /api/habits lists the live daily-habits wiki table. POST
 /api/habits ({"action": "add"|"edit"|"remove"}) rewrites that table
 atomically
 and requires `Authorization: Bearer $REMINDERS_EDIT_TOKEN`; an unset
-token disables editing (403, fail closed). GET /networth and
-/networth/* are forwarded to the net worth app ($NETWORTH_UPSTREAM, in the
-same container) with the prefix stripped, so it shares this port instead of
-needing its own. Everything else is 404.
+token disables editing (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
+($NETWORTH_UPSTREAM, in the same container) with the prefix stripped,
+method, body, `Content-Type` and `Authorization` forwarded, so it shares
+this port instead of needing its own. Everything else is 404.
 No secrets, tokens, or task data are logged — only the startup line
 and 4xx/5xx statuses hit stderr.
 """
@@ -745,21 +745,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _proxy_networth(self, path):
+    def _proxy_networth(self, path, method="GET", body=None):
         rest = path[len("/networth"):] or "/"
         query = self.path.partition("?")[2]
         url = NETWORTH_UPSTREAM + rest + ("?" + query if query else "")
+        headers = {}
+        if method == "POST":
+            # Forward what the upstream needs to answer: the body type
+            # and the edit token. Auth stays at the net worth server.
+            for name in ("Content-Type", "Authorization"):
+                if self.headers.get(name):
+                    headers[name] = self.headers[name]
         try:
-            with urllib.request.urlopen(url, timeout=NETWORTH_TIMEOUT) as r:
-                status, ctype, body = (r.status, r.headers.get(
+            req = urllib.request.Request(url, data=body, headers=headers,
+                                         method=method)
+            with urllib.request.urlopen(req,
+                                       timeout=NETWORTH_TIMEOUT) as r:
+                status, ctype, resp_body = (r.status, r.headers.get(
                     "Content-Type", "text/plain"), r.read())
         except urllib.error.HTTPError as exc:
-            status, ctype, body = (exc.code, exc.headers.get(
+            status, ctype, resp_body = (exc.code, exc.headers.get(
                 "Content-Type", "text/plain"), exc.read())
         except (OSError, ValueError):
             sys.stderr.write("reminders 502 /networth: upstream down\n")
-            status, ctype, body = 502, "text/plain", b"net worth app down"
-        self._send(status, body, ctype)
+            status, ctype, resp_body = (502, "text/plain",
+                                        b"net worth app down")
+        self._send(status, resp_body, ctype)
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -788,6 +799,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path == "/networth" or path.startswith("/networth/"):
+            # Forward to the net worth app; it 405s every POST except
+            # /api/forecast, and checks the edit token itself.
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._send(400, '{"error":"bad Content-Length"}',
+                           "application/json")
+                return
+            if length < 0 or length > MAX_BODY:
+                self._send(413, '{"error":"body too large"}',
+                           "application/json")
+                return
+            self._proxy_networth(path, method="POST",
+                                 body=self.rfile.read(length))
+            return
         if path != "/api/habits":
             self._send(404, "not found", "text/plain")
             return

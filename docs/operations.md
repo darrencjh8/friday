@@ -104,7 +104,7 @@ written by the daily job) plus authenticated editing of the Daily
 candidates table in `daily-habits.md`. No account data beyond your own
 task titles; tailnet-only. Verify with `tailscale serve status`.
 
-Net worth app (`/networth`): read-only stdlib web app that adds up
+Net worth app (`/networth`): stdlib web app that adds up
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
@@ -135,11 +135,20 @@ affordability calculator: max price = housing budget / (0.25 + 0.06) —
 25% downpayment (module constant `DOWNPAYMENT_PCT`) + 6% stamp duty/legal
 (`COSTS_PCT`), loan at 75% LTV — plus the debt/asset ratio; facts only,
 never advice. The forecast (`/api/forecast`, on Plan) projects the net
-worth total 5/10/20 years out from config assumptions (annual
-contribution, expected return, default 0.04), labelled a projection, not
-advice. CPF sub-accounts (Ordinary / Special / MediSave / Investment) are
-mapped in config `cpf_accounts`; the live OA/IA keys are filled in from
-board issue #76. The "To update" list shows each account that needs updating, why (age, or a card statement
+worth total 5/10/20 years out from its assumptions, labelled a projection,
+not advice. The assumptions are set in the forecast card on Plan: a
+savings rate (S$/year) and an expected return (%/year), saved with the
+edit token (see below) via `POST /api/forecast` into `forecast` in the
+config file. Defaulting is config value, else the recent net-worth pace
+once at least two daily snapshots exist, else unset — a 0 contribution is
+shown only when the owner actually set 0, and the card labels each
+value's source (saved setting / recent pace / not set yet for the rate;
+setting / default for the return). The app is read-only towards both
+sources; the only write is that one endpoint, and only the two
+`forecast` keys. CPF sub-accounts (Ordinary / Special / MediSave /
+Investment) are mapped in config `cpf_accounts`; the live OA/IA keys are
+filled in from board issue #76. The "To update" list shows each account
+that needs updating, why (age, or a card statement
 that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web
 route), the secondary action opens the related bank/broker app — never
@@ -157,7 +166,8 @@ in the repo; the shape is documented at the top of
 `modules/hermes/scripts/networth-server.py`. Each complete build stores one
 snapshot a day in `/opt/data/networth/history.json` for the trend. Shows
 balances, so tailnet-only. It has no port of its own on the network: the
-reminders server on 8300 forwards `/networth/*` to it inside the container.
+reminders server on 8300 forwards GET and POST `/networth/*` to it inside
+the container.
 Verify with `tailscale serve status`.
 
 Editing daily habits from the page requires the edit token. Generate it
@@ -173,6 +183,16 @@ Edits rewrite the wiki table atomically and take effect from the next
 08:15 cron run. Removing a habit stops future task creation only —
 already-created Google Tasks are never deleted; clear them in Google
 Tasks. Titles/notes may not contain `|`, backticks, or newlines.
+
+Saving the forecast assumptions on Plan reuses the same token — one
+password, no separate secret. `REMINDERS_EDIT_TOKEN` is already in the
+hermes container environment (deploy.yml env → the hermes service
+`environment:` in `modules/docker-compose.yml`), and the `networth` s6
+run file re-exports it for the net worth server; an empty/unset token
+disables saving (the card then points at the config-file path instead).
+The token is pasted once into the card's Edit-token field and kept in
+that browser's localStorage; the saved values live in the config file
+and apply on every device, with no restart.
 
 Google OAuth (`google login`, one token for gtasks plus read-only gmail and
 gcal) uses a loopback redirect (`http://localhost:9090/callback`,

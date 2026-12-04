@@ -1,6 +1,7 @@
 """Unit tests for networth-server.py (stdlib only, synthetic data)."""
 
 import datetime as dt
+import http.client
 import importlib.util
 import json
 import os
@@ -586,6 +587,8 @@ class ProjectionTests(unittest.TestCase):
                                100000 * 1.04 ** 20, places=2)
         self.assertEqual(f["assumptions"]["expected_return"], 0.04)
         self.assertEqual(f["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f["assumptions"]["contribution_source"], "config")
+        self.assertEqual(f["assumptions"]["return_source"], "config")
 
     def test_forecast_linear_when_return_zero(self):
         model = {"total": 100000.0, "history": []}
@@ -610,15 +613,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertAlmostEqual(
             f["assumptions"]["annual_contribution"],
             10000 * 365 / 59, places=2)
-        # Too-short history: contribution defaults to 0.
+        # Too-short history: contribution defaults to 0, source "unset".
         f2 = self.m.forecast_projection({"total": 100000.0, "history": []},
                                         {})
         self.assertEqual(f2["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f2["assumptions"]["contribution_source"], "unset")
         self.assertEqual(f2["assumptions"]["expected_return"], 0.04)
+        self.assertEqual(f2["assumptions"]["return_source"], "default")
         f3 = self.m.forecast_projection(
             {"total": 100000.0,
              "history": [{"date": "2026-03-15", "total": 100000.0}]}, {})
         self.assertEqual(f3["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f3["assumptions"]["contribution_source"], "unset")
 
     def test_friday_url_not_read(self):
         cfg = dict(rich_config(), friday_url="https://t.me/example")
@@ -728,6 +734,132 @@ class ProjectionTests(unittest.TestCase):
             self.assertIsNone(self.m.load_spx_cache())
 
 
+class ForecastUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+
+    def test_edit_token_is_the_reminders_token(self):
+        # One password: forecast saving reuses REMINDERS_EDIT_TOKEN; a
+        # separate NETWORTH_EDIT_TOKEN is not read.
+        saved = {k: os.environ.pop(k, None)
+                 for k in ("REMINDERS_EDIT_TOKEN", "NETWORTH_EDIT_TOKEN")}
+
+        def restore():
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+        os.environ["REMINDERS_EDIT_TOKEN"] = "shared-token"
+        self.assertEqual(load_module().EDIT_TOKEN, "shared-token")
+        del os.environ["REMINDERS_EDIT_TOKEN"]
+        os.environ["NETWORTH_EDIT_TOKEN"] = "other-token"
+        self.assertEqual(load_module().EDIT_TOKEN, "")
+
+    def test_apply_update_sets_only_supplied_keys(self):
+        cfg = {"budgets": [{"id": "My SGD"}],
+               "cpf_accounts": {"oa": ["actual:Main:CPF"]},
+               "retirement": {"cpf": ["actual:Main:CPF"]},
+               "forecast": {"annual_contribution": 6000,
+                            "expected_return": 0.03}}
+        new = self.m.apply_forecast_update(
+            cfg, {"annual_contribution": 12000})
+        self.assertEqual(new["forecast"]["annual_contribution"], 12000)
+        self.assertEqual(new["forecast"]["expected_return"], 0.03)
+        self.assertEqual(new["budgets"], cfg["budgets"])
+        self.assertEqual(new["cpf_accounts"], cfg["cpf_accounts"])
+        self.assertEqual(new["retirement"], cfg["retirement"])
+        # The input is untouched; a missing forecast key is created.
+        self.assertEqual(cfg["forecast"]["annual_contribution"], 6000)
+        new2 = self.m.apply_forecast_update(
+            {"budgets": []}, {"expected_return": 0.05})
+        self.assertEqual(new2["forecast"], {"expected_return": 0.05})
+        # A non-dict forecast value is replaced, not merged into.
+        new3 = self.m.apply_forecast_update(
+            {"forecast": "garbage"}, {"annual_contribution": 1000})
+        self.assertEqual(new3["forecast"], {"annual_contribution": 1000})
+
+    def test_apply_update_rejects_bad_payloads(self):
+        cfg = {"forecast": {"annual_contribution": 6000}}
+        bad = ({"annual_contribution": 1, "bogus": 2},
+               {},
+               {"annual_contribution": -1},
+               {"annual_contribution": "12000"},
+               {"annual_contribution": True},
+               {"annual_contribution": float("nan")},
+               {"annual_contribution": float("inf")},
+               {"expected_return": 4},
+               {"expected_return": "0.04"},
+               {"expected_return": True})
+        for payload in bad:
+            with self.assertRaises(ValueError, msg=repr(payload)):
+                self.m.apply_forecast_update(cfg, payload)
+
+    def test_apply_update_accepts_edges(self):
+        cfg = {}
+        new = self.m.apply_forecast_update(
+            cfg, {"annual_contribution": 0, "expected_return": 0})
+        self.assertEqual(new["forecast"]["annual_contribution"], 0)
+        self.assertEqual(new["forecast"]["expected_return"], 0)
+        for r in (-0.1, 1, -1):
+            new = self.m.apply_forecast_update(cfg, {"expected_return": r})
+            self.assertEqual(new["forecast"]["expected_return"], r)
+
+    def test_forecast_unset_sources(self):
+        model = {"total": 100000.0, "history": []}
+        f = self.m.forecast_projection(model, {})
+        self.assertEqual(f["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f["assumptions"]["contribution_source"], "unset")
+        self.assertEqual(f["assumptions"]["expected_return"], 0.04)
+        self.assertEqual(f["assumptions"]["return_source"], "default")
+
+    def test_forecast_history_source(self):
+        model = {"total": 100000.0,
+                 "history": [{"date": "2026-01-15", "total": 90000.0},
+                             {"date": "2026-03-15", "total": 100000.0}]}
+        f = self.m.forecast_projection(model, {})
+        self.assertAlmostEqual(
+            f["assumptions"]["annual_contribution"],
+            10000 * 365 / 59, places=2)
+        self.assertEqual(f["assumptions"]["contribution_source"], "history")
+
+    def test_forecast_config_zero_is_config(self):
+        # The owner-set-0 case: 0 appears only when the owner set 0.
+        model = {"total": 100000.0, "history": []}
+        f = self.m.forecast_projection(
+            model, {"forecast": {"annual_contribution": 0}})
+        self.assertEqual(f["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f["assumptions"]["contribution_source"], "config")
+
+    def test_forecast_garbage_config_falls_through(self):
+        model = {"total": 100000.0, "history": []}
+        f = self.m.forecast_projection(
+            model, {"forecast": {"annual_contribution": "abc",
+                                 "expected_return": "high"}})
+        self.assertEqual(f["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f["assumptions"]["contribution_source"], "unset")
+        self.assertEqual(f["assumptions"]["expected_return"], 0.04)
+        self.assertEqual(f["assumptions"]["return_source"], "default")
+        # Garbage contribution falls through to the history pace.
+        model2 = {"total": 100000.0,
+                  "history": [{"date": "2026-01-15", "total": 90000.0},
+                              {"date": "2026-03-15", "total": 100000.0}]}
+        f2 = self.m.forecast_projection(
+            model2, {"forecast": {"annual_contribution": "abc"}})
+        self.assertEqual(f2["assumptions"]["contribution_source"], "history")
+
+    def test_forecast_sources_are_independent(self):
+        model = {"total": 100000.0, "history": []}
+        f = self.m.forecast_projection(
+            model, {"forecast": {"annual_contribution": 12000}})
+        self.assertEqual(f["assumptions"]["contribution_source"], "config")
+        self.assertEqual(f["assumptions"]["return_source"], "default")
+        # A non-dict forecast value falls through instead of crashing.
+        f2 = self.m.forecast_projection(model, {"forecast": "garbage"})
+        self.assertEqual(f2["assumptions"]["contribution_source"], "unset")
+        self.assertEqual(f2["assumptions"]["return_source"], "default")
+
+
 class NewRoutesTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
@@ -762,6 +894,36 @@ class NewRoutesTests(unittest.TestCase):
     def get(self, path):
         with urllib.request.urlopen(self.base + path, timeout=5) as r:
             return r.status, r.headers.get("Content-Type"), r.read()
+
+    def use_config(self, content):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "config.json")
+        with open(path, "w") as f:
+            if isinstance(content, str):
+                f.write(content)
+            else:
+                json.dump(content, f)
+        self.m.CONFIG = path
+        self.m.EDIT_TOKEN = "test-token"
+        return path
+
+    def post(self, path, body=None, token="test-token", raw=None):
+        data = raw if raw is not None else json.dumps(body).encode()
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as exc:
+            text = exc.read().decode()
+            try:
+                return exc.code, json.loads(text)
+            except ValueError:
+                return exc.code, {}
 
     def test_all_shell_routes_serve_html(self):
         for path in ("/", "/accounts", "/accounts/actual%3AMain%3ABank",
@@ -834,6 +996,128 @@ class NewRoutesTests(unittest.TestCase):
         # Contribution from the 3-snapshot history: +60 over 28 days.
         self.assertAlmostEqual(f["assumptions"]["annual_contribution"],
                                60 * 365 / 28, places=2)
+
+    def test_post_forecast_needs_token(self):
+        path = self.use_config({"budgets": []})
+        status, body = self.post("/api/forecast",
+                                 {"annual_contribution": 12000},
+                                 token=None)
+        self.assertEqual(status, 401)
+        self.assertEqual(body["error"], "token required")
+        status, body = self.post("/api/forecast",
+                                 {"annual_contribution": 12000},
+                                 token="wrong")
+        self.assertEqual(status, 403)
+        self.assertEqual(body["error"], "wrong token")
+        self.m.EDIT_TOKEN = ""
+        status, body = self.post("/api/forecast",
+                                 {"annual_contribution": 12000})
+        self.assertEqual(status, 403)
+        self.assertEqual(body["error"], "editing disabled")
+        with open(path) as f:
+            self.assertEqual(json.load(f), {"budgets": []})
+
+    def test_post_other_path_is_405(self):
+        self.use_config({"budgets": []})
+        status, _ = self.post("/api/networth", {"annual_contribution": 1})
+        self.assertEqual(status, 405)
+
+    def test_post_forecast_round_trip(self):
+        path = self.use_config(
+            {"budgets": [{"id": "My SGD"}],
+             "forecast": {"annual_contribution": 6000}})
+        status, body = self.post(
+            "/api/forecast",
+            {"annual_contribution": 12000, "expected_return": 0.05})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["assumptions"]["annual_contribution"], 12000)
+        self.assertEqual(body["assumptions"]["contribution_source"],
+                         "config")
+        self.assertEqual(body["assumptions"]["expected_return"], 0.05)
+        self.assertEqual(body["assumptions"]["return_source"], "config")
+        with open(path) as f:
+            saved = json.load(f)
+        self.assertEqual(saved["forecast"],
+                         {"annual_contribution": 12000,
+                          "expected_return": 0.05})
+        self.assertEqual(saved["budgets"], [{"id": "My SGD"}])
+        # A following GET reflects the saved values.
+        status, _, get_body = self.get("/api/forecast")
+        self.assertEqual(status, 200)
+        got = json.loads(get_body)
+        self.assertEqual(got["assumptions"]["annual_contribution"], 12000)
+        self.assertEqual(got["assumptions"]["expected_return"], 0.05)
+
+    def test_post_forecast_partial_update_keeps_other_key(self):
+        path = self.use_config(
+            {"forecast": {"annual_contribution": 6000,
+                          "expected_return": 0.03}})
+        status, _ = self.post("/api/forecast", {"expected_return": 0.06})
+        self.assertEqual(status, 200)
+        with open(path) as f:
+            saved = json.load(f)
+        self.assertEqual(saved["forecast"],
+                         {"annual_contribution": 6000,
+                          "expected_return": 0.06})
+
+    def test_post_forecast_invalid_leaves_config_unchanged(self):
+        path = self.use_config({"budgets": [],
+                                "forecast": {"annual_contribution": 6000}})
+        with open(path, "rb") as f:
+            before = f.read()
+        bad = ({"bogus": 1}, {},
+               {"annual_contribution": -1},
+               {"expected_return": 4},
+               {"annual_contribution": True})
+        for payload in bad:
+            status, body = self.post("/api/forecast", payload)
+            self.assertEqual(status, 400, repr(payload))
+            self.assertIn("error", body)
+        status, _ = self.post("/api/forecast", None, raw=b"{not json")
+        self.assertEqual(status, 400)
+        status, _ = self.post("/api/forecast", None, raw=b"[1, 2]")
+        self.assertEqual(status, 400)
+        status, _ = self.post("/api/forecast", None,
+                              raw=b" " * (self.m.MAX_BODY + 1))
+        self.assertEqual(status, 413)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_post_forecast_unreadable_config_never_written(self):
+        path = self.use_config("{not valid json")
+        with open(path, "rb") as f:
+            before = f.read()
+        status, body = self.post("/api/forecast",
+                                 {"annual_contribution": 12000})
+        self.assertEqual(status, 500)
+        self.assertEqual(body["error"], "config unreadable")
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_wrong_token_then_get_on_same_connection(self):
+        # A rejected POST leaves its body unread; the server must close
+        # the keep-alive connection instead of parsing that body as the
+        # next request line (which answered 501). The next request on
+        # the connection therefore gets a clean close, never a 501.
+        self.use_config({"budgets": []})
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", self.server.server_port, timeout=5)
+        conn.request("POST", "/api/forecast",
+                     body=json.dumps({"annual_contribution": 1}),
+                     headers={"Content-Type": "application/json",
+                              "Authorization": "Bearer wrong"})
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 403)
+        resp.read()
+        try:
+            conn.request("GET", "/health")
+            resp = conn.getresponse()
+        except http.client.RemoteDisconnected:
+            return  # server closed the connection: correct
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(json.loads(resp.read()), {"ok": True})
+        conn.close()
+
 
 class SWRTests(unittest.TestCase):
     def setUp(self):
