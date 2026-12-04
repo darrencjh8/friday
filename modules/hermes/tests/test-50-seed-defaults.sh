@@ -208,6 +208,182 @@ print(len(data.get('jobs', [])))
 [ "$mig_count" -eq 1 ] && ok "migration keeps exactly 1 job" || nope "migration job count" "got $mig_count jobs"
 
 echo ""
+echo "--- hermes-board-listener (from real seed) ---"
+prime_seed_jobs
+export SEED_JOBS_PRIMED=0
+hermes_board_snippet="$(extract_seed_block "# Seed hermes-board-listener")"
+[ -n "$hermes_board_snippet" ] || { nope "seed block extracted" "hermes-board-listener block missing from $SEED_SCRIPT"; hermes_board_snippet=":"; }
+run_seed_python "$hermes_board_snippet" >/dev/null
+hb_job_json=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+jobs = data.get('jobs', [])
+print(json.dumps(jobs[0] if jobs else {}))
+")
+[ "$hb_job_json" != "{}" ] || { nope "seeded job is present" "jobs.json contains no jobs"; hb_job_json="{}"; }
+
+hb_name=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('name', 'missing'))
+")
+[ "$hb_name" = "hermes-board-listener" ] && ok "job name is hermes-board-listener" || nope "job name" "got: $hb_name"
+
+hb_kind=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('schedule', {}).get('kind', 'missing'))
+")
+[ "$hb_kind" = "interval" ] && ok "schedule kind is interval" || nope "schedule kind" "got: $hb_kind"
+
+hb_minutes=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('schedule', {}).get('minutes', 'missing'))
+")
+[ "$hb_minutes" = "10" ] && ok "interval is 10 minutes" || nope "interval minutes" "got: $hb_minutes"
+
+hb_display=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('schedule_display', 'missing'))
+")
+[ "$hb_display" = "every 10m" ] && ok "schedule_display is every 10m" || nope "schedule_display" "got: $hb_display"
+
+hb_sched_display=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('schedule', {}).get('display', 'missing'))
+")
+[ "$hb_sched_display" = "every 10m" ] && ok "schedule display is every 10m" || nope "schedule display" "got: $hb_sched_display"
+
+hb_deliver=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('deliver', 'missing'))
+")
+[ "$hb_deliver" = "dots" ] && ok "deliver is dots" || nope "deliver" "got: $hb_deliver"
+
+hb_attach=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('attach_to_session', 'missing'))
+")
+[ "$hb_attach" = "True" ] && ok "attach_to_session is True" || nope "attach_to_session" "got: $hb_attach"
+
+hb_no_agent=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('no_agent', 'ABSENT'))
+")
+[ "$hb_no_agent" = "ABSENT" ] && ok "no_agent is absent (agent job)" || nope "no_agent absent" "got: $hb_no_agent"
+
+hb_script=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('script', 'ABSENT'))
+")
+[ "$hb_script" = "ABSENT" ] && ok "script is absent (agent job, no pre-script)" || nope "script absent" "got: $hb_script"
+
+hb_prompt=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('prompt', 'ABSENT'))
+")
+for needle in "Hermes reply:" "friday-persona" "agent:hermes" "[SILENT]" "[CRON_FAILURE]"; do
+    case "$hb_prompt" in
+        *"$needle"*) ok "prompt contains $needle" ;;
+        *) nope "prompt contains $needle" "missing from prompt" ;;
+    esac
+done
+for needle in "move the agent: label" "Skip an issue when Hermes has already replied" "never fix code"; do
+    case "$hb_prompt" in
+        *"$needle"*) ok "prompt contains load-bearing rule: $needle" ;;
+        *) nope "prompt contains load-bearing rule: $needle" "missing from prompt" ;;
+    esac
+done
+case "$hb_prompt" in
+    *"--limit 20"*) ok "prompt list command has --limit 20" ;;
+    *) nope "prompt list command has --limit 20" "missing from prompt" ;;
+esac
+
+hb_raw_check=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+jobs = data.get('jobs', [])
+for j in jobs:
+    if isinstance(j.get('schedule'), str):
+        print('FAIL: raw string')
+        exit(1)
+print('OK: parsed dict')
+")
+[ "$hb_raw_check" = "OK: parsed dict" ] && ok "schedule is dict, not raw string" || nope "schedule is dict" "$hb_raw_check"
+
+echo ""
+echo "--- hermes-board-listener idempotent (no duplicate) ---"
+export SEED_JOBS_PRIMED=1
+run_seed_python "$hermes_board_snippet" >/dev/null 2>&1 || true
+hb_count=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(len(data.get('jobs', [])))
+")
+[ "$hb_count" -eq 1 ] && ok "idempotent: exactly 1 job" || nope "idempotent" "got $hb_count jobs"
+
+echo ""
+echo "--- hermes-board-listener migration: MANAGED fields migrate, schedule preserved ---"
+python3 -c "
+import json
+path = '$TMPDIR/cron/jobs.json'
+with open(path) as f:
+    data = json.load(f)
+jobs = data.get('jobs', [])
+jobs[0]['prompt'] = 'stale prompt'
+jobs[0]['schedule'] = {'kind': 'interval', 'minutes': 30, 'display': 'every 30m'}
+jobs[0]['schedule_display'] = 'every 30m'
+with open(path, 'w') as f:
+    json.dump(data, f)
+"
+run_seed_python "$hermes_board_snippet" >/dev/null 2>&1 || true
+hb_mig_prompt=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('prompt', 'missing'))
+")
+hb_mig_minutes=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(data.get('jobs', [])[0].get('schedule', {}).get('minutes', 'missing'))
+")
+hb_mig_count=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+print(len(data.get('jobs', [])))
+")
+case "$hb_mig_prompt" in
+    *"Hermes reply:"*) ok "migration restores MANAGED prompt" ;;
+    *) nope "migration restores MANAGED prompt" "got stale prompt" ;;
+esac
+[ "$hb_mig_minutes" = "30" ] && ok "migration preserves operator schedule (30m)" || nope "migration preserves schedule" "got: $hb_mig_minutes"
+[ "$hb_mig_count" -eq 1 ] && ok "migration keeps exactly 1 job" || nope "migration job count" "got $hb_mig_count jobs"
+
+echo ""
 echo "--- boot precedence: App-first, scoped PAT fallback only when incomplete ---"
 # The real seed must prefer the App helper and never invoke PAT login when the
 # App triple is present. The fallback PAT arrives as the root-only secret file,
