@@ -72,7 +72,8 @@ public class Main {
                     result = ppc.dumpTransactions();
                     break;
                 case "status":
-                    result = ppc.getStatus();
+                    result = ppc.getStatus(Integer.parseInt(
+                            params.getOrDefault("history-months", "0")));
                     break;
                 case "query":
                     result = ppc.querySecurity(

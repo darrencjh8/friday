@@ -309,6 +309,15 @@ describe("ToolRegistry — PP bridge tools", () => {
             expect(result).toHaveProperty("summary");
         });
 
+        it("forwards a valid history_months and ignores bad values", async () => {
+            await registry.executeTool("get_pp_status", { history_months: 24 });
+            expect(mockBridge.getStatus).toHaveBeenLastCalledWith(24);
+            await registry.executeTool("get_pp_status", { history_months: "x" });
+            expect(mockBridge.getStatus).toHaveBeenLastCalledWith(0);
+            await registry.executeTool("get_pp_status", { history_months: 9999 });
+            expect(mockBridge.getStatus).toHaveBeenLastCalledWith(120);
+        });
+
         it("returns error when bridge not configured", async () => {
             const reg = new ToolRegistry(cfg, dedup, memory, null);
             const result = await reg.executeTool("get_pp_status", {});

@@ -338,6 +338,20 @@ describe("PpJavaBridge", () => {
                 summary: { total_value_native: "12345.67" },
             });
         });
+
+        it("passes --history-months only when asked", async () => {
+            mockSpawn.mockReturnValue(createMockProcess({ stdoutData: {} }));
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.getStatus();
+            expect(mockSpawn.mock.calls.at(-1)[1]).not.toContain(
+                "--history-months",
+            );
+            mockSpawn.mockReturnValue(createMockProcess({ stdoutData: {} }));
+            await bridge.getStatus(24);
+            const args = mockSpawn.mock.calls.at(-1)[1];
+            expect(args).toContain("--history-months");
+            expect(args[args.indexOf("--history-months") + 1]).toBe("24");
+        });
     });
 
     describe("pull", () => {

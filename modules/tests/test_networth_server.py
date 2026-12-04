@@ -243,7 +243,7 @@ class ModelTests(unittest.TestCase):
         rows = {r["key"]: r for r in model["rows"]}
         bank = rows["actual:Main:Bank"]["action"]
         self.assertTrue(bank["due"])
-        self.assertIn("2026-03-10", bank["reason"])
+        self.assertIn("10 Mar statement", bank["reason"])
         self.assertEqual(rows["pp:Pension"]["action"]["steps"],
                          ["Upload the pension letter."])
         cfg["statement_day"] = {"actual:Main:Bank": 14}
@@ -373,7 +373,10 @@ class HttpTests(unittest.TestCase):
         status, ctype, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn('BASE+"/networth"', body)
+        self.assertIn('/app.js', body)
+        for asset, kind in (("/app.js", "javascript"), ("/app.css", "css")):
+            st, ct, _ = self.get(asset)
+            self.assertEqual((st, kind in ct), (200, True), asset)
         self.assertEqual(json.loads(self.get("/api/networth")[2]),
                          {"ok": True, "refresh": False})
         self.assertEqual(json.loads(self.get("/api/networth?refresh=1")[2]),
@@ -384,9 +387,13 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get("/api/account?key=missing")
         self.assertEqual(ctx.exception.code, 404)
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self.get("/nope")
-        self.assertEqual(ctx.exception.code, 404)
+        # Unknown screens get the app (it shows its own not-found page);
+        # unknown files and APIs are a real 404.
+        self.assertIn("text/html", self.get("/some/screen")[1])
+        for missing in ("/nope.txt", "/api/nope"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.get(missing)
+            self.assertEqual(ctx.exception.code, 404, missing)
 
     def test_disallowed_client_gets_403(self):
         self.m.ALLOWED_CLIENTS = {"198.51.100.10"}
@@ -665,49 +672,6 @@ class ProjectionTests(unittest.TestCase):
         # The largest mover (Bank, +500 this month) is noted.
         self.assertTrue(any("Bank" in n["text"] for n in notes))
 
-    def test_activity_categories_and_paging(self):
-        cat_txns = [
-            tx("a1", "2026-03-01", -20000, category="c1"),
-            tx("a1", "2026-03-02", -5000, category="c2"),
-            tx("a1", "2026-03-03", 100000, category="c1"),
-            tx("a1", "2026-02-01", -10000, category="c1"),
-            tx("a1", "2026-03-04", -3000),
-        ]
-        data = [("Main", "SGD", ACCOUNTS, cat_txns, {"p1": "Grocer"},
-                 {"c1": "Groceries", "c2": "Dining"})]
-        model, details = self.m.build_model(rich_config(), data, PP_STATUS,
-                                            TODAY)
-        a = self.m.activity_projection(model, details, "2026-03", "", 1)
-        self.assertEqual(a["month"], "2026-03")
-        self.assertEqual(a["total_count"], 4)
-        self.assertAlmostEqual(a["money_in"], 1000.0)
-        self.assertAlmostEqual(a["money_out"], 280.0)
-        self.assertAlmostEqual(a["ahead"], 720.0)
-        cats = {c["name"]: c for c in a["categories"]}
-        self.assertAlmostEqual(cats["Groceries"]["total"], 200.0)
-        self.assertAlmostEqual(cats["Groceries"]["prev_total"], 100.0)
-        self.assertAlmostEqual(cats["Groceries"]["change"], 100.0)
-        self.assertAlmostEqual(cats["Dining"]["total"], 50.0)
-        self.assertAlmostEqual(cats["Not sorted yet"]["total"], 30.0)
-        # Paging: 55 transactions, 50 per page (all within the month,
-        # none in the future).
-        many = [tx("a1", "2026-03-%02d" % (i % 15 + 1), -100)
-                for i in range(55)]
-        data = [("Main", "SGD", ACCOUNTS, many, {}, {})]
-        model, details = self.m.build_model(rich_config(), data, PP_STATUS,
-                                            TODAY)
-        p1 = self.m.activity_projection(model, details, "2026-03", "", 1)
-        p2 = self.m.activity_projection(model, details, "2026-03", "", 2)
-        self.assertEqual(p1["total_count"], 55)
-        self.assertEqual(p1["pages"], 2)
-        self.assertEqual(len(p1["transactions"]), 50)
-        self.assertEqual(len(p2["transactions"]), 5)
-
-    def test_activity_month_defaults_to_this_month(self):
-        a = self.m.activity_projection(self.model, self.details,
-                                       "2026-01", "", 1)
-        self.assertEqual(a["month"], "2026-03")
-
     def test_benchmark_rebased_to_100(self):
         b = self.m.benchmark_projection("1Y", bench_model(), SPX)
         self.assertTrue(b["available"])
@@ -826,7 +790,7 @@ class NewRoutesTests(unittest.TestCase):
         status, ctype, body = self.get("/sw.js")
         self.assertEqual(status, 200)
         self.assertIn("application/javascript", ctype)
-        self.assertIn(b"networth-v1", body)
+        self.assertIn(b"networth-v2", body)
         for path, size in (("/icons/icon-192.png", 192),
                            ("/icons/icon-512.png", 512)):
             status, ctype, body = self.get(path)
@@ -844,13 +808,6 @@ class NewRoutesTests(unittest.TestCase):
         self.assertAlmostEqual(s["total"], 36960.0, places=2)
         self.assertEqual(s["group_display"]["Cash"], "Bank accounts")
         self.assertEqual(s["plan"]["next_pay_day"], "2026-03-25")
-
-    def test_api_activity(self):
-        status, _, body = self.get("/api/activity?month=2026-03")
-        a = json.loads(body)
-        self.assertEqual(a["month"], "2026-03")
-        self.assertEqual(a["total_count"], 3)
-        self.assertAlmostEqual(a["money_out"], 230.0)
 
     def test_api_benchmark(self):
         status, _, body = self.get("/api/benchmark?period=1Y")
@@ -877,46 +834,6 @@ class NewRoutesTests(unittest.TestCase):
         # Contribution from the 3-snapshot history: +60 over 28 days.
         self.assertAlmostEqual(f["assumptions"]["annual_contribution"],
                                60 * 365 / 28, places=2)
-
-    def test_forecast_links_and_label(self):
-        page = self.m.PAGE
-        # Forecast is in the More menu (and sidebar NAV), not a mobile tab.
-        self.assertIn('"/forecast","Forecast"', page)
-        # Links from Insights and Retirement detail.
-        self.assertEqual(page.count('href="${MOUNT}/forecast"'), 2)
-        # The label, and the mount detector must know the route.
-        self.assertIn("Projection, not financial advice", page)
-        self.assertIn('"/forecast"', page)
-
-    def test_page_has_hash_redirect_and_no_dialogs(self):
-        page = self.m.PAGE
-        self.assertIn('h.startsWith("#/account/")', page)
-        self.assertIn('to="/accounts/"', page)
-        self.assertIn('h==="#/todo"', page)
-        self.assertIn('to="/refresh"', page)
-        # The mount detector must know the drill-down routes, or a direct
-        # load of /retirement (etc.) is misread as a mount prefix and the
-        # API calls 404.
-        for route in ("/retirement", "/portfolio", "/allocation",
-                      "/forecast"):
-            self.assertIn('"%s"' % route, page)
-        self.assertNotIn("alert(", page)
-        self.assertNotIn("confirm(", page)
-        # The only prompt( is the PWA install-prompt API.
-        self.assertEqual(page.count("prompt("), 1)
-        self.assertIn("_bip.prompt()", page)
-
-    def test_settings_tables_scroll_inside_card(self):
-        # The Cross-checks table (5 columns of currency values) is wider
-        # than a phone viewport; without a scroll wrapper it stretches the
-        # whole page, clipping the left labels and displacing the fixed
-        # bottom tab bar. Both Settings tables must scroll inside the card.
-        page = self.m.PAGE
-        self.assertIn(".tblwrap{overflow-x:auto}", page)
-        self.assertIn('Cross-checks</h2><div class="tblwrap"><table>',
-                      page)
-        self.assertIn('<div class="tblwrap"><table><tbody>', page)
-
 
 class SWRTests(unittest.TestCase):
     def setUp(self):
@@ -964,3 +881,195 @@ class SWRTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class SpendingTests(unittest.TestCase):
+    """Real spending: transfers, cross-budget money and splits."""
+
+    def setUp(self):
+        self.m = load_module()
+        self.today = dt.date(2026, 3, 20)
+        cat = lambda i, n, g, inc=False: {"id": i, "name": n,
+                                          "is_income": inc, "hidden": False,
+                                          "budgeted": 0}
+        self.sgd_months = {"2026-03": {"categoryGroups": [
+            {"name": "Living", "is_income": False, "categories": [
+                dict(cat("food", "Food", "Living"), budgeted=50000),
+                dict(cat("fam", "Family", "Living"), budgeted=60000)]},
+            {"name": "Income", "is_income": True, "categories": [
+                cat("sal", "Salary", "Income", True)]}]}}
+        self.sgd_months["2026-02"] = self.sgd_months["2026-03"]
+        self.myr_months = {"2026-03": {"categoryGroups": [
+            {"name": "MY", "is_income": False, "categories": [
+                dict(cat("mfam", "Family", "MY"), budgeted=180000)]}]}}
+        accts = [{"id": "bank", "name": "Bank"}, {"id": "card", "name": "Card"},
+                 {"id": "off", "name": "Broker", "offbudget": True}]
+        payees = {"p1": "Shop", "p2": "MY Bank (My MYR)", "p3": "Employer",
+                  "p4": "Card"}
+        t = lambda **k: dict({"tombstone": False, "is_child": False}, **k)
+        txns = [
+            t(account="card", date="2026-03-02", amount=-2000, payee="p1",
+              category="food"),
+            t(account="card", date="2026-03-03", amount=500, payee="p1",
+              category="food"),                      # refund
+            t(account="bank", date="2026-03-05", amount=-20000, payee="p4",
+              transfer_id="x"),                      # card bill: transfer
+            t(account="off", date="2026-03-06", amount=-9999, payee="p1",
+              category="food"),                      # off budget
+            t(account="bank", date="2026-03-07", amount=-1234, payee="p1"),
+            t(account="bank", date="2026-03-10", amount=700000, payee="p3",
+              category="sal"),
+            t(account="bank", date="2026-02-28", amount=-60000, payee="p2",
+              subtransactions=[
+                  {"amount": -55000, "category": "fam", "payee": "p2"},
+                  {"amount": -5000, "category": "food", "payee": "p2"}]),
+            t(account="card", date="2026-02-10", amount=-3000, payee="p1",
+              category="food"),
+            t(account="card", date="2026-02-25", amount=-4000, payee="p1",
+              category="food"),
+            t(account="card", date="2026-03-25", amount=-100, payee="p1",
+              category="food"),                      # future
+        ]
+        meta = self.m.category_meta(self.sgd_months)
+        self.ledger = self.m.spending_lines(
+            "My SGD", "SGD", accts, txns, payees, meta, ["My MYR"],
+            self.today)
+        mmeta = self.m.category_meta(self.myr_months)
+        self.ledger += self.m.spending_lines(
+            "My MYR", "MYR", [{"id": "mb", "name": "MY Bank"}],
+            [t(account="mb", date="2026-03-04", amount=-150000, payee="q",
+               category="mfam")], {"q": "Parents"}, mmeta, ["My SGD"],
+            self.today)
+        self.budgets = [
+            ("SGD", self.m.budgeted_by_month(self.sgd_months, meta)),
+            ("MYR", self.m.budgeted_by_month(self.myr_months, mmeta))]
+        self.rates = {"MYR": 0.3}
+
+    def proj(self, month="2026-03", **kw):
+        return self.m.spending_projection(self.ledger, self.budgets,
+                                          self.rates, month, self.today, **kw)
+
+    def test_lines_skip_transfers_offbudget_and_future(self):
+        kinds = sorted((l["kind"], l["amount"]) for l in self.ledger)
+        self.assertNotIn(("expense", -99.99), kinds)
+        self.assertNotIn(("expense", -1.0), kinds)
+        self.assertNotIn(-200.0, [a for _, a in kinds])
+        self.assertIn(("uncategorised", -12.34), kinds)
+        self.assertIn(("to_budget", -550.0), kinds)
+        self.assertIn(("to_budget", -50.0), kinds)
+
+    def test_month_totals_in_sgd(self):
+        p = self.proj()
+        cats = {c["name"]: c for c in p["categories"]}
+        self.assertAlmostEqual(cats["Food"]["spent"], 15.0)   # 20 - 5 refund
+        self.assertAlmostEqual(cats["Family"]["spent"], 450.0)  # RM1500 x .3
+        self.assertAlmostEqual(p["spent"], 465.0)
+        self.assertAlmostEqual(p["income"], 7000.0)
+        self.assertEqual(p["uncategorised"], {"count": 1, "total": 12.34})
+
+    def test_money_sent_to_other_budget_is_not_budgeted_twice(self):
+        p = self.proj()
+        cats = {c["name"]: c for c in p["categories"]}
+        # SGD Family budget 600 minus last month's 550 sent (no transfer
+        # yet this month), plus MYR 1800 x 0.3.
+        self.assertAlmostEqual(cats["Family"]["budgeted"], 50 + 540)
+        self.assertAlmostEqual(cats["Food"]["budgeted"], 500 - 50)
+
+    def test_previous_month_and_same_day_comparison(self):
+        p = self.proj()
+        self.assertAlmostEqual(p["prev_spent"], 70.0)
+        self.assertAlmostEqual(p["prev_spent_to_date"], 30.0)
+        feb = self.proj("2026-02")
+        self.assertFalse(feb["month_running"])
+        self.assertAlmostEqual(feb["spent"], 70.0)
+
+    def test_filters_and_unknown_month(self):
+        self.assertEqual(self.proj(category="Food")["total_count"], 2)
+        self.assertEqual(self.proj(category="__uncategorised__")
+                         ["total_count"], 1)
+        self.assertEqual(self.proj(query="employ")["total_count"], 1)
+        self.assertEqual(self.proj("1999-01")["month"], "2026-03")
+        line = self.proj(category="Family")["transactions"][0]
+        self.assertEqual((line["currency"], line["sgd"]), ("MYR", -450.0))
+
+
+class WikiBillTests(unittest.TestCase):
+    PAGE = """## Recurring
+
+| Service | Amount | Cadence | Notes |
+|---|---|---|---|
+| Fibre (home) | RM94.35 | Monthly; pay on the first weekend of the month | x |
+| Water | Variable | Monthly, 1st | x |
+| Suite | RM540 | Annual, charged 6 Nov | x |
+| Phone plan | RM110 | Annual, due March | x |
+| Gym | S$90 | Monthly | x |
+| Tax | SGD 462.12 per payment | Monthly; charged 19/02, 17/03, 17/04/2026 | x |
+| Share of plan | RM90 each | Collect annually on 1 Jan | x |
+| Sister reminder | RM230 | Monthly, on the 1st | x |
+
+## Premiums
+
+| Payment | Amount | Notes |
+|---|---|---|
+| Critical plan | RM4,712/year; 29 Sept | x |
+| Term life | S$764.73 quarterly | Next 31 Oct 2025 |
+| Care top-up | S$591.22 annually | 21 Jun; automatic CPF Medisave |
+| Suite | RM999 | Annual, 1 Jan |
+"""
+
+    def setUp(self):
+        self.m = load_module()
+        self.bills = {b["name"]: b for b in self.m.parse_wiki_bills(
+            self.PAGE, dt.date(2026, 3, 15), skip=["Sister"])}
+
+    def test_dates_and_amounts(self):
+        b = self.bills
+        self.assertEqual(b["Fibre"]["due"], "2026-04-04")   # first Saturday
+        self.assertEqual(b["Fibre"]["currency"], "MYR")
+        self.assertEqual(b["Water"]["amount_native"], None)
+        self.assertEqual(b["Water"]["due"], "2026-04-01")
+        self.assertEqual(b["Suite"]["due"], "2026-11-06")
+        self.assertEqual(b["Suite"]["amount_native"], 540.0)  # first wins
+        self.assertEqual(b["Phone plan"]["due"], "2026-03-15")  # approx, now
+        self.assertTrue(b["Phone plan"]["approx_date"])
+        self.assertEqual(b["Tax"]["due"], "2026-03-17")
+        self.assertEqual(b["Critical plan"]["due"], "2026-09-29")
+        self.assertEqual(b["Critical plan"]["amount_native"], 4712.0)
+        self.assertEqual(b["Term life"]["due"], "2026-04-30")  # quarterly
+        self.assertTrue(b["Care top-up"]["paid_by_cpf"])
+
+    def test_skips(self):
+        for name in ("Gym", "Share of plan", "Sister reminder"):
+            self.assertNotIn(name, self.bills)
+
+    def test_bills_join_the_plan_in_sgd(self):
+        plan = self.m.compute_bills([], {}, dt.date(2026, 3, 15),
+                                    list(self.bills.values()),
+                                    {"MYR": 0.3})
+        names = {b["name"]: b for b in plan["bills"]}
+        self.assertAlmostEqual(names["Suite"]["amount"], 162.0)
+        self.assertEqual(names["Suite"]["kind"], "annual")
+        self.assertEqual(names["Fibre"]["kind"], "monthly")
+
+
+class MonthEndHistoryTests(unittest.TestCase):
+    def test_actual_plus_pp_with_exclusions(self):
+        m = load_module()
+        labels = ["2026-01-31", "2026-02-28", "2026-03-15"]
+        rows = [{"key": "actual:B:Bank", "source": "Actual", "counted": True},
+                {"key": "actual:B:Mirror", "source": "Actual",
+                 "counted": False}]
+        details = {"actual:B:Bank": {"history": {"values_sgd": [10, 20, 30]}},
+                   "actual:B:Mirror": {"history": {"values_sgd": [5, 5, 5]}}}
+        pp = [{"date": "2026-01-31", "portfolios": {"Brk": {"USD": 100}},
+               "accounts": {"Cash mirror": {"SGD": 7}}},
+              {"date": "2026-03-15", "portfolios": {"Brk": {"USD": 200}},
+               "accounts": {}}]
+        out = m.month_end_networth(rows, details, labels, pp,
+                                   {"pp:Cash mirror"}, {"USD": 1.5})
+        self.assertEqual(out["values"], [160.0, 20.0, 330.0])
+        self.assertEqual(details["pp-portfolio:Brk"]["history"]["values_sgd"],
+                         [150.0, 0.0, 300.0])
+        self.assertIsNone(m.month_end_networth(rows, details, labels, None,
+                                               set(), {}))
