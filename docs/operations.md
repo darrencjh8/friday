@@ -108,17 +108,28 @@ Net worth app (`/networth`): read-only stdlib web app that adds up
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
-Performance. Seven screens (Home, Accounts, Activity, Plan, Insights,
-To Refresh, Settings) plus drill-downs (Retirement detail, Portfolio
-detail, Allocation). Each screen loads only what it needs: `/api/summary`
-for Home/Insights, `/api/activity` for paged transactions by month and
-category, `/api/benchmark` for the portfolio vs the S&P 500 (Stooq daily
+Performance. Eight screens (Home, Accounts, Activity, Plan, Insights,
+Forecast, To Refresh, Settings) plus drill-downs (Retirement detail,
+Portfolio detail, Allocation). Each screen loads only what it needs:
+`/api/summary` for Home/Insights, `/api/activity` for paged transactions
+by month and category, `/api/benchmark` for the portfolio vs the S&P 500 (Stooq daily
 closes, cached in `/opt/data/networth/spx.json` for 24 h, price return in
 SGD, both series rebased to 100). The server cache is stale-while-
 revalidate: a stale model is served at once and rebuilt in the background,
 so the app opens fast; `?refresh=1` still forces a blocking rebuild.
 Retirement is CPF + EPF + SRS, mapped in config (`retirement`), shown as
-separate rows only where the source carries the split. The "To refresh"
+separate rows only where the source carries the split. Home shows liquid
+cash (Cash group) and the housing budget (CPF Ordinary + CPF Investment +
+liquid cash, with unmapped parts named, never estimated). Plan has a condo
+affordability calculator: max price = housing budget / (0.25 + 0.06) —
+25% downpayment (module constant `DOWNPAYMENT_PCT`) + 6% stamp duty/legal
+(`COSTS_PCT`), loan at 75% LTV — plus the debt/asset ratio; facts only,
+never advice. Forecast (`/forecast`, `/api/forecast`) projects the net
+worth total 5/10/20 years out from config assumptions (annual
+contribution, expected return, default 0.04), labelled a projection, not
+advice. Retirement detail shows CPF sub-accounts (Ordinary / Special /
+MediSave / Investment) where mapped in config `cpf_accounts`; the live
+OA/IA keys are filled in from board issue #76. The "To refresh"
 list shows each account that needs updating, why (age, or a card statement
 that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web
@@ -129,7 +140,8 @@ figures with their "updated" time, never as live. No database: one user,
 a few dozen accounts, one snapshot a day — JSON files (`config.json`,
 `history.json`, `spx.json`) plus an in-memory cache are enough. Personal
 settings (budget names, mirrored accounts to leave out, group overrides
-and display labels, retirement mapping, cross-checks, statement days,
+and display labels, retirement mapping, `cpf_accounts` mapping, forecast
+assumptions, cross-checks, statement days,
 bills, pay day and pay-from account, Friday-app and bank/broker links,
 custom refresh steps) live in `/opt/data/networth/config.json`, never
 in the repo; the shape is documented at the top of
