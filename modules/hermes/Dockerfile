@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:stable@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854
+FROM nousresearch/hermes-agent:stable@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
 # gh and ntn live in the persisted /opt/data volume, installed by the
 # "Ensure Hermes container tooling" step in .github/workflows/deploy.yml, so
 # rebuilding this image does not reinstall them.
@@ -94,7 +94,7 @@ RUN python3 /tmp/patch-telegram-reply-context.py /opt/hermes/plugins/platforms/t
 # A failed MCP OAuth refresh logs only its status; also log the provider's redacted error reason
 # (e.g. invalid_grant) so a dead grant can be told from a blocked request. Fails the build on upstream drift.
 COPY patches/patch-mcp-refresh-error-reason.py /tmp/patch-mcp-refresh-error-reason.py
-RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp_oauth_provider.py \
+RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp/oauth_provider.py \
     && rm /tmp/patch-mcp-refresh-error-reason.py
 COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/

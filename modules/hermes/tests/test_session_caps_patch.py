@@ -148,7 +148,7 @@ class SessionCapsTest(unittest.TestCase):
         compile(patched, "session_retention_patched", "exec")
         body = patched.split("def run_auto_prune_and_vacuum", 1)[1]
         self.assertLess(body.index("_openclaw_enforce_caps(store, admin, store_home, sessions_dir, media_root)"),
-                        body.index("if admin is not None and vacuum and pruned > 0 and vacuum_due"))
+                        body.index("if admin is not None and vacuum and pruned + reaped_count > 0 and vacuum_due"))
         self.assertIn("def _openclaw_enforce_caps", patched)
 
     def test_patch_is_idempotent_and_fails_loudly_on_drift(self):
