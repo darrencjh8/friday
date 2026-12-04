@@ -265,6 +265,26 @@ describe("sync.retry.286", () => {
         expect(global.fetch).toHaveBeenCalledTimes(1);
     });
 
+    it(
+        "sync.retry.286.flex.pull.does.not.retry.error.1003.statement.not.available",
+        async () => {
+            const { pullFlexXml } = await import("../src/ibkr_flex.js");
+            global.fetch.mockResolvedValue({
+                ok: true,
+                text: async () =>
+                    "<FlexStatementResponse><Status>Fail</Status><ErrorCode>1003</ErrorCode><ErrorMessage>Statement is not available.</ErrorMessage></FlexStatementResponse>",
+            });
+            const res = await pullFlexXml({ retryDelays: [10, 20] });
+            // The Flex Query period is multi-day, so a missing statement is
+            // picked up by the next successful run: skipped, not a failure,
+            // and never retried (refusals count toward IBKR's 1025 lock).
+            expect(res.success).toBe(false);
+            expect(res.skipped).toBe(true);
+            expect(res.error).toContain("1003");
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+        },
+    );
+
     it("sync.retry.286.onedrive.pull.does.not.retry.http.400", async () => {
         const { pullFromOneDrive } = await import("../src/onedrive.js");
         global.fetch

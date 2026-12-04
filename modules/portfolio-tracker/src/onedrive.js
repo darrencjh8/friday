@@ -11,9 +11,15 @@ const REDIRECT_URI =
 
 /**
  * Get an access token using the refresh token from disk.
- * Retries up to 3 times with backoff.
+ * Retries transient failures up to 3 attempts total (default 2s, then 4s);
+ * an HTTP 4xx such as Token HTTP 400 fails after one call so the re-login
+ * signal is not delayed. The sync legs pass their own delays and clock.
  */
-async function getAccessToken() {
+async function getAccessToken({
+    retryDelays = [2000, 4000],
+    retryBudgetMs = Infinity,
+    started = Date.now(),
+} = {}) {
     const refreshTokenPath =
         process.env.ONEDRIVE_REFRESH_TOKEN_PATH ||
         "/app/config/onedrive/refresh_token";
@@ -33,110 +39,154 @@ async function getAccessToken() {
         redirect_uri: REDIRECT_URI,
     });
 
-    for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-            const resp = await fetch(TOKEN_URL, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-                body: body.toString(),
-                signal: AbortSignal.timeout(15000),
+    return withRetry(async () => {
+        const resp = await fetch(TOKEN_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: body.toString(),
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!resp.ok) {
+            // The OAuth error and its AADSTS code say why (expired, revoked,
+            // consent removed); the free-text description is left out.
+            const err = await resp.json().catch(() => ({}));
+            const code = (err.error_description || "").match(/AADSTS\d+/);
+            throw new Error(
+                `Token HTTP ${resp.status}${err.error ? `: ${err.error}` : ""}${code ? ` ${code[0]}` : ""}`,
+            );
+        }
+        const data = await resp.json();
+        // Microsoft rotates refresh tokens: keep the newest one, written
+        // atomically so a crash mid-write cannot leave a broken grant.
+        if (data.refresh_token && data.refresh_token !== refreshToken) {
+            writeFileSync(`${refreshTokenPath}.tmp`, data.refresh_token, {
+                mode: 0o600,
             });
-            if (!resp.ok) {
-                // The OAuth error and its AADSTS code say why (expired, revoked,
-                // consent removed); the free-text description is left out.
-                const err = await resp.json().catch(() => ({}));
-                const code = (err.error_description || "").match(/AADSTS\d+/);
-                throw new Error(
-                    `Token HTTP ${resp.status}${err.error ? `: ${err.error}` : ""}${code ? ` ${code[0]}` : ""}`,
-                );
-            }
-            const data = await resp.json();
-            // Microsoft rotates refresh tokens: keep the newest one, written
-            // atomically so a crash mid-write cannot leave a broken grant.
-            if (data.refresh_token && data.refresh_token !== refreshToken) {
-                writeFileSync(`${refreshTokenPath}.tmp`, data.refresh_token, {
-                    mode: 0o600,
-                });
-                renameSync(`${refreshTokenPath}.tmp`, refreshTokenPath);
-            }
-            return data.access_token;
+            renameSync(`${refreshTokenPath}.tmp`, refreshTokenPath);
+        }
+        return data.access_token;
+    }, { retryDelays, retryBudgetMs, started });
+}
+
+/**
+ * Run fn, retrying transient fetch failures after each delay in retryDelays.
+ * Stops when elapsed time since `started` plus the next delay would exceed
+ * retryBudgetMs; the token and Graph loops of one leg share one clock.
+ */
+async function withRetry(fn, { retryDelays, retryBudgetMs, started }) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await fn();
         } catch (e) {
-            if (attempt < 2) await sleep(2000 * (attempt + 1));
-            else throw e;
+            const delay = retryDelays[attempt];
+            if (
+                delay === undefined ||
+                !isTransientFetchError(e) ||
+                Date.now() - started + delay > retryBudgetMs
+            ) {
+                throw e;
+            }
+            await sleep(delay);
         }
     }
 }
 
 /**
+ * A network-level failure worth retrying: undici's bare "fetch failed"
+ * (DNS, connect, TLS, reset), an AbortSignal.timeout abort, or an HTTP 429/5xx
+ * thrown as "... HTTP <status> ...". HTTP 4xx is never retried.
+ * Kept identical to the copy in ibkr_flex.js.
+ */
+function isTransientFetchError(e) {
+    return (
+        (e instanceof TypeError && e.message === "fetch failed") ||
+        e?.name === "TimeoutError" ||
+        /HTTP (429|5\d\d)/.test(e?.message || "")
+    );
+}
+
+/** e.message plus Node's hidden cause (e.g. read ECONNRESET) when present. */
+function describeError(e) {
+    return e.cause?.message ? `${e.message} (${e.cause.message})` : e.message;
+}
+
+/**
  * Download latest Portfolio.portfolio from OneDrive.
+ * Transient failures are retried (default 30s, then 60s, 90s per leg).
  * @param {string} [localPath] - Local destination path
  * @returns {Promise<{success: boolean, data?: string, path?: string, error?: string}>}
  */
-export async function pullFromOneDrive(localPath) {
+export async function pullFromOneDrive(
+    localPath,
+    { retryDelays = [30000, 60000], retryBudgetMs = 90000 } = {},
+) {
+    const retry = { retryDelays, retryBudgetMs, started: Date.now() };
     const ppXmlPath =
         localPath ||
         process.env.PP_XML_PATH ||
         "/data/onedrive/Portfolio/Portfolio.portfolio";
 
     try {
-        const token = await getAccessToken();
+        const token = await getAccessToken(retry);
 
-        // Step 1: Resolve Portfolio shortcut/folder
-        const itemResp = await fetch(
-            "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
-            {
-                headers: { Authorization: `Bearer ${token}` },
-                signal: AbortSignal.timeout(10000),
-            },
-        );
-        if (!itemResp.ok)
-            throw new Error(
-                `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
+        const content = await withRetry(async () => {
+            // Step 1: Resolve Portfolio shortcut/folder
+            const itemResp = await fetch(
+                "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
+                {
+                    headers: { Authorization: `Bearer ${token}` },
+                    signal: AbortSignal.timeout(10000),
+                },
             );
-        const item = await itemResp.json();
-        const remote = item.remoteItem;
-
-        let downloadUrl;
-        if (remote) {
-            // Shared folder from another drive
-            const driveId = remote.parentReference.driveId;
-            const folderId = remote.id;
-            const childrenUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}/children?select=name,@microsoft.graph.downloadUrl`;
-            const childrenResp = await fetch(childrenUrl, {
-                headers: { Authorization: `Bearer ${token}` },
-                signal: AbortSignal.timeout(30000),
-            });
-            if (!childrenResp.ok)
+            if (!itemResp.ok)
                 throw new Error(
-                    `List shared folder failed: HTTP ${childrenResp.status}`,
+                    `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
                 );
-            const children = await childrenResp.json();
+            const item = await itemResp.json();
+            const remote = item.remoteItem;
 
-            for (const child of children.value || []) {
-                if (child.name === "Portfolio.portfolio") {
-                    downloadUrl = child["@microsoft.graph.downloadUrl"];
-                    break;
+            let downloadUrl;
+            if (remote) {
+                // Shared folder from another drive
+                const driveId = remote.parentReference.driveId;
+                const folderId = remote.id;
+                const childrenUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}/children?select=name,@microsoft.graph.downloadUrl`;
+                const childrenResp = await fetch(childrenUrl, {
+                    headers: { Authorization: `Bearer ${token}` },
+                    signal: AbortSignal.timeout(30000),
+                });
+                if (!childrenResp.ok)
+                    throw new Error(
+                        `List shared folder failed: HTTP ${childrenResp.status}`,
+                    );
+                const children = await childrenResp.json();
+
+                for (const child of children.value || []) {
+                    if (child.name === "Portfolio.portfolio") {
+                        downloadUrl = child["@microsoft.graph.downloadUrl"];
+                        break;
+                    }
                 }
+            } else {
+                // Direct file in user's drive
+                downloadUrl = item["@microsoft.graph.downloadUrl"];
             }
-        } else {
-            // Direct file in user's drive
-            downloadUrl = item["@microsoft.graph.downloadUrl"];
-        }
 
-        if (!downloadUrl) {
-            throw new Error("Portfolio.portfolio not found in shared folder");
-        }
+            if (!downloadUrl) {
+                throw new Error("Portfolio.portfolio not found in shared folder");
+            }
 
-        // Step 2: Download via pre-signed URL (no auth needed)
-        const dlResp = await fetch(downloadUrl, {
-            signal: AbortSignal.timeout(60000),
-        });
-        if (!dlResp.ok)
-            throw new Error(`Download failed: HTTP ${dlResp.status}`);
+            // Step 2: Download via pre-signed URL (no auth needed)
+            const dlResp = await fetch(downloadUrl, {
+                signal: AbortSignal.timeout(60000),
+            });
+            if (!dlResp.ok)
+                throw new Error(`Download failed: HTTP ${dlResp.status}`);
 
-        const content = Buffer.from(await dlResp.arrayBuffer());
+            return Buffer.from(await dlResp.arrayBuffer());
+        }, retry);
 
         // Ensure parent directory exists
         const { dirname } = await import("path");
@@ -147,16 +197,22 @@ export async function pullFromOneDrive(localPath) {
         writeFileSync(ppXmlPath, content);
         return { success: true, path: ppXmlPath };
     } catch (e) {
-        return { success: false, error: e.message };
+        return { success: false, error: describeError(e) };
     }
 }
 
 /**
  * Upload Portfolio.portfolio to OneDrive.
+ * Transient failures are retried (default 30s, then 60s, 90s per leg); the
+ * PUT is a full-file replace, so a retry is safe.
  * @param {string} localPath - Local file path to upload
  * @returns {Promise<{success: boolean, path?: string, error?: string}>}
  */
-export async function pushToOneDrive(localPath) {
+export async function pushToOneDrive(
+    localPath,
+    { retryDelays = [30000, 60000], retryBudgetMs = 90000 } = {},
+) {
+    const retry = { retryDelays, retryBudgetMs, started: Date.now() };
     if (!localPath) {
         localPath =
             process.env.PP_XML_PATH ||
@@ -164,61 +220,62 @@ export async function pushToOneDrive(localPath) {
     }
 
     try {
-        const token = await getAccessToken();
+        const token = await getAccessToken(retry);
 
         if (!existsSync(localPath)) {
             throw new Error(`Local file not found: ${localPath}`);
         }
         const content = readFileSync(localPath);
-        const contentLength = content.length;
 
-        // Resolve remote folder (handles shortcut/shared folders)
-        const itemResp = await fetch(
-            "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
-            {
-                headers: { Authorization: `Bearer ${token}` },
-                signal: AbortSignal.timeout(10000),
-            },
-        );
-        if (!itemResp.ok)
-            throw new Error(
-                `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
+        return await withRetry(async () => {
+            // Resolve remote folder (handles shortcut/shared folders)
+            const itemResp = await fetch(
+                "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
+                {
+                    headers: { Authorization: `Bearer ${token}` },
+                    signal: AbortSignal.timeout(10000),
+                },
             );
-        const item = await itemResp.json();
-        const remote = item.remoteItem;
+            if (!itemResp.ok)
+                throw new Error(
+                    `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
+                );
+            const item = await itemResp.json();
+            const remote = item.remoteItem;
 
-        let uploadUrl;
-        if (remote) {
-            const driveId = remote.parentReference.driveId;
-            const folderId = remote.id;
-            uploadUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}:/Portfolio.portfolio:/content`;
-        } else {
-            uploadUrl =
-                "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio/Portfolio.portfolio:/content";
-        }
-        uploadUrl += "?@microsoft.graph.conflictBehavior=replace";
+            let uploadUrl;
+            if (remote) {
+                const driveId = remote.parentReference.driveId;
+                const folderId = remote.id;
+                uploadUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}:/Portfolio.portfolio:/content`;
+            } else {
+                uploadUrl =
+                    "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio/Portfolio.portfolio:/content";
+            }
+            uploadUrl += "?@microsoft.graph.conflictBehavior=replace";
 
-        const uploadResp = await fetch(uploadUrl, {
-            method: "PUT",
-            headers: {
-                Authorization: `Bearer ${token}`,
-                "Content-Type": "text/plain",
-            },
-            body: content,
-            signal: AbortSignal.timeout(30000),
-        });
+            const uploadResp = await fetch(uploadUrl, {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "text/plain",
+                },
+                body: content,
+                signal: AbortSignal.timeout(30000),
+            });
 
-        if (!uploadResp.ok) {
-            const errText = await uploadResp.text();
-            throw new Error(
-                `Upload failed: HTTP ${uploadResp.status}: ${errText.slice(0, 200)}`,
-            );
-        }
+            if (!uploadResp.ok) {
+                const errText = await uploadResp.text();
+                throw new Error(
+                    `Upload failed: HTTP ${uploadResp.status}: ${errText.slice(0, 200)}`,
+                );
+            }
 
-        const result = await uploadResp.json();
-        return { success: true, path: result.name || "Portfolio.portfolio" };
+            const result = await uploadResp.json();
+            return { success: true, path: result.name || "Portfolio.portfolio" };
+        }, retry);
     } catch (e) {
-        return { success: false, error: e.message };
+        return { success: false, error: describeError(e) };
     }
 }
 

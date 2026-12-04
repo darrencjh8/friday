@@ -13,21 +13,38 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "hermes" / "scripts" / "portfolio-sync.sh"
 
 
-def run_sync(body: dict) -> int:
+def run_sync(body: dict) -> tuple:
+    """Run the script against a stubbed curl serving `body`; return (exit code, stdout)."""
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "body").write_text(json.dumps(body))
         curl = Path(tmp, "curl")
         curl.write_text('#!/bin/sh\ncat "$(dirname "$0")/body"; printf "\\n200"\n')
         curl.chmod(0o755)
         env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
-        return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True).returncode
+        proc = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+        return proc.returncode, proc.stdout
 
 
 class PortfolioSyncExitTest(unittest.TestCase):
     def test_failed_target_exits_nonzero(self) -> None:
         body = {"sync_targets": [{"name": "Emergency Funds - MYR", "status": "error", "delta": 0}],
                 "pull": {"status": "ok", "detail": "downloaded"}, "push": {"status": "ok", "detail": "uploaded"}}
-        self.assertNotEqual(run_sync(body), 0)
+        self.assertNotEqual(run_sync(body)[0], 0)
+
+    def test_1003_skipped_flex_pull_prints_skipped_and_exits_zero(self) -> None:
+        # IBKR 1003 (statement not available) is skipped, not failed: the run
+        # exits 0 but still leaves one line in the daily summary.
+        error = "IBKR Flex error 1003: Statement is not available."
+        body = {**HEALTHY, "flex_pull": {"success": False, "skipped": True, "error": error}}
+        code, out = run_sync(body)
+        self.assertEqual(code, 0)
+        self.assertIn(f"  flex_pull: skipped ({error})", out.splitlines())
+
+    def test_not_configured_flex_pull_stays_silent(self) -> None:
+        body = {**HEALTHY, "flex_pull": {"success": False, "skipped": True, "error": "Not configured"}}
+        code, out = run_sync(body)
+        self.assertEqual(code, 0)
+        self.assertNotIn("flex_pull", out)
 
 
 EXPIRED = {"pull": {"status": "error", "detail": "Token HTTP 400: invalid_grant AADSTS70000"},
