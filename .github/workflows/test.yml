@@ -256,6 +256,8 @@ jobs:
               run: python -m unittest modules/hermes/tests/test_checkout_gate_plugin.py -v
             - name: Test Hermes Muse purchase requests poller
               run: python -m unittest modules/hermes/tests/test_muse_requests.py -v
+            - name: Test Hermes Gemini board bridge
+              run: python -m unittest modules/hermes/tests/test_gemini_board.py -v
             - name: Test Hermes email-intake core (#783)
               run: python -m unittest modules/hermes/tests/test_email_intake.py -v
             - name: Test Hermes email-intake parity replay (#796)
