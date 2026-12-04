@@ -1112,8 +1112,12 @@ class NewRoutesTests(unittest.TestCase):
         try:
             conn.request("GET", "/health")
             resp = conn.getresponse()
-        except http.client.RemoteDisconnected:
-            return  # server closed the connection: correct
+        except (http.client.RemoteDisconnected, BrokenPipeError,
+                ConnectionResetError):
+            # Server closed the connection: correct. Closing with the
+            # rejected body unread can surface as an RST, so the client
+            # may see a broken pipe or reset instead of a clean EOF.
+            return
         self.assertEqual(resp.status, 200)
         self.assertEqual(json.loads(resp.read()), {"ok": True})
         conn.close()
