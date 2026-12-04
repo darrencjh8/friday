@@ -64,7 +64,15 @@ function money(v, opts = {}) {
   const sign = v < 0 ? "-" : opts.sign && v > 0 ? "+" : "";
   return sign + (opts.cur === "MYR" ? "RM" : "S$") + body;
 }
-const amt = (v, opts) => `<span class="amount">${money(v, opts)}</span>`;
+/** Money as markup: quiet currency prefix and cents, tabular digits. */
+function mhtml(v, opts = {}) {
+  if (v == null || Number.isNaN(v)) return '<span class="money">–</span>';
+  const txt = money(v, opts);
+  const m = txt.match(/^([+-]?)(S\$|RM)(.*?)(\.\d+)?$/);
+  if (!m) return `<span class="money">${esc(txt)}</span>`;
+  return `<span class="money">${m[1]}<span class="cur">${m[2]}</span>${m[3]}${m[4] ? `<span class="dec">${m[4]}</span>` : ""}</span>`;
+}
+const amt = (v, opts) => mhtml(v, opts);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function parseDate(s) { const [y, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d || 1); }
 function fmtDate(s, withYear) {
@@ -215,15 +223,17 @@ function lineChart(el, points, opts = {}) {
       s += `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${esc(p.xLabel)}</text>`;
     }
   });
-  const line = points.map((p, i) => `${X(i).toFixed(1)},${Y(p.y).toFixed(1)}`).join(" ");
+  const path = smoothPath(points.map((p, i) => [X(i), Y(p.y)]));
+  const base = Y(Math.max(lo, Math.min(0, hi)));
   if (opts.area !== false) {
-    s += `<polygon fill="url(#${id})" points="${X(0)},${Y(Math.max(lo, Math.min(0, hi)))} ${line} ${X(points.length - 1)},${Y(Math.max(lo, Math.min(0, hi)))}"/>`;
+    s += `<path fill="url(#${id})" d="${path} L${X(points.length - 1)},${base} L${X(0)},${base} Z"/>`;
   }
   if (opts.compare) {
-    const cmp = opts.compare.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
-    s += `<polyline fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-dasharray="5 4" points="${cmp}"/>`;
+    s += `<path fill="none" stroke="var(--ink-3)" stroke-width="1.75" stroke-dasharray="4 4" d="${smoothPath(opts.compare.map((v, i) => [X(i), Y(v)]))}"/>`;
   }
-  s += `<polyline fill="none" stroke="${color}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round" points="${line}"/>
+  const lx = X(points.length - 1), ly = Y(points[points.length - 1].y);
+  s += `<path fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" d="${path}"/>
+    <circle cx="${lx}" cy="${ly}" r="7" fill="${color}" opacity=".18"/><circle cx="${lx}" cy="${ly}" r="3.5" fill="${color}"/>
     <line class="xh" y1="${T}" y2="${H - B}" stroke="var(--ink-3)" stroke-dasharray="3 3" visibility="hidden"/>
     <circle class="xd" r="5" fill="${color}" stroke="var(--surface)" stroke-width="2.5" visibility="hidden"/>
     <rect class="hit" x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/></svg>
@@ -250,6 +260,41 @@ function lineChart(el, points, opts = {}) {
   hit.addEventListener("pointerleave", hide);
 }
 
+/** Monotone cubic path through [x, y] points (no overshoot). */
+function smoothPath(pts) {
+  const n = pts.length;
+  if (n < 3) return "M" + pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" L");
+  const dx = [], dy = [], m = [], t = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; dy[i] = pts[i + 1][1] - pts[i][1]; m[i] = dy[i] / dx[i]; }
+  t[0] = m[0]; t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) { t[i] = t[i + 1] = 0; continue; }
+    const a = t[i] / m[i], b = t[i + 1] / m[i], h = a * a + b * b;
+    if (h > 9) { const k = 3 / Math.sqrt(h); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
+  }
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += ` C${(pts[i][0] + h).toFixed(1)},${(pts[i][1] + t[i] * h).toFixed(1)} ${(pts[i + 1][0] - h).toFixed(1)},${(pts[i + 1][1] - t[i + 1] * h).toFixed(1)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(1)}`;
+  }
+  return d;
+}
+
+/** Small sparkline for the hero card (white on the brand gradient). */
+function sparkline(el, values) {
+  if (!values || values.length < 2) { el.innerHTML = ""; return; }
+  const W = Math.max(200, Math.round(el.clientWidth || 300)), H = 56, P = 4;
+  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
+  const pts = values.map((v, i) => [P + (W - 2 * P) * i / (values.length - 1), P + (H - 2 * P) * (hi - v) / span]);
+  const d = smoothPath(pts);
+  const [lx, ly] = pts[pts.length - 1];
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-hidden="true"><defs><linearGradient id="spk" x1="0" x2="0" y1="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+    <path d="${d} L${lx},${H} L${P},${H} Z" fill="url(#spk)"/><path d="${d}" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="${lx}" cy="${ly}" r="6" fill="#fff" opacity=".25"/><circle cx="${lx}" cy="${ly}" r="3" fill="#fff"/></svg>`;
+}
+
 /** Vertical bars, one per item; click calls onPick(item). */
 function barChart(el, items, opts = {}) {
   const W = Math.max(280, Math.round(el.clientWidth || 640)), H = opts.height || 140, B = 22, T = 18;
@@ -258,12 +303,12 @@ function barChart(el, items, opts = {}) {
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || "bars")}">`;
   items.forEach((it, i) => {
     const cx = (i + 0.5) * W / items.length;
-    const h = Math.max(2, (H - B - T) * it.value / max);
+    const h = Math.max(3, (H - B - T) * it.value / max);
     const y = H - B - h;
     s += `<g class="bar" data-i="${i}" style="cursor:pointer">
       <rect x="${cx - W / items.length / 2}" y="0" width="${W / items.length}" height="${H}" fill="transparent"/>
       <rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${h}" rx="5"
-        fill="${it.on ? "var(--accent)" : "var(--surface-3)"}"/>
+        fill="${it.on ? "var(--accent)" : "color-mix(in srgb, var(--accent) 22%, var(--surface-3))"}"/>
       <text x="${cx}" y="${H - 6}" text-anchor="middle" style="${it.on ? "fill:var(--ink);font-weight:700" : ""}">${esc(it.label)}</text>
       ${it.on ? `<text x="${cx}" y="${y - 5}" text-anchor="middle" style="fill:var(--ink);font-weight:700">${esc(money(it.value, {compact: true}))}</text>` : ""}
     </g>`;
@@ -298,8 +343,8 @@ function renderNav(active) {
     return `<a class="nav-item ${on ? "active" : ""}" href="${MOUNT}${p}" data-link>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
   $("#sidebar").innerHTML = `<div class="brand"><span class="logo">${icon("trend")}</span>Net worth</div>` +
-    TABS.filter((t) => t[0] !== "/more").map(side).join("") +
-    `<div class="divider"></div>` + SIDE_EXTRA.map(side).join("") +
+    `<div class="nav-label">Overview</div>` + TABS.filter((t) => t[0] !== "/more").map(side).join("") +
+    `<div class="nav-label">Tools</div>` + SIDE_EXTRA.map(side).join("") +
     `<div class="spacer"></div><div class="tiny muted" style="padding:0 12px">${store.networth ? "Data read " + esc(fmtStamp(store.networth.generated_at)) : ""}</div>`;
 }
 function fmtStamp(s) {
@@ -363,6 +408,9 @@ async function route() {
   }
   if (seq !== renderSeq) return;
   renderNav(nav);
+  view.classList.remove("page-enter");
+  void view.offsetWidth;
+  view.classList.add("page-enter");
   await fn(view, ...args);
 }
 function go(path) {
@@ -425,15 +473,16 @@ async function viewHome(view) {
   view.innerHTML = `${banners()}
   <div class="grid-3-2">
     <div>
-      <section class="card">
+      <section class="card hero">
         <div class="hero-label">Net worth</div>
-        <div class="hero-value amount">${money(s.total)}</div>
+        <div class="hero-value">${mhtml(s.total)}</div>
         <div class="row wrap">
           ${change != null && changeSince && changeSince < n.as_of ? `<span class="pill ${change >= 0 ? "good" : "crit"}">${money(change, {sign: true})} since ${esc(fmtDate(changeSince))}</span>` : `<span class="pill">Daily history starts ${esc(fmtDate((s.trend_daily[0] || {}).date || n.as_of))}</span>`}
         </div>
+        <div class="spark" id="heroSpark"></div>
         <div class="stats">
-          <div class="stat"><div class="label">You have</div><div class="value">${money(s.have)}</div></div>
-          <div class="stat"><div class="label">You owe</div><div class="value">${money(s.owe)}</div></div>
+          <div class="stat"><div class="label">You have</div><div class="value">${mhtml(s.have)}</div></div>
+          <div class="stat"><div class="label">You owe</div><div class="value">${mhtml(s.owe)}</div></div>
         </div>
       </section>
       <section class="card">
@@ -446,19 +495,19 @@ async function viewHome(view) {
     <div>
       ${due || soon.length ? `<section class="card flush">
         <div class="card-head"><h2>Needs your attention</h2></div>
-        ${due ? `<a class="item" href="${MOUNT}/refresh" data-link><span class="lead warn">${icon("upload")}</span>
+        ${due ? `<a class="item" href="${MOUNT}/refresh" data-link><span class="tile" style="--c:var(--warn-dot)">${icon("upload")}</span>
           <span class="body"><span class="title">${due} account${due > 1 ? "s" : ""} to update</span>
           <span class="sub">Send the latest statements to Friday</span></span>${icon("chev", "chev")}</a>` : ""}
-        ${soon.length ? `<a class="item" href="${MOUNT}/plan" data-link><span class="lead accent">${icon("plan")}</span>
+        ${soon.length ? `<a class="item" href="${MOUNT}/plan" data-link><span class="tile" style="--c:var(--accent)">${icon("plan")}</span>
           <span class="body"><span class="title">${soon.length} bill${soon.length > 1 ? "s" : ""} in the next 2 weeks</span>
           <span class="sub">${esc(soon.slice(0, 3).map((b) => b.name).join(", "))}</span></span>
           <span class="trail">${amt(soonTotal)}</span>${icon("chev", "chev")}</a>` : ""}
-      </section>` : `<section class="card"><div class="row">${icon("check")}<div><b>All up to date</b><div class="small muted">No accounts need updating and no bills are due soon.</div></div></div></section>`}
+      </section>` : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>All up to date</b><span class="small">No accounts need updating and no bills are due in the next two weeks.</span></section>`}
       <section class="card">
-        <div class="card-head"><h2>What you own</h2><a class="link" href="${MOUNT}/accounts" data-link>Accounts</a></div>
+        <div class="card-head"><h2>What you own</h2><a class="link" href="${MOUNT}/accounts" data-link>Accounts${icon("chev")}</a></div>
         <div class="composition">${assets.map((g) => `<span style="width:${100 * n.groups[g] / assetTotal}%;background:${groupColor(g)}" title="${esc(groupName(g))}"></span>`).join("")}</div>
         <div class="list" style="margin-top:6px">${groups.map((g) => `<a class="item" href="${MOUNT}/accounts?group=${enc(g)}" data-link>
-          <span class="lead" style="color:${groupColor(g)}">${icon(GROUP_META[g]?.icon || "box")}</span>
+          <span class="tile" style="--c:${groupColor(g)}">${icon(GROUP_META[g]?.icon || "box")}</span>
           <span class="body"><span class="title">${esc(groupName(g))}</span>
           <span class="sub">${n.groups[g] > 0 && assetTotal ? Math.round(100 * n.groups[g] / assetTotal) + "% of assets" : "Owed"}</span></span>
           <span class="trail">${amt(n.groups[g])}</span></a>`).join("")}</div>
@@ -466,9 +515,9 @@ async function viewHome(view) {
     </div>
   </div>
   <div class="grid-2">
-    <section class="card" id="homeSpend"><div class="card-head"><h2>Spending this month</h2><a class="link" href="${MOUNT}/spending" data-link>Details</a></div><div class="skeleton"></div></section>
+    <section class="card" id="homeSpend"><div class="card-head"><h2>Spending this month</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div><div class="skeleton"></div></section>
     ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
-      ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="lead accent">${icon("info")}</span>
+      ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile" style="--c:var(--accent)">${icon("info")}</span>
         <span class="body" style="white-space:normal"><span class="small ink2" style="white-space:normal">${esc(nt.text)}</span></span>${icon("chev", "chev")}</a>`).join("")}
     </section>` : ""}
   </div>`;
@@ -480,6 +529,7 @@ async function viewHome(view) {
     lineChart($("#nwChart"), pts, {label: "Net worth", empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   drawNw(monthly ? "2Y" : "All");
+  sparkline($("#heroSpark"), (monthly || daily).slice(-12).map((p) => p.y));
   $$("#rangeSeg button").forEach((b) => b.onclick = () => {
     $$("#rangeSeg button").forEach((x) => x.classList.toggle("on", x === b));
     drawNw(b.dataset.r);
@@ -487,11 +537,11 @@ async function viewHome(view) {
   try {
     const sp = await getJSON("/spending");
     const pct = sp.budgeted ? Math.min(100, 100 * sp.spent / sp.budgeted) : 0;
-    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details</a></div>
-      <div class="row between"><div class="hero-value md amount" style="margin:0">${money(sp.spent)}</div>
+    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
+      <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(sp.budgeted)}<br>budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      <div class="list" style="margin-top:8px">${sp.categories.filter((c) => c.spent > 0).slice(0, 4).map((c) => `<div class="item" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+      <div class="list" style="margin-top:8px">${sp.categories.filter((c) => c.spent > 0).slice(0, 4).map((c) => `<div class="item plain" style="min-height:46px;padding-top:8px;padding-bottom:8px">
         <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.spent)}</span></div>`).join("") || `<p class="muted small">Nothing spent yet this month.</p>`}</div>`;
   } catch (e) {
     $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending</h2></div><p class="muted small">Could not load spending (${esc(e.message)}).</p>`;
@@ -522,13 +572,13 @@ async function viewAccounts(view) {
       return `<section class="card flush"><div class="group-head"><span>${esc(groupName(g))}</span>${amt(total)}</div>
         ${list.map(accountItem).join("")}</section>`;
     }).join("");
-    $("#acctList").innerHTML = sections || `<div class="card empty-state">${icon("check")}<p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`;
+    $("#acctList").innerHTML = sections || `<div class="card empty-state"><div class="ok">${icon("tick")}</div><p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`;
   };
 
   view.innerHTML = `${banners()}
     <section class="card">
       <div class="hero-label">${only ? esc(groupName(only)) : "Net worth"}</div>
-      <div class="hero-value md amount">${money(only ? n.groups[only] : n.total)}</div>
+      <div class="hero-value md">${mhtml(only ? n.groups[only] : n.total)}</div>
       ${only ? `<a class="pill accent" href="${MOUNT}/accounts" data-link>${icon("x", "")} Show all groups</a>` : `<div class="small muted">${n.rows.filter((r) => r.counted).length} accounts across Actual and Portfolio Performance</div>`}
     </section>
     <div class="row wrap" style="margin-top:14px;gap:10px">
@@ -549,7 +599,7 @@ function accountItem(r) {
   const meta = GROUP_META[r.group] || {};
   const native = r.source === "Actual" && r.currency !== "SGD" ? `<span class="sub">${money(r.balance, {cur: r.currency})}</span>` : "";
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
-    <span class="lead" style="color:${groupColor(r.group)}">${icon(meta.icon || "box")}</span>
+    <span class="tile" style="--c:${groupColor(r.group)}">${icon(meta.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px;font-size:11px">not counted</span>'}</span>
     <span class="sub"><span class="dot ${r.action?.due ? r.fresh.level : "fresh"}"></span>${esc(freshText(r))}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
@@ -564,7 +614,7 @@ async function viewAccount(view, key) {
   view.innerHTML = `
     <section class="card">
       <div class="row between"><div class="hero-label">${esc(groupName(r.group))} · ${esc(src)}</div>${freshPill(r)}</div>
-      <div class="hero-value amount">${money(r.sgd, {dp: 2})}</div>
+      <div class="hero-value">${mhtml(r.sgd, {dp: 2})}</div>
       ${r.source === "Actual" && r.currency !== "SGD" ? `<div class="small muted">${money(r.balance, {cur: r.currency, dp: 2})}</div>` : ""}
       ${r.counted ? "" : `<div class="notice info">${icon("info")}<div>This account mirrors another one, so it is shown but not counted in your net worth.</div></div>`}
     </section>
@@ -585,7 +635,7 @@ async function viewAccount(view, key) {
     const byDate = {};
     d.transactions.forEach((t) => (byDate[t.date] = byDate[t.date] || []).push(t));
     html += `<section class="card flush"><div class="card-head"><h2>Recent transactions</h2><span class="small muted">${d.transactions.length} of ${d.transaction_count}</span></div>
-      ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item">
+      ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
         <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
         <span class="sub">${t.reconciled ? `<span class="pos" title="Reconciled">${icon("tick", "").replace("<svg", '<svg width="14" height="14"')}</span> Reconciled` : t.cleared ? "Cleared" : "Pending"}${t.category ? " · " + esc(t.category) : ""}</span></span>
         <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.amount, {dp: 2, sign: true, cur: r.currency})}</span>
@@ -596,7 +646,7 @@ async function viewAccount(view, key) {
     html += `<section class="card flush"><div class="card-head"><h2>Holdings</h2><span class="small muted">${d.holdings.length}</span></div>
       ${[...d.holdings].sort((a, b) => (b.value_sgd || 0) - (a.value_sgd || 0)).map((h) => {
         const days = h.price_date ? Math.round((parseDate(n.as_of) - parseDate(h.price_date)) / 864e5) : null;
-        return `<div class="item"><span class="lead">${esc((h.ticker || h.name || "?").replace(/\..*$/, "").slice(0, 4))}</span>
+        return `<div class="item"><span class="tile" style="--c:var(--accent)">${esc((h.ticker || h.name || "?").replace(/\..*$/, "").slice(0, 4))}</span>
         <span class="body"><span class="title">${esc(h.name)}</span>
         <span class="sub">${h.shares != null ? esc((+h.shares).toLocaleString("en-SG", {maximumFractionDigits: 4})) + " × " + esc((+h.price).toLocaleString("en-SG", {maximumFractionDigits: 2})) + " " + esc(h.currency) : esc(h.currency)}</span></span>
         <span class="trail">${amt(h.value_sgd)}<span class="sub"><span class="dot ${days == null ? "never" : days < n.fresh_days ? "fresh" : days < n.stale_days ? "aging" : "stale"}"></span>${total ? Math.round(100 * (h.value_sgd || 0) / total) + "% · " : ""}${h.price_date ? esc(fmtDate(h.price_date)) : "no price"}</span></span></div>`;
@@ -676,17 +726,17 @@ async function viewSpending(view) {
         </div>
         <div class="hero-label" style="margin-top:8px">Spent</div>
         <div class="row between" style="align-items:flex-end">
-          <div class="hero-value amount" style="margin-bottom:0">${money(sp.spent)}</div>
+          <div class="hero-value" style="margin-bottom:0">${mhtml(sp.spent)}</div>
           ${sp.budgeted ? `<div class="small muted" style="text-align:right;padding-bottom:6px">of ${amt(sp.budgeted)} budgeted</div>` : ""}
         </div>
         ${sp.budgeted ? `<div class="progress ${pct > 100 ? "over" : ""}"><span style="width:${Math.min(100, pct)}%"></span></div>` : ""}
         <div class="stats">
-          <div class="stat"><div class="label">${sp.budgeted && sp.spent <= sp.budgeted ? "Left to spend" : "Over budget"}</div><div class="value">${money(Math.abs(sp.budgeted - sp.spent))}</div></div>
-          <div class="stat"><div class="label">${sp.month_running ? "vs same day " + esc(fmtMonth(sp.months[idx + 1] || sp.month).split(" ")[0]) : "vs " + esc(fmtMonth(sp.months[idx + 1] || sp.month).split(" ")[0])}</div><div class="value ${diff > 0 ? "neg" : "pos"}">${money(diff, {sign: true})}</div></div>
-          <div class="stat"><div class="label">Income</div><div class="value">${money(sp.income)}</div></div>
+          <div class="stat"><div class="label">${sp.budgeted && sp.spent <= sp.budgeted ? "Left to spend" : "Over budget"}</div><div class="value">${mhtml(Math.abs(sp.budgeted - sp.spent))}</div></div>
+          <div class="stat"><div class="label">vs ${esc(fmtMonth(sp.months[idx + 1] || sp.month).split(" ")[0])}</div><div class="value ${diff > 0 ? "neg" : "pos"}">${money(diff, {sign: true})}</div></div>
+          <div class="stat"><div class="label">Income</div><div class="value">${mhtml(sp.income)}</div></div>
         </div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
-        <p class="tiny muted" style="margin:6px 0 0">Real spending only: transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.</p>
+        <p class="tiny muted" style="margin:6px 0 0">Real spending only: transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
       </section>
       ${sp.uncategorised.count ? `<button class="notice warn" id="uncat" style="width:100%;border:0;text-align:left;cursor:pointer">${icon("alert")}<div><b>${sp.uncategorised.count} transaction${sp.uncategorised.count > 1 ? "s" : ""} not categorised</b> (${amt(sp.uncategorised.total)}). They are not in the totals until they get a category in Actual.</div></button>` : ""}
       <div class="grid-2">
@@ -694,7 +744,7 @@ async function viewSpending(view) {
           ${cats.length ? cats.map((c) => {
             const p = c.budgeted ? 100 * c.spent / c.budgeted : (c.spent > 0 ? 100 : 0);
             const over = c.budgeted && c.spent > c.budgeted;
-            return `<button class="item" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
+            return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
               <div class="row between"><span class="title">${esc(c.name)}</span>
               <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
               <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
@@ -709,7 +759,7 @@ async function viewSpending(view) {
             <div class="search">${icon("search")}<input id="spQ" type="search" placeholder="Search payee or note" value="${esc(state.q)}" aria-label="Search transactions"></div>
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
           </div>
-          ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item">
+          ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
             <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
             <span class="sub">${t.kind === "uncategorised" ? '<span class="pill warn" style="padding:0 6px">No category</span>' : esc(t.category)} · ${esc(t.account)}</span></span>
             <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.sgd, {dp: 2, sign: t.amount > 0})}</span>
@@ -750,7 +800,7 @@ async function viewPlan(view) {
   const aff = s.affordability || {};
 
   const billItem = (b) => `<div class="item">
-    <span class="cal"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
+    <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
     <span class="body"><span class="title">${esc(b.name)}</span>
     <span class="sub">${b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
     <span class="trail">${b.amount != null ? amt(b.amount) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR"})}</span>` : ""}</span></div>`;
@@ -759,19 +809,19 @@ async function viewPlan(view) {
     <div class="grid-2">
       <section class="card">
         <div class="hero-label">Due before ${esc(plan.horizon_label === "pay day" ? "pay day" : plan.horizon_label || "next pay day")} (${esc(fmtDate(plan.next_pay_day))})</div>
-        <div class="hero-value md amount">${money(plan.due_total)}</div>
+        <div class="hero-value md">${mhtml(plan.due_total)}</div>
         <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
         <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
         ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
       </section>
       <section class="card">
         <div class="hero-label">Yearly bills in the next 12 months</div>
-        <div class="hero-value md amount">${money(yearTotal)}</div>
+        <div class="hero-value md">${mhtml(yearTotal)}</div>
         <div class="small muted">${yearAhead.length} bills · about ${amt(yearTotal / 12)} a month to set aside</div>
       </section>
     </div>
     <h3 class="section-title">Next 45 days</h3>
-    <section class="card flush">${upcoming.length ? upcoming.map(billItem).join("") : `<div class="empty-state">${icon("check")}<p>Nothing due in the next 45 days.</p></div>`}</section>
+    <section class="card flush">${upcoming.length ? upcoming.map(billItem).join("") : `<div class="empty-state"><div class="ok">${icon("tick")}</div><p>Nothing due in the next 45 days.</p></div>`}</section>
     <h3 class="section-title">Yearly and quarterly bills</h3>
     <section class="card flush">${Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0))}</div>${list.map(billItem).join("")}`).join("")
       : `<div class="empty-state"><p>No yearly bills found. They are read from the wiki's recurring payments page.</p></div>`}</section>
@@ -795,7 +845,7 @@ async function viewPlan(view) {
     const f = await getJSON("/forecast");
     const a = f.assumptions || {};
     $("#forecast").innerHTML = `<div class="card-head"><h2>Net worth forecast</h2></div>
-      <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${money(h.total, {compact: true})}</div></div>`).join("")}</div>
+      <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
       <p class="tiny muted" style="margin:10px 0 0">Assumes ${amt(a.annual_contribution)} added a year and ${((a.expected_return || 0) * 100).toFixed(1)}% growth a year. Change these in settings.</p>`;
   } catch (e) {
     $("#forecast").innerHTML = `<p class="muted small">Forecast not available.</p>`;
@@ -807,7 +857,7 @@ async function viewPlan(view) {
 async function viewMore(view) {
   setTitle("More");
   const due = dueCount();
-  const item = (p, ic, title, sub, badge) => `<a class="item" href="${MOUNT}${p}" data-link><span class="lead accent">${icon(ic)}</span>
+  const item = (p, ic, title, sub, badge) => `<a class="item" href="${MOUNT}${p}" data-link><span class="tile" style="--c:var(--accent)">${icon(ic)}</span>
     <span class="body"><span class="title">${title}</span><span class="sub">${sub}</span></span>${badge ? `<span class="badge">${badge}</span>` : ""}${icon("chev", "chev")}</a>`;
   view.innerHTML = `<section class="card flush">
     ${item("/refresh", "upload", "To update", due ? due + " accounts need a fresh statement or price" : "Everything is up to date", due)}
@@ -832,7 +882,7 @@ async function viewRefresh(view) {
   ];
   const order = (a, b) => (b.fresh.days ?? 1e9) - (a.fresh.days ?? 1e9);
   const item = (r) => `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
-    <span class="lead ${["stale", "never"].includes(r.fresh.level) ? "crit" : "warn"}">${icon(GROUP_META[r.group]?.icon || "box")}</span>
+    <span class="tile" style="--c:${["stale", "never"].includes(r.fresh.level) ? "var(--crit)" : "var(--warn-dot)"}">${icon(GROUP_META[r.group]?.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}</span><span class="sub" style="white-space:normal">${esc(r.action.reason || freshText(r))}</span></span>
     <span class="trail">${amt(r.sgd)}</span>${icon("chev", "chev")}</a>`;
   view.innerHTML = active.length ? `
@@ -842,7 +892,7 @@ async function viewRefresh(view) {
       return list.length ? `<h3 class="section-title">${title} · ${list.length}</h3><section class="card flush">${list.map(item).join("")}</section>` : "";
     }).join("")}
     ${later.length ? `<h3 class="section-title">Reminded later · ${later.length}</h3><section class="card flush">${later.map(item).join("")}</section>` : ""}`
-    : `<section class="card empty-state">${icon("check")}<p><b>Everything is up to date.</b></p>${later.length ? `<p class="small">${later.length} hidden for now.</p>` : ""}</section>`;
+    : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>Everything is up to date</b><p class="small">Every account has a recent statement or price.</p>${later.length ? `<p class="small">${later.length} hidden for now.</p>` : ""}</section>`;
 }
 
 /* ---------- Investments ---------- */
@@ -861,7 +911,7 @@ async function viewInvestments(view) {
   const curColors = ["#2a78d6", "#1baf7a", "#6250d6", "#eda100", "#e87ba4"];
   view.innerHTML = `
     <section class="card"><div class="hero-label">Held in Portfolio Performance</div>
-      <div class="hero-value amount">${money(total)}</div>
+      <div class="hero-value">${mhtml(total)}</div>
       <div class="composition">${curs.map(([c, v], i) => `<span style="width:${100 * v / total}%;background:${curColors[i % 5]}"></span>`).join("")}</div>
       <div class="legend" style="margin-top:8px">${curs.map(([c, v], i) => `<span><i style="background:${curColors[i % 5]}"></i>${esc(c)} ${Math.round(100 * v / total)}%</span>`).join("")}</div>
     </section>
@@ -895,7 +945,7 @@ async function viewChecks(view) {
   const src = (name, list) => {
     const c = {fresh: 0, aging: 0, stale: 0, never: 0};
     list.filter((r) => r.counted).forEach((r) => c[r.fresh.level]++);
-    return `<div class="item"><span class="lead accent">${icon(name === "Actual Budget" ? "bank" : "trend")}</span>
+    return `<div class="item"><span class="tile" style="--c:var(--accent)">${icon(name === "Actual Budget" ? "bank" : "trend")}</span>
       <span class="body"><span class="title">${name}</span><span class="sub">${list.filter((r) => r.counted).length} counted · ${c.fresh} fresh · ${c.aging} aging · ${c.stale + c.never} stale</span></span></div>`;
   };
   view.innerHTML = `${banners()}
@@ -903,7 +953,7 @@ async function viewChecks(view) {
       ${src("Actual Budget", rows.filter((r) => r.source === "Actual"))}
       ${src("Portfolio Performance", rows.filter((r) => r.source !== "Actual"))}</section>
     ${n.checks.length ? `<h3 class="section-title">Cross-checks</h3>
-    <section class="card flush">${n.checks.map((c) => `<div class="item"><span class="lead ${c.ok ? "good" : "warn"}">${icon(c.ok ? "tick" : "alert")}</span>
+    <section class="card flush">${n.checks.map((c) => `<div class="item"><span class="tile" style="--c:${c.ok ? "var(--good)" : "var(--warn-dot)"}">${icon(c.ok ? "tick" : "alert")}</span>
       <span class="body"><span class="title">${esc(c.label)}</span><span class="sub">${amt(c.a)} vs ${amt(c.b)}${c.missing.length ? " · missing " + esc(c.missing.join(", ")) : ""}</span></span>
       <span class="trail"><span class="amount ${c.ok ? "" : "neg"}">${money(c.diff, {sign: true})}</span></span></div>`).join("")}</section>
     <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>` : ""}
