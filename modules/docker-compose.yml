@@ -332,6 +332,9 @@ services:
             # Reminders dashboard. Host loopback only: Tailscale serve maps
             # /reminders to 127.0.0.1:8300, so nothing binds the LAN.
             - "127.0.0.1:8300:8300"
+            # Net worth dashboard. Host loopback only: Tailscale serve maps
+            # /networth to 127.0.0.1:8301, so nothing binds the LAN.
+            - "127.0.0.1:8301:8301"
             # Own Google Tasks OAuth callback listener. Host loopback only.
             # The redirect is loopback (http://localhost:9090/callback), which
             # is exempt from Google's own-your-domain redirect policy; the

@@ -676,6 +676,66 @@ public class PpClientTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void testGetStatusReportsPriceDatePortfolioSplitAndAccountDates() throws Exception {
+        Client client = buildStatusTestClient();
+        Portfolio second = new Portfolio();
+        second.setName("Second Portfolio");
+        client.addPortfolio(second);
+        Security amd = client.getSecurities().get(0);
+        second.addTransaction(new PortfolioTransaction(
+                LocalDateTime.of(2024, 3, 5, 0, 0), "USD", 0, amd,
+                50_000000L, PortfolioTransaction.Type.BUY, 0, 0));
+        File tmpFile = File.createTempFile("pp-status-split-", ".xml");
+        tmpFile.deleteOnExit();
+        PpClient ppClient = new PpClient(tmpFile) {
+            @Override
+            public Client load() { return client; }
+        };
+
+        Map<String, Object> result = ppClient.getStatus();
+
+        Map<String, Object> amdHolding = null;
+        for (Map<String, Object> h : (List<Map<String, Object>>) result.get("holdings")) {
+            if ("AMD".equals(h.get("ticker"))) amdHolding = h;
+        }
+        assertNotNull(amdHolding);
+        assertEquals(LocalDate.now().minusDays(1).toString(), amdHolding.get("price_date"));
+        List<Map<String, Object>> split = (List<Map<String, Object>>) amdHolding.get("by_portfolio");
+        assertEquals(2, split.size());
+        double total = 0;
+        for (Map<String, Object> p : split) {
+            double shares = ((Number) p.get("shares")).doubleValue();
+            double value = ((Number) p.get("market_value")).doubleValue();
+            if ("Test Portfolio".equals(p.get("portfolio_name"))) {
+                assertEquals(1.0, shares, 1e-9);
+            } else {
+                assertEquals("Second Portfolio", p.get("portfolio_name"));
+                assertEquals(0.5, shares, 1e-9);
+            }
+            total += value;
+        }
+        assertEquals(((Number) amdHolding.get("market_value")).doubleValue(), total, 0.01);
+
+        List<Map<String, Object>> portfolios = (List<Map<String, Object>>) result.get("portfolios");
+        assertNotNull("portfolios must be reported", portfolios);
+        boolean sawSecond = false;
+        for (Map<String, Object> p : portfolios) {
+            if ("Second Portfolio".equals(p.get("name"))) {
+                sawSecond = true;
+                assertEquals("2024-03-05", p.get("last_transaction_date"));
+            }
+        }
+        assertTrue(sawSecond);
+
+        for (Map<String, Object> a : (List<Map<String, Object>>) result.get("accounts")) {
+            if ("Cash SGD".equals(a.get("name"))) {
+                assertEquals("2024-06-01", a.get("last_transaction_date"));
+            }
+        }
+    }
+
+    @Test
     public void testGetStatusIncludesAccountBalances() throws Exception {
         Client client = buildStatusTestClient();
         File tmpFile = File.createTempFile("pp-status-acct-", ".xml");

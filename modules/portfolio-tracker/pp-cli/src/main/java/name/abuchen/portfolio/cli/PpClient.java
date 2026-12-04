@@ -677,24 +677,30 @@ public class PpClient {
             h.put("currency", security.getCurrencyCode());
 
             long shares = 0;
+            Map<String, Long> sharesByPortfolio = new LinkedHashMap<>();
             for (Portfolio portfolio : client.getPortfolios()) {
+                long portfolioShares = 0;
                 for (PortfolioTransaction t : portfolio.getTransactions()) {
                     if (security.equals(t.getSecurity())) {
                         switch (t.getType()) {
                             case BUY:
                             case TRANSFER_IN:
                             case DELIVERY_INBOUND:
-                                shares += t.getShares();
+                                portfolioShares += t.getShares();
                                 break;
                             case SELL:
                             case TRANSFER_OUT:
                             case DELIVERY_OUTBOUND:
-                                shares -= t.getShares();
+                                portfolioShares -= t.getShares();
                                 break;
                             default:
                                 break;
                         }
                     }
+                }
+                shares += portfolioShares;
+                if (portfolioShares != 0) {
+                    sharesByPortfolio.merge(portfolio.getName(), portfolioShares, Long::sum);
                 }
             }
             if (shares == 0) continue;
@@ -725,6 +731,17 @@ public class PpClient {
             h.put("latest_price", price);
             h.put("shares_display", shareCount);
             h.put("market_value", marketValue);
+            h.put("price_date", latest.getDate().toString());
+            List<Map<String, Object>> split = new ArrayList<>();
+            for (Map.Entry<String, Long> e : sharesByPortfolio.entrySet()) {
+                double portfolioShareCount = e.getValue() / Values.Share.divider();
+                Map<String, Object> p = new HashMap<>();
+                p.put("portfolio_name", e.getKey());
+                p.put("shares", portfolioShareCount);
+                p.put("market_value", price * portfolioShareCount);
+                split.add(p);
+            }
+            h.put("by_portfolio", split);
 
             totalValue += marketValue;
             equityValue += marketValue;
@@ -739,6 +756,17 @@ public class PpClient {
         result.put("securities_with_holdings", holdings.size());
         result.put("total_securities", client.getSecurities().size());
 
+        // Last activity per portfolio/account, for data-freshness views.
+        List<Map<String, Object>> portfolios = new ArrayList<>();
+        for (Portfolio portfolio : client.getPortfolios()) {
+            Map<String, Object> p = new HashMap<>();
+            p.put("portfolio_id", portfolio.getUUID());
+            p.put("name", portfolio.getName());
+            p.put("last_transaction_date", lastDate(portfolio.getTransactions()));
+            portfolios.add(p);
+        }
+        result.put("portfolios", portfolios);
+
         List<Map<String, Object>> accounts = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
         for (Account account : client.getAccounts()) {
@@ -748,6 +776,7 @@ public class PpClient {
             a.put("name", account.getName());
             a.put("currency", account.getCurrencyCode());
             a.put("balance", balance / Values.Amount.divider());
+            a.put("last_transaction_date", lastDate(account.getTransactions()));
             accounts.add(a);
 
             if (balance != 0) {
@@ -769,6 +798,18 @@ public class PpClient {
         result.put("summary", summary);
 
         return result;
+    }
+
+    /** ISO date of the newest transaction not after today, or null when there is none. */
+    private static String lastDate(List<? extends Transaction> transactions) {
+        LocalDate today = LocalDate.now();
+        LocalDate last = null;
+        for (Transaction t : transactions) {
+            LocalDate d = t.getDateTime().toLocalDate();
+            if (d.isAfter(today)) continue;
+            if (last == null || d.isAfter(last)) last = d;
+        }
+        return last == null ? null : last.toString();
     }
 
     public Map<String, Object> querySecurity(String query) throws IOException {

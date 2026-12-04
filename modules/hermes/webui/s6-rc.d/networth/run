@@ -1,0 +1,17 @@
+#!/command/with-contenv sh
+# Net worth dashboard: read-only stdlib page over Actual Budget (actual-api)
+# and Portfolio Performance (portfolio-tracker pp-status). 0.0.0.0 here
+# because compose publishes 127.0.0.1:8301 on the host and Docker forwards to
+# the container interface, not its loopback.
+# Host side stays loopback-only; Tailscale serve maps /networth to it.
+# Personal settings live in NETWORTH_CONFIG, never in the repo.
+export HOME=/opt/data
+export PYTHONUNBUFFERED=1
+export NETWORTH_PORT=8301
+export NETWORTH_CONFIG=/opt/data/networth/config.json
+export NETWORTH_HISTORY=/opt/data/networth/history.json
+# Explicit export so it survives s6-setuidgid; empty allows every client.
+export NETWORTH_ALLOWED_CLIENTS=${NETWORTH_ALLOWED_CLIENTS:-}
+mkdir -p /opt/data/networth
+chown hermes:hermes /opt/data/networth
+exec s6-setuidgid hermes python3 /opt/hermes-defaults/scripts/networth-server.py

@@ -168,8 +168,8 @@ class HermesSlackComposeTests(unittest.TestCase):
         """Socket Mode is outbound-only, so no additional inbound port may appear.
 
         The Google Tasks OAuth callback on 8299, the reminders dashboard on
-        8300, the Dots phone app gateway on 8788 and the v0.23 browser Webapp
-        on 9120 are the additions. All four are published on host loopback
+        8300, the net worth dashboard on 8301, the Dots phone app gateway on 8788
+        and the v0.23 browser Webapp on 9120 are the additions. All five are published on host loopback
         only, so none adds a LAN-reachable port: Tailscale serve terminates
         tailnet TLS and proxies to 127.0.0.1.
         The WebUI (8787) and the dashboard (9119) were removed in #157.
@@ -178,7 +178,7 @@ class HermesSlackComposeTests(unittest.TestCase):
         ports = compose["services"]["hermes"].get("ports") or []
 
         self.assertEqual(
-            {"8642", "8644", "8299", "8300", "8788", "9120"},
+            {"8642", "8644", "8299", "8300", "8301", "8788", "9120"},
             {str(p).rsplit(":", 1)[-1] for p in ports},
             "hermes must publish exactly its gateway/webhook ports, the Tasks callback, reminders, Dots, and the Webapp",
         )
@@ -191,6 +191,11 @@ class HermesSlackComposeTests(unittest.TestCase):
             "127.0.0.1:8300:8300",
             [str(p) for p in ports],
             "reminders must stay on host loopback; Tailscale serves it",
+        )
+        self.assertIn(
+            "127.0.0.1:8301:8301",
+            [str(p) for p in ports],
+            "the net worth page must stay on host loopback; Tailscale serves it",
         )
         self.assertIn(
             "127.0.0.1:9120:9120",

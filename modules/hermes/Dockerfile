@@ -123,6 +123,10 @@ RUN chmod +x /etc/cont-init.d/50-seed-defaults
 COPY webui/s6-rc.d/reminders /etc/s6-overlay/s6-rc.d/reminders
 RUN chmod +x /etc/s6-overlay/s6-rc.d/reminders/run \
     && touch /etc/s6-overlay/s6-rc.d/user/contents.d/reminders
+# Net worth dashboard (read-only stdlib page over Actual + Portfolio Performance).
+COPY webui/s6-rc.d/networth /etc/s6-overlay/s6-rc.d/networth
+RUN chmod +x /etc/s6-overlay/s6-rc.d/networth/run \
+    && touch /etc/s6-overlay/s6-rc.d/user/contents.d/networth
 # Host metrics history (sysstat): sa1 sampler every ~2 min, 28-day retention.
 COPY webui/s6-rc.d/sysstat /etc/s6-overlay/s6-rc.d/sysstat
 RUN chmod +x /etc/s6-overlay/s6-rc.d/sysstat/run \
