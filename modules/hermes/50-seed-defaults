@@ -2255,15 +2255,17 @@ except json.JSONDecodeError as error:
 
 PROMPT = """You are the Hermes board listener. Every 10 minutes, check darrencjh8/friday-persona for issues labelled agent:hermes and reply to them in the issue.
 
-1. The data block above lists the open agent:hermes issues that still need a reply (one line per issue: `friday-persona#<number>: <title>`). For each listed issue, read it and its comments: gh issue view <n> --repo darrencjh8/friday-persona --comments.
-2. Skip an issue when Hermes has already replied since the last non-Hermes comment. A Hermes reply starts exactly "Hermes reply:" and is authored by friday-hermes-agent. If the most recent comment is such a reply and no non-Hermes comment follows it, the issue is already answered, so skip it.
+1. The data block above lists the open agent:hermes issues that still need a reply (one line per issue: `friday-persona#<number>: <title>`). For each listed issue, read it and its comments over the repository REST API: gh api repos/darrencjh8/friday-persona/issues/<n> and gh api repos/darrencjh8/friday-persona/issues/<n>/comments --paginate. Do not use gh issue view: under the GitHub App token it can fail with HTTP 403 on GET /user.
+2. Skip an issue when Hermes has already replied since the last non-Hermes comment. A Hermes reply starts exactly "Hermes reply:" and is authored by friday-hermes-agent (shown as friday-hermes-agent[bot] by the REST API). If the most recent comment is such a reply and no non-Hermes comment follows it, the issue is already answered, so skip it.
 3. Otherwise reply in the issue starting exactly "Hermes reply:", reporting live facts verbatim, or saying you cannot read them — never guess (per friday-persona #4). Answer the question or report what you found.
 4. After replying, move the agent: label to the next owner (usually agent:friday) and set status:ready; set status:in-review instead when the reply is a final answer to a question. Use gh issue edit to move the labels.
 5. Raise-only limits: never fix code, open a PR, close an issue, or send email/messages to other people. No personal details in any comment — say "the owner".
 6. After successfully posting a "Hermes reply:" comment, reply exactly [SILENT] so the owner does not get a duplicate Dots message for the same answer.
 7. Reply exactly [SILENT] when nothing needs a reply (no open agent:hermes issues, or all are already answered).
 
-FAILURE: when a required step failed (gh unavailable, API error), make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
+Posting once: if posting a reply returns an error, re-read the comments before posting again, and post only when no "Hermes reply:" from you is already there, so the issue never gets the same reply twice.
+
+FAILURE: A failed command is not a failed step when another command then completed that same step and you confirmed it (for example a read that returned 403 and then succeeded through gh api, or a reply you then saw in the re-read comments). When every listed issue was answered and its labels moved, reply exactly [SILENT] even if a command failed on the way. Any step still not done at the end is a failed step (gh unavailable, an API error no other command recovered, a reply not posted, labels not moved): make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
 """
 
 MANAGED = {

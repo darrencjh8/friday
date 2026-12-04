@@ -317,6 +317,24 @@ case "$hb_prompt" in
     *"data block above"*) ok "prompt works from the gate's data block" ;;
     *) nope "prompt works from the gate's data block" "missing from prompt" ;;
 esac
+# friday-persona #71: the App token cannot call GET /user, so the listener reads
+# issues over the repository REST endpoints, recognises its own REST login
+# (with the [bot] suffix) for dedupe, does not alert on a failure a later
+# command recovered, and still alerts on one it did not.
+for needle in "gh api repos/darrencjh8/friday-persona/issues/<n>/comments" \
+              "friday-hermes-agent[bot]" \
+              "re-read the comments before posting again" \
+              "A failed command is not a failed step when another command then completed that same step" \
+              "Any step still not done at the end is a failed step"; do
+    case "$hb_prompt" in
+        *"$needle"*) ok "prompt contains #71 rule: $needle" ;;
+        *) nope "prompt contains #71 rule: $needle" "missing from prompt" ;;
+    esac
+done
+case "$hb_prompt" in
+    *"gh issue view <n>"*) nope "prompt no longer reads with gh issue view (GET /user 403 under the App token)" "still present" ;;
+    *) ok "prompt no longer reads with gh issue view (GET /user 403 under the App token)" ;;
+esac
 
 hb_raw_check=$(python3 -c "
 import json
