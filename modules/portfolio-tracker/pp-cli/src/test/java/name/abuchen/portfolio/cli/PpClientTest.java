@@ -677,6 +677,70 @@ public class PpClientTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    public void testGetStatusHistoryValuesPortfoliosAndAccountsAtMonthEnds() throws Exception {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Security sec = new Security();
+        sec.setName("Fund");
+        sec.setTickerSymbol("FND");
+        sec.setCurrencyCode("SGD");
+        LocalDate today = LocalDate.now();
+        LocalDate lastMonthEnd = today.withDayOfMonth(1).minusDays(1);
+        LocalDate twoMonthsEnd = lastMonthEnd.withDayOfMonth(1).minusDays(1);
+        // Prices: 10 before two months ago, 12 last month, 15 today.
+        sec.addPrice(new SecurityPrice(twoMonthsEnd.minusDays(5), 10_00000000L));
+        sec.addPrice(new SecurityPrice(lastMonthEnd.minusDays(3), 12_00000000L));
+        sec.addPrice(new SecurityPrice(today, 15_00000000L));
+        client.addSecurity(sec);
+        Portfolio pf = new Portfolio();
+        pf.setName("Broker");
+        client.addPortfolio(pf);
+        // 10 shares bought before two months ago, 5 more after it.
+        pf.addTransaction(new PortfolioTransaction(twoMonthsEnd.minusDays(10).atStartOfDay(),
+                "SGD", 0, sec, 10_00000000L, PortfolioTransaction.Type.BUY, 0, 0));
+        pf.addTransaction(new PortfolioTransaction(twoMonthsEnd.plusDays(2).atStartOfDay(),
+                "SGD", 0, sec, 5_00000000L, PortfolioTransaction.Type.BUY, 0, 0));
+        Account acc = new Account();
+        acc.setName("Cash");
+        acc.setCurrencyCode("SGD");
+        client.addAccount(acc);
+        AccountTransaction dep = new AccountTransaction();
+        dep.setType(AccountTransaction.Type.DEPOSIT);
+        dep.setDateTime(twoMonthsEnd.plusDays(1).atStartOfDay());
+        dep.setCurrencyCode("SGD");
+        dep.setAmount(500_00L);
+        acc.addTransaction(dep);
+        File tmpFile = File.createTempFile("pp-status-hist-", ".xml");
+        tmpFile.deleteOnExit();
+        PpClient ppClient = new PpClient(tmpFile) {
+            @Override
+            public Client load() { return client; }
+        };
+
+        Map<String, Object> plain = ppClient.getStatus();
+        assertFalse("history is opt-in", plain.containsKey("history"));
+
+        Map<String, Object> result = ppClient.getStatus(3);
+        List<Map<String, Object>> history = (List<Map<String, Object>>) result.get("history");
+        assertEquals(3, history.size());
+        assertEquals(twoMonthsEnd.toString(), history.get(0).get("date"));
+        assertEquals(lastMonthEnd.toString(), history.get(1).get("date"));
+        assertEquals(today.toString(), history.get(2).get("date"));
+        double[] expectedPortfolio = {10 * 10.0, 15 * 12.0, 15 * 15.0};
+        double[] expectedCash = {0.0, 500.0, 500.0};
+        for (int i = 0; i < 3; i++) {
+            Map<String, Map<String, Double>> pfs =
+                    (Map<String, Map<String, Double>>) history.get(i).get("portfolios");
+            Map<String, Map<String, Double>> accs =
+                    (Map<String, Map<String, Double>>) history.get(i).get("accounts");
+            assertEquals(expectedPortfolio[i], pfs.get("Broker").get("SGD"), 0.001);
+            double cash = accs.containsKey("Cash") ? accs.get("Cash").get("SGD") : 0.0;
+            assertEquals(expectedCash[i], cash, 0.001);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void testGetStatusReportsPriceDatePortfolioSplitAndAccountDates() throws Exception {
         Client client = buildStatusTestClient();
         Portfolio second = new Portfolio();

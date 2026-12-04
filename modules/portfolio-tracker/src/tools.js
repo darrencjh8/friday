@@ -782,7 +782,13 @@ export class ToolRegistry {
                 if (!this._ppBridge)
                     return { error: "PP bridge not configured" };
                 {
-                    const raw = await this._ppBridge.getStatus();
+                    // REST-only option (not in the LLM tool schema): the net
+                    // worth app asks for month-end history, capped at 10 years.
+                    const months = Math.min(
+                        120,
+                        Math.max(0, Math.floor(Number(args?.history_months) || 0)),
+                    );
+                    const raw = await this._ppBridge.getStatus(months);
                     return this._computeStatusSgd(raw);
                 }
 

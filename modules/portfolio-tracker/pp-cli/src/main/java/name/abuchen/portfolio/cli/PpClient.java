@@ -660,6 +660,15 @@ public class PpClient {
     }
 
     public Map<String, Object> getStatus() throws IOException {
+        return getStatus(0);
+    }
+
+    /**
+     * Status; with historyMonths > 0 also "history": native-currency values
+     * of every portfolio and account at each of the last historyMonths
+     * month-ends (the current month ends today), oldest first.
+     */
+    public Map<String, Object> getStatus(int historyMonths) throws IOException {
         Client client = load();
         Map<String, Object> result = new HashMap<>();
 
@@ -796,8 +805,82 @@ public class PpClient {
         summary.put("currencies", currencyTotals);
         summary.put("equity_currencies", equityCurrencies);
         result.put("summary", summary);
+        if (historyMonths > 0) {
+            result.put("history", monthEndHistory(client, historyMonths));
+        }
 
         return result;
+    }
+
+    /** Price of a security on or before a date, or null when none is known. */
+    private static Long priceOnOrBefore(Security security, LocalDate date) {
+        SecurityPrice best = null;
+        for (SecurityPrice p : security.getPricesIncludingLatest()) {
+            if (p.getDate().isAfter(date)) continue;
+            if (best == null || p.getDate().isAfter(best.getDate())) best = p;
+        }
+        return best == null ? null : best.getValue();
+    }
+
+    private static List<Map<String, Object>> monthEndHistory(Client client, int months) {
+        LocalDate today = LocalDate.now();
+        List<LocalDate> ends = new ArrayList<>();
+        LocalDate end = today;
+        for (int i = 0; i < months; i++) {
+            ends.add(0, end);
+            end = end.withDayOfMonth(1).minusDays(1);
+        }
+        List<Map<String, Object>> history = new ArrayList<>();
+        for (LocalDate date : ends) {
+            Map<String, Map<String, Double>> portfolios = new LinkedHashMap<>();
+            for (Portfolio portfolio : client.getPortfolios()) {
+                Map<Security, Long> shares = new HashMap<>();
+                for (PortfolioTransaction t : portfolio.getTransactions()) {
+                    if (t.getSecurity() == null
+                            || t.getDateTime().toLocalDate().isAfter(date)) continue;
+                    long sign;
+                    switch (t.getType()) {
+                        case BUY:
+                        case TRANSFER_IN:
+                        case DELIVERY_INBOUND:
+                            sign = 1;
+                            break;
+                        case SELL:
+                        case TRANSFER_OUT:
+                        case DELIVERY_OUTBOUND:
+                            sign = -1;
+                            break;
+                        default:
+                            sign = 0;
+                    }
+                    if (sign != 0) shares.merge(t.getSecurity(), sign * t.getShares(), Long::sum);
+                }
+                Map<String, Double> byCurrency = new LinkedHashMap<>();
+                for (Map.Entry<Security, Long> e : shares.entrySet()) {
+                    if (e.getValue() == 0) continue;
+                    Long quote = priceOnOrBefore(e.getKey(), date);
+                    if (quote == null) continue;
+                    double value = (quote / Values.Quote.divider())
+                            * (e.getValue() / Values.Share.divider());
+                    byCurrency.merge(e.getKey().getCurrencyCode(), value, Double::sum);
+                }
+                if (!byCurrency.isEmpty()) portfolios.put(portfolio.getName(), byCurrency);
+            }
+            Map<String, Map<String, Double>> accounts = new LinkedHashMap<>();
+            for (Account account : client.getAccounts()) {
+                long balance = account.getCurrentAmount(date.atTime(23, 59, 59));
+                if (balance == 0) continue;
+                Map<String, Double> v = new LinkedHashMap<>();
+                v.put(account.getCurrencyCode(), balance / Values.Amount.divider());
+                accounts.put(account.getName(), v);
+            }
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("date", date.toString());
+            point.put("portfolios", portfolios);
+            point.put("accounts", accounts);
+            history.add(point);
+        }
+        return history;
     }
 
     /** ISO date of the newest transaction not after today, or null when there is none. */

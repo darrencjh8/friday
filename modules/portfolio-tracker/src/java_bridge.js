@@ -314,8 +314,13 @@ export class PpJavaBridge {
      * Portfolio performance summary: holdings with prices, total value,
      * per-currency breakdown.
      */
-    async getStatus() {
-        return this._runCommand("status", "--file", this._xmlPath);
+    async getStatus(historyMonths = 0) {
+        const args = ["status", "--file", this._xmlPath];
+        // Opt-in month-end values for the net worth app's history chart.
+        if (historyMonths > 0) {
+            args.push("--history-months", String(historyMonths));
+        }
+        return this._runCommand(...args);
     }
 
     /**

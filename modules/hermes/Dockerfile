@@ -124,6 +124,7 @@ COPY webui/s6-rc.d/reminders /etc/s6-overlay/s6-rc.d/reminders
 RUN chmod +x /etc/s6-overlay/s6-rc.d/reminders/run \
     && touch /etc/s6-overlay/s6-rc.d/user/contents.d/reminders
 # Net worth dashboard (read-only stdlib page over Actual + Portfolio Performance).
+COPY webui/networth/ /opt/hermes-defaults/networth-web/
 COPY webui/s6-rc.d/networth /etc/s6-overlay/s6-rc.d/networth
 RUN chmod +x /etc/s6-overlay/s6-rc.d/networth/run \
     && touch /etc/s6-overlay/s6-rc.d/user/contents.d/networth

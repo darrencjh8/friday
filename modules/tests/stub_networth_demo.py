@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Realistic synthetic upstreams (Actual + PP) for the net worth app.
+
+Test and design support only — not shipped. Everything here is made up:
+two budgets ("Demo SGD", "Demo MYR"), 13 months of transactions with split
+lines, card payments as transfers, a monthly transfer to the MYR budget,
+category budgets, Portfolio Performance holdings and CPF accounts.
+
+Usage:
+  python3 stub_networth_demo.py --write-fixtures /tmp/nwdemo  # config, wiki
+  python3 stub_networth_demo.py --port 18302
+  NETWORTH_ACTUAL_URL=http://127.0.0.1:18302 \\
+  NETWORTH_PP_STATUS_URL=http://127.0.0.1:18302/tools/pp-status \\
+  NETWORTH_CONFIG=/tmp/nwdemo/config.json \\
+  NETWORTH_WIKI_BILLS=/tmp/nwdemo/recurring-payments.md \\
+  NETWORTH_HISTORY=/tmp/nwdemo/history.json \\
+  NETWORTH_SPX_CACHE=/tmp/nwdemo/spx.json \\
+  python3 modules/hermes/scripts/networth-server.py --port 8301
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import random
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TODAY = dt.date.today()
+SGD, MYR = "Demo SGD", "Demo MYR"
+
+GROUPS = {
+    SGD: [
+        ("Essential", False, ["Food", "Household", "Utilities", "Rent",
+                              "Transport"]),
+        ("Lifestyle", False, ["Shopping", "Travel", "Subscriptions"]),
+        ("Family", False, ["Family Support"]),
+        ("Income", True, ["Salary"]),
+    ],
+    MYR: [
+        ("Malaysia", False, ["Family Support", "Food", "Utilities",
+                             "Insurance"]),
+        ("Income", True, ["Other income"]),
+    ],
+}
+BUDGETED = {  # monthly budget per category, in the budget's currency
+    SGD: {"Food": 650, "Household": 150, "Utilities": 120, "Rent": 1500,
+          "Transport": 120, "Shopping": 300, "Travel": 200,
+          "Subscriptions": 40, "Family Support": 600},
+    MYR: {"Family Support": 1800, "Food": 150, "Utilities": 200,
+          "Insurance": 350},
+}
+ACCOUNTS = {
+    SGD: [("sg-bank", "Everyday Bank", False), ("sg-save", "High-Yield Savings", False),
+          ("sg-card", "Rewards Card", False), ("sg-card2", "Travel Card", False),
+          ("sg-mirror", "Brokerage mirror", True), ("sg-loan", "Car Loan", True),
+          ("sg-srs", "SRS", True)],
+    MYR: [("my-bank", "MY Bank", False), ("my-card", "MY Card", False),
+          ("my-epf", "EPF", True)],
+}
+
+
+def _cat_id(budget, name):
+    return "%s/%s" % (budget, name)
+
+
+def _months(n):
+    y, m = TODAY.year, TODAY.month
+    out = []
+    for _ in range(n):
+        out.append((y, m))
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return list(reversed(out))
+
+
+def build():
+    rnd = random.Random(7)
+    tx = {SGD: [], MYR: []}
+    payees = {SGD: {}, MYR: {}}
+
+    def payee(budget, name):
+        pid = "p:" + name
+        payees[budget][pid] = name
+        return pid
+
+    seq = [0]
+
+    def add(budget, account, date, amount, pname, cat=None, subs=None,
+            transfer=False, reconciled=None):
+        if date > TODAY:
+            return None
+        seq[0] += 1
+        t = {"id": "t%d" % seq[0], "account": account,
+             "date": date.isoformat(), "amount": int(round(amount * 100)),
+             "payee": payee(budget, pname),
+             "category": _cat_id(budget, cat) if cat else None,
+             "notes": None, "transfer_id": "x%d" % seq[0] if transfer else None,
+             "reconciled": (date < TODAY - dt.timedelta(days=12)
+                            if reconciled is None else reconciled),
+             "cleared": True, "tombstone": False, "is_child": False,
+             "is_parent": bool(subs), "subtransactions": []}
+        for i, (amt, c, pn) in enumerate(subs or []):
+            t["subtransactions"].append({
+                "id": "%s-%d" % (t["id"], i), "account": account,
+                "date": t["date"], "amount": int(round(amt * 100)),
+                "payee": payee(budget, pn), "category": _cat_id(budget, c),
+                "transfer_id": None, "is_child": True, "tombstone": False})
+        tx[budget].append(t)
+        return t
+
+    # Opening balances, a year back.
+    start = dt.date(*_months(13)[0], 1)
+    add(SGD, "sg-bank", start, 18000, "Starting Balance", reconciled=True)
+    add(SGD, "sg-save", start, 42000, "Starting Balance", reconciled=True)
+    add(SGD, "sg-mirror", start, 61000, "Starting Balance", reconciled=True)
+    add(SGD, "sg-loan", start, -24000, "Starting Balance", reconciled=True)
+    add(SGD, "sg-srs", start, 31000, "Starting Balance", reconciled=True)
+    add(MYR, "my-bank", start, 4200, "Starting Balance", reconciled=True)
+    add(MYR, "my-epf", start, 61000, "Starting Balance", reconciled=True)
+    for t in tx[SGD] + tx[MYR]:
+        t["starting_balance_flag"] = True
+
+    shops = {"Food": ["Hawker Centre", "Kopitiam", "Ramen House", "Grocer"],
+             "Transport": ["MRT", "Bus", "Ride-hail"],
+             "Shopping": ["Department Store", "Online Mall"],
+             "Household": ["Hardware Shop", "Pharmacy"],
+             "Travel": ["Airline", "Hotel"]}
+    for y, m in _months(13):
+        first = dt.date(y, m, 1)
+        add(SGD, "sg-bank", dt.date(y, m, 26), 7800, "Employer", "Salary")
+        add(SGD, "sg-bank", dt.date(y, m, 20), -1500, "Landlord", "Rent")
+        add(SGD, "sg-bank", dt.date(y, m, 8), -rnd.uniform(70, 130),
+            "Power Company", "Utilities")
+        add(SGD, "sg-card", dt.date(y, m, 3), -15.98, "Music Service",
+            "Subscriptions")
+        for _ in range(rnd.randint(28, 38)):
+            cat = rnd.choice(["Food"] * 6 + ["Transport"] * 3 +
+                             ["Shopping", "Household"])
+            day = dt.date(y, m, rnd.randint(1, 28))
+            card = rnd.choice(["sg-card", "sg-card", "sg-card2"])
+            add(SGD, card, day, -round(rnd.uniform(4, 60) if cat != "Shopping"
+                                       else rnd.uniform(30, 220), 2),
+                rnd.choice(shops[cat]), cat)
+        if m in (3, 9, 12):
+            add(SGD, "sg-card2", dt.date(y, m, 14), -rnd.uniform(400, 900),
+                "Airline", "Travel")
+        # Card bills paid from the bank: transfers, never spending.
+        for card in ("sg-card", "sg-card2"):
+            add(SGD, "sg-bank", dt.date(y, m, 2), -600, card, transfer=True)
+            add(SGD, card, dt.date(y, m, 2), 600, "Everyday Bank",
+                transfer=True)
+        # Savings sweep and loan instalment (transfers).
+        add(SGD, "sg-bank", dt.date(y, m, 27), -1000, "High-Yield Savings",
+            transfer=True)
+        add(SGD, "sg-save", dt.date(y, m, 27), 1000, "Everyday Bank",
+            transfer=True)
+        add(SGD, "sg-bank", dt.date(y, m, 15), -800, "Car Loan", transfer=True)
+        add(SGD, "sg-loan", dt.date(y, m, 15), 800, "Everyday Bank",
+            transfer=True)
+        # Monthly money for the MYR budget: a split to "<bank> (Demo MYR)".
+        last = dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)
+        add(SGD, "sg-bank", last, -700, "MY Bank (Demo MYR)", subs=[
+            (-560, "Family Support", "MY Bank (Demo MYR)"),
+            (-60, "Food", "MY Bank (Demo MYR)"),
+            (-80, "Utilities", "MY Bank (Demo MYR)")])
+        add(MYR, "my-bank", last, 2250, "Everyday Bank (Demo SGD)",
+            "Other income")
+        # Real ringgit spending.
+        add(MYR, "my-bank", dt.date(y, m, 2), -1800, "Parents", "Family Support")
+        add(MYR, "my-card", dt.date(y, m, 5), -94.35, "Fibre ISP", "Utilities")
+        add(MYR, "my-card", dt.date(y, m, 12), -rnd.uniform(60, 160),
+            "Water Company", "Utilities")
+        add(MYR, "my-card", dt.date(y, m, 18), -rnd.uniform(80, 200),
+            "Mamak", "Food")
+        add(MYR, "my-card", dt.date(y, m, 20), -340, "Insurer", "Insurance")
+        add(MYR, "my-bank", dt.date(y, m, 22), -560, "MY Card", transfer=True)
+        add(MYR, "my-card", dt.date(y, m, 22), 560, "MY Bank", transfer=True)
+        add(MYR, "my-epf", dt.date(y, m, 15), 1100, "Contribution")
+    # Two recent uncategorised lines and an unreconciled card month.
+    add(SGD, "sg-card", TODAY - dt.timedelta(days=2), -42.5, "Unknown merchant")
+    add(SGD, "sg-card", TODAY - dt.timedelta(days=1), -18.2, "Bakery")
+    for t in tx[SGD]:
+        if t["account"] == "sg-card2":
+            t["reconciled"] = t["date"] < (TODAY - dt.timedelta(days=70)).isoformat()
+    return tx, payees
+
+
+TX, PAYEES = build()
+
+
+def budget_month(budget, month):
+    groups = []
+    for gname, is_income, cats in GROUPS[budget]:
+        groups.append({
+            "id": "g:" + gname, "name": gname, "is_income": is_income,
+            "hidden": False,
+            "categories": [{"id": _cat_id(budget, c), "name": c,
+                            "is_income": is_income, "hidden": False,
+                            "budgeted": int(BUDGETED[budget].get(c, 0) * 100)}
+                           for c in cats]})
+    return {"month": month, "categoryGroups": groups}
+
+
+def accounts(budget):
+    return [{"id": aid, "name": name, "offbudget": off, "closed": False}
+            for aid, name, off in ACCOUNTS[budget]]
+
+
+def pp_status():
+    def p(days):
+        return (TODAY - dt.timedelta(days=days)).isoformat()
+    holdings = [
+        {"ticker": "VWRA", "name": "Global All-World ETF", "currency": "USD",
+         "latest_price": 142.3, "shares_display": 310, "market_value": 44113,
+         "price_date": p(1), "by_portfolio": [
+             {"portfolio_name": "Broker One", "shares": 310, "market_value": 44113}]},
+        {"ticker": "ES3", "name": "STI ETF", "currency": "SGD",
+         "latest_price": 3.92, "shares_display": 6000, "market_value": 23520,
+         "price_date": p(2), "by_portfolio": [
+             {"portfolio_name": "Broker One", "shares": 4000, "market_value": 15680},
+             {"portfolio_name": "SRS Portfolio", "shares": 2000, "market_value": 7840}]},
+        {"ticker": "WORLD", "name": "World Index Fund", "currency": "SGD",
+         "latest_price": 228.5, "shares_display": 140, "market_value": 31990,
+         "price_date": p(4), "by_portfolio": [
+             {"portfolio_name": "SRS Portfolio", "shares": 100, "market_value": 22850},
+             {"portfolio_name": "CPF Investment", "shares": 40, "market_value": 9140}]},
+        {"ticker": "1155.KL", "name": "Malaysian Bank", "currency": "MYR",
+         "latest_price": 10.36, "shares_display": 3000, "market_value": 31080,
+         "price_date": p(110), "by_portfolio": [
+             {"portfolio_name": "Bursa Broker", "shares": 3000, "market_value": 31080}]},
+    ]
+    accts = [("CPF OA", "SGD", 48210.55), ("CPF SA", "SGD", 39120.10),
+             ("CPF MA", "SGD", 41870.00), ("Broker One cash", "USD", 820.4),
+             ("Mirror savings", "SGD", 42000)]
+    history = []
+    ends, end = [], TODAY
+    for _ in range(24):
+        ends.insert(0, end)
+        end = end.replace(day=1) - dt.timedelta(days=1)
+    for i, date in enumerate(ends):
+        f = 0.72 + 0.28 * i / 23 + 0.03 * ((i * 7) % 5 - 2) / 2
+        history.append({"date": date.isoformat(), "portfolios": {
+            "Broker One": {"USD": round(44113 * f, 2), "SGD": round(15680 * f, 2)},
+            "SRS Portfolio": {"SGD": round(30690 * f, 2)},
+            "CPF Investment": {"SGD": round(9140 * f, 2)},
+            "Bursa Broker": {"MYR": round(31080 * (0.9 + 0.1 * f), 2)}},
+            "accounts": {"CPF OA": {"SGD": round(48210.55 - 900 * (23 - i), 2)},
+                         "CPF SA": {"SGD": round(39120.10 - 700 * (23 - i), 2)},
+                         "CPF MA": {"SGD": round(41870.0 - 650 * (23 - i), 2)},
+                         "Mirror savings": {"SGD": 42000}}})
+    return {
+        "history": history,
+        "summary": {"fx_rates_used": {"USD": 1.3, "MYR": 0.31, "SGD": 1}},
+        "holdings": holdings,
+        "portfolios": [{"name": "Broker One", "last_transaction_date": p(9)},
+                       {"name": "SRS Portfolio", "last_transaction_date": p(40)},
+                       {"name": "CPF Investment", "last_transaction_date": p(75)},
+                       {"name": "Bursa Broker", "last_transaction_date": p(200)}],
+        "accounts": [{"name": n, "currency": c, "balance": b,
+                      "last_transaction_date": p(20)} for n, c, b in accts],
+    }
+
+
+CONFIG = {
+    "budgets": [{"id": SGD, "currency": "SGD"}, {"id": MYR, "currency": "MYR"}],
+    "exclude": ["actual:%s:Brokerage mirror" % SGD, "actual:%s:SRS" % SGD,
+                "pp:Mirror savings", "actual:%s:EPF" % MYR],
+    "groups": {"pp:CPF OA": "Retirement", "pp:CPF SA": "Retirement",
+               "pp:CPF MA": "Retirement",
+               "pp-portfolio:SRS Portfolio": "Retirement",
+               "pp-portfolio:CPF Investment": "Retirement"},
+    "cpf_accounts": {"oa": ["pp:CPF OA"], "sa": ["pp:CPF SA"],
+                     "medisave": ["pp:CPF MA"],
+                     "ia": ["pp-portfolio:CPF Investment"]},
+    "checks": [{"label": "Savings (Actual vs PP)",
+                "a": ["actual:%s:High-Yield Savings" % SGD],
+                "b": ["pp:Mirror savings"]}],
+    "statement_day": {"actual:%s:Rewards Card" % SGD: 25,
+                      "actual:%s:Travel Card" % SGD: 10,
+                      "actual:%s:MY Card" % MYR: 16},
+    "pay_day": 26, "pay_from": "actual:%s:Everyday Bank" % SGD,
+    "friday_web_url": "https://example.invalid/friday",
+}
+
+WIKI = """# Recurring payments
+
+## User-confirmed recurring payments
+
+| Service / obligation | Home currency amount | Cadence / timing | Funding route / notes |
+|---|---|---|---|
+| Fibre ISP | RM94.35 | Monthly; pay on the first weekend of the month | Manual |
+| Water Company | Variable | Monthly, 1st | Manual |
+| Office suite | RM540 | Annual, charged 6 Nov | Card |
+| Cloud storage | RM239.90 | Annual, 23 May | Card |
+| Mobile plan for parent | RM110 | Annual, due December | Card |
+| Gym | S$90 | Monthly | Card |
+| Income tax instalment | SGD 462.12 per payment | Monthly; charged 19/10, 17/11, 17/12 | Card |
+| Shared plan cost sharing | RM90 each | Collect annually on 1 Jan | Incoming |
+
+## Premiums
+
+| Payment | Contractual amount / cadence | Notes |
+|---|---|---|
+| Critical illness plan | RM4,712/year; 29 Sept | Card |
+| Term life (II) | S$764.73 quarterly | Next 31 Oct 2026 |
+| Long-term care top-up | S$591.22 annually | 21 Jun; automatic CPF Medisave |
+| Accident cover | S$224.11 annually | 1 Apr |
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        budget = q.get("budget_id", [SGD])[0]
+        if u.path == "/accounts":
+            self._json(accounts(budget))
+        elif u.path == "/transactions":
+            self._json(TX[budget])
+        elif u.path == "/payees":
+            self._json([{"id": k, "name": v} for k, v in PAYEES[budget].items()])
+        elif u.path == "/categories":
+            self._json([{"id": _cat_id(budget, c), "name": c,
+                         "is_income": inc}
+                        for _, inc, cats in GROUPS[budget] for c in cats])
+        elif u.path == "/budget-month":
+            self._json(budget_month(budget, q.get("month", [""])[0]))
+        elif u.path.startswith("/tools/pp-status"):
+            self._json(pp_status())
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    do_POST = do_GET
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=18302)
+    ap.add_argument("--write-fixtures")
+    a = ap.parse_args()
+    if a.write_fixtures:
+        os.makedirs(a.write_fixtures, exist_ok=True)
+        with open(os.path.join(a.write_fixtures, "config.json"), "w") as f:
+            json.dump(CONFIG, f, indent=1)
+        with open(os.path.join(a.write_fixtures, "recurring-payments.md"),
+                  "w") as f:
+            f.write(WIKI)
+        return
+    ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
