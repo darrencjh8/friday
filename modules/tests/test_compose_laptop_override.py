@@ -36,7 +36,7 @@ class LaptopOverrideTests(unittest.TestCase):
         self.assertIn("198.51.100.10", str(hosts))
 
         published = {(p.get("host_ip"), p["published"]) for p in hermes["ports"]}
-        for port in ("8642", "8300", "8788", "9120"):
+        for port in ("8642", "8300", "8301", "8788", "9120"):
             self.assertIn(("198.51.100.20", port), published)
             self.assertIn(("127.0.0.1", port), published)
 

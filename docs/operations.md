@@ -45,7 +45,7 @@ Other workflows:
 | actual-api | `127.0.0.1:3000` | 3000 | Actual Budget proxy, `/health` |
 | dots-web | `127.0.0.1:8789` | 8789 | Dots web app and its pairing relay |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
-| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (Conduit), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
+| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (Conduit), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
 `expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's master key, also the manager's write key for hop edits; a GitHub secret), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
@@ -91,6 +91,7 @@ tailscale serve --bg --https=8788 http://127.0.0.1:8788
 tailscale serve --bg --https=8789 http://127.0.0.1:8789
 tailscale serve --bg --https=9120 http://127.0.0.1:9120
 tailscale serve --bg --https=443 --set-path /reminders http://127.0.0.1:8300
+tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8301
 ```
 
 Dots web app: the deploy secret `DOTS_WEB_ORIGINS` must be exactly
@@ -102,6 +103,22 @@ Reminders dashboard: stdlib page over the structured snapshot
 written by the daily job) plus authenticated editing of the Daily
 candidates table in `daily-habits.md`. No account data beyond your own
 task titles; tailnet-only. Verify with `tailscale serve status`.
+
+Net worth app (`/networth`): read-only stdlib web app that adds up
+Actual Budget (via actual-api) and Portfolio Performance (via
+portfolio-tracker `pp-status`) in SGD, with each account's data age: last
+reconciled date for Actual, oldest price or last transaction for Portfolio
+Performance. Click a group or an account to drill down to its balance history,
+recent transactions (with which are reconciled) or holdings. A "To refresh"
+list shows each account that needs updating, why (age, or a card statement
+that has closed since the last reconcile), and the step to take, usually
+sending the statement to Friday. Personal settings (budget names, mirrored
+accounts to leave out, group overrides, cross-checks, statement days,
+custom refresh steps) live in `/opt/data/networth/config.json`, never
+in the repo; the shape is documented at the top of
+`modules/hermes/scripts/networth-server.py`. Each complete build stores one
+snapshot a day in `/opt/data/networth/history.json` for the trend. Shows
+balances, so tailnet-only. Verify with `tailscale serve status`.
 
 Editing daily habits from the page requires the edit token. Generate it
 once and store it as a GitHub secret (deploy.yml passes it into the

@@ -87,7 +87,7 @@ This changes the group to `runner` and adds group read permission without touchi
 
 | Service | Container | Host Port | Internal Port | Healthcheck |
 |---------|-----------|-----------|---------------|-------------|
-| Hermes | `hermes` | 8642, 8644, 8788, 9120, 8300, 8299 | same | waits on expense-tracker + portfolio-tracker |
+| Hermes | `hermes` | 8642, 8644, 8788, 9120, 8300, 8301, 8299 | same | waits on expense-tracker + portfolio-tracker |
 | Expense Tracker | `modules-expense-tracker-1` | 127.0.0.1:8080 | 8080 | `/health` |
 | Portfolio Tracker | `modules-portfolio-tracker-1` | 127.0.0.1:8081 | 8081 | `/health` |
 | Actual API | `modules-actual-api-1` | 127.0.0.1:3000 | 3000 | — |
@@ -96,7 +96,7 @@ This changes the group to `runner` and adds group read permission without touchi
 | Codex Router (front) | `modules-codex-router-1` | 0.0.0.0:4100 | 4100 | `/health/liveliness` |
 | Codex Router (colours) | `modules-codex-router-a-1`, `modules-codex-router-b-1` | — | 4100 | `/health/liveliness` |
 
-Expense Tracker, Portfolio Tracker, and Actual API bind to `127.0.0.1` (localhost only). Hermes publishes `8644` on all interfaces and `8642` (the API server), `8788` (Dots), `9120` (browser webapp), `8300` (reminders dashboard), and `8299` (Google Tasks OAuth callback) on `127.0.0.1` only, and the Codex Router front publishes `4100` on all interfaces so Hermes providers can reach `http://codex-router:4100/v1`.
+Expense Tracker, Portfolio Tracker, and Actual API bind to `127.0.0.1` (localhost only). Hermes publishes `8644` on all interfaces and `8642` (the API server), `8788` (Dots), `9120` (browser webapp), `8300` (reminders dashboard), `8301` (net worth dashboard), and `8299` (Google Tasks OAuth callback) on `127.0.0.1` only, and the Codex Router front publishes `4100` on all interfaces so Hermes providers can reach `http://codex-router:4100/v1`.
 
 Codex Router is three containers: the caddy front `codex-router`, which owns port 4100, and the two identical router colours `codex-router-a` and `codex-router-b`, which publish nothing and are only reachable through the front. A deploy replaces one colour at a time, so 4100 keeps serving.
 
