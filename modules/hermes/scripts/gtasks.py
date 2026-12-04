@@ -287,7 +287,10 @@ def token_for(scope):
     return token["access_token"]
 
 
-def _api(method, path, body=None, _retried=False):
+RATE_LIMIT_REASONS = {"quotaExceeded", "rateLimitExceeded", "userRateLimitExceeded"}
+
+
+def _api(method, path, body=None, _retried=False, _attempt=0):
     token = _valid_token()
     url = API_BASE + path
     data = json.dumps(body).encode() if body is not None else None
@@ -316,6 +319,13 @@ def _api(method, path, body=None, _retried=False):
         if status == 401 or is_auth_expired(
                 payload.get("error", payload)):
             raise AuthExpired()
+        # A burst of calls (one DELETE per completed task) can hit Google's
+        # per-minute quota; back off and retry instead of failing the run.
+        err = payload.get("error")
+        reasons = {e.get("reason") for e in err.get("errors", [])} if isinstance(err, dict) else set()
+        if status in (403, 429) and reasons & RATE_LIMIT_REASONS and _attempt < 5:
+            time.sleep(2 ** _attempt * 5)
+            return _api(method, path, body, _retried, _attempt + 1)
         # 403 from a valid token means API disabled, missing scope, or a
         # bad resource — never an expired login. Say so precisely.
         raise RuntimeError("Tasks API error: %s" % (raw[:200] or exc))

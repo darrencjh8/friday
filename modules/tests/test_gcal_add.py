@@ -351,6 +351,18 @@ class GcalAddTest(unittest.TestCase):
                     mock.patch("builtins.print"), self.assertRaises(SystemExit):
                 login.main(["login"])
 
+    def test_events_window_covers_sixty_day_lead(self):
+        # wiki-due-reminders checks the calendar up to a claim/collect item
+        # 60 days out; a silent shorter cap blocks the reminder every day.
+        self.save(ALL)
+        with mock.patch("urllib.request.urlopen", self.urlopen), mock.patch("builtins.print"):
+            self.gcal.main(["events", "--days", "61"])
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.requests[-1].full_url).query)
+        span = (self.gcal.datetime.datetime.fromisoformat(query["timeMax"][0])
+                - self.gcal.datetime.datetime.fromisoformat(query["timeMin"][0]))
+        self.assertEqual(span.days, 61)
+
 
 if __name__ == "__main__":
     unittest.main()
+
