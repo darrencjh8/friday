@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -363,7 +364,7 @@ class HttpTests(unittest.TestCase):
         status, ctype, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("text/html", ctype)
-        self.assertIn('BASE+"/api/networth"', body)
+        self.assertIn('BASE+"/networth"', body)
         self.assertEqual(json.loads(self.get("/api/networth")[2]),
                          {"ok": True, "refresh": False})
         self.assertEqual(json.loads(self.get("/api/networth?refresh=1")[2]),
@@ -385,6 +386,389 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.get("/api/networth")
         self.assertEqual(ctx.exception.code, 403)
+
+
+def rich_config():
+    cfg = dict(CONFIG)
+    cfg.update({
+        "group_labels": {"Cash": "Bank accounts"},
+        "retirement": {"cpf": ["pp:Pension"], "epf": [], "srs": []},
+        "bills": [{"name": "Insurance", "amount": 1200,
+                   "due": "2026-04-15"}],
+        "pay_from": "actual:Main:Bank",
+        "pay_day": 25,
+        "friday_app_url": "friday://open?account={key}&reason={reason}",
+        "friday_web_url": "https://example.invalid/friday",
+        "app_links": {"actual:Main:Card": "https://example.invalid/card"},
+        "statement_day": {"actual:Main:Card": 25},
+    })
+    return cfg
+
+
+SPX = [{"date": "2026-01-15", "close": 5000.0},
+       {"date": "2026-02-15", "close": 5100.0},
+       {"date": "2026-03-15", "close": 5200.0}]
+
+
+def bench_model():
+    return {
+        "as_of": "2026-03-15",
+        "total": 1000.0,
+        "groups": {"Investments": 1000.0},
+        "history": [
+            {"date": "2026-01-15", "total": 900.0,
+             "groups": {"Investments": 900.0}},
+            {"date": "2026-02-15", "total": 950.0,
+             "groups": {"Investments": 950.0}},
+            {"date": "2026-03-15", "total": 1000.0,
+             "groups": {"Investments": 1000.0}},
+        ],
+        "fx": {"USD": 1.3, "SGD": 1},
+    }
+
+
+class ProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        self.model, self.details = self.m.build_model(
+            rich_config(), actual_data(), PP_STATUS, TODAY)
+        self.rows = {r["key"]: r for r in self.model["rows"]}
+
+    def test_summary_shape(self):
+        s = self.m.summary_projection(self.model, self.details)
+        self.assertEqual(s["total"], self.model["total"])
+        self.assertAlmostEqual(s["have"], 1300 + 690 + 5000, places=2)
+        self.assertAlmostEqual(s["owe"], 30 + 5000, places=2)
+        self.assertEqual(s["groups"], self.model["groups"])
+        self.assertEqual(s["group_display"]["Cash"], "Bank accounts")
+        self.assertIn("notes", s)
+        self.assertIn("plan", s)
+        self.assertIn("due_refresh_count", s)
+        self.assertIn("movers", s)
+        self.assertIn("group_movers", s)
+        self.assertEqual(s["trend_monthly"], self.model["trend_actual"])
+        self.assertEqual(s["trend_daily"], [])
+
+    def test_retirement_scheme_tags(self):
+        self.assertEqual(self.rows["pp:Pension"]["scheme"], "cpf")
+        self.assertIsNone(self.rows["actual:Main:Bank"]["scheme"])
+        # An unmapped Retirement row stays null, never invented.
+        cfg = dict(rich_config(), retirement={"cpf": [], "epf": [],
+                                              "srs": []})
+        model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
+        rows = {r["key"]: r for r in model["rows"]}
+        self.assertIsNone(rows["pp:Pension"]["scheme"])
+
+    def test_friday_url_not_read(self):
+        cfg = dict(rich_config(), friday_url="https://t.me/example")
+        model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
+        self.assertNotIn("friday_url", model)
+        self.assertEqual(model["friday_app_url"],
+                         "friday://open?account={key}&reason={reason}")
+        self.assertEqual(model["friday_web_url"],
+                         "https://example.invalid/friday")
+
+    def test_refresh_steps_never_mention_telegram(self):
+        for r in self.model["rows"]:
+            for step in r["action"]["steps"]:
+                self.assertNotIn("telegram", step.lower())
+            self.assertNotIn("telegram",
+                             (r["action"]["reason"] or "").lower())
+        for name in ("STEP_STATEMENT", "STEP_BALANCE", "STEP_PRICES",
+                     "STEP_TRADES", "STEP_PP_ACCOUNT"):
+            self.assertNotIn("telegram",
+                             getattr(self.m, name).lower())
+
+    def test_compute_bills(self):
+        plan = self.model["plan"]
+        self.assertEqual(plan["next_pay_day"], "2026-03-25")
+        self.assertEqual(plan["horizon_label"], "pay day")
+        kinds = [b["kind"] for b in plan["bills"]]
+        self.assertIn("card", kinds)
+        self.assertIn("annual", kinds)
+        # Card bill: the Card balance (30) due at the next statement close.
+        card = next(b for b in plan["bills"] if b["kind"] == "card")
+        self.assertAlmostEqual(card["amount"], 30.0)
+        self.assertEqual(card["due"], "2026-03-25")
+        annual = next(b for b in plan["bills"] if b["kind"] == "annual")
+        self.assertEqual(annual["amount"], 1200)
+        self.assertEqual(annual["due"], "2026-04-15")
+        # Due before pay day: the card bill only; the annual one is later.
+        self.assertAlmostEqual(plan["due_total"], 30.0)
+        self.assertTrue(plan["covered"])
+        self.assertEqual(plan["pay_from_name"], "Bank")
+
+    def test_insight_notes_have_routes_and_no_recommendations(self):
+        notes = self.m.insight_notes(self.model, self.details, [])
+        self.assertTrue(notes)
+        for n in notes:
+            self.assertIn("text", n)
+            self.assertIn("route", n)
+            self.assertNotIn("should", n["text"].lower())
+            self.assertNotIn("recommend", n["text"].lower())
+        # The annual bill due next month is noted.
+        self.assertTrue(any("Insurance" in n["text"] for n in notes))
+        # The largest mover (Bank, +500 this month) is noted.
+        self.assertTrue(any("Bank" in n["text"] for n in notes))
+
+    def test_activity_categories_and_paging(self):
+        cat_txns = [
+            tx("a1", "2026-03-01", -20000, category="c1"),
+            tx("a1", "2026-03-02", -5000, category="c2"),
+            tx("a1", "2026-03-03", 100000, category="c1"),
+            tx("a1", "2026-02-01", -10000, category="c1"),
+            tx("a1", "2026-03-04", -3000),
+        ]
+        data = [("Main", "SGD", ACCOUNTS, cat_txns, {"p1": "Grocer"},
+                 {"c1": "Groceries", "c2": "Dining"})]
+        model, details = self.m.build_model(rich_config(), data, PP_STATUS,
+                                            TODAY)
+        a = self.m.activity_projection(model, details, "2026-03", "", 1)
+        self.assertEqual(a["month"], "2026-03")
+        self.assertEqual(a["total_count"], 4)
+        self.assertAlmostEqual(a["money_in"], 1000.0)
+        self.assertAlmostEqual(a["money_out"], 280.0)
+        self.assertAlmostEqual(a["ahead"], 720.0)
+        cats = {c["name"]: c for c in a["categories"]}
+        self.assertAlmostEqual(cats["Groceries"]["total"], 200.0)
+        self.assertAlmostEqual(cats["Groceries"]["prev_total"], 100.0)
+        self.assertAlmostEqual(cats["Groceries"]["change"], 100.0)
+        self.assertAlmostEqual(cats["Dining"]["total"], 50.0)
+        self.assertAlmostEqual(cats["Not sorted yet"]["total"], 30.0)
+        # Paging: 55 transactions, 50 per page (all within the month,
+        # none in the future).
+        many = [tx("a1", "2026-03-%02d" % (i % 15 + 1), -100)
+                for i in range(55)]
+        data = [("Main", "SGD", ACCOUNTS, many, {}, {})]
+        model, details = self.m.build_model(rich_config(), data, PP_STATUS,
+                                            TODAY)
+        p1 = self.m.activity_projection(model, details, "2026-03", "", 1)
+        p2 = self.m.activity_projection(model, details, "2026-03", "", 2)
+        self.assertEqual(p1["total_count"], 55)
+        self.assertEqual(p1["pages"], 2)
+        self.assertEqual(len(p1["transactions"]), 50)
+        self.assertEqual(len(p2["transactions"]), 5)
+
+    def test_activity_month_defaults_to_this_month(self):
+        a = self.m.activity_projection(self.model, self.details,
+                                       "2026-01", "", 1)
+        self.assertEqual(a["month"], "2026-03")
+
+    def test_benchmark_rebased_to_100(self):
+        b = self.m.benchmark_projection("1Y", bench_model(), SPX)
+        self.assertTrue(b["available"])
+        self.assertEqual(b["currency"], "SGD")
+        self.assertEqual(b["return_type"], "price return")
+        self.assertEqual(b["source"], "Stooq ^SPX")
+        self.assertEqual(b["portfolio"]["values"][0], 100.0)
+        self.assertEqual(b["spx"]["values"][0], 100.0)
+        self.assertAlmostEqual(b["portfolio_return"], 1000 / 900 - 1,
+                               places=4)
+        self.assertAlmostEqual(b["spx_return"], 5200 / 5000 - 1, places=4)
+        self.assertAlmostEqual(b["gap"],
+                               b["portfolio_return"] - b["spx_return"],
+                               places=4)
+
+    def test_benchmark_unavailable_reasons(self):
+        self.assertFalse(self.m.benchmark_projection(
+            "1Y", bench_model(), None)["available"])
+        short = dict(bench_model(), history=bench_model()["history"][:1])
+        b = self.m.benchmark_projection("1Y", short, SPX)
+        self.assertFalse(b["available"])
+        self.assertIn("short", b["reason"])
+        nofx = dict(bench_model(), fx={})
+        b = self.m.benchmark_projection("1Y", nofx, SPX)
+        self.assertFalse(b["available"])
+        self.assertIn("USD", b["reason"])
+
+    def test_spx_csv_parsing(self):
+        text = ("Date,Open,High,Low,Close,Volume\n"
+                "2026-03-15,5200,5210,5190,5200,100\n"
+                "bad-row\n"
+                "2026-03-14,5100,5110,5090,5100,100\n"
+                "2026-03-13,, , ,,\n")
+        rows = self.m._parse_spx_csv(text)
+        self.assertEqual(rows, [{"date": "2026-03-14", "close": 5100.0},
+                                {"date": "2026-03-15", "close": 5200.0}])
+
+    def test_spx_cache_file_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "spx.json")
+            self.m.SPX_CACHE = path
+            self.m._spx_cache = {"at": 0.0, "closes": None}
+            self.assertIsNone(self.m.load_spx_cache())
+            now = dt.datetime.now().isoformat(timespec="seconds")
+            with open(path, "w") as f:
+                json.dump({"fetched_at": now, "closes": SPX}, f)
+            self.assertEqual(self.m.load_spx_cache(), SPX)
+            # Stale file (older than the TTL) is ignored.
+            old = (dt.datetime.now() - dt.timedelta(days=2)).isoformat(
+                timespec="seconds")
+            with open(path, "w") as f:
+                json.dump({"fetched_at": old, "closes": SPX}, f)
+            self.m._spx_cache = {"at": 0.0, "closes": None}
+            self.assertIsNone(self.m.load_spx_cache())
+
+
+class NewRoutesTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        model, details = self.m.build_model(
+            rich_config(), actual_data(), PP_STATUS, TODAY)
+        model["history"] = [
+            {"date": "2026-02-15", "total": 1900.0,
+             "groups": {"Cash": 1300.0, "Investments": 600.0}},
+            {"date": "2026-03-01", "total": 1930.0,
+             "groups": {"Cash": 1300.0, "Investments": 630.0}},
+            {"date": "2026-03-15", "total": 1960.0,
+             "groups": {"Cash": 1300.0, "Investments": 690.0}},
+        ]
+        self.model = model
+        self.details = details
+        self.m.current_model = lambda refresh=False: json.dumps(model)
+        self.m._cache["body"] = json.dumps(model)
+        self.m._cache["details"] = details
+        self.m.fetch_spx = lambda: SPX
+        self.server = HTTPServer(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+        self.base = "http://127.0.0.1:%d" % self.server.server_port
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=5) as r:
+            return r.status, r.headers.get("Content-Type"), r.read()
+
+    def test_all_shell_routes_serve_html(self):
+        for path in ("/", "/accounts", "/accounts/actual%3AMain%3ABank",
+                     "/activity", "/plan", "/insights", "/refresh",
+                     "/settings", "/retirement", "/portfolio",
+                     "/allocation"):
+            status, ctype, body = self.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertIn("text/html", ctype, path)
+            self.assertIn(b'id="view"', body, path)
+
+    def test_manifest(self):
+        status, ctype, body = self.get("/manifest.json")
+        self.assertEqual(status, 200)
+        self.assertIn("application/manifest+json", ctype)
+        man = json.loads(body)
+        self.assertEqual(man["name"], "Net Worth")
+        self.assertEqual(man["display"], "standalone")
+        self.assertTrue(man["start_url"])
+        self.assertTrue(any(i["sizes"] == "192x192"
+                            for i in man["icons"]))
+        self.assertTrue(any(i["sizes"] == "512x512"
+                            for i in man["icons"]))
+
+    def test_service_worker_and_icons(self):
+        status, ctype, body = self.get("/sw.js")
+        self.assertEqual(status, 200)
+        self.assertIn("application/javascript", ctype)
+        self.assertIn(b"networth-v1", body)
+        for path, size in (("/icons/icon-192.png", 192),
+                           ("/icons/icon-512.png", 512)):
+            status, ctype, body = self.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertIn("image/png", ctype, path)
+            self.assertTrue(body.startswith(b"\x89PNG\r\n\x1a\n"), path)
+            # IHDR width/height are the requested size.
+            self.assertEqual(int.from_bytes(body[16:20], "big"), size, path)
+            self.assertEqual(int.from_bytes(body[20:24], "big"), size, path)
+
+    def test_api_summary(self):
+        status, ctype, body = self.get("/api/summary")
+        self.assertEqual(status, 200)
+        s = json.loads(body)
+        self.assertAlmostEqual(s["total"], 1960.0, places=2)
+        self.assertEqual(s["group_display"]["Cash"], "Bank accounts")
+        self.assertEqual(s["plan"]["next_pay_day"], "2026-03-25")
+
+    def test_api_activity(self):
+        status, _, body = self.get("/api/activity?month=2026-03")
+        a = json.loads(body)
+        self.assertEqual(a["month"], "2026-03")
+        self.assertEqual(a["total_count"], 3)
+        self.assertAlmostEqual(a["money_out"], 230.0)
+
+    def test_api_benchmark(self):
+        status, _, body = self.get("/api/benchmark?period=1Y")
+        b = json.loads(body)
+        self.assertTrue(b["available"])
+        self.assertEqual(b["portfolio"]["values"][0], 100.0)
+        self.assertEqual(b["return_type"], "price return")
+
+    def test_api_benchmark_unavailable(self):
+        self.m.fetch_spx = lambda: None
+        status, _, body = self.get("/api/benchmark?period=1Y")
+        b = json.loads(body)
+        self.assertFalse(b["available"])
+        self.assertIn("reason", b)
+
+    def test_page_has_hash_redirect_and_no_dialogs(self):
+        page = self.m.PAGE
+        self.assertIn('h.startsWith("#/account/")', page)
+        self.assertIn('to="/accounts/"', page)
+        self.assertIn('h==="#/todo"', page)
+        self.assertIn('to="/refresh"', page)
+        # The mount detector must know the drill-down routes, or a direct
+        # load of /retirement (etc.) is misread as a mount prefix and the
+        # API calls 404.
+        for route in ("/retirement", "/portfolio", "/allocation"):
+            self.assertIn('"%s"' % route, page)
+        self.assertNotIn("alert(", page)
+        self.assertNotIn("confirm(", page)
+        # The only prompt( is the PWA install-prompt API.
+        self.assertEqual(page.count("prompt("), 1)
+        self.assertIn("_bip.prompt()", page)
+
+
+class SWRTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        self.dir = tempfile.TemporaryDirectory()
+        self.m.HISTORY = os.path.join(self.dir.name, "history.json")
+        self.m.load_config = lambda: rich_config()
+        self.calls = []
+        orig_fetch = self.m.fetch_sources
+
+        def counting(config):
+            self.calls.append(time.time())
+            return actual_data(), PP_STATUS, []
+        self.m.fetch_sources = counting
+        self.orig_fetch = orig_fetch
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_stale_cache_served_without_blocking(self):
+        old = json.dumps({"stale": True})
+        self.m._cache.update(at=time.time() - 10000, body=old,
+                             details={}, rebuilding=False)
+        got = self.m.current_model()
+        self.assertEqual(got, old)
+        # Background rebuild runs and refreshes the cache.
+        deadline = time.time() + 5
+        while time.time() < deadline and self.m._cache["body"] == old:
+            time.sleep(0.05)
+        self.assertNotEqual(self.m._cache["body"], old)
+        self.assertTrue(self.calls)
+        body = json.loads(self.m._cache["body"])
+        self.assertIn("total", body)
+
+    def test_refresh_blocks_and_rebuilds(self):
+        old = json.dumps({"stale": True})
+        self.m._cache.update(at=time.time(), body=old,
+                             details={}, rebuilding=False)
+        got = self.m.current_model(refresh=True)
+        self.assertNotEqual(got, old)
+        self.assertTrue(self.calls)
+        self.assertEqual(json.loads(got)["total"],
+                         json.loads(self.m._cache["body"])["total"])
 
 
 if __name__ == "__main__":

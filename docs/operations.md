@@ -108,12 +108,29 @@ Net worth app (`/networth`): read-only stdlib web app that adds up
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
-Performance. Click a group or an account to drill down to its balance history,
-recent transactions (with which are reconciled) or holdings. A "To refresh"
+Performance. Seven screens (Home, Accounts, Activity, Plan, Insights,
+To Refresh, Settings) plus drill-downs (Retirement detail, Portfolio
+detail, Allocation). Each screen loads only what it needs: `/api/summary`
+for Home/Insights, `/api/activity` for paged transactions by month and
+category, `/api/benchmark` for the portfolio vs the S&P 500 (Stooq daily
+closes, cached in `/opt/data/networth/spx.json` for 24 h, price return in
+SGD, both series rebased to 100). The server cache is stale-while-
+revalidate: a stale model is served at once and rebuilt in the background,
+so the app opens fast; `?refresh=1` still forces a blocking rebuild.
+Retirement is CPF + EPF + SRS, mapped in config (`retirement`), shown as
+separate rows only where the source carries the split. The "To refresh"
 list shows each account that needs updating, why (age, or a card statement
-that has closed since the last reconcile), and the step to take, usually
-sending the statement to Friday. Personal settings (budget names, mirrored
-accounts to leave out, group overrides, cross-checks, statement days,
+that has closed since the last reconcile), and the step to take; the
+primary action opens the Friday app (deep link, falling back to the web
+route), the secondary action opens the related bank/broker app — never
+Telegram. Installable PWA: manifest, service worker, and icons served at
+`/manifest.json`, `/sw.js`, `/icons/*`; offline it shows the last-loaded
+figures with their "updated" time, never as live. No database: one user,
+a few dozen accounts, one snapshot a day — JSON files (`config.json`,
+`history.json`, `spx.json`) plus an in-memory cache are enough. Personal
+settings (budget names, mirrored accounts to leave out, group overrides
+and display labels, retirement mapping, cross-checks, statement days,
+bills, pay day and pay-from account, Friday-app and bank/broker links,
 custom refresh steps) live in `/opt/data/networth/config.json`, never
 in the repo; the shape is documented at the top of
 `modules/hermes/scripts/networth-server.py`. Each complete build stores one
