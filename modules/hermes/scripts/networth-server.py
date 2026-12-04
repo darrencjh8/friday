@@ -1299,6 +1299,7 @@ padding:16px;margin-top:14px}
 .grid2>.card{margin-top:0}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}
+.tblwrap{overflow-x:auto}
 th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);
 vertical-align:top}
 th{color:var(--ink2);font-weight:600;white-space:nowrap}
@@ -2265,19 +2266,19 @@ async function viewSettings(){
   const swActive=!!(navigator.serviceWorker&&navigator.serviceWorker.controller);
   $("#view").innerHTML=`
   <section class="card"><h2>Data health</h2>
-  <table><tbody>
+  <div class="tblwrap"><table><tbody>
   <tr><td>Actual Budget</td><td>${actualOk?"Connected":"Not connected"}
   </td></tr><tr><td>Portfolio Performance</td><td>${ppOk?"Connected":
   "Not connected"}</td></tr><tr><td>Last successful read</td><td>${esc(
   gen||"—")}</td></tr><tr><td>Accounts read</td><td>${m.rows.length}</td>
   </tr><tr><td>Cache age</td><td>${ageMin} min (refreshes every 10 min)
-  </td></tr></tbody></table>
-  ${m.checks.length?`<h2 style="margin-top:14px">Cross-checks</h2><table>
+  </td></tr></tbody></table></div>
+  ${m.checks.length?`<h2 style="margin-top:14px">Cross-checks</h2><div class="tblwrap"><table>
   <thead><tr><th>Pair</th><th class="num">A</th><th class="num">B</th><th
   class="num">Difference</th><th>Status</th></tr></thead><tbody>${m.checks
   .map(c=>`<tr><td>${esc(c.label)}</td><td class="num">${fmt(c.a,2)}</td>
   <td class="num">${fmt(c.b,2)}</td><td class="num">${fmt(c.diff,2)}</td>
-  <td>${c.ok?"Match":"Mismatch"}</td></tr>`).join("")}</tbody></table>`:""}
+  <td>${c.ok?"Match":"Mismatch"}</td></tr>`).join("")}</tbody></table></div>`:""}
   </section>
   <section class="card"><h2>Privacy and preferences</h2>
   <div class="filters"><button id="hideBtn2">${hideBal?"Show balances":
