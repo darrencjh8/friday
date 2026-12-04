@@ -24,7 +24,6 @@ OLD_REPLY_BLOCK = '''        reply_to_text = expand_link_entities(message.reply_
                 # didn't quote (#22619). Fall back to the full replied-to message text / caption when no
                 # native quote is present.
                 reply_to_text = None
-        return reply_to_id, reply_to_text
 '''
 
 NEW_REPLY_BLOCK = f'''{ADAPTER_MARKER}
@@ -38,7 +37,6 @@ NEW_REPLY_BLOCK = f'''{ADAPTER_MARKER}
             reply_to_text = expand_link_entities(message.reply_to_message) or None
         if not reply_to_text:
             reply_to_text = rich_message_text(message.reply_to_message) or None
-        return reply_to_id, reply_to_text
 '''
 
 

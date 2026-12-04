@@ -1,6 +1,10 @@
 # Trimmed copy of the upstream TelegramAdapter._reply_context from the pinned
 # nousresearch/hermes-agent:stable image. Helper functions are stubs.
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def expand_quote_link_entities(quote, reply_to_message):
     return getattr(quote, "text", None)
@@ -15,6 +19,8 @@ def rich_message_text(msg):
 
 
 class TelegramAdapter:
+    name = "telegram"
+
     def _reply_context(self, message):
         """``(reply_to_id, reply_to_text)`` for the replied-to message: Telegram's native partial quote
         first, then text/caption (hidden link URLs inlined), rich echo, then the sent index."""
@@ -40,4 +46,11 @@ class TelegramAdapter:
                 # didn't quote (#22619). Fall back to the full replied-to message text / caption when no
                 # native quote is present.
                 reply_to_text = None
+        if not reply_to_text:
+            # The quoted body is unrecoverable: Telegram echoed nothing and the sent index has no
+            # entry. Say so — a silently dropped quote makes the agent answer a question whose
+            # subject it cannot see, and nothing in the logs shows why.
+            logger.warning(
+                "[%s] reply_to_id=%s carries no recoverable text: Telegram echoed no body and the sent index has no entry",
+                self.name, reply_to_id)
         return reply_to_id, reply_to_text
