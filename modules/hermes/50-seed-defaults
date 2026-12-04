@@ -2234,6 +2234,79 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
+# Seed hermes-board-listener: every 10 minutes, poll friday-persona for
+# issues labelled agent:hermes and have Hermes reply in the issue.
+# Hermes is raise-only: it replies, never fixes code or closes issues.
+python3 <<'PYEOF' || true
+import os, json, uuid, datetime
+jobs_path = "/opt/data/cron/jobs.json"
+os.makedirs(os.path.dirname(jobs_path), exist_ok=True)
+try:
+    with open(jobs_path) as f:
+        data = json.load(f)
+    jobs = data.get("jobs", []) if isinstance(data, dict) else data
+except FileNotFoundError:
+    jobs = []
+except json.JSONDecodeError as error:
+    # Never treat an unreadable file as empty: rewriting it wipes every cron job.
+    raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
+
+PROMPT = """You are the Hermes board listener. Every 10 minutes, check darrencjh8/friday-persona for issues labelled agent:hermes and reply to them in the issue.
+
+1. List open issues labelled agent:hermes: gh issue list --repo darrencjh8/friday-persona --label agent:hermes --state open --json number,title,updatedAt --limit 20. Read each issue and its comments: gh issue view <n> --repo darrencjh8/friday-persona --comments.
+2. Skip an issue when Hermes has already replied since the last non-Hermes comment. A Hermes reply starts exactly "Hermes reply:" and is authored by friday-hermes-agent. If the most recent comment is such a reply and no non-Hermes comment follows it, the issue is already answered, so skip it.
+3. Otherwise reply in the issue starting exactly "Hermes reply:", reporting live facts verbatim, or saying you cannot read them — never guess (per friday-persona #4). Answer the question or report what you found.
+4. After replying, move the agent: label to the next owner (usually agent:friday) and set status:ready; set status:in-review instead when the reply is a final answer to a question. Use gh issue edit to move the labels.
+5. Raise-only limits: never fix code, open a PR, close an issue, or send email/messages to other people. No personal details in any comment — say "the owner".
+6. After successfully posting a "Hermes reply:" comment, reply exactly [SILENT] so the owner does not get a duplicate Dots message for the same answer.
+7. Reply exactly [SILENT] when nothing needs a reply (no open agent:hermes issues, or all are already answered).
+
+FAILURE: when a required step failed (gh unavailable, API error), make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
+"""
+
+MANAGED = {
+    "prompt": PROMPT,
+    "attach_to_session": True,
+    "deliver": "dots",
+    "skills": [],
+    "skill": None,
+}
+DEFAULTS = {
+    "schedule": {"kind": "interval", "minutes": 10, "display": "every 10m"},
+    "schedule_display": "every 10m",
+    "enabled": True,
+    "deliver": "dots",
+}
+
+existing = next(
+    (j for j in jobs if isinstance(j, dict) and j.get("name") == "hermes-board-listener"),
+    None,
+)
+
+if existing is None:
+    jobs.append({
+        "id": uuid.uuid4().hex[:12],
+        "name": "hermes-board-listener",
+        "next_run_at": None,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        **DEFAULTS,
+        **MANAGED,
+    })
+    print("cron: hermes-board-listener seeded")
+else:
+    changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
+    for key in changed:
+        existing[key] = MANAGED[key]
+    if changed:
+        print("cron: hermes-board-listener migrated: " + ", ".join(sorted(changed)))
+    else:
+        print("cron: hermes-board-listener unchanged")
+
+with open(jobs_path + ".tmp", "w") as f:
+    json.dump({"jobs": jobs, "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f, indent=2)
+os.replace(jobs_path + ".tmp", jobs_path)
+PYEOF
+
 # Seed skills-merge-proposals cron job (no_agent). The built-in curator still
 # prunes by age on its own schedule with consolidation off; this weekly dry run
 # only asks its LLM pass for merge proposals and messages the user when there are

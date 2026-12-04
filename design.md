@@ -378,6 +378,7 @@ graph TB
 | proactive-tick | `0 8-21 * * *` (hourly 08:00–21:00) | Proactive check-in tick |
 | proactive-tick-volume | `0 9 * * 0` (Sunday 09:00) | Weekly proactive message vs silence count (no_agent) |
 | muse-requests | every 10m | Muse purchase requests from friday-persona as Buy/Refuse cards in Dots (no_agent) |
+| hermes-board-listener | every 10m | Poll friday-persona for agent:hermes issues and reply in the issue |
 
 Jobs are seeded by `modules/hermes/50-seed-defaults`. Schedules are container time (`Asia/Singapore`).
 
