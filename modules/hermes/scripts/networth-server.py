@@ -13,7 +13,7 @@ Allocation. Installable PWA (manifest + service worker + icons).
 
 GET /                      app shell (Home); also /accounts, /accounts/<key>,
                            /activity, /plan, /insights, /refresh, /settings,
-                           /retirement, /portfolio, /allocation
+                           /retirement, /portfolio, /allocation, /forecast
 GET /manifest.json         PWA manifest
 GET /sw.js                 service worker
 GET /icons/icon-192.png    PWA icon
@@ -22,6 +22,7 @@ GET /api/networth          overview model (cached CACHE_SECONDS; ?refresh=1)
 GET /api/summary           Home/Insights projection (small, from one model)
 GET /api/activity          paged transactions + category aggregates
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
+GET /api/forecast          net worth projections at 5/10/20 years
 GET /api/account?key=K     one account: history, transactions or holdings
 GET /health                ok
 
@@ -35,6 +36,9 @@ Config shape (every field optional except budgets):
    "groups": {"pp:Pension": "Retirement"},     # override the default group
    "group_labels": {"Cash": "Bank accounts"},  # display name per group
    "retirement": {"cpf": ["actual:My SGD:CPF"], "epf": [], "srs": []},
+   "cpf_accounts": {"oa": [keys], "sa": [keys], "medisave": [keys],
+                    "ia": [keys]},
+   "forecast": {"annual_contribution": 12000, "expected_return": 0.04},
    "checks": [{"label": "Pension", "a": [keys], "b": [keys]}],
    "statement_day": {"actual:My SGD:Card": 25},  # day the statement closes
    "statement_lag_days": 3,                    # days until it is available
@@ -93,6 +97,12 @@ ACTIVITY_PAGE = 50
 
 ASSET_GROUPS = ["Cash", "Investments", "Retirement", "Other assets"]
 LIABILITY_GROUPS = ["Credit cards", "Loans"]
+
+# Condo affordability: 25% downpayment (MAS max LTV 75% for a first
+# property) + 6% stamp duty / legal fees (conservative planning figure;
+# assumes no ABSD, i.e. a first property for a Singapore citizen).
+DOWNPAYMENT_PCT = 0.25
+COSTS_PCT = 0.06
 
 STEP_STATEMENT = ("Send the latest statement PDF to Friday, or let the "
                   "eStatement email arrive. Friday reconciles it in Actual.")
@@ -533,6 +543,10 @@ def build_model(config, actual_data, pp_status, today, errors=()):
     for scheme, keys in (config.get("retirement") or {}).items():
         for k in keys or []:
             scheme_by_key[k] = scheme
+    cpf_sub_by_key = {}
+    for sub, keys in (config.get("cpf_accounts") or {}).items():
+        for k in keys or []:
+            cpf_sub_by_key[k] = sub
     rates = dict((pp_status or {}).get("summary", {}).get("fx_rates_used")
                  or {})
     rates.update(config.get("fx_fallback", {}))
@@ -562,6 +576,10 @@ def build_model(config, actual_data, pp_status, today, errors=()):
         r["display_group"] = group_labels.get(r["group"], r["group"])
         r["scheme"] = (scheme_by_key.get(r["key"])
                        if r["group"] == "Retirement" else None)
+        # CPF sub-account (oa/sa/medisave/ia) only when the row is a CPF
+        # scheme row and its key is mapped; never guessed from a total.
+        r["cpf_sub"] = (cpf_sub_by_key.get(r["key"])
+                        if r["scheme"] == "cpf" else None)
         if r["source"] == "Actual":
             r["fresh"] = freshness(r["reconciled"], today, fresh_days,
                                    stale_days)
@@ -950,12 +968,52 @@ def summary_projection(model, details):
                 "change": change})
     group_movers.sort(key=lambda x: -abs(x["change"]))
     group_movers = group_movers[:6]
+    # Liquid cash (Cash group; Retirement is a separate group) and the
+    # housing budget (CPF OA + CPF IA + liquid cash). Unmapped CPF parts
+    # are named, never estimated from a total.
+    liquid_cash = round(model["groups"].get("Cash", 0.0), 2)
+    oa_total = round(sum(r["sgd"] for r in model["rows"]
+                         if r.get("cpf_sub") == "oa" and r["counted"]), 2)
+    ia_total = round(sum(r["sgd"] for r in model["rows"]
+                         if r.get("cpf_sub") == "ia" and r["counted"]), 2)
+    housing_budget = round(oa_total + ia_total + liquid_cash, 2)
+    housing_missing = []
+    if not any(r.get("cpf_sub") == "oa" and r["counted"]
+               for r in model["rows"]):
+        housing_missing.append("oa")
+    if not any(r.get("cpf_sub") == "ia" and r["counted"]
+               for r in model["rows"]):
+        housing_missing.append("ia")
+    # Condo affordability: 25% down + 6% stamp duty/legal on the housing
+    # budget; the loan is 75% of the max price (75% LTV). Facts only.
+    affordability = {"downpayment_pct": DOWNPAYMENT_PCT,
+                     "costs_pct": COSTS_PCT,
+                     "debts": owe, "assets": have}
+    if have > 0:
+        affordability["debt_asset_ratio"] = round(owe / have, 4)
+    if housing_budget > 0:
+        max_price = round(housing_budget / (DOWNPAYMENT_PCT + COSTS_PCT), 2)
+        affordability.update({
+            "max_price": max_price,
+            "downpayment": round(max_price * DOWNPAYMENT_PCT, 2),
+            "costs": round(max_price * COSTS_PCT, 2),
+            "loan": round(max_price * (1 - DOWNPAYMENT_PCT), 2)})
+    else:
+        affordability["reason"] = (
+            "Housing budget not available yet — map CPF Ordinary / "
+            "Investment Account in config cpf_accounts")
     return {
         "as_of": as_of,
         "generated_at": model.get("generated_at"),
         "total": model["total"],
         "have": have,
         "owe": owe,
+        "liquid_cash": liquid_cash,
+        "housing_budget": housing_budget,
+        "housing_parts": {"oa": oa_total, "ia": ia_total,
+                          "liquid_cash": liquid_cash},
+        "housing_missing": housing_missing,
+        "affordability": affordability,
         "change_month": change_month,
         "change_month_since": prev_month["date"] if prev_month else None,
         "change_day": change_day,
@@ -1117,6 +1175,66 @@ def benchmark_projection(period, model, spx=None):
             "portfolio_return": round(p_ret, 4),
             "spx_return": round(s_ret, 4),
             "gap": round(p_ret - s_ret, 4)}
+
+
+def forecast_projection(model, config):
+    """Project the net worth total 5/10/20 years out (not advice).
+
+    Compound growth of the current total plus an end-of-year annuity for
+    the annual contribution. Pure function (no I/O). `config` carries the
+    optional `forecast` key; when it is absent the defaults apply and are
+    labelled as assumptions, never presented as fact.
+    """
+    total = model["total"]
+    fc = (config or {}).get("forecast") or {}
+    try:
+        r = float(fc.get("expected_return", 0.04))
+    except (TypeError, ValueError):
+        r = 0.04
+    # Annual contribution: from config, else the recent net-worth pace
+    # (total change over the available daily snapshots, annualised), else 0.
+    history = model.get("history") or []
+    if fc.get("annual_contribution") is not None:
+        try:
+            contrib = float(fc["annual_contribution"])
+        except (TypeError, ValueError):
+            contrib = 0.0
+        source = "config"
+        window_days = None
+    elif len(history) >= 2:
+        try:
+            first = dt.date.fromisoformat(history[0]["date"])
+            last = dt.date.fromisoformat(history[-1]["date"])
+            days = (last - first).days
+        except (KeyError, ValueError):
+            days = 0
+        if days > 0:
+            contrib = round((history[-1]["total"] - history[0]["total"])
+                            * 365 / days, 2)
+            source = "history"
+            window_days = days
+        else:
+            contrib = 0.0
+            source = "none"
+            window_days = None
+    else:
+        contrib = 0.0
+        source = "none"
+        window_days = None
+    horizons = []
+    for n in (5, 10, 20):
+        if r != 0:
+            value = total * (1 + r) ** n + contrib * (((1 + r) ** n - 1) / r)
+        else:
+            value = total + contrib * n
+        horizons.append({"years": n, "total": round(value, 2)})
+    assumptions = {"annual_contribution": contrib,
+                   "expected_return": r,
+                   "contribution_source": source}
+    if window_days is not None:
+        assumptions["history_days"] = window_days
+    return {"current": round(total, 2), "assumptions": assumptions,
+            "horizons": horizons}
 
 
 def default_gateway(route_file="/proc/net/route"):
@@ -1404,7 +1522,7 @@ const $=s=>document.querySelector(s);
 function mountAndRoute(){
   let p=location.pathname.replace(/\/+$/,"")||"/";
   const suf=["/activity","/plan","/insights","/refresh","/settings",
-    "/accounts","/retirement","/portfolio","/allocation"];
+    "/accounts","/retirement","/portfolio","/allocation","/forecast"];
   for(const s of suf){
     if(p===s)return{mount:"",route:s};
     if(p.endsWith(s))return{mount:p.slice(0,p.length-s.length),route:s};
@@ -1417,10 +1535,12 @@ const MR=mountAndRoute(),MOUNT=MR.mount;
 const BASE=MOUNT+"/api";
 const NAV=[["/","Home","⌂"],["/accounts","Accounts","▦"],
   ["/activity","Activity","◔"],["/plan","Plan","☰"],
-  ["/insights","Insights","✦"],["/refresh","To refresh","↻"],
+  ["/insights","Insights","✦"],["/forecast","Forecast","↗"],
+  ["/refresh","To refresh","↻"],
   ["/settings","Settings","⚙"]];
 const TITLES={"/":"Home","/accounts":"Accounts","/activity":"Activity",
-  "/plan":"Plan","/insights":"Insights","/refresh":"To refresh",
+  "/plan":"Plan","/insights":"Insights","/forecast":"Forecast",
+  "/refresh":"To refresh",
   "/settings":"Settings","/retirement":"Retirement","/portfolio":"Portfolio",
   "/allocation":"Allocation"};
 const fmt=(v,d=0)=>hideBal?"S$ ••••":v==null?"–":(v<0?"-":"")+"S$"+
@@ -1488,7 +1608,8 @@ function renderNav(cur){
   $("#moreTab").onclick=e=>{e.preventDefault();
     const mm=$("#moreMenu");
     mm.style.display=mm.style.display==="block"?"none":"block";
-    mm.innerHTML=[["/insights","Insights"],["/refresh","To refresh"],
+    mm.innerHTML=[["/insights","Insights"],["/forecast","Forecast"],
+      ["/refresh","To refresh"],
       ["/settings","Settings"]].map(([r,t])=>
       `<a href="${MOUNT+r}">${t}${r==="/refresh"&&due?` (${due})`:""}</a>`)
       .join("");};
@@ -1729,6 +1850,9 @@ async function viewHome(){
   const plan=m.plan||{};
   const dueList=(M?M.rows:[]).filter(r=>r.action.due);
   const worst=dueList.sort((a,b)=>(b.fresh.days??1e9)-(a.fresh.days??1e9))[0];
+  const missLabel={oa:"CPF Ordinary Account",ia:"CPF Investment Account"};
+  const miss=(s.housing_missing||[]).map(x=>missLabel[x]||x).join(" and ");
+  const hp=s.housing_parts||{};
   $("#view").innerHTML=`
   <section class="card"><div class="sub">Net worth (SGD)</div>
   <div class="hero">${fmt(s.total)}</div>
@@ -1756,6 +1880,20 @@ async function viewHome(){
     .next_pay_day?` by ${esc(plan.next_pay_day)}`:""}</div>
   <div style="margin-top:8px"><a href="${MOUNT}/plan">See Plan →</a></div>
   </section></div>
+  <div class="row2"><section class="card" style="margin-top:0">
+  <h2>Liquid cash</h2>
+  <div class="hero" style="font-size:1.6rem">${fmt(s.liquid_cash)}</div>
+  <div class="sub">Bank accounts (Cash group) — retirement is separate.</div>
+  <div style="margin-top:8px"><a href="${MOUNT}/accounts?group=Cash">See
+  bank accounts →</a></div></section>
+  <section class="card" style="margin-top:0"><h2>Housing budget</h2>
+  <div class="hero" style="font-size:1.6rem">${fmt(s.housing_budget)}</div>
+  <div class="sub">CPF Ordinary Account ${fmt(hp.oa)} + CPF Investment
+  Account ${fmt(hp.ia)} + liquid cash ${fmt(hp.liquid_cash)}</div>
+  ${miss?`<div class="sub">${esc(miss)} not mapped in config <span
+  class="pill">cpf_accounts</span> — map it to include it.</div>`:""}
+  <div style="margin-top:8px"><a href="${MOUNT}/plan">See the affordability
+  card →</a></div></section></div>
   <section class="card"><h2>Needs refresh</h2>
   ${s.due_refresh_count?`<p>${s.due_refresh_count} account${s
     .due_refresh_count>1?"s":""} due${worst?` — worst first: ${esc(
@@ -2055,6 +2193,7 @@ async function viewPlan(){
   try{await ensureSummary();}catch(e){
     $("#view").innerHTML=errCard(e,"route()");return;}
   const plan=S.plan||{};
+  const aff=S.affordability||{};
   const bills=[...(plan.bills||[])];
   const cards=bills.filter(b=>b.kind==="card").sort((a,b)=>
     a.due<b.due?-1:1);
@@ -2079,6 +2218,20 @@ async function viewPlan(){
   <section class="card"><h2>Annual bills</h2>${annual.length?annual.map(
     billRow).join(""):`<p class="muted">No annual bills configured. Add them
     in config <span class="pill">bills</span> to see them here.</p>`}</section>
+  <section class="card"><h2>Condo affordability</h2>
+  ${aff.max_price!=null?`
+  <div class="hero" style="font-size:1.6rem">${fmt(aff.max_price)}</div>
+  <div class="sub">At 25% down + 6% stamp duty/legal, a housing budget of
+  ${fmt(S.housing_budget)} buys at most this much — ${fmt(aff.downpayment)}
+  down, ${fmt(aff.costs)} costs, ${fmt(aff.loan)} loan.</div>
+  ${aff.debt_asset_ratio!=null?`<div class="sub">Debts ${fmt(aff.debts)} /
+  assets ${fmt(aff.assets)} = ${(aff.debt_asset_ratio*100).toFixed(1)}%.
+  </div>`:""}
+  <div class="sub">A calculator, not advice — 25% is the minimum
+  downpayment at 75% LTV; 6% is a planning figure for stamp duty and legal
+  fees, assuming no ABSD.</div>`:`
+  <p class="muted">${esc(aff.reason||"Housing budget not available yet.")}
+  </p>`}</section>
   <section class="card"><h2>Budgets and goals</h2><p class="muted">Not
     available yet — they will appear here once there is a source for them
     (Phase 2).</p></section>`;
@@ -2123,7 +2276,8 @@ async function viewInsights(){
     }>${esc(g)}</option>`).join("")}</select>`:""}</div>
   <div id="ichart"></div>
   <div class="sub">Daily tracking since ${esc(dStart)} · month-end series
-  is the 24-month Actual history. The two are never mixed.</div></section>
+  is the 24-month Actual history. The two are never mixed.</div>
+  <div style="margin-top:8px"><a href="${MOUNT}/forecast">See the forecast →</a></div></section>
   <section class="card"><h2>What moved the total</h2>
   ${gmovers.length?`<h2 style="margin-top:10px">By group</h2>${gmovers.map(
     g=>`<div style="display:flex;justify-content:space-between;gap:8px;
@@ -2314,6 +2468,8 @@ async function viewRetirement(){
   const total=rows.filter(r=>r.counted).reduce((s,r)=>s+r.sgd,0);
   const schemes=["cpf","epf","srs"];
   const sname={cpf:"CPF",epf:"EPF (Malaysia)",srs:"SRS"};
+  const subLabel={oa:"Ordinary Account",sa:"Special Account",
+    medisave:"MediSave",ia:"Investment Account"};
   const sec=schemes.map(sc=>{
     const srows=rows.filter(r=>r.scheme===sc);
     if(!srows.length)return "";
@@ -2323,7 +2479,7 @@ async function viewRetirement(){
     ${srows.map(r=>`<div style="display:flex;justify-content:space-between;
     gap:8px;padding:7px 0;border-bottom:1px solid var(--line)"><span><a
     href="${MOUNT}/accounts/${enc(r.key)}">${esc(r.name)}</a><div
-    class="sub">${r.source==="Actual"?`${num(r.balance)} ${esc(r.currency)}
+    class="sub">${r.cpf_sub?esc(subLabel[r.cpf_sub]||r.cpf_sub)+" · ":""}${r.source==="Actual"?`${num(r.balance)} ${esc(r.currency)}
     `:Object.entries(r.values||{}).map(([c,v])=>`${num(v)} ${esc(c)}`)
     .join(" + ")}</div></span><span class="num">${fmt(r.sgd,2)}</span>
     </div>`).join("")}</section>`;
@@ -2346,7 +2502,8 @@ async function viewRetirement(){
   <section class="card"><p class="sub">Splits are shown only where the
   source carries them as separate accounts. A single total renders as a
   single total — never estimated. Full Retirement Sum progress and top-up
-  what-ifs are Phase 2.</p></section>`;
+  what-ifs are Phase 2.</p>
+  <div style="margin-top:8px"><a href="${MOUNT}/forecast">Projected →</a></div></section>`;
   showBanners();renderNav("/accounts");
 }
 async function viewPortfolio(){
@@ -2493,6 +2650,43 @@ async function viewAllocation(){
   <p class="sub">A SGD total never hides FX concentration.</p></section>`;
   showBanners();renderNav("/");
 }
+async function viewForecast(){
+  $("#screenTitle").textContent="Forecast";
+  $("#crumbs").innerHTML=`<a href="${MOUNT}/">Home</a> / Forecast`;
+  $("#view").innerHTML=skeleton(3);
+  renderNav("/forecast");
+  let f;
+  try{f=await jget(BASE+"/forecast");}catch(e){
+    $("#view").innerHTML=errCard(e,"route()");return;}
+  const a=f.assumptions||{};
+  const contribNote=a.contribution_source==="config"?
+    "from config":a.contribution_source==="history"?
+    `based on your recent net-worth change over the last ${a.history_days||"—"} days`:
+    "no contribution assumed";
+  const labels=["Now","5 years","10 years","20 years"];
+  const values=[f.current,...f.horizons.map(h=>h.total)];
+  $("#view").innerHTML=`
+  <section class="card"><div class="sub">Projection, not financial advice</div>
+  <div class="hero">${fmt(f.current)}</div>
+  <div class="sub">Net worth today. The projections below compound it at
+  the assumed return, plus the assumed yearly addition.</div></section>
+  <section class="card"><h2>Projected net worth</h2>
+  <div id="fchart"></div>
+  ${f.horizons.map(h=>`<div style="display:flex;justify-content:space-between;
+  gap:8px;padding:7px 0;border-bottom:1px solid var(--line)"><span>In ${h.years}
+  years</span><span class="num">${fmt(h.total)}</span></div>`).join("")}
+  </section>
+  <section class="card"><h2>Assumptions</h2>
+  <div class="sub">Assumes ${fmt(a.annual_contribution)}/year added and
+  ${(a.expected_return*100).toFixed(1)}%/year return — ${esc(contribNote)}.
+  Set them in config <span class="pill">forecast</span>.</div>
+  <div class="sub">A projection, not a prediction and not advice. It
+  applies one blended return to the whole total; it does not model
+  per-group rates, taxes, or fees.</div></section>`;
+  line($("#fchart"),labels,values,"Projected net worth",
+    "Not enough data to project yet.");
+  showBanners();renderNav("/forecast");
+}
 
 function route(){
   // Old hash redirect: #/ -> /, #/group/<name> -> /accounts?group=<name>,
@@ -2522,6 +2716,7 @@ function route(){
   else if(r==="/retirement")viewRetirement();
   else if(r==="/portfolio")viewPortfolio();
   else if(r==="/allocation")viewAllocation();
+  else if(r==="/forecast")viewForecast();
   else{$("#screenTitle").textContent="Not found";
     $("#view").innerHTML=`<p class="muted">This page does not exist.
     <a href="${MOUNT}/">Go home</a>.</p>`;renderNav("");}
@@ -2599,7 +2794,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._shell()
             elif path in ("/accounts", "/activity", "/plan", "/insights",
                           "/refresh", "/settings", "/retirement",
-                          "/portfolio", "/allocation"):
+                          "/portfolio", "/allocation", "/forecast"):
                 self._shell()
             elif path.startswith("/accounts/"):
                 self._shell()
@@ -2631,6 +2826,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
                     q.get("period", ["1Y"])[0], model))
+            elif path == "/api/forecast":
+                model = _current_model_dict(self._refresh_flag(q))
+                self._json(forecast_projection(model, load_config()))
             elif path == "/api/account":
                 key = q.get("key", [""])[0]
                 if not key:

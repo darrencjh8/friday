@@ -77,6 +77,12 @@ PP_STATUS = {
     "accounts": [
         {"name": "Pension", "currency": "SGD", "balance": 5000.0,
          "last_transaction_date": "2026-03-10"},
+        {"name": "CPF OA", "currency": "SGD", "balance": 20000.0,
+         "last_transaction_date": "2026-03-10"},
+        {"name": "CPF SA", "currency": "SGD", "balance": 10000.0,
+         "last_transaction_date": "2026-03-10"},
+        {"name": "CPF Investment Account", "currency": "SGD",
+         "balance": 5000.0, "last_transaction_date": "2026-03-10"},
         {"name": "Empty", "currency": "SGD", "balance": 0.0,
          "last_transaction_date": None},
         {"name": "Cash mirror", "currency": "SGD", "balance": 1300.0,
@@ -87,7 +93,9 @@ PP_STATUS = {
 CONFIG = {
     "budgets": [{"id": "Main", "currency": "SGD"}],
     "exclude": ["pp:Cash mirror", "actual:Main:Mirror"],
-    "groups": {"pp:Pension": "Retirement"},
+    "groups": {"pp:Pension": "Retirement", "pp:CPF OA": "Retirement",
+               "pp:CPF SA": "Retirement",
+               "pp:CPF Investment Account": "Retirement"},
     "min_refresh_sgd": 10,
     "checks": [{"label": "Bank vs mirror", "a": ["actual:Main:Bank"],
                 "b": ["pp:Cash mirror"]}],
@@ -181,14 +189,15 @@ class ModelTests(unittest.TestCase):
 
     def test_total_excludes_mirrors(self):
         # Bank 1300 + Card -30 + Loan -5000 + Broker A 260 + Broker B 430
-        # + Pension 5000; mirrors (Actual 100, PP 1300) not counted.
-        self.assertAlmostEqual(self.model["total"], 1960.0, places=2)
+        # + Pension 5000 + CPF OA 20000 + CPF SA 10000 + CPF IA 5000;
+        # mirrors (Actual 100, PP 1300) not counted.
+        self.assertAlmostEqual(self.model["total"], 36960.0, places=2)
         g = self.model["groups"]
         self.assertAlmostEqual(g["Cash"], 1300.0)
         self.assertAlmostEqual(g["Credit cards"], -30.0)
         self.assertAlmostEqual(g["Loans"], -5000.0)
         self.assertAlmostEqual(g["Investments"], 690.0)
-        self.assertAlmostEqual(g["Retirement"], 5000.0)
+        self.assertAlmostEqual(g["Retirement"], 40000.0)
         self.assertNotIn("Other assets", g)
 
     def test_rows_keep_not_counted_with_freshness(self):
@@ -392,7 +401,12 @@ def rich_config():
     cfg = dict(CONFIG)
     cfg.update({
         "group_labels": {"Cash": "Bank accounts"},
-        "retirement": {"cpf": ["pp:Pension"], "epf": [], "srs": []},
+        "retirement": {"cpf": ["pp:Pension", "pp:CPF OA", "pp:CPF SA",
+                               "pp:CPF Investment Account"],
+                       "epf": [], "srs": []},
+        "cpf_accounts": {"oa": ["pp:CPF OA"], "sa": ["pp:CPF SA"],
+                         "medisave": [],
+                         "ia": ["pp:CPF Investment Account"]},
         "bills": [{"name": "Insurance", "amount": 1200,
                    "due": "2026-04-15"}],
         "pay_from": "actual:Main:Bank",
@@ -437,7 +451,7 @@ class ProjectionTests(unittest.TestCase):
     def test_summary_shape(self):
         s = self.m.summary_projection(self.model, self.details)
         self.assertEqual(s["total"], self.model["total"])
-        self.assertAlmostEqual(s["have"], 1300 + 690 + 5000, places=2)
+        self.assertAlmostEqual(s["have"], 1300 + 690 + 40000, places=2)
         self.assertAlmostEqual(s["owe"], 30 + 5000, places=2)
         self.assertEqual(s["groups"], self.model["groups"])
         self.assertEqual(s["group_display"]["Cash"], "Bank accounts")
@@ -458,6 +472,146 @@ class ProjectionTests(unittest.TestCase):
         model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
         rows = {r["key"]: r for r in model["rows"]}
         self.assertIsNone(rows["pp:Pension"]["scheme"])
+
+    def test_cpf_sub_tags(self):
+        self.assertEqual(self.rows["pp:CPF OA"]["cpf_sub"], "oa")
+        self.assertEqual(self.rows["pp:CPF SA"]["cpf_sub"], "sa")
+        self.assertEqual(self.rows["pp:CPF Investment Account"]["cpf_sub"],
+                         "ia")
+        # A CPF row not in cpf_accounts stays null, never guessed.
+        self.assertIsNone(self.rows["pp:Pension"]["cpf_sub"])
+        self.assertIsNone(self.rows["actual:Main:Bank"]["cpf_sub"])
+        # A key in cpf_accounts whose scheme is not cpf gets no sub-tag.
+        cfg = dict(rich_config(),
+                   cpf_accounts={"oa": ["actual:Main:Bank"], "sa": [],
+                                 "medisave": [], "ia": []})
+        model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
+        rows = {r["key"]: r for r in model["rows"]}
+        self.assertIsNone(rows["actual:Main:Bank"]["cpf_sub"])
+
+    def test_liquid_cash_and_housing_budget(self):
+        s = self.m.summary_projection(self.model, self.details)
+        # Liquid cash is the Cash group total; Retirement is separate.
+        self.assertAlmostEqual(s["liquid_cash"], 1300.0, places=2)
+        # Housing budget = OA + IA + liquid cash, with the parts shown.
+        self.assertAlmostEqual(s["housing_budget"], 20000 + 5000 + 1300,
+                               places=2)
+        self.assertAlmostEqual(s["housing_parts"]["oa"], 20000.0, places=2)
+        self.assertAlmostEqual(s["housing_parts"]["ia"], 5000.0, places=2)
+        self.assertAlmostEqual(s["housing_parts"]["liquid_cash"], 1300.0,
+                               places=2)
+        self.assertEqual(s["housing_missing"], [])
+
+    def test_housing_budget_names_unmapped_parts(self):
+        # IA unmapped: the budget is only OA + liquid cash, and IA is named.
+        cfg = dict(rich_config(), cpf_accounts={"oa": ["pp:CPF OA"],
+                                                "sa": ["pp:CPF SA"],
+                                                "medisave": [], "ia": []})
+        model, details = self.m.build_model(cfg, actual_data(), PP_STATUS,
+                                            TODAY)
+        s = self.m.summary_projection(model, details)
+        self.assertAlmostEqual(s["housing_budget"], 20000 + 1300, places=2)
+        self.assertEqual(s["housing_missing"], ["ia"])
+        # Nothing mapped: the budget is just liquid cash.
+        cfg = dict(rich_config(), cpf_accounts={"oa": [], "sa": [],
+                                                "medisave": [], "ia": []})
+        model, details = self.m.build_model(cfg, actual_data(), PP_STATUS,
+                                            TODAY)
+        s = self.m.summary_projection(model, details)
+        self.assertAlmostEqual(s["housing_budget"], 1300.0, places=2)
+        self.assertEqual(s["housing_missing"], ["oa", "ia"])
+
+    def test_affordability(self):
+        s = self.m.summary_projection(self.model, self.details)
+        a = s["affordability"]
+        # Housing budget 26300; max price = budget / (0.25 + 0.06).
+        max_price = 26300 / 0.31
+        self.assertAlmostEqual(a["max_price"], max_price, places=2)
+        self.assertAlmostEqual(a["downpayment"], max_price * 0.25, places=2)
+        self.assertAlmostEqual(a["costs"], max_price * 0.06, places=2)
+        self.assertAlmostEqual(a["loan"], max_price * 0.75, places=2)
+        self.assertAlmostEqual(a["downpayment_pct"], 0.25, places=2)
+        self.assertAlmostEqual(a["costs_pct"], 0.06, places=2)
+        # Debt/asset ratio = (cards + loans) / assets.
+        self.assertAlmostEqual(a["debt_asset_ratio"], 5030 / 41990,
+                               places=4)
+        self.assertAlmostEqual(a["debts"], 5030.0, places=2)
+        self.assertAlmostEqual(a["assets"], 41990.0, places=2)
+
+    def test_affordability_without_budget_has_no_max_price(self):
+        cfg = dict(rich_config(), cpf_accounts={"oa": [], "sa": [],
+                                                "medisave": [], "ia": []},
+                   exclude=["pp:Cash mirror", "actual:Main:Mirror",
+                            "actual:Main:Bank"])
+        model, details = self.m.build_model(cfg, actual_data(), PP_STATUS,
+                                            TODAY)
+        s = self.m.summary_projection(model, details)
+        self.assertAlmostEqual(s["housing_budget"], 0.0, places=2)
+        self.assertNotIn("max_price", s["affordability"])
+        self.assertIn("reason", s["affordability"])
+
+    def test_affordability_ratio_omitted_when_no_assets(self):
+        cfg = dict(rich_config(),
+                   exclude=["pp:Cash mirror", "actual:Main:Mirror",
+                            "actual:Main:Bank", "pp:Pension",
+                            "pp:CPF OA", "pp:CPF SA",
+                            "pp:CPF Investment Account",
+                            "pp-portfolio:Broker A",
+                            "pp-portfolio:Broker B"])
+        model, details = self.m.build_model(cfg, actual_data(), PP_STATUS,
+                                            TODAY)
+        s = self.m.summary_projection(model, details)
+        self.assertNotIn("debt_asset_ratio", s["affordability"])
+
+    def test_forecast_formula(self):
+        # Hand-computed: total 100000, r=0.04, C=0 -> 5y = 100000*1.04^5.
+        model = {"total": 100000.0, "history": []}
+        cfg = {"forecast": {"annual_contribution": 0,
+                            "expected_return": 0.04}}
+        f = self.m.forecast_projection(model, cfg)
+        self.assertEqual(f["current"], 100000.0)
+        self.assertEqual([h["years"] for h in f["horizons"]], [5, 10, 20])
+        self.assertAlmostEqual(f["horizons"][0]["total"],
+                               100000 * 1.04 ** 5, places=2)
+        self.assertAlmostEqual(f["horizons"][1]["total"],
+                               100000 * 1.04 ** 10, places=2)
+        self.assertAlmostEqual(f["horizons"][2]["total"],
+                               100000 * 1.04 ** 20, places=2)
+        self.assertEqual(f["assumptions"]["expected_return"], 0.04)
+        self.assertEqual(f["assumptions"]["annual_contribution"], 0)
+
+    def test_forecast_linear_when_return_zero(self):
+        model = {"total": 100000.0, "history": []}
+        cfg = {"forecast": {"annual_contribution": 12000,
+                            "expected_return": 0}}
+        f = self.m.forecast_projection(model, cfg)
+        self.assertAlmostEqual(f["horizons"][0]["total"],
+                               100000 + 12000 * 5, places=2)
+        self.assertAlmostEqual(f["horizons"][1]["total"],
+                               100000 + 12000 * 10, places=2)
+        self.assertAlmostEqual(f["horizons"][2]["total"],
+                               100000 + 12000 * 20, places=2)
+
+    def test_forecast_defaults(self):
+        # No forecast config: 4% return; contribution from history.
+        model = {"total": 100000.0,
+                 "history": [{"date": "2026-01-15", "total": 90000.0},
+                             {"date": "2026-03-15", "total": 100000.0}]}
+        f = self.m.forecast_projection(model, {})
+        self.assertEqual(f["assumptions"]["expected_return"], 0.04)
+        # 10000 over 59 days (Jan 15 -> Mar 15), annualised.
+        self.assertAlmostEqual(
+            f["assumptions"]["annual_contribution"],
+            10000 * 365 / 59, places=2)
+        # Too-short history: contribution defaults to 0.
+        f2 = self.m.forecast_projection({"total": 100000.0, "history": []},
+                                        {})
+        self.assertEqual(f2["assumptions"]["annual_contribution"], 0)
+        self.assertEqual(f2["assumptions"]["expected_return"], 0.04)
+        f3 = self.m.forecast_projection(
+            {"total": 100000.0,
+             "history": [{"date": "2026-03-15", "total": 100000.0}]}, {})
+        self.assertEqual(f3["assumptions"]["annual_contribution"], 0)
 
     def test_friday_url_not_read(self):
         cfg = dict(rich_config(), friday_url="https://t.me/example")
@@ -616,12 +770,15 @@ class NewRoutesTests(unittest.TestCase):
         model, details = self.m.build_model(
             rich_config(), actual_data(), PP_STATUS, TODAY)
         model["history"] = [
-            {"date": "2026-02-15", "total": 1900.0,
-             "groups": {"Cash": 1300.0, "Investments": 600.0}},
-            {"date": "2026-03-01", "total": 1930.0,
-             "groups": {"Cash": 1300.0, "Investments": 630.0}},
-            {"date": "2026-03-15", "total": 1960.0,
-             "groups": {"Cash": 1300.0, "Investments": 690.0}},
+            {"date": "2026-02-15", "total": 36900.0,
+             "groups": {"Cash": 1300.0, "Investments": 600.0,
+                        "Retirement": 40000.0}},
+            {"date": "2026-03-01", "total": 36930.0,
+             "groups": {"Cash": 1300.0, "Investments": 630.0,
+                        "Retirement": 40000.0}},
+            {"date": "2026-03-15", "total": 36960.0,
+             "groups": {"Cash": 1300.0, "Investments": 690.0,
+                        "Retirement": 40000.0}},
         ]
         self.model = model
         self.details = details
@@ -646,7 +803,7 @@ class NewRoutesTests(unittest.TestCase):
         for path in ("/", "/accounts", "/accounts/actual%3AMain%3ABank",
                      "/activity", "/plan", "/insights", "/refresh",
                      "/settings", "/retirement", "/portfolio",
-                     "/allocation"):
+                     "/allocation", "/forecast"):
             status, ctype, body = self.get(path)
             self.assertEqual(status, 200, path)
             self.assertIn("text/html", ctype, path)
@@ -684,7 +841,7 @@ class NewRoutesTests(unittest.TestCase):
         status, ctype, body = self.get("/api/summary")
         self.assertEqual(status, 200)
         s = json.loads(body)
-        self.assertAlmostEqual(s["total"], 1960.0, places=2)
+        self.assertAlmostEqual(s["total"], 36960.0, places=2)
         self.assertEqual(s["group_display"]["Cash"], "Bank accounts")
         self.assertEqual(s["plan"]["next_pay_day"], "2026-03-25")
 
@@ -709,6 +866,28 @@ class NewRoutesTests(unittest.TestCase):
         self.assertFalse(b["available"])
         self.assertIn("reason", b)
 
+    def test_api_forecast(self):
+        self.m.load_config = lambda: {}
+        status, _, body = self.get("/api/forecast")
+        self.assertEqual(status, 200)
+        f = json.loads(body)
+        self.assertEqual(f["current"], 36960.0)
+        self.assertEqual([h["years"] for h in f["horizons"]], [5, 10, 20])
+        self.assertEqual(f["assumptions"]["expected_return"], 0.04)
+        # Contribution from the 3-snapshot history: +60 over 28 days.
+        self.assertAlmostEqual(f["assumptions"]["annual_contribution"],
+                               60 * 365 / 28, places=2)
+
+    def test_forecast_links_and_label(self):
+        page = self.m.PAGE
+        # Forecast is in the More menu (and sidebar NAV), not a mobile tab.
+        self.assertIn('"/forecast","Forecast"', page)
+        # Links from Insights and Retirement detail.
+        self.assertEqual(page.count('href="${MOUNT}/forecast"'), 2)
+        # The label, and the mount detector must know the route.
+        self.assertIn("Projection, not financial advice", page)
+        self.assertIn('"/forecast"', page)
+
     def test_page_has_hash_redirect_and_no_dialogs(self):
         page = self.m.PAGE
         self.assertIn('h.startsWith("#/account/")', page)
@@ -718,7 +897,8 @@ class NewRoutesTests(unittest.TestCase):
         # The mount detector must know the drill-down routes, or a direct
         # load of /retirement (etc.) is misread as a mount prefix and the
         # API calls 404.
-        for route in ("/retirement", "/portfolio", "/allocation"):
+        for route in ("/retirement", "/portfolio", "/allocation",
+                      "/forecast"):
             self.assertIn('"%s"' % route, page)
         self.assertNotIn("alert(", page)
         self.assertNotIn("confirm(", page)
