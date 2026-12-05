@@ -32,8 +32,9 @@ GET /api/summary           Home projection (small, from one model)
 GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
-POST /api/forecast         save forecast assumptions (Bearer edit key:
-                           $CODEX_ROUTER_AUTH_PASSWORD, else $REMINDERS_EDIT_TOKEN)
+POST /api/forecast         save forecast assumptions (Bearer edit key: the
+                           router manager key, checked against
+                           $ROUTER_KEY_SHA256, or the older shared password)
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
@@ -76,6 +77,7 @@ except errors.
 import argparse
 import csv
 import datetime as dt
+import hashlib
 import hmac
 import http.server
 import io
@@ -114,12 +116,30 @@ CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
 ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
     "NETWORTH_ALLOWED_CLIENTS", "").split(",") if ip.strip()}
-# Edit token for POST /api/forecast: the reminders edit token, reused so
-# there is one password. Empty/unset disables editing (403).
-# One edit key for every owner page: the router manager key. The old
-# reminders token is only a fallback while it is still set.
+# The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
+# container never holds that key: deploy passes only its SHA-256 as
+# ROUTER_KEY_SHA256. The older shared passwords still work while set.
+ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
 EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
               or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
+
+
+def editing_enabled():
+    return bool(ROUTER_KEY_SHA256 or EDIT_TOKEN)
+
+
+def edit_key_ok(token):
+    """True when token is the router manager key (by hash) or the older
+    shared edit password. Constant-time compares; never logs the token."""
+    if not token or not token.isascii():
+        return False
+    ok = False
+    if len(ROUTER_KEY_SHA256) == 64:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        ok = hmac.compare_digest(digest, ROUTER_KEY_SHA256)
+    if EDIT_TOKEN and hmac.compare_digest(token, EDIT_TOKEN):
+        ok = True
+    return ok
 MAX_BODY = 16384
 _CONFIG_LOCK = threading.Lock()
 HTTP_TIMEOUT = 180
@@ -2491,7 +2511,6 @@ self.addEventListener("fetch", (e) => {
 
 def web_version():
     """Short hash of the front-end files and the worker template."""
-    import hashlib
     h = hashlib.sha256(SW_TEMPLATE.encode())
     for name in ("index.html", "app.js", "app.css"):
         h.update(name.encode() + b"\0" + (_web_file(name) or b""))
@@ -2663,7 +2682,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send("method not allowed", "text/plain", 405)
                 return
             # Auth before the body is read; fail closed when unset.
-            if not EDIT_TOKEN:
+            if not editing_enabled():
                 self._json({"error": "editing disabled"}, 403)
                 return
             header = self.headers.get("Authorization", "")
@@ -2671,8 +2690,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"error": "token required"}, 401)
                 return
             token = header[len("Bearer "):]
-            if not token.isascii() or not hmac.compare_digest(
-                    token, EDIT_TOKEN):
+            if not edit_key_ok(token):
                 sys.stderr.write("networth 403 /api/forecast: bad token\n")
                 self._json({"error": "wrong token"}, 403)
                 return

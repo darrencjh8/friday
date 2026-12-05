@@ -368,8 +368,11 @@ services:
             - PARAKEET_URL=${PARAKEET_URL:-}
             - GTASKS_CLIENT_ID=${GTASKS_CLIENT_ID:-}
             - REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
-            # The router manager key doubles as the edit key for the
-            # reminders and net worth pages (one key for the owner).
+            # Edit key for the reminders and net worth pages: the router
+            # manager key (LITELLM_MASTER_KEY). Hermes gets only its SHA-256,
+            # which deploy.sh derives, never the key. The older shared
+            # password below is still accepted while set.
+            - ROUTER_KEY_SHA256=${ROUTER_KEY_SHA256:-}
             - CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
             - GTASKS_CLIENT_SECRET=${GTASKS_CLIENT_SECRET:-}
             - GTASKS_REDIRECT_URI=${GTASKS_REDIRECT_URI:-http://localhost:9090/callback}

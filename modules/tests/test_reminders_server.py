@@ -766,6 +766,19 @@ class NetworthProxyTests(unittest.TestCase):
 
 
 class EditKeyTests(unittest.TestCase):
+    def test_router_manager_key_by_hash(self):
+        import hashlib
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        module, server = load_server(Path(tmp.name) / "r.json")
+        server.server_close()
+        module.EDIT_TOKEN = ""
+        module.ROUTER_KEY_SHA256 = hashlib.sha256(b"manager-key").hexdigest()
+        self.assertTrue(module.editing_enabled())
+        self.assertTrue(module.edit_key_ok("manager-key"))
+        self.assertFalse(module.edit_key_ok("wrong"))
+        self.assertFalse(module.edit_key_ok(module.ROUTER_KEY_SHA256))
+
     def test_router_key_wins_then_reminders_token(self):
         import os
         names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN")

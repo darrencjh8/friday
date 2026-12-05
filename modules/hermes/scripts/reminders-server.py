@@ -7,14 +7,16 @@ GET /api/reminders returns the snapshot JSON, GET /health answers ok.
 GET /api/habits lists the live daily-habits wiki table. POST
 /api/habits ({"action": "add"|"edit"|"remove"}) rewrites that table
 atomically
-and requires `Authorization: Bearer $REMINDERS_EDIT_TOKEN`; an unset
-token disables editing (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
+and requires `Authorization: Bearer <edit key>`, the router manager key
+(checked against $ROUTER_KEY_SHA256) or the older shared password; with
+neither set, editing is disabled (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
 ($NETWORTH_UPSTREAM, in the same container) with the prefix stripped,
 method, body, `Content-Type` and `Authorization` forwarded, so it shares
 this port instead of needing its own. Everything else is 404.
 No secrets, tokens, or task data are logged — only the startup line
 and 4xx/5xx statuses hit stderr.
 """
+import hashlib
 import hmac
 import http.server
 import json
@@ -31,10 +33,30 @@ SNAPSHOT = os.environ.get("REMINDERS_SNAPSHOT",
 HABITS = os.environ.get(
     "REMINDERS_HABITS",
     "/opt/data/home/wiki/entities/accounts/daily-habits.md")
-# One edit key for every owner page: the router manager key. The old
-# reminders token is only a fallback while it is still set.
+# The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
+# container never holds that key: deploy passes only its SHA-256 as
+# ROUTER_KEY_SHA256. The older shared passwords still work while set.
+ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
 EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
               or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
+
+
+def editing_enabled():
+    return bool(ROUTER_KEY_SHA256 or EDIT_TOKEN)
+
+
+def edit_key_ok(token):
+    """True when token is the router manager key (by hash) or the older
+    shared edit password. Constant-time compares; never logs the token."""
+    if not token or not token.isascii():
+        return False
+    ok = False
+    if len(ROUTER_KEY_SHA256) == 64:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        ok = hmac.compare_digest(digest, ROUTER_KEY_SHA256)
+    if EDIT_TOKEN and hmac.compare_digest(token, EDIT_TOKEN):
+        ok = True
+    return ok
 MAX_BODY = 16384
 NETWORTH_UPSTREAM = os.environ.get("NETWORTH_UPSTREAM",
                                    "http://127.0.0.1:8301")
@@ -192,9 +214,17 @@ maxlength="500">
 <button id="h-cancel" type="button" class="btn-quiet" hidden>Cancel edit</button>
 </form>
 <details id="h-token-details" style="margin-top:10px"><summary
-class="hint">Edit token</summary>
-<input id="h-token" type="password" placeholder="edit token" class="field"
-style="width:100%;margin-top:6px"></details>
+class="hint">Editing key</summary>
+<form id="h-token-form" autocomplete="on" style="display:flex;gap:8px;margin-top:6px">
+<input type="text" name="username" autocomplete="username"
+value="router-manager" readonly tabindex="-1" aria-hidden="true"
+style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">
+<input id="h-token" type="password" name="password"
+autocomplete="current-password" placeholder="Router manager key"
+aria-label="Router manager key" autocapitalize="off" spellcheck="false"
+class="field" style="flex:1;min-width:0">
+<button type="submit" class="btn-quiet">Save key</button>
+</form></details>
 <p class="hint" style="margin-top:10px">Removing a habit stops future
 tasks; Google Tasks created by earlier runs keep their old title and are
 never deleted — clear them there. Titles and notes may not contain |
@@ -227,7 +257,13 @@ function getStored(k) { try { return localStorage.getItem(k) || ""; }
 const tokenBox = document.getElementById("h-token");
 tokenBox.value = getStored("reminders-edit-token");
 tokenBox.addEventListener("change", () => {
-  store("reminders-edit-token", tokenBox.value);
+  store("reminders-edit-token", tokenBox.value.trim());
+});
+// A real form submit is what tells password managers to save the key.
+document.getElementById("h-token-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  store("reminders-edit-token", tokenBox.value.trim());
+  habitMsg("Editing key saved on this device.");
 });
 const themeSel = document.getElementById("theme");
 function applyTheme(v) { document.body.className = v === "auto" ? "" : v; }
@@ -306,7 +342,7 @@ async function editHabits(payload, button) {
       r = await fetch(BASE + "/api/habits", {
         method: "POST",
         headers: {"Content-Type": "application/json",
-                  "Authorization": "Bearer " + tokenBox.value},
+                  "Authorization": "Bearer " + tokenBox.value.trim()},
         body: JSON.stringify(payload)});
     } catch (e) {
       habitMsg("Request failed: " + e.message);
@@ -315,7 +351,7 @@ async function editHabits(payload, button) {
     if (r.status === 401 || r.status === 403) {
       tokDetails.open = true;
       tokenBox.focus();
-      habitMsg("Edit token missing or wrong — set it above.");
+      habitMsg("Editing key missing or wrong — enter the router manager key above.");
       return;
     }
     const data = await r.json().catch(() => ({}));
@@ -822,7 +858,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
             return
         # Auth before the body is read; fail closed when unset.
-        if not EDIT_TOKEN:
+        if not editing_enabled():
             self._send(403, '{"error":"editing disabled"}',
                        "application/json")
             return
@@ -832,8 +868,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        "application/json")
             return
         token = header[7:]
-        if not token.isascii() or not hmac.compare_digest(token,
-                                                          EDIT_TOKEN):
+        if not edit_key_ok(token):
             sys.stderr.write("reminders 403 /api/habits: bad token\n")
             self._send(403, '{"error":"wrong token"}',
                        "application/json")
