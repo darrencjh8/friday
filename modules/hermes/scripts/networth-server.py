@@ -400,7 +400,13 @@ def actual_freshness(row, config, today, fresh_days, stale_days):
     account is up to date however long ago it was reconciled.
     """
     if refresh_mode(row, config) == "manual":
-        return freshness(row["reconciled"], today, fresh_days, stale_days)
+        # The later of the last reconcile and the day the owner marked the
+        # balance as checked (an account with no new transactions cannot
+        # get a newer reconcile date).
+        checked = (config.get("checked") or {}).get(row["key"])
+        last = max(d for d in (row["reconciled"], checked) if d) if (
+            row["reconciled"] or checked) else None
+        return freshness(last, today, fresh_days, stale_days)
     if row.get("oldest_unreconciled"):
         f = freshness(row["oldest_unreconciled"], today, fresh_days,
                       stale_days)
@@ -498,6 +504,15 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None):
         bills.append({"name": r["name"], "amount": round(abs(r["sgd"]), 2),
                       "due": due.isoformat(), "kind": "card",
                       "cadence": "monthly", "key": r["key"]})
+    for r in rows:
+        if r.get("group") != "Loans" or not r.get("counted", True):
+            continue
+        ends = (config.get("loan_ends") or {}).get(r["key"])
+        if not ends or ends < today.isoformat() or abs(r["sgd"]) < 0.01:
+            continue
+        bills.append({"name": "%s payoff" % r["name"],
+                      "amount": round(abs(r["sgd"]), 2), "due": ends,
+                      "kind": "loan", "cadence": "once", "key": r["key"]})
     rates = rates or {}
     for b in wiki_bills:
         rate = (1.0 if b["currency"] in (None, "SGD")
@@ -1304,8 +1319,12 @@ def build_model(config, actual_data, pp_status, today, errors=(),
             r["fresh"] = actual_freshness(r, config, today, fresh_days,
                                           stale_days)
         else:
-            r["fresh"] = freshness(r["price_date"] or r["last_activity"],
-                                   today, fresh_days, stale_days)
+            basis = r["price_date"] or r["last_activity"]
+            checked = (config.get("checked") or {}).get(r["key"])
+            if checked and r.get("kind") != "portfolio" and (
+                    not basis or checked > basis):
+                basis = checked
+            r["fresh"] = freshness(basis, today, fresh_days, stale_days)
         r["action"] = refresh_action(r, config, today)
     if missing_fx:
         errors.append("No exchange rate for %s; those amounts are left out."
@@ -1406,6 +1425,8 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "groups_all": GROUPS_ALL,
         "shared_categories": sorted(config.get("shared_categories") or []),
         "loan_instalments": config.get("loan_instalments") or {},
+        "loan_ends": config.get("loan_ends") or {},
+        "checked": config.get("checked") or {},
         "fx": rates,
         "configured": bool(config),
         "complete": pp_status is not None and not errors,
@@ -1521,7 +1542,25 @@ def apply_settings_update(config, payload, known_keys=None):
         if known_keys is not None and key not in known_keys:
             raise ValueError("unknown account")
         extra = set(payload) - {"action", "key", "group", "counted",
-                                "refresh_mode", "instalment"}
+                                "refresh_mode", "instalment", "checked",
+                                "ends_on"}
+        for field, store_key in (("checked", "checked"),
+                                 ("ends_on", "loan_ends")):
+            if field not in payload:
+                continue
+            v = payload[field]
+            dates = dict(new.get(store_key) or {})
+            if v is None:
+                dates.pop(key, None)
+            else:
+                try:
+                    if not isinstance(v, str) or len(v) != 10:
+                        raise ValueError
+                    dt.date.fromisoformat(v)
+                except ValueError:
+                    raise ValueError("%s must be a date (YYYY-MM-DD)" % field)
+                dates[key] = v
+            new[store_key] = dates
         if extra:
             raise ValueError("unknown field: %s" % sorted(extra)[0])
         if "group" in payload:
@@ -1944,7 +1983,10 @@ def insights_projection(model, spending, config, have, owe):
     avg_loans = (sum(m["loan_repayments"] for m in months) / len(months)
                  if months else 0.0)
     instalments = 0.0
-    for v in (config.get("loan_instalments") or {}).values():
+    ends = config.get("loan_ends") or {}
+    for k, v in (config.get("loan_instalments") or {}).items():
+        if ends.get(k) and ends[k] < today.isoformat():
+            continue  # the loan has run its term
         try:
             instalments += max(0.0, float(v))
         except (TypeError, ValueError):
@@ -1958,8 +2000,14 @@ def insights_projection(model, spending, config, have, owe):
     plan = model.get("plan") or {}
     emergency_months = float(config.get("emergency_months", 6))
     emergency = (monthly_need * emergency_months) if avg_spend else None
+    # Loans that must be paid off in the next 3 months take that cash.
+    horizon = (today + dt.timedelta(days=92)).isoformat()
+    payoffs_soon = round(sum(b.get("amount") or 0
+                             for b in plan.get("bills") or []
+                             if b.get("kind") == "loan"
+                             and b["due"] <= horizon), 2)
     investable = (liquid_cash - (emergency or 0) - (plan.get("due_total")
-                                                     or 0))
+                                                     or 0) - payoffs_soon)
     tn = model.get("trend_networth") or {}
     vals = tn.get("values") or []
     growth_12m = (round(vals[-1] - vals[-13], 2) if len(vals) >= 13
@@ -1982,6 +2030,7 @@ def insights_projection(model, spending, config, have, owe):
         "emergency_target": None if emergency is None else round(emergency, 2),
         "investable_cash": round(investable, 2),
         "due_before_pay_day": plan.get("due_total") or 0,
+        "loan_payoffs_soon": payoffs_soon,
         "debt_asset_ratio": round(owe / have, 4) if have else None,
         "retirement_share": round(retirement / have, 4) if have else None,
         "growth_12m": growth_12m,

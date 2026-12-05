@@ -1816,3 +1816,69 @@ class LoanRepaymentInsightTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.m.apply_settings_update(
                 {}, {"action": "account", "key": "L", "instalment": -5})
+
+
+
+class CheckedAndLoanTermTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        self.today = dt.date(2026, 12, 6)
+
+    def manual_row(self):
+        accts = [{"id": "s", "name": "Savings", "offbudget": True}]
+        txns = [{"account": "s", "date": "2026-06-01", "amount": 100000,
+                 "reconciled": True, "tombstone": False, "is_child": False}]
+        rows, _, _ = self.m.actual_rows("B", "SGD", accts, txns, self.today, 2)
+        r = rows[0]
+        r.update(sgd=1000.0, counted=True, group="Other assets", values={})
+        return r
+
+    def test_marking_checked_makes_a_manual_account_fresh(self):
+        r = self.manual_row()
+        stale = self.m.actual_freshness(r, {}, self.today, 30, 90)
+        self.assertEqual(stale["level"], "stale")
+        cfg = {"checked": {r["key"]: "2026-12-05"}}
+        fresh = self.m.actual_freshness(r, cfg, self.today, 30, 90)
+        self.assertEqual(fresh["level"], "fresh")
+        self.assertEqual(fresh["date"], "2026-12-05")
+        # An older check does not beat a newer reconcile.
+        cfg = {"checked": {r["key"]: "2026-01-01"}}
+        self.assertEqual(self.m.actual_freshness(r, cfg, self.today, 30, 90)
+                         ["date"], "2026-06-01")
+
+    def test_settings_checked_and_ends_on(self):
+        new = self.m.apply_settings_update(
+            {}, {"action": "account", "key": "L", "checked": "2026-12-06",
+                 "ends_on": "2027-01-05"}, {"L"})
+        self.assertEqual(new["checked"], {"L": "2026-12-06"})
+        self.assertEqual(new["loan_ends"], {"L": "2027-01-05"})
+        back = self.m.apply_settings_update(
+            new, {"action": "account", "key": "L", "ends_on": None})
+        self.assertEqual(back["loan_ends"], {})
+        for bad in ({"checked": "yesterday"}, {"ends_on": "2027-13-40"}):
+            with self.assertRaises(ValueError):
+                self.m.apply_settings_update(
+                    {}, dict({"action": "account", "key": "L"}, **bad), {"L"})
+
+    def test_loan_payoff_bill_and_instalments_end(self):
+        rows = [{"key": "actual:B:Short Loan", "source": "Actual",
+                 "name": "Short Loan", "group": "Loans", "counted": True,
+                 "sgd": -44000.0},
+                {"key": "actual:B:Long Loan", "source": "Actual",
+                 "name": "Long Loan", "group": "Loans", "counted": True,
+                 "sgd": -9000.0}]
+        cfg = {"loan_ends": {"actual:B:Short Loan": "2027-01-05",
+                             "actual:B:Long Loan": "2026-11-30"},
+               "loan_instalments": {"actual:B:Long Loan": 500}}
+        plan = self.m.compute_bills(rows, cfg, self.today)
+        payoff = [b for b in plan["bills"] if b["kind"] == "loan"]
+        self.assertEqual([(b["name"], b["amount"], b["due"]) for b in payoff],
+                         [("Short Loan payoff", 44000.0, "2027-01-05")])
+        model = {"as_of": "2026-12-06", "groups": {"Cash": 100000.0},
+                 "plan": plan}
+        ins = self.m.insights_projection(model, None, cfg, 100000.0, 53000.0)
+        # The long loan ended in November: its instalment no longer counts.
+        self.assertEqual(ins["loan_instalments"], 0.0)
+        self.assertAlmostEqual(ins["loan_payoffs_soon"], 44000.0)
+        self.assertAlmostEqual(ins["investable_cash"],
+                               100000.0 - 44000.0 - (plan["due_total"] or 0))
