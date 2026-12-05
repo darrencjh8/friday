@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0d0e10" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Net worth</title>
@@ -15,10 +15,37 @@
     var t = localStorage.getItem("nw-theme");
     if (t) document.documentElement.dataset.theme = t;
   } catch (e) {}
-  document.write('<link rel="stylesheet" href="' + MOUNT + '/app.css">' +
-    '<link rel="manifest" href="' + MOUNT + '/manifest.json">' +
-    '<link rel="icon" href="' + MOUNT + '/icons/icon-192.png">' +
-    '<link rel="apple-touch-icon" href="' + MOUNT + '/icons/icon-192.png">');
+  (function () {
+    var add = function (tag, attrs) {
+      var el = document.createElement(tag);
+      for (var k in attrs) el.setAttribute(k, attrs[k]);
+      document.head.appendChild(el);
+    };
+    add("link", {rel: "stylesheet", href: MOUNT + "/app.css"});
+    add("link", {rel: "manifest", href: MOUNT + "/manifest.json"});
+    add("link", {rel: "icon", href: MOUNT + "/icons/icon-192.png"});
+    add("link", {rel: "apple-touch-icon", href: MOUNT + "/icons/icon-192.png"});
+  })();
+  // Any start-up failure is shown on the page and sent to the server log,
+  // never a blank or stuck screen.
+  window.nwFail = function (msg) {
+    try {
+      fetch(MOUNT + "/api/client-log?m=" + encodeURIComponent(String(msg).slice(0, 400)));
+    } catch (e) {}
+    var v = document.getElementById("view");
+    if (v) v.innerHTML = '<div style="margin:24px 4px;padding:16px;border-radius:16px;background:#fdecec;color:#7a1f1f;font:14px/1.5 system-ui">' +
+      "<b>The app could not start.</b><br>" + String(msg).replace(/[<&]/g, "") +
+      '<br><br><button onclick="location.reload()" style="font:inherit;padding:8px 14px;border-radius:10px;border:0;background:#7a1f1f;color:#fff">Try again</button></div>';
+  };
+  window.addEventListener("error", function (e) {
+    if (!window.nwStarted) window.nwFail((e.message || "Error") + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : ""));
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    if (!window.nwStarted) window.nwFail("Unhandled: " + (e.reason && e.reason.message || e.reason));
+  });
+  setTimeout(function () {
+    if (!window.nwStarted) window.nwFail("Still loading after 25 seconds. Check that Tailscale is connected.");
+  }, 25000);
 </script>
 </head>
 <body>
@@ -32,10 +59,17 @@
       <button class="icon-btn" id="reloadBtn" aria-label="Read the latest data" title="Read the latest data"></button>
       <a class="icon-btn more-btn" id="moreBtn" href="" data-link aria-label="More: to update, investments, checks, settings"></a>
     </header>
-    <div id="view" aria-live="polite"></div>
+    <div id="view" aria-live="polite"><p style="margin:32px 4px;color:#8a91a1;font:15px system-ui">Loading your numbers…</p></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
 </div>
-<script>document.write('<script src="' + MOUNT + '/app.js"><\/script>');</script>
+<script>
+  (function () {
+    var s = document.createElement("script");
+    s.src = MOUNT + "/app.js";
+    s.onerror = function () { window.nwFail("Could not download app.js."); };
+    document.body.appendChild(s);
+  })();
+</script>
 </body>
 </html>

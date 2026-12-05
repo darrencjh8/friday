@@ -448,6 +448,7 @@ async function route() {
   let p = currentPath();
   if (LEGACY[p]) { history.replaceState(null, "", MOUNT + LEGACY[p]); p = LEGACY[p]; }
   const seq = ++renderSeq;
+  window.nwStarted = true;
   const view = $("#view");
   const match = ROUTES.find(([re]) => re.test(p));
   if (!match) {
@@ -462,6 +463,7 @@ async function route() {
   try {
     await loadCore(false);
   } catch (e) {
+    try { fetch(MOUNT + "/api/client-log?m=" + enc("data load: " + e.message)); } catch (x) {}
     view.innerHTML = `<div class="notice crit">${icon("alert")}<div><b>Could not load your data.</b><br>${esc(e.message)}. Try reloading.</div></div>`;
     return;
   }

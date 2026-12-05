@@ -2099,11 +2099,12 @@ MANIFEST = {
 }
 MANIFEST_JSON = json.dumps(MANIFEST)
 
-SW = r"""const CACHE = "networth-v2";
+SW = r"""const CACHE = "networth-v3";
 const ASSETS = ["./", "./app.css", "./app.js", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS))
+  // A failed precache must not block the new worker.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {})
     .then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
@@ -2111,13 +2112,16 @@ self.addEventListener("activate", (e) => {
     (k) => k !== CACHE).map((k) => caches.delete(k)))).then(
     () => self.clients.claim()));
 });
-// Network first everywhere (data must be current); the cache is only the
-// offline fallback, and only the app shell and assets are stored in it.
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
+}
+// Network first (data must be current), with a time limit so a hung
+// connection falls back to the saved copy instead of a stuck screen.
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
   const isApi = url.pathname.includes("/api/");
-  e.respondWith(fetch(e.request).then((res) => {
+  e.respondWith(withTimeout(fetch(e.request, {cache: "no-store"}), isApi ? 60000 : 10000).then((res) => {
     if (res && res.ok && !isApi) {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
@@ -2163,6 +2167,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        # Always revalidate: a stale cached page or script must never
+        # outlive a deploy (the phone kept an old copy and stuck).
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
 
@@ -2245,6 +2252,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send(detail, "application/json")
             elif path == "/health":
                 self._json({"ok": True})
+            elif path == "/api/client-log":
+                # Errors the page hit on a phone, so they show in the log.
+                msg = q.get("m", [""])[0][:400]
+                sys.stderr.write("networth client error: %s\n" % msg.replace(
+                    "\n", " | "))
+                self._send(b"", "text/plain", 204)
             elif path.startswith("/api/") or "." in path.rsplit("/", 1)[-1]:
                 self._send("not found", "text/plain", 404)
             else:
