@@ -2099,13 +2099,19 @@ MANIFEST = {
 }
 MANIFEST_JSON = json.dumps(MANIFEST)
 
-SW = r"""const CACHE = "networth-v3";
+SW_TEMPLATE = r"""// Front-end version __VERSION__: any change to the app's files changes
+// this file, so the browser sees a new worker and the app can offer it.
+const CACHE = "networth-__VERSION__";
 const ASSETS = ["./", "./app.css", "./app.js", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", (e) => {
-  // A failed precache must not block the new worker.
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {})
-    .then(() => self.skipWaiting()));
+  // Cache the new version, then wait: the page decides when to switch
+  // (at once when it has just opened, otherwise on the user's tap or when
+  // it goes to the background). A failed precache does not block it.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+});
+self.addEventListener("message", (e) => {
+  if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter(
@@ -2133,6 +2139,19 @@ self.addEventListener("fetch", (e) => {
       headers: {"Content-Type": "application/json"}})))));
 });
 """
+
+
+def web_version():
+    """Short hash of the front-end files and the worker template."""
+    import hashlib
+    h = hashlib.sha256(SW_TEMPLATE.encode())
+    for name in ("index.html", "app.js", "app.css"):
+        h.update(name.encode() + b"\0" + (_web_file(name) or b""))
+    return h.hexdigest()[:12]
+
+
+def service_worker():
+    return SW_TEMPLATE.replace("__VERSION__", web_version())
 
 
 def _web_file(name):
@@ -2208,7 +2227,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == "/manifest.json":
                 self._send(MANIFEST_JSON, "application/manifest+json")
             elif path == "/sw.js":
-                self._send(SW, "application/javascript")
+                self._send(service_worker(), "application/javascript")
+            elif path == "/api/version":
+                self._json({"version": web_version()})
             elif path == "/icons/icon-192.png":
                 self._send(_ICON_192, "image/png")
             elif path == "/icons/icon-512.png":

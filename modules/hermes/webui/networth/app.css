@@ -385,3 +385,16 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 @media (min-width: 960px) { .more-btn { display: none; } }
 select.search { appearance: auto; color: var(--ink); font: inherit; }
 input.search { color: var(--ink); font: inherit; }
+
+.update-bar {
+  position: fixed; z-index: 60; left: 12px; right: 12px;
+  bottom: calc(var(--tab-h) + 22px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px;
+  background: var(--ink); color: var(--bg); border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); font-weight: 600; font-size: 14.5px;
+}
+.update-bar > svg { width: 20px; height: 20px; flex: none; }
+.update-bar span { flex: 1; }
+.update-bar .btn { min-height: 36px; padding: 0 14px; }
+.update-bar .icon-btn { color: var(--bg); width: 36px; height: 36px; }
+@media (min-width: 960px) { .update-bar { left: auto; right: 24px; bottom: 24px; width: 380px; } }
