@@ -1,1 +1,35 @@
-* @darrencjh8
+# The owner's review is required only for paths that control access,
+# secrets, deployment, the repo's leak scanners, or the agents' own rules.
+# Everything else merges after one approval from another agent and green
+# required checks (ruleset "Default protection": required approvals 1,
+# code-owner review on). This file is itself owner-gated through /.github/.
+
+# GitHub workflows (they run with every secret), agent prompts, this file.
+/.github/                                   @darrencjh8
+
+# Agents' own rules.
+/AGENTS.md                                  @darrencjh8
+/.agents/                                   @darrencjh8
+/modules/hermes/config.yaml                 @darrencjh8
+/modules/hermes/50-seed-defaults            @darrencjh8
+/modules/hermes/SOUL.md.template            @darrencjh8
+/modules/hermes/patches/                    @darrencjh8
+
+# Deployment, runners, containers and what they can reach.
+/modules/deploy.sh                          @darrencjh8
+/modules/build.sh                           @darrencjh8
+/scripts/setup-runner.sh                    @darrencjh8
+/modules/docker-compose*.yml                @darrencjh8
+/modules/**/Dockerfile                      @darrencjh8
+
+# Network access and authentication.
+/modules/lan-guard/                         @darrencjh8
+/modules/codex-router-front/                @darrencjh8
+/modules/codex-router-auth-recovery.py      @darrencjh8
+/modules/hermes/scripts/github-auth.sh      @darrencjh8
+
+# Secret and personal-data scanners that protect this public repo.
+/.gitleaks.toml                             @darrencjh8
+/.trufflehog.yml                            @darrencjh8
+/scripts/*pii*                              @darrencjh8
+/scripts/redact-pii.py                      @darrencjh8
