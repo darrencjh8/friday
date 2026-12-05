@@ -2384,7 +2384,7 @@ prompt = jobs[0].get("prompt", "") if len(jobs) == 1 else ""
 checks = {
     "one_job": len(jobs) == 1,
     "gcal_add": "gcal add" in prompt and "--source gmail:<id>" in prompt,
-    "all_day_due_dates": "--date" in prompt and "--reminder-minutes 1440" in prompt,
+    "due_dates_are_tasks": "--reminder-minutes 1440" not in prompt and "due dates are tasks (step 4), never events" in prompt and "no stated due date" in prompt,
     "no_invites": "no attendees" in prompt and "no invites" in prompt,
     "no_edits": "never change, move or delete an existing event" in prompt,
     "exists_is_not_news": '"exists"' in prompt,
