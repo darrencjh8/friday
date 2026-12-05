@@ -26,7 +26,7 @@ tick = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tick)
 
 KEY = "nightly:missed"
-ALERT = "ALERT: The nightly maintenance run did not reach Friday today"
+ALERT = "HEADS-UP: The nightly maintenance run did not reach Friday today (most likely the nightly run failed or hit a usage limit; Claude's side tracks it)"
 
 
 def epoch(year, month, day, hour, minute=0):

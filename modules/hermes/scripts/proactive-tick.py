@@ -342,7 +342,7 @@ def nightly_source(today, seen, cursors):
                 return []
     finally:
         conn.close()
-    return [(key, "ALERT: The nightly maintenance run did not reach Friday today")]
+    return [(key, "HEADS-UP: The nightly maintenance run did not reach Friday today (most likely the nightly run failed or hit a usage limit; Claude's side tracks it)")]
 
 
 def own_job_id():
