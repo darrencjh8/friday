@@ -739,12 +739,17 @@ function refreshCard(r) {
       <button class="btn primary" data-ask="${esc(r.key)}">${icon("send")}Ask Friday</button>
       ${fridayApp ? `<a class="btn" href="${esc(fridayApp)}">Open Friday</a>` : fridayWeb ? `<a class="btn" href="${esc(fridayWeb)}" target="_blank" rel="noopener">Open Friday</a>` : ""}
       ${appLink ? `<a class="btn" href="${esc(appLink)}" target="_blank" rel="noopener">Open bank app</a>` : ""}
+      ${r.refresh_mode === "manual" && r.kind !== "portfolio" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
       ${a.due ? `<button class="btn" data-snooze="${esc(r.key)}">Remind me in a week</button>` : ""}
     </div></section>`;
 }
 function bindRefreshButtons(root) {
   $$("[data-snooze]", root).forEach((b) => b.onclick = () => {
     snooze(b.dataset.snooze, 7); toast("Hidden for 7 days"); route();
+  });
+  $$("[data-checked]", root).forEach((b) => b.onclick = () => {
+    const d = new Date(), today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    saveSetting({action: "account", key: b.dataset.checked, checked: today}, "Marked as checked today");
   });
   $$("[data-ask]", root).forEach((b) => b.onclick = () => {
     const r = store.networth.rows.find((x) => x.key === b.dataset.ask);
@@ -765,7 +770,10 @@ function settingsCard(r) {
       <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
     ${r.group === "Loans" ? `<div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>Monthly instalment</b><div class="small muted">What you must pay each month; used for the emergency fund</div></div>
-      <div class="row" style="gap:8px"><input class="search" style="height:40px;width:120px" id="setInst" type="number" min="0" step="10" placeholder="S$" value="${esc((store.networth.loan_instalments || {})[r.key] ?? "")}"><button class="btn" id="setInstSave">Save</button></div></div>` : ""}
+      <input class="search" style="height:40px;width:130px" id="setInst" type="number" min="0" step="10" placeholder="S$ a month" value="${esc((store.networth.loan_instalments || {})[r.key] ?? "")}"></div>
+    <div class="row between wrap" style="gap:12px;margin-top:10px"><div><b>Ends on</b><div class="small muted">Last payment date. With no instalment, the whole balance is due then</div></div>
+      <input class="search" style="height:40px;width:160px" id="setEnds" type="date" value="${esc((store.networth.loan_ends || {})[r.key] ?? "")}"></div>
+    <div style="margin-top:10px;text-align:right"><button class="btn" id="setInstSave">Save loan terms</button></div>` : ""}
     <div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>How it is updated</b><div class="small muted">Decides when it shows as out of date</div></div>
       <div class="segmented" id="setMode">${modes.map(([v, l]) => `<button data-v="${v}" class="${r.refresh_mode === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
@@ -778,8 +786,8 @@ function bindSettings(r) {
   $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
   $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
   if ($("#setInstSave")) $("#setInstSave").onclick = () => {
-    const v = $("#setInst").value.trim();
-    saveSetting({action: "account", key: r.key, instalment: v === "" ? null : +v}, v === "" ? "Instalment cleared" : "Instalment saved");
+    const v = $("#setInst").value.trim(), e = $("#setEnds").value;
+    saveSetting({action: "account", key: r.key, instalment: v === "" ? null : +v, ends_on: e || null}, "Loan terms saved");
   };
 }
 
@@ -945,7 +953,7 @@ async function viewPlan(view) {
   const n = store.networth, s = store.summary;
   const plan = s.plan || n.plan || {};
   const bills = (plan.bills || []).slice().sort((a, b) => a.due.localeCompare(b.due));
-  const upcoming = bills.filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45);
+  const upcoming = bills.filter((b) => b.overdue || (daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45));
   const yearAhead = bills.filter((b) => b.kind === "annual" && daysUntil(b.due) >= 0 && daysUntil(b.due) <= 366);
   const yearTotal = yearAhead.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0);
   const byMonth = {};
@@ -958,7 +966,7 @@ async function viewPlan(view) {
   const billItem = (b) => `<div class="item">
     <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
     <span class="body"><span class="title">${esc(b.name)}</span>
-    <span class="sub">${b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
+    <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
     <span class="trail">${b.amount != null ? amt(b.amount) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR"})}</span>` : ""}</span></div>`;
 
   view.innerHTML = `${banners()}
@@ -1067,7 +1075,7 @@ async function viewInsights(view) {
     <section class="card hero">
       <div class="hero-label">Investable cash</div>
       <div class="hero-value">${mhtml(ins.investable_cash)}</div>
-      <div class="small" style="opacity:.85">Cash after keeping ${ins.emergency_months ?? 6} months of spending aside and paying the bills due before pay day.</div>
+      <div class="small" style="opacity:.85">Cash after keeping ${ins.emergency_months ?? 6} months of costs aside, paying the bills due before pay day${ins.loan_payoffs_soon ? " and the loans due within 3 months" : ""}.</div>
       <div class="stats">
         <div class="stat"><div class="label">Liquid cash</div><div class="value">${mhtml(ins.liquid_cash)}</div></div>
         <div class="stat"><div class="label">Liquid assets</div><div class="value">${mhtml(ins.liquid_assets)}</div></div>
@@ -1079,6 +1087,7 @@ async function viewInsights(view) {
         <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
         <dt>Emergency fund (${ins.emergency_months ?? 6} months)</dt><dd>−${mhtml(emTarget)}</dd>
         <dt>Bills before pay day</dt><dd>−${mhtml(ins.due_before_pay_day)}</dd>
+        ${ins.loan_payoffs_soon ? `<dt>Loans due later, within 3 months</dt><dd>−${mhtml(ins.loan_payoffs_soon)}</dd>` : ""}
         <dt><b>Investable cash</b></dt><dd>${mhtml(ins.investable_cash)}</dd>
       </dl>
       <p class="tiny muted" style="margin:12px 0 0">Liquid assets are cash, investments and other assets; CPF, SRS and EPF are left out because you cannot draw them now.</p>
