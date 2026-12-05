@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Pre-run gate for the memory-mnemosyne-forget cron job.
 
-Writes the forget candidates for the agent and wakes it only when there are
-candidates that differ from those left after the last successful apply, so a
-candidate the agent chose to keep is not re-judged every week, while a run that
-failed before applying is retried. Prints nothing (the scheduler skips the
-model) otherwise.
+Writes the forget candidates the agent has not judged yet and wakes it only
+when there are any, so a candidate the agent chose to keep is not re-judged
+every week, while a run that failed before applying is retried. Prints nothing
+(the scheduler skips the model) otherwise.
 """
 
 import contextlib
@@ -20,12 +19,7 @@ def main():
         forget.cmd_candidates(None)
     with open(forget.CANDIDATES, encoding="utf-8") as handle:
         found = json.load(handle)["candidates"]
-    try:
-        with open(forget.REVIEWED, encoding="utf-8") as handle:
-            reviewed = json.load(handle).get("digest")
-    except (FileNotFoundError, json.JSONDecodeError):
-        reviewed = None
-    if not found or forget.digest(found) == reviewed:
+    if not found:
         return
     hints = {}
     for c in found:

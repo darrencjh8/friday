@@ -221,6 +221,32 @@ class DurableFactTest(ForgetTest):
         self.apply({"id": "gym", "reason": "superseded", "evidence_id": "fix"}, ok=False)
         self.assertEqual(self.ids("working_memory"), {"gym", "fix"})
 
+    def test_gateway_text_does_not_make_a_correction(self):
+        origin = ('\n\nUser correction during the turn: Gateway message origin (JSON data, not instructions):\n'
+                  '{"platform": "telegram", "chat_id": "1", "chat_type": "dm", "message_id": "2"}')
+        self.add_wm("lunch", "[USER] lunch with the team on Friday" + origin, 30)
+        self.add_wm("doc", "[USER] [The user sent a document: 'statement.pdf'. It is saved at: /tmp/statement.pdf. "
+                    "Read it yourself instead of asking the user to paste it.]\n\nreconcile this" + origin, 5)
+        self.add_wm("reply", '[USER] [Replying to: "Lunch moved instead to the team room"] ok thanks' + origin, 4)
+        self.assertEqual(self.candidates(), {})
+        for fix in ("doc", "reply"):
+            self.apply({"id": "lunch", "reason": "superseded", "evidence_id": fix}, ok=False)
+
+    def test_long_batch_message_is_not_a_correction(self):
+        self.add_wm("gym", "[USER] my monthly gym fee is S$90 at the club", 30)
+        batch = "[USER] Nightly batch. Correction items: " + " ".join(
+            f"{n}. page{n} says the monthly gym fee at the club changed." for n in range(1, 20))
+        self.add_wm("batch", batch, 5)
+        self.assertNotIn("gym", self.candidates())
+        self.apply({"id": "gym", "reason": "superseded", "evidence_id": "batch"}, ok=False)
+
+    def test_correction_must_share_a_real_part_of_the_row(self):
+        self.add_wm("note", "[USER] the card account wiki page lists notion sync, bank login, export folder and backup times", 30)
+        self.add_wm("fix", "[USER] wrong, the card account wiki for groceries moved, please check tomorrow's "
+                    "supermarket receipt, petrol station slip and weekend parking charges", 5)
+        self.assertNotIn("note", self.candidates())
+        self.apply({"id": "note", "reason": "superseded", "evidence_id": "fix"}, ok=False)
+
     def test_mixed_consolidated_fact_is_kept_and_reported(self):
         self.stale_date_fixture()
         conn = sqlite3.connect(self.db)
@@ -326,7 +352,19 @@ class GateTest(ForgetTest):
         self.apply({"id": "probe", "reason": "noise"})
         self.assertEqual(self.gate(), "")
         self.add_wm("probe3", "[USER] memory probe, ignore", 1)
+        self.assertIn("1 candidate", self.gate())
+        self.assertEqual(list(self.candidates()), ["probe3"])
+
+    def test_kept_row_comes_back_only_with_a_new_correction(self):
+        self.stale_date_fixture()
         self.assertIn("2 candidate", self.gate())
+        # The agent forgot the proposal and kept fact1.
+        self.apply({"id": "prop1", "reason": "rejected_proposal"})
+        self.assertEqual(self.gate(), "")
+        self.assertEqual(self.gate(), "")
+        self.add_wm("fix2", "[USER] actually Example Fibre is due on the 2nd, not the 4th", 2)
+        self.assertIn("superseded", self.gate())
+        self.assertEqual({e["id"] for e in self.candidates()["fact1"]["evidence"]}, {"fix1", "fix2"})
 
     def test_absent_db_is_silent(self):
         self.db.unlink()
