@@ -763,6 +763,9 @@ function settingsCard(r) {
     <div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>Count in net worth</b><div class="small muted">Turn off for accounts that mirror another</div></div>
       <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
+    ${r.group === "Loans" ? `<div class="divider"></div>
+    <div class="row between wrap" style="gap:12px"><div><b>Monthly instalment</b><div class="small muted">What you must pay each month; used for the emergency fund</div></div>
+      <div class="row" style="gap:8px"><input class="search" style="height:40px;width:120px" id="setInst" type="number" min="0" step="10" placeholder="S$" value="${esc((store.networth.loan_instalments || {})[r.key] ?? "")}"><button class="btn" id="setInstSave">Save</button></div></div>` : ""}
     <div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>How it is updated</b><div class="small muted">Decides when it shows as out of date</div></div>
       <div class="segmented" id="setMode">${modes.map(([v, l]) => `<button data-v="${v}" class="${r.refresh_mode === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
@@ -774,6 +777,10 @@ function bindSettings(r) {
   g.onchange = () => saveSetting({action: "account", key: r.key, group: g.value}, "Moved to " + groupName(g.value));
   $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
   $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
+  if ($("#setInstSave")) $("#setInstSave").onclick = () => {
+    const v = $("#setInst").value.trim();
+    saveSetting({action: "account", key: r.key, instalment: v === "" ? null : +v}, v === "" ? "Instalment cleared" : "Instalment saved");
+  };
 }
 
 /* ---------- Spending ---------- */
@@ -1082,14 +1089,15 @@ async function viewInsights(view) {
       <div class="card-head"><h2>Emergency fund</h2><div class="segmented" id="emSeg">${[3, 6, 9, 12].map((m) => `<button data-m="${m}" class="${(ins.emergency_months ?? 6) == m ? "on" : ""}">${m}m</button>`).join("")}</div></div>
       <div class="row between"><div class="hero-value md" style="margin:0">${runway == null ? "–" : runway + " months"}</div><span class="small muted" style="text-align:right">of spending<br>covered by cash</span></div>
       <div class="progress ${emPct < 100 ? "over" : ""}" style="--c:var(--good)"><span style="width:${emPct}%;${emPct >= 100 ? "background:var(--good)" : ""}"></span></div>
-      <p class="small muted" style="margin:10px 0 0">Target ${mhtml(emTarget)} (${ins.emergency_months ?? 6} × average monthly spending of ${mhtml(ins.avg_spend)}).</p>
+      <p class="small muted" style="margin:10px 0 0">Target ${mhtml(emTarget)}: ${ins.emergency_months ?? 6} × (living costs ${mhtml(ins.avg_spend)}${ins.loan_instalments ? ` + loan instalments ${mhtml(ins.loan_instalments)}` : ""} a month). Extra loan paydowns are left out${ins.loan_instalments ? "" : "; add each loan's monthly instalment on its account page"}.</p>
     </section>
     <section class="card">
       <div class="card-head"><h2>Saving</h2><span class="small muted">last 3 full months</span></div>
       <div class="hero-value md">${pct(ins.savings_rate)}</div>
       <div class="small muted">of income kept</div>
       <div class="stats"><div class="stat"><div class="label">Income a month</div><div class="value">${mhtml(ins.avg_income)}</div></div>
-        <div class="stat"><div class="label">Spending a month</div><div class="value">${mhtml(ins.avg_spend)}</div></div></div>
+        <div class="stat"><div class="label">Living costs a month</div><div class="value">${mhtml(ins.avg_spend)}</div></div></div>
+      ${ins.avg_loan_repayments ? `<p class="small muted" style="margin:10px 0 0">Loan repayments (${mhtml(ins.avg_loan_repayments)} a month) count as saving: they cut your debt by the same amount.</p>` : ""}
     </section>
   </div>
   <div class="grid-2">

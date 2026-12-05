@@ -1009,6 +1009,7 @@ def spending_projection(ledger, budgets, rates, month, today,
         "total_spent": round(by_kind(spent, "variable")
                              + by_kind(spent, "commitment"), 2),
         "invested": round(invested, 2),
+        "loan_repayments": round(spent.get(LOAN_REPAYMENTS, 0.0), 2),
         "investment_categories": [
             {"name": n, "amount": round(a, 2), "kind": "investment",
              "group": cat_group.get(n, ""), "kind_set": n in category_kinds}
@@ -1404,6 +1405,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "trend_investments": trend_investments,
         "groups_all": GROUPS_ALL,
         "shared_categories": sorted(config.get("shared_categories") or []),
+        "loan_instalments": config.get("loan_instalments") or {},
         "fx": rates,
         "configured": bool(config),
         "complete": pp_status is not None and not errors,
@@ -1519,7 +1521,7 @@ def apply_settings_update(config, payload, known_keys=None):
         if known_keys is not None and key not in known_keys:
             raise ValueError("unknown account")
         extra = set(payload) - {"action", "key", "group", "counted",
-                                "refresh_mode"}
+                                "refresh_mode", "instalment"}
         if extra:
             raise ValueError("unknown field: %s" % sorted(extra)[0])
         if "group" in payload:
@@ -1540,6 +1542,17 @@ def apply_settings_update(config, payload, known_keys=None):
             if not c:
                 exclude.append(key)
             new["exclude"] = exclude
+        if "instalment" in payload:
+            v = payload["instalment"]
+            inst = dict(new.get("loan_instalments") or {})
+            if v is None:
+                inst.pop(key, None)
+            elif (isinstance(v, bool) or not isinstance(v, (int, float))
+                  or not math.isfinite(v) or not 0 <= v <= 1e7):
+                raise ValueError("instalment must be a number >= 0")
+            else:
+                inst[key] = v
+            new["loan_instalments"] = inst
         if "refresh_mode" in payload:
             m = payload["refresh_mode"]
             modes = dict(new.get("refresh_mode") or {})
@@ -1915,13 +1928,28 @@ def insights_projection(model, spending, config, have, owe):
             if p["month"] == m:
                 # Living costs = variable spending plus commitments; money
                 # put into investments is not spending.
-                months.append({"month": m, "spent": p["total_spent"],
+                # Paying down a loan lowers debt by the same amount, so it
+                # is saving, not a living cost; the scheduled instalments
+                # come back in below for the emergency fund.
+                months.append({"month": m,
+                               "spent": round(p["total_spent"]
+                                              - p["loan_repayments"], 2),
                                "variable": p["spent"],
                                "commitments": p["commitments"],
+                               "loan_repayments": p["loan_repayments"],
                                "invested": p["invested"],
                                "income": p["income"]})
     avg_spend = (sum(m["spent"] for m in months) / len(months)
                  if months else None)
+    avg_loans = (sum(m["loan_repayments"] for m in months) / len(months)
+                 if months else 0.0)
+    instalments = 0.0
+    for v in (config.get("loan_instalments") or {}).values():
+        try:
+            instalments += max(0.0, float(v))
+        except (TypeError, ValueError):
+            pass
+    monthly_need = (avg_spend or 0.0) + instalments
     avg_income = (sum(m["income"] for m in months) / len(months)
                   if months else None)
     liquid_cash = groups.get("Cash", 0.0)
@@ -1929,7 +1957,7 @@ def insights_projection(model, spending, config, have, owe):
                         ("Cash", "Investments", "Other assets"))
     plan = model.get("plan") or {}
     emergency_months = float(config.get("emergency_months", 6))
-    emergency = (avg_spend * emergency_months) if avg_spend else None
+    emergency = (monthly_need * emergency_months) if avg_spend else None
     investable = (liquid_cash - (emergency or 0) - (plan.get("due_total")
                                                      or 0))
     tn = model.get("trend_networth") or {}
@@ -1940,13 +1968,16 @@ def insights_projection(model, spending, config, have, owe):
     return {
         "months": months,
         "avg_spend": None if avg_spend is None else round(avg_spend, 2),
+        "avg_loan_repayments": round(avg_loans, 2),
+        "loan_instalments": round(instalments, 2),
+        "monthly_need": round(monthly_need, 2),
         "avg_income": None if avg_income is None else round(avg_income, 2),
         "savings_rate": (round((avg_income - avg_spend) / avg_income, 4)
                          if avg_income else None),
         "liquid_cash": round(liquid_cash, 2),
         "liquid_assets": round(liquid_assets, 2),
-        "runway_months": (round(liquid_cash / avg_spend, 1)
-                          if avg_spend else None),
+        "runway_months": (round(liquid_cash / monthly_need, 1)
+                          if avg_spend and monthly_need else None),
         "emergency_months": emergency_months,
         "emergency_target": None if emergency is None else round(emergency, 2),
         "investable_cash": round(investable, 2),
