@@ -33,6 +33,9 @@ GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer $REMINDERS_EDIT_TOKEN)
+POST /api/settings         change an account's group, counting or update
+                           mode, a shared-cost category, or the emergency
+                           fund months (same token)
 GET /api/account?key=K     one account: history, transactions or holdings
 GET /health                ok
 
@@ -88,6 +91,10 @@ import traceback
 import urllib.parse
 import urllib.request
 import zlib
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover - Python < 3.9
+    ZoneInfo = None
 
 PORT = int(os.environ.get("NETWORTH_PORT", "8301"))
 ACTUAL_URL = os.environ.get("NETWORTH_ACTUAL_URL", "http://actual-api:3000")
@@ -121,6 +128,25 @@ WIKI_BILLS = os.environ.get(
     "NETWORTH_WIKI_BILLS",
     "/opt/data/home/wiki/entities/accounts/recurring-payments.md")
 WEB_DIR = os.environ.get("NETWORTH_WEB_DIR", "/opt/hermes-defaults/networth-web")
+TZ_NAME = os.environ.get("NETWORTH_TZ", "Asia/Singapore")
+YAHOO_SPX_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
+                 "?range=10y&interval=1d")
+GROUPS_ALL = ["Cash", "Investments", "Retirement", "Other assets",
+              "Credit cards", "Loans"]
+REFRESH_MODES = ("statement", "manual", "auto")
+MAX_SETTINGS_BODY = 16384
+
+
+def now_local():
+    """Now in the owner's time zone (the container runs in UTC)."""
+    try:
+        return dt.datetime.now(ZoneInfo(TZ_NAME)).replace(tzinfo=None)
+    except Exception:  # noqa: BLE001 - no tz database: Singapore offset
+        return dt.datetime.utcnow() + dt.timedelta(hours=8)
+
+
+def today_local():
+    return now_local().date()
 
 ASSET_GROUPS = ["Cash", "Investments", "Retirement", "Other assets"]
 LIABILITY_GROUPS = ["Credit cards", "Loans"]
@@ -140,6 +166,8 @@ STEP_PRICES = ("Update quotes in Portfolio Performance (Online > Update "
 STEP_TRADES = ("Send Friday the trade confirmations or the broker statement, "
                "or ask it to run the portfolio sync (IBKR updates itself "
                "there).")
+STEP_MANUAL = ("Check the balance in the bank or provider app, then "
+               "reconcile the account in Actual (no statement needed).")
 STEP_PP_ACCOUNT = ("Send Friday the latest statement, or update the balance "
                    "in Portfolio Performance.")
 
@@ -147,6 +175,13 @@ STEP_PP_ACCOUNT = ("Send Friday the latest statement, or update the balance "
 # --------------------------------------------------------------------------
 # Pure helpers
 # --------------------------------------------------------------------------
+
+def _human_date(d):
+    if not d:
+        return "–"
+    x = dt.date.fromisoformat(d[:10])
+    return "%d %s" % (x.day, x.strftime("%b"))
+
 
 def freshness(date_str, today, fresh_days=30, stale_days=90):
     """Age of a date and its level: fresh / aging / stale / never."""
@@ -246,9 +281,9 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
             "offbudget": bool(a.get("offbudget")),
             "balance": monthly[-1] if monthly else 0.0,
             "reconciled": reconciled, "last_activity": last,
-            "unreconciled": sum(1 for t in txns if not t.get("reconciled")
-                                and (reconciled is None
-                                     or t["date"] >= reconciled)),
+            "unreconciled": sum(1 for t in txns if not t.get("reconciled")),
+            "oldest_unreconciled": next((t["date"] for t in txns
+                                         if not t.get("reconciled")), None),
         })
         running = monthly[-1] * 100 if monthly else 0
         recent = []
@@ -339,27 +374,80 @@ def default_group(row):
     return "Investments"
 
 
+def refresh_mode(row, config):
+    """How an account is kept up to date: statement, manual or auto."""
+    mode = (config.get("refresh_mode") or {}).get(row["key"])
+    if mode in REFRESH_MODES:
+        return mode
+    if row["source"] != "Actual":
+        return "auto" if row.get("kind") == "portfolio" else "manual"
+    # Bank and card accounts get statements; loans, deposits and other
+    # off-budget accounts are checked by hand, so their age is the last
+    # reconcile (a loan with no new transactions still changes monthly).
+    return "manual" if row["offbudget"] else "statement"
+
+
+def actual_freshness(row, config, today, fresh_days, stale_days):
+    """Data age of an Actual account.
+
+    Manual accounts (balance checked by hand, often without new
+    transactions): age of the last reconcile. Statement and auto accounts:
+    age of the oldest transaction not yet reconciled; with none waiting the
+    account is up to date however long ago it was reconciled.
+    """
+    if refresh_mode(row, config) == "manual":
+        return freshness(row["reconciled"], today, fresh_days, stale_days)
+    if row.get("oldest_unreconciled"):
+        f = freshness(row["oldest_unreconciled"], today, fresh_days,
+                      stale_days)
+        f["basis"] = "waiting"
+        return f
+    if row["reconciled"] is None and row.get("last_activity"):
+        return freshness(None, today, fresh_days, stale_days)
+    return {"date": row["reconciled"], "days": 0, "level": "fresh",
+            "basis": "all_reconciled"}
+
+
 def refresh_action(row, config, today):
     """What to do to refresh this account, and whether it is due now."""
     key = row["key"]
     steps = []
     reason = None
     due = row["fresh"]["level"] != "fresh"
+    mode = refresh_mode(row, config)
     if row["source"] == "Actual":
-        statement_like = (not row["offbudget"]) or row["group"] == "Loans"
-        steps.append(STEP_STATEMENT if statement_like else STEP_BALANCE)
-        day = (config.get("statement_day") or {}).get(key)
-        if day:
-            close = last_statement_close(
-                int(day), today, int(config.get("statement_lag_days", 3)))
-            if close and (row["reconciled"] is None
-                          or row["reconciled"] < close.isoformat()):
-                due = True
-                reason = ("The %d %s statement is not reconciled yet."
-                          % (close.day, close.strftime("%b")))
-        if reason is None and due:
-            reason = ("Never reconciled." if row["reconciled"] is None else
-                      "Last reconciled %d days ago." % row["fresh"]["days"])
+        if mode == "manual":
+            steps.append(STEP_MANUAL)
+            if due:
+                reason = ("Never checked." if row["reconciled"] is None else
+                          "Balance last checked %d days ago."
+                          % row["fresh"]["days"])
+        else:
+            steps.append(STEP_STATEMENT if mode == "statement"
+                         else STEP_BALANCE)
+            day = (config.get("statement_day") or {}).get(key)
+            close = None
+            if day and mode == "statement":
+                close = last_statement_close(
+                    int(day), today, int(config.get("statement_lag_days", 3)))
+            if close and row.get("oldest_unreconciled"):
+                # Charges in the last days before the close often post in
+                # the next cycle, so only older ones show the statement is
+                # still open.
+                grace = int(config.get("statement_grace_days", 7))
+                cutoff = (close - dt.timedelta(days=grace)).isoformat()
+                if row["oldest_unreconciled"] <= cutoff:
+                    due = True
+                    reason = ("The %d %s statement is not reconciled yet."
+                              % (close.day, close.strftime("%b")))
+            if reason is None and due:
+                reason = ("Never reconciled." if row["reconciled"] is None
+                          else "%d transactions waiting since %s."
+                          % (row.get("unreconciled") or 0,
+                             _human_date(row["oldest_unreconciled"]))
+                          if row.get("oldest_unreconciled")
+                          else "Last reconciled %d days ago."
+                          % row["fresh"]["days"])
     elif row.get("kind") == "portfolio":
         price = freshness(row["price_date"], today,
                           int(config.get("fresh_days", 30)),
@@ -652,8 +740,40 @@ def budgeted_by_month(budget_months, cat_meta):
     return out
 
 
+def attribute_shared(ledger, shared, window_days=31):
+    """Effective month of each line for shared-cost categories.
+
+    A repayment (positive line) in a shared category counts in the month
+    of the nearest bill (negative line) of that category within the window,
+    so rent paid on the 20th and repaid on the 1st nets in one month.
+    Returns {id(line): "YYYY-MM"} for moved lines only.
+    """
+    moved = {}
+    if not shared:
+        return moved
+    bills = {}
+    for line in ledger:
+        if line["kind"] == "expense" and line["category"] in shared \
+                and line["amount"] < 0:
+            bills.setdefault((line["budget"], line["category"]), []).append(
+                dt.date.fromisoformat(line["date"]))
+    for line in ledger:
+        if line["kind"] != "expense" or line["category"] not in shared \
+                or line["amount"] <= 0:
+            continue
+        d = dt.date.fromisoformat(line["date"])
+        near = [b for b in bills.get((line["budget"], line["category"]), [])
+                if abs((b - d).days) <= window_days]
+        if near:
+            best = min(near, key=lambda b: (abs((b - d).days), b > d))
+            if best.strftime("%Y-%m") != line["date"][:7]:
+                moved[id(line)] = best.strftime("%Y-%m")
+    return moved
+
+
 def spending_projection(ledger, budgets, rates, month, today,
-                        category="", query="", page=1, months_back=12):
+                        category="", query="", page=1, months_back=12,
+                        shared=()):
     """One month of real spending in SGD: totals, categories, lines.
 
     budgets: [(currency, {month: {category: budgeted}})].
@@ -677,6 +797,7 @@ def spending_projection(ledger, budgets, rates, month, today,
     # while the month is still running.
     cut_day = today.day if month == this_month else 31
     sent, sent_prev = {}, {}
+    moved = attribute_shared(ledger, set(shared or ()))
     income = uncat_total = 0.0
     uncat_count = 0
     trend = {m: 0.0 for m in months}
@@ -684,7 +805,7 @@ def spending_projection(ledger, budgets, rates, month, today,
         v = sgd(line)
         if v is None:
             continue
-        m = _month_key(line["date"])
+        m = moved.get(id(line)) or _month_key(line["date"])
         if line["kind"] == "expense":
             if m in trend:
                 trend[m] += -v
@@ -769,6 +890,7 @@ def spending_projection(ledger, budgets, rates, month, today,
         "transactions": shown, "total_count": total,
         "page": page, "pages": pages,
         "category": category, "query": query,
+        "shared": sorted(shared or ()),
     }
 
 
@@ -1008,9 +1130,10 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         # scheme row and its key is mapped; never guessed from a total.
         r["cpf_sub"] = (cpf_sub_by_key.get(r["key"])
                         if r["scheme"] == "cpf" else None)
+        r["refresh_mode"] = refresh_mode(r, config)
         if r["source"] == "Actual":
-            r["fresh"] = freshness(r["reconciled"], today, fresh_days,
-                                   stale_days)
+            r["fresh"] = actual_freshness(r, config, today, fresh_days,
+                                          stale_days)
         else:
             r["fresh"] = freshness(r["price_date"] or r["last_activity"],
                                    today, fresh_days, stale_days)
@@ -1035,6 +1158,17 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     networth_trend = month_end_networth(rows, details, month_labels,
                                         (pp_status or {}).get("history"),
                                         exclude, rates)
+    trend_investments = None
+    if networth_trend:
+        inv = [0.0] * len(month_labels)
+        for r in rows:
+            if r["counted"] and r["group"] == "Investments":
+                vals = (details.get(r["key"], {}).get("history") or {}).get(
+                    "values_sgd") or []
+                for i, v in enumerate(vals[:len(inv)]):
+                    inv[i] += v
+        trend_investments = {"labels": month_labels,
+                             "values": [round(v, 2) for v in inv]}
     total = sum(groups.values())
     trend = [0.0] * len(month_labels)
     for r in rows:
@@ -1079,6 +1213,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "plan": plan,
         "trend_actual": {"labels": month_labels, "values": trend},
         "trend_networth": networth_trend,
+        "trend_investments": trend_investments,
+        "groups_all": GROUPS_ALL,
+        "shared_categories": sorted(config.get("shared_categories") or []),
         "fx": rates,
         "configured": bool(config),
         "complete": pp_status is not None and not errors,
@@ -1169,6 +1306,80 @@ def _read_config_strict():
     return data
 
 
+def apply_settings_update(config, payload, known_keys=None):
+    """New config with one app setting changed. Pure; raises ValueError.
+
+    payload forms:
+      {"action": "account", "key": K, "group"?: G, "counted"?: bool,
+       "refresh_mode"?: "statement"|"manual"|"auto"|null}
+      {"action": "shared_category", "name": N, "shared": bool}
+      {"action": "insights", "emergency_months"?: n}
+    known_keys, when given, limits account keys to accounts that exist.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("object expected")
+    action = payload.get("action")
+    new = dict(config)
+    if action == "account":
+        key = payload.get("key")
+        if not isinstance(key, str) or not key or len(key) > 300:
+            raise ValueError("key required")
+        if known_keys is not None and key not in known_keys:
+            raise ValueError("unknown account")
+        extra = set(payload) - {"action", "key", "group", "counted",
+                                "refresh_mode"}
+        if extra:
+            raise ValueError("unknown field: %s" % sorted(extra)[0])
+        if "group" in payload:
+            g = payload["group"]
+            groups = dict(new.get("groups") or {})
+            if g is None:
+                groups.pop(key, None)
+            elif g in GROUPS_ALL:
+                groups[key] = g
+            else:
+                raise ValueError("unknown group")
+            new["groups"] = groups
+        if "counted" in payload:
+            c = payload["counted"]
+            if not isinstance(c, bool):
+                raise ValueError("counted must be true or false")
+            exclude = [k for k in (new.get("exclude") or []) if k != key]
+            if not c:
+                exclude.append(key)
+            new["exclude"] = exclude
+        if "refresh_mode" in payload:
+            m = payload["refresh_mode"]
+            modes = dict(new.get("refresh_mode") or {})
+            if m is None:
+                modes.pop(key, None)
+            elif m in REFRESH_MODES:
+                modes[key] = m
+            else:
+                raise ValueError("unknown refresh mode")
+            new["refresh_mode"] = modes
+        return new
+    if action == "shared_category":
+        name = payload.get("name")
+        if not isinstance(name, str) or not name or len(name) > 120:
+            raise ValueError("name required")
+        if not isinstance(payload.get("shared"), bool):
+            raise ValueError("shared must be true or false")
+        cats = [c for c in (new.get("shared_categories") or []) if c != name]
+        if payload["shared"]:
+            cats.append(name)
+        new["shared_categories"] = sorted(cats)
+        return new
+    if action == "insights":
+        months = payload.get("emergency_months")
+        if (isinstance(months, bool) or not isinstance(months, (int, float))
+                or not math.isfinite(months) or not 0 <= months <= 36):
+            raise ValueError("emergency_months must be 0 to 36")
+        new["emergency_months"] = months
+        return new
+    raise ValueError("unknown action")
+
+
 def apply_forecast_update(config, payload):
     """New config with only the forecast keys from payload applied.
 
@@ -1228,7 +1439,7 @@ def fetch_sources(config):
             except Exception:  # noqa: BLE001 - categories are optional
                 categories = {}
             budget_months = {}
-            month = dt.date.today().strftime("%Y-%m")
+            month = today_local().strftime("%Y-%m")
             for i in range(SPEND_MONTHS):
                 m = _shift_month(month, -i)
                 try:
@@ -1296,17 +1507,50 @@ def load_spx_cache():
     return None
 
 
+def _parse_yahoo_chart(data):
+    """Daily closes from a Yahoo chart response, oldest first."""
+    result = ((data or {}).get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    r = result[0]
+    stamps = r.get("timestamp") or []
+    quotes = ((r.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quotes.get("close") or []
+    out = []
+    for ts, close in zip(stamps, closes):
+        if close is None:
+            continue
+        day = dt.datetime.utcfromtimestamp(ts).date().isoformat()
+        if out and out[-1]["date"] == day:
+            out[-1]["close"] = close
+        else:
+            out.append({"date": day, "close": float(close)})
+    return out
+
+
+def _fetch_spx_yahoo():
+    try:
+        req = urllib.request.Request(YAHOO_SPX_URL, headers={
+            "User-Agent": "Mozilla/5.0 (networth)"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return _parse_yahoo_chart(json.load(resp))
+    except Exception:  # noqa: BLE001 - Stooq is tried next
+        return []
+
+
 def fetch_spx():
-    """S&P 500 daily closes (Stooq ^SPX), cached 24 h; None on failure."""
+    """S&P 500 daily closes (Yahoo, Stooq fallback), cached 24 h."""
     cached = load_spx_cache()
     if cached is not None:
         return cached
     try:
-        req = urllib.request.Request(SPX_URL, headers={
-            "User-Agent": "networth/2"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            text = resp.read().decode("utf-8", "replace")
-        closes = _parse_spx_csv(text)
+        closes = _fetch_spx_yahoo()
+        if not closes:
+            req = urllib.request.Request(SPX_URL, headers={
+                "User-Agent": "networth/2"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                text = resp.read().decode("utf-8", "replace")
+            closes = _parse_spx_csv(text)
         if not closes:
             raise ValueError("empty series")
     except Exception as exc:  # noqa: BLE001 - caller degrades cleanly
@@ -1328,21 +1572,28 @@ def fetch_spx():
 # --------------------------------------------------------------------------
 
 _cache = {"at": 0.0, "body": None, "details": {}, "spending": None,
-          "rebuilding": False}
+          "raw": None, "rebuilding": False}
 _lock = threading.Lock()
 
 
-def _do_rebuild(now):
-    """Fetch both sources, build the model, store it; returns the JSON body."""
+def _do_rebuild(now, raw=None):
+    """Fetch both sources (or reuse `raw`), build and store the model.
+
+    Returns the JSON body. `raw` is the previous fetch, used after a
+    settings change so the page updates without reading the sources again.
+    """
     config = load_config()
-    actual_data, pp, errors = fetch_sources(config)
+    if raw is None:
+        actual_data, pp, errors = fetch_sources(config)
+        raw = (actual_data, pp, list(errors))
+    actual_data, pp, errors = raw[0], raw[1], list(raw[2])
     try:
         with open(config.get("wiki_bills") or WIKI_BILLS) as f:
             wiki_text = f.read()
     except OSError:
         wiki_text = None
     model, details = build_model(config, actual_data, pp,
-                                 dt.date.today(), errors, wiki_text)
+                                 today_local(), errors, wiki_text)
     spending = details.pop("__spending__", None)
     try:
         history = record_snapshot(HISTORY, model)
@@ -1350,11 +1601,11 @@ def _do_rebuild(now):
         sys.stderr.write("networth: history write failed\n")
         history = load_history(HISTORY)
     model["history"] = history
-    model["generated_at"] = dt.datetime.now().isoformat(timespec="seconds")
+    model["generated_at"] = now_local().isoformat(timespec="seconds")
     body = json.dumps(model)
     with _lock:
         _cache.update(at=now, body=body, details=details,
-                      spending=spending)
+                      spending=spending, raw=raw)
     return body
 
 
@@ -1420,6 +1671,62 @@ def _have_owe(groups, asset_groups, liability_groups):
         else:
             owe += -v
     return round(have, 2), round(owe, 2)
+
+
+def insights_projection(model, spending, config, have, owe):
+    """Money health figures from the model and the spending ledger."""
+    try:
+        today = dt.date.fromisoformat(model["as_of"])
+    except (KeyError, ValueError):
+        today = today_local()
+    groups = model.get("groups") or {}
+    shared = config.get("shared_categories") or ()
+    months = []
+    if spending and spending.get("ledger"):
+        this_month = today.strftime("%Y-%m")
+        for i in (1, 2, 3):
+            m = _shift_month(this_month, -i)
+            p = spending_projection(spending["ledger"], spending["budgets"],
+                                    spending["rates"], m, today,
+                                    shared=shared)
+            if p["month"] == m:
+                months.append({"month": m, "spent": p["spent"],
+                               "income": p["income"]})
+    avg_spend = (sum(m["spent"] for m in months) / len(months)
+                 if months else None)
+    avg_income = (sum(m["income"] for m in months) / len(months)
+                  if months else None)
+    liquid_cash = groups.get("Cash", 0.0)
+    liquid_assets = sum(groups.get(g, 0.0) for g in
+                        ("Cash", "Investments", "Other assets"))
+    plan = model.get("plan") or {}
+    emergency_months = float(config.get("emergency_months", 6))
+    emergency = (avg_spend * emergency_months) if avg_spend else None
+    investable = (liquid_cash - (emergency or 0) - (plan.get("due_total")
+                                                     or 0))
+    tn = model.get("trend_networth") or {}
+    vals = tn.get("values") or []
+    growth_12m = (round(vals[-1] - vals[-13], 2) if len(vals) >= 13
+                  else None)
+    retirement = groups.get("Retirement", 0.0)
+    return {
+        "months": months,
+        "avg_spend": None if avg_spend is None else round(avg_spend, 2),
+        "avg_income": None if avg_income is None else round(avg_income, 2),
+        "savings_rate": (round((avg_income - avg_spend) / avg_income, 4)
+                         if avg_income else None),
+        "liquid_cash": round(liquid_cash, 2),
+        "liquid_assets": round(liquid_assets, 2),
+        "runway_months": (round(liquid_cash / avg_spend, 1)
+                          if avg_spend else None),
+        "emergency_months": emergency_months,
+        "emergency_target": None if emergency is None else round(emergency, 2),
+        "investable_cash": round(investable, 2),
+        "due_before_pay_day": plan.get("due_total") or 0,
+        "debt_asset_ratio": round(owe / have, 4) if have else None,
+        "retirement_share": round(retirement / have, 4) if have else None,
+        "growth_12m": growth_12m,
+    }
 
 
 def summary_projection(model, details):
@@ -1547,6 +1854,10 @@ def summary_projection(model, details):
         "group_display": model.get("group_display") or {},
         "movers": movers,
         "group_movers": group_movers,
+        "insights": insights_projection(model, _cache.get("spending")
+                                        or (details or {}).get(
+                                            "__spending__"),
+                                        load_config(), have, owe),
     }
 
 
@@ -1560,9 +1871,14 @@ def benchmark_projection(period, model, spx=None):
     history = model.get("history") or []
     if spx is None:
         spx = fetch_spx()
-    portfolio = [{"date": h["date"],
-                  "value": (h.get("groups") or {}).get("Investments", 0.0)}
-                 for h in history]
+    ti = model.get("trend_investments")
+    if ti and len(ti.get("labels") or []) >= 2:
+        portfolio = [{"date": d, "value": v}
+                     for d, v in zip(ti["labels"], ti["values"]) if v > 0]
+    else:
+        portfolio = [{"date": h["date"],
+                      "value": (h.get("groups") or {}).get("Investments", 0.0)}
+                     for h in history]
     if spx is None:
         return {"available": False,
                 "reason": "S&P 500 feed unreachable",
@@ -1574,7 +1890,7 @@ def benchmark_projection(period, model, spx=None):
     try:
         as_of = dt.date.fromisoformat(model["as_of"])
     except ValueError:
-        as_of = dt.date.today()
+        as_of = today_local()
     days = {"1M": 30, "6M": 180, "1Y": 365, "2Y": 730}.get(period)
     if days is not None:
         start = (as_of - dt.timedelta(days=days)).isoformat()
@@ -1904,7 +2220,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     sp["ledger"], sp["budgets"], sp["rates"],
                     q.get("month", [""])[0],
                     dt.date.fromisoformat(model["as_of"]),
-                    q.get("category", [""])[0], q.get("q", [""])[0], page))
+                    q.get("category", [""])[0], q.get("q", [""])[0], page,
+                    shared=load_config().get("shared_categories") or ()))
             elif path == "/api/benchmark":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
@@ -1953,7 +2270,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # The reminders proxy strips /networth; tolerate it if kept.
             if path.startswith("/networth"):
                 path = path[len("/networth"):] or "/"
-            if path != "/api/forecast":
+            if path not in ("/api/forecast", "/api/settings"):
                 self._send("method not allowed", "text/plain", 405)
                 return
             # Auth before the body is read; fail closed when unset.
@@ -1999,21 +2316,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._json({"error": "config unreadable"}, 500)
                     return
                 try:
-                    new = apply_forecast_update(cfg, payload)
+                    if path == "/api/settings":
+                        known = {r["key"] for r in
+                                 _current_model_dict().get("rows", [])}
+                        new = apply_settings_update(cfg, payload, known)
+                    else:
+                        new = apply_forecast_update(cfg, payload)
                 except ValueError as exc:
                     self._json({"error": str(exc)}, 400)
                     return
                 try:
                     _atomic_write_json(CONFIG, new)
-                    fc = (load_config().get("forecast") or {})
-                    for key in payload:
-                        if fc.get(key) != payload[key]:
-                            raise OSError("verify mismatch")
+                    if path == "/api/forecast":
+                        fc = (load_config().get("forecast") or {})
+                        for key in payload:
+                            if fc.get(key) != payload[key]:
+                                raise OSError("verify mismatch")
+                    elif load_config() != new:
+                        raise OSError("verify mismatch")
                 except OSError:
                     sys.stderr.write(
-                        "networth 500 /api/forecast: config write error\n")
+                        "networth 500 %s: config write error\n" % path)
                     self._json({"error": "config unwritable"}, 500)
                     return
+            if path == "/api/settings":
+                # Rebuild from the last fetch: the page shows the change
+                # at once, without reading Actual and PP again.
+                if _cache.get("raw") is not None:
+                    _do_rebuild(time.time(), _cache["raw"])
+                else:
+                    with _lock:
+                        _cache["at"] = 0.0
+                self._json({"ok": True})
+                return
             model = _current_model_dict()
             self._json(forecast_projection(model, load_config()))
         except Exception as e:  # noqa: BLE001 - never crash the server

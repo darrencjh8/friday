@@ -206,7 +206,8 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(rows["pp:Cash mirror"]["counted"])
         self.assertEqual(rows["actual:Main:Bank"]["fresh"]["level"], "fresh")
         self.assertEqual(rows["actual:Main:Loan"]["fresh"]["level"], "stale")
-        self.assertEqual(rows["actual:Main:Card"]["fresh"]["level"], "never")
+        # One unreconciled charge, 10 days old: up to date.
+        self.assertEqual(rows["actual:Main:Card"]["fresh"]["level"], "fresh")
         self.assertEqual(rows["pp-portfolio:Broker B"]["fresh"]["level"],
                          "stale")
         self.assertEqual(rows["pp:Pension"]["fresh"]["level"], "fresh")
@@ -217,11 +218,11 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(bank["due"])
         self.assertEqual(bank["steps"], [self.m.STEP_STATEMENT])
         card = rows["actual:Main:Card"]["action"]
-        self.assertTrue(card["due"])
-        self.assertEqual(card["reason"], "Never reconciled.")
+        self.assertFalse(card["due"])
         loan = rows["actual:Main:Loan"]["action"]
         self.assertTrue(loan["due"])
-        self.assertEqual(loan["steps"], [self.m.STEP_STATEMENT])
+        self.assertEqual(loan["steps"], [self.m.STEP_MANUAL])
+        self.assertIn("last checked", loan["reason"])
         broker = rows["pp-portfolio:Broker B"]["action"]
         self.assertTrue(broker["due"])
         self.assertEqual(broker["steps"],
@@ -236,6 +237,10 @@ class ModelTests(unittest.TestCase):
         rows = {r["key"]: r for r in model["rows"]}
         self.assertFalse(rows["actual:Main:Card"]["action"]["due"])
         self.assertTrue(rows["actual:Main:Loan"]["action"]["due"])
+        cfg = dict(CONFIG, min_refresh_sgd=5001)
+        model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
+        rows = {r["key"]: r for r in model["rows"]}
+        self.assertFalse(rows["actual:Main:Loan"]["action"]["due"])
 
     def test_statement_day_and_custom_step(self):
         cfg = dict(CONFIG, statement_day={"actual:Main:Bank": 10},
@@ -694,6 +699,7 @@ class ProjectionTests(unittest.TestCase):
                                places=4)
 
     def test_benchmark_unavailable_reasons(self):
+        self.m.fetch_spx = lambda: None  # feed down
         self.assertFalse(self.m.benchmark_projection(
             "1Y", bench_model(), None)["available"])
         short = dict(bench_model(), history=bench_model()["history"][:1])
@@ -924,6 +930,22 @@ class NewRoutesTests(unittest.TestCase):
                 return exc.code, json.loads(text)
             except ValueError:
                 return exc.code, {}
+
+    def test_settings_post(self):
+        path = self.use_config({"groups": {}})
+        key = self.model["rows"][0]["key"]
+        status, body = self.post("/api/settings", {
+            "action": "account", "key": key, "group": "Other assets"})
+        self.assertEqual((status, body), (200, {"ok": True}))
+        with open(path) as f:
+            self.assertEqual(json.load(f)["groups"], {key: "Other assets"})
+        status, _ = self.post("/api/settings", {
+            "action": "account", "key": key, "group": "Other assets"},
+            token="wrong")
+        self.assertEqual(status, 403)
+        status, body = self.post("/api/settings", {
+            "action": "account", "key": "no-such", "group": "Cash"})
+        self.assertEqual(status, 400)
 
     def test_all_shell_routes_serve_html(self):
         for path in ("/", "/accounts", "/accounts/actual%3AMain%3ABank",
@@ -1361,3 +1383,162 @@ class MonthEndHistoryTests(unittest.TestCase):
                          [150.0, 0.0, 300.0])
         self.assertIsNone(m.month_end_networth(rows, details, labels, None,
                                                set(), {}))
+
+
+
+class ReconcileRulesTests(unittest.TestCase):
+    """A reconciled statement is not flagged again for late-posting charges."""
+
+    def setUp(self):
+        self.m = load_module()
+        self.today = dt.date(2026, 12, 4)
+
+    def row(self, txns, offbudget=False):
+        accts = [{"id": "c", "name": "Card", "offbudget": offbudget}]
+        rows, _, _ = self.m.actual_rows("B", "SGD", accts, txns, self.today, 2)
+        r = rows[0]
+        r.update(sgd=-100.0, counted=True, group="Credit cards", values={})
+        return r
+
+    def action(self, r, cfg):
+        r["fresh"] = self.m.actual_freshness(r, cfg, self.today, 30, 90)
+        return self.m.refresh_action(r, cfg, self.today)
+
+    def tx(self, date, rec):
+        return {"account": "c", "date": date, "amount": -100,
+                "reconciled": rec, "tombstone": False, "is_child": False}
+
+    def test_charges_after_the_grace_cutoff_do_not_reopen_it(self):
+        r = self.row([self.tx("2026-11-20", True), self.tx("2026-11-25", True),
+                      self.tx("2026-11-26", False), self.tx("2026-11-30", False)])
+        a = self.action(r, {"statement_day": {r["key"]: 30}})
+        self.assertFalse(a["due"])
+        self.assertEqual(r["fresh"]["level"], "fresh")
+
+    def test_an_old_unreconciled_charge_keeps_it_open(self):
+        r = self.row([self.tx("2026-11-10", False), self.tx("2026-11-25", True)])
+        a = self.action(r, {"statement_day": {r["key"]: 30}})
+        self.assertTrue(a["due"])
+        self.assertIn("30 Nov statement", a["reason"])
+
+    def test_all_reconciled_is_fresh_however_old(self):
+        r = self.row([self.tx("2026-03-01", True)])
+        self.assertEqual(self.m.actual_freshness(r, {}, self.today, 30, 90)
+                         ["basis"], "all_reconciled")
+
+    def test_manual_mode_ages_from_last_reconcile(self):
+        r = self.row([self.tx("2026-08-01", True)])
+        cfg = {"refresh_mode": {r["key"]: "manual"}}
+        a = self.action(r, cfg)
+        self.assertTrue(a["due"])
+        self.assertEqual(a["steps"], [self.m.STEP_MANUAL])
+        self.assertEqual(r["fresh"]["level"], "stale")
+
+
+class SettingsUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        self.cfg = {"groups": {"a": "Cash"}, "exclude": ["b"], "keep": 1}
+
+    def test_account_changes(self):
+        new = self.m.apply_settings_update(
+            self.cfg, {"action": "account", "key": "b", "group": "Investments",
+                       "counted": True, "refresh_mode": "manual"}, {"a", "b"})
+        self.assertEqual(new["groups"], {"a": "Cash", "b": "Investments"})
+        self.assertEqual(new["exclude"], [])
+        self.assertEqual(new["refresh_mode"], {"b": "manual"})
+        self.assertEqual(new["keep"], 1)
+        self.assertEqual(self.cfg["exclude"], ["b"])  # input untouched
+        back = self.m.apply_settings_update(
+            new, {"action": "account", "key": "b", "group": None,
+                  "counted": False, "refresh_mode": None})
+        self.assertEqual(back["groups"], {"a": "Cash"})
+        self.assertEqual(back["exclude"], ["b"])
+        self.assertEqual(back["refresh_mode"], {})
+
+    def test_shared_and_insights(self):
+        new = self.m.apply_settings_update(
+            self.cfg, {"action": "shared_category", "name": "Rent",
+                       "shared": True})
+        self.assertEqual(new["shared_categories"], ["Rent"])
+        new = self.m.apply_settings_update(
+            new, {"action": "insights", "emergency_months": 4})
+        self.assertEqual(new["emergency_months"], 4)
+
+    def test_rejects(self):
+        bad = [{"action": "account", "key": "zz"},
+               {"action": "account", "key": "a", "group": "Yachts"},
+               {"action": "account", "key": "a", "counted": "yes"},
+               {"action": "account", "key": "a", "refresh_mode": "psychic"},
+               {"action": "account", "key": "a", "evil": 1},
+               {"action": "shared_category", "name": "", "shared": True},
+               {"action": "insights", "emergency_months": 99},
+               {"action": "nope"}, []]
+        for p in bad:
+            with self.assertRaises(ValueError, msg=str(p)):
+                self.m.apply_settings_update(self.cfg, p, {"a", "b"})
+
+
+class SharedCostTests(unittest.TestCase):
+    def test_repayment_counts_in_the_month_of_the_bill(self):
+        m = load_module()
+        line = lambda d, a: {"date": d, "amount": a, "kind": "expense",
+                             "category": "Rent", "budget": "B",
+                             "currency": "SGD", "payee": "", "notes": "",
+                             "account": "x", "group": ""}
+        ledger = [line("2026-10-20", -3000), line("2026-10-18", 900),
+                  line("2026-11-20", -3000), line("2026-12-01", 900),
+                  line("2026-12-01", 900)]
+        moved = m.attribute_shared(ledger, {"Rent"})
+        self.assertEqual(sorted(moved.values()), ["2026-11", "2026-11"])
+        today = dt.date(2026, 12, 4)
+        nov = m.spending_projection(ledger, [], {}, "2026-11", today,
+                                    shared=["Rent"])
+        dec = m.spending_projection(ledger, [], {}, "2026-12", today,
+                                    shared=["Rent"])
+        self.assertAlmostEqual(nov["spent"], 1200.0)
+        self.assertAlmostEqual(dec["spent"], 0.0)
+        plain = m.spending_projection(ledger, [], {}, "2026-11", today)
+        self.assertAlmostEqual(plain["spent"], 3000.0)
+
+
+class YahooTests(unittest.TestCase):
+    def test_parse_chart(self):
+        m = load_module()
+        data = {"chart": {"result": [{
+            "timestamp": [1764547200, 1764633600, 1764720000],
+            "indicators": {"quote": [{"close": [6800.5, None, 6850.25]}]}}]}}
+        self.assertEqual(m._parse_yahoo_chart(data), [
+            {"date": "2025-12-01", "close": 6800.5},
+            {"date": "2025-12-03", "close": 6850.25}])
+        self.assertEqual(m._parse_yahoo_chart({}), [])
+
+
+class InsightsTests(unittest.TestCase):
+    def test_figures(self):
+        m = load_module()
+        model = {"as_of": "2026-03-15",
+                 "groups": {"Cash": 30000.0, "Investments": 50000.0,
+                            "Retirement": 70000.0, "Loans": -10000.0},
+                 "plan": {"due_total": 2000.0},
+                 "trend_networth": {"values": [100.0] * 12 + [150.0, 160.0]}}
+        line = lambda d, a, kind: {"date": d, "amount": a, "kind": kind,
+                                   "category": "Food" if kind == "expense"
+                                   else "Salary", "budget": "B",
+                                   "currency": "SGD", "payee": "",
+                                   "notes": "", "account": "x", "group": ""}
+        ledger = []
+        for mth in ("2025-12", "2026-01", "2026-02"):
+            ledger += [line(mth + "-05", -3000, "expense"),
+                       line(mth + "-25", 6000, "income")]
+        spending = {"ledger": ledger, "budgets": [], "rates": {}}
+        ins = m.insights_projection(model, spending, {"emergency_months": 6},
+                                    150000.0, 10000.0)
+        self.assertAlmostEqual(ins["avg_spend"], 3000.0)
+        self.assertAlmostEqual(ins["savings_rate"], 0.5)
+        self.assertAlmostEqual(ins["runway_months"], 10.0)
+        self.assertAlmostEqual(ins["emergency_target"], 18000.0)
+        self.assertAlmostEqual(ins["investable_cash"], 10000.0)
+        self.assertAlmostEqual(ins["liquid_assets"], 80000.0)
+        self.assertAlmostEqual(ins["debt_asset_ratio"], 10000 / 150000, 4)
+        self.assertAlmostEqual(ins["growth_12m"], 60.0)
