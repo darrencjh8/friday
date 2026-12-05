@@ -1957,7 +1957,7 @@ def insights_projection(model, spending, config, have, owe):
                         ("Cash", "Investments", "Other assets"))
     plan = model.get("plan") or {}
     emergency_months = float(config.get("emergency_months", 6))
-    emergency = (monthly_need * emergency_months) if avg_spend else None
+    emergency = (monthly_need * emergency_months) if avg_spend is not None else None
     investable = (liquid_cash - (emergency or 0) - (plan.get("due_total")
                                                      or 0))
     tn = model.get("trend_networth") or {}
@@ -1977,7 +1977,7 @@ def insights_projection(model, spending, config, have, owe):
         "liquid_cash": round(liquid_cash, 2),
         "liquid_assets": round(liquid_assets, 2),
         "runway_months": (round(liquid_cash / monthly_need, 1)
-                          if avg_spend and monthly_need else None),
+                          if avg_spend is not None and monthly_need else None),
         "emergency_months": emergency_months,
         "emergency_target": None if emergency is None else round(emergency, 2),
         "investable_cash": round(investable, 2),
