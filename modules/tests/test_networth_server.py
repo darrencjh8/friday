@@ -1668,3 +1668,50 @@ class SpendingKindTests(unittest.TestCase):
             self.m.apply_settings_update(
                 {}, {"action": "group_kind", "group": "Fixed",
                      "kind": "luxury"})
+
+
+class AccountTransferTests(unittest.TestCase):
+    """Moves to off-budget accounts get their meaning from the account."""
+
+    def test_invest_loan_and_plain_transfers(self):
+        m = load_module()
+        accts = [{"id": "bank", "name": "Bank"},
+                 {"id": "brk", "name": "Broker", "offbudget": True},
+                 {"id": "loan", "name": "Car Loan", "offbudget": True},
+                 {"id": "dep", "name": "Deposit", "offbudget": True},
+                 {"id": "card", "name": "Card"}]
+        payees = {"p-brk": "Broker", "p-loan": "Car Loan",
+                  "p-dep": "Deposit", "p-card": "Card"}
+        t = lambda d, a, p: {"account": "bank", "date": d, "amount": a,
+                             "payee": p, "transfer_id": "x", "category": "inv",
+                             "tombstone": False, "is_child": False}
+        txns = [t("2026-03-02", -500000, "p-brk"),
+                t("2026-03-05", 100000, "p-brk"),
+                t("2026-03-10", -80000, "p-loan"),
+                t("2026-03-11", 4000000, "p-loan"),
+                t("2026-03-12", -30000, "p-dep"),
+                t("2026-03-13", -20000, "p-card")]
+        meta = {"inv": {"name": "General Investment",
+                        "group": "Financial Goals", "is_income": False}}
+        ledger = m.spending_lines("B", "SGD", accts, txns, payees, meta, [],
+                                  dt.date(2026, 3, 20))
+        self.assertEqual(len(ledger), 5)  # the card bill is not kept
+        rows = [{"source": "Actual", "budget": "B", "name": "Broker",
+                 "group": "Other assets", "counted": False},
+                {"source": "Actual", "budget": "B", "name": "Car Loan",
+                 "group": "Loans", "counted": True},
+                {"source": "Actual", "budget": "B", "name": "Deposit",
+                 "group": "Other assets", "counted": True}]
+        m.classify_account_transfers(ledger, rows)
+        kinds = [(l["kind"], l["amount"]) for l in ledger]
+        self.assertEqual(kinds, [("invest", -5000.0), ("invest", 1000.0),
+                                 ("expense", -800.0), ("borrow", 40000.0),
+                                 ("transfer", -300.0)])
+        p = m.spending_projection(ledger, [], {}, "2026-03",
+                                  dt.date(2026, 3, 20))
+        self.assertAlmostEqual(p["invested"], 4000.0)
+        self.assertAlmostEqual(p["commitments"], 800.0)
+        self.assertAlmostEqual(p["spent"], 0.0)
+        self.assertAlmostEqual(p["income"], 0.0)
+        self.assertEqual([c["name"] for c in p["categories"]],
+                         ["Loan repayments"])
