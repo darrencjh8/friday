@@ -608,16 +608,25 @@ class ProjectionTests(unittest.TestCase):
                                100000 + 12000 * 20, places=2)
 
     def test_forecast_defaults(self):
-        # No forecast config: 4% return; contribution from history.
+        # No forecast config: 4% return; contribution from savings when
+        # known, else a half-year (or longer) history.
         model = {"total": 100000.0,
-                 "history": [{"date": "2026-01-15", "total": 90000.0},
+                 "history": [{"date": "2025-09-16", "total": 90000.0},
                              {"date": "2026-03-15", "total": 100000.0}]}
         f = self.m.forecast_projection(model, {})
         self.assertEqual(f["assumptions"]["expected_return"], 0.04)
-        # 10000 over 59 days (Jan 15 -> Mar 15), annualised.
         self.assertAlmostEqual(
             f["assumptions"]["annual_contribution"],
-            10000 * 365 / 59, places=2)
+            10000 * 365 / 180, places=2)
+        s = self.m.forecast_projection(model, {}, savings_per_year=24000.0)
+        self.assertEqual(s["assumptions"]["annual_contribution"], 24000.0)
+        self.assertEqual(s["assumptions"]["contribution_source"], "savings")
+        # Days of snapshots are not extrapolated to a year.
+        short = {"total": 100000.0,
+                 "history": [{"date": "2026-03-14", "total": 100439.0},
+                             {"date": "2026-03-15", "total": 100000.0}]}
+        self.assertEqual(self.m.forecast_projection(short, {})
+                         ["assumptions"]["contribution_source"], "unset")
         # Too-short history: contribution defaults to 0, source "unset".
         f2 = self.m.forecast_projection({"total": 100000.0, "history": []},
                                         {})
@@ -687,8 +696,14 @@ class ProjectionTests(unittest.TestCase):
         b = self.m.benchmark_projection("1Y", bench_model(), SPX)
         self.assertTrue(b["available"])
         self.assertEqual(b["currency"], "SGD")
-        self.assertEqual(b["return_type"], "price return")
-        self.assertEqual(b["source"], "Stooq ^SPX")
+        self.assertEqual(b["return_type"], "value change, including money added")
+        self.assertEqual(b["source"], "Yahoo ^GSPC (Stooq fallback)")
+        with_index = dict(bench_model(), trend_investments={
+            "labels": [h["date"] for h in bench_model()["history"]],
+            "values": [1.0] * len(bench_model()["history"]),
+            "index": [100.0 + i for i in range(len(bench_model()["history"]))]})
+        bi = self.m.benchmark_projection("All", with_index, SPX)
+        self.assertIn("time-weighted", bi["return_type"])
         self.assertEqual(b["portfolio"]["values"][0], 100.0)
         self.assertEqual(b["spx"]["values"][0], 100.0)
         self.assertAlmostEqual(b["portfolio_return"], 1000 / 900 - 1,
@@ -825,12 +840,12 @@ class ForecastUpdateTests(unittest.TestCase):
 
     def test_forecast_history_source(self):
         model = {"total": 100000.0,
-                 "history": [{"date": "2026-01-15", "total": 90000.0},
+                 "history": [{"date": "2025-09-16", "total": 90000.0},
                              {"date": "2026-03-15", "total": 100000.0}]}
         f = self.m.forecast_projection(model, {})
         self.assertAlmostEqual(
             f["assumptions"]["annual_contribution"],
-            10000 * 365 / 59, places=2)
+            10000 * 365 / 180, places=2)
         self.assertEqual(f["assumptions"]["contribution_source"], "history")
 
     def test_forecast_config_zero_is_config(self):
@@ -852,7 +867,7 @@ class ForecastUpdateTests(unittest.TestCase):
         self.assertEqual(f["assumptions"]["return_source"], "default")
         # Garbage contribution falls through to the history pace.
         model2 = {"total": 100000.0,
-                  "history": [{"date": "2026-01-15", "total": 90000.0},
+                  "history": [{"date": "2025-09-16", "total": 90000.0},
                               {"date": "2026-03-15", "total": 100000.0}]}
         f2 = self.m.forecast_projection(
             model2, {"forecast": {"annual_contribution": "abc"}})
@@ -1021,7 +1036,7 @@ class NewRoutesTests(unittest.TestCase):
         b = json.loads(body)
         self.assertTrue(b["available"])
         self.assertEqual(b["portfolio"]["values"][0], 100.0)
-        self.assertEqual(b["return_type"], "price return")
+        self.assertEqual(b["return_type"], "value change, including money added")
 
     def test_api_benchmark_unavailable(self):
         self.m.fetch_spx = lambda: None
@@ -1038,9 +1053,9 @@ class NewRoutesTests(unittest.TestCase):
         self.assertEqual(f["current"], 36960.0)
         self.assertEqual([h["years"] for h in f["horizons"]], [5, 10, 20])
         self.assertEqual(f["assumptions"]["expected_return"], 0.04)
-        # Contribution from the 3-snapshot history: +60 over 28 days.
-        self.assertAlmostEqual(f["assumptions"]["annual_contribution"],
-                               60 * 365 / 28, places=2)
+        # 28 days of snapshots are too short to extrapolate, and the
+        # fixture has no spending ledger, so nothing is assumed.
+        self.assertEqual(f["assumptions"]["contribution_source"], "unset")
 
     def test_post_forecast_needs_token(self):
         path = self.use_config({"budgets": []})
@@ -1577,3 +1592,19 @@ class VersionTests(unittest.TestCase):
         m._web_file = lambda name: (real(name) or b"") + (
             b"/* changed */" if name == "app.js" else b"")
         self.assertNotEqual(a, m.web_version())
+
+
+
+class ReturnIndexTests(unittest.TestCase):
+    def test_money_added_is_not_a_gain(self):
+        m = load_module()
+        # 10k grows 10% (to 11k), then 9k is added and the whole 20k grows 5%.
+        idx = m.return_index([10000.0, 11000.0, 21000.0], [0.0, 0.0, 9000.0])
+        self.assertAlmostEqual(idx[1], 110.0)
+        # Modified Dietz month 2: (21000-11000-9000)/(11000+4500) = 6.45%.
+        self.assertAlmostEqual(idx[2], 110 * (1 + 1000 / 15500), places=3)
+        # Plain value change would have said +110%.
+        self.assertLess(idx[2], 120)
+        # A month starting from nothing has no return.
+        self.assertEqual(m.return_index([0.0, 5000.0], [0.0, 5000.0]),
+                         [100.0, 100.0])
