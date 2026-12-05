@@ -739,7 +739,7 @@ function refreshCard(r) {
       <button class="btn primary" data-ask="${esc(r.key)}">${icon("send")}Ask Friday</button>
       ${fridayApp ? `<a class="btn" href="${esc(fridayApp)}">Open Friday</a>` : fridayWeb ? `<a class="btn" href="${esc(fridayWeb)}" target="_blank" rel="noopener">Open Friday</a>` : ""}
       ${appLink ? `<a class="btn" href="${esc(appLink)}" target="_blank" rel="noopener">Open bank app</a>` : ""}
-      ${r.refresh_mode === "manual" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
+      ${r.refresh_mode === "manual" && r.kind !== "portfolio" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
       ${a.due ? `<button class="btn" data-snooze="${esc(r.key)}">Remind me in a week</button>` : ""}
     </div></section>`;
 }
@@ -953,7 +953,7 @@ async function viewPlan(view) {
   const n = store.networth, s = store.summary;
   const plan = s.plan || n.plan || {};
   const bills = (plan.bills || []).slice().sort((a, b) => a.due.localeCompare(b.due));
-  const upcoming = bills.filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45);
+  const upcoming = bills.filter((b) => b.overdue || (daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45));
   const yearAhead = bills.filter((b) => b.kind === "annual" && daysUntil(b.due) >= 0 && daysUntil(b.due) <= 366);
   const yearTotal = yearAhead.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0);
   const byMonth = {};
@@ -966,7 +966,7 @@ async function viewPlan(view) {
   const billItem = (b) => `<div class="item">
     <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
     <span class="body"><span class="title">${esc(b.name)}</span>
-    <span class="sub">${b.kind === "loan" ? "Loan payoff" : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
+    <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
     <span class="trail">${b.amount != null ? amt(b.amount) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR"})}</span>` : ""}</span></div>`;
 
   view.innerHTML = `${banners()}
@@ -1087,7 +1087,7 @@ async function viewInsights(view) {
         <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
         <dt>Emergency fund (${ins.emergency_months ?? 6} months)</dt><dd>−${mhtml(emTarget)}</dd>
         <dt>Bills before pay day</dt><dd>−${mhtml(ins.due_before_pay_day)}</dd>
-        ${ins.loan_payoffs_soon ? `<dt>Loans due within 3 months</dt><dd>−${mhtml(ins.loan_payoffs_soon)}</dd>` : ""}
+        ${ins.loan_payoffs_soon ? `<dt>Loans due later, within 3 months</dt><dd>−${mhtml(ins.loan_payoffs_soon)}</dd>` : ""}
         <dt><b>Investable cash</b></dt><dd>${mhtml(ins.investable_cash)}</dd>
       </dl>
       <p class="tiny muted" style="margin:12px 0 0">Liquid assets are cash, investments and other assets; CPF, SRS and EPF are left out because you cannot draw them now.</p>

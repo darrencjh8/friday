@@ -1872,13 +1872,75 @@ class CheckedAndLoanTermTests(unittest.TestCase):
                "loan_instalments": {"actual:B:Long Loan": 500}}
         plan = self.m.compute_bills(rows, cfg, self.today)
         payoff = [b for b in plan["bills"] if b["kind"] == "loan"]
-        self.assertEqual([(b["name"], b["amount"], b["due"]) for b in payoff],
-                         [("Short Loan payoff", 44000.0, "2027-01-05")])
+        self.assertEqual(
+            [(b["name"], b["amount"], b["due"], b["overdue"]) for b in payoff],
+            [("Long Loan payoff", 9000.0, "2026-11-30", True),
+             ("Short Loan payoff", 44000.0, "2027-01-05", False)])
         model = {"as_of": "2026-12-06", "groups": {"Cash": 100000.0},
                  "plan": plan}
         ins = self.m.insights_projection(model, None, cfg, 100000.0, 53000.0)
         # The long loan ended in November: its instalment no longer counts.
         self.assertEqual(ins["loan_instalments"], 0.0)
-        self.assertAlmostEqual(ins["loan_payoffs_soon"], 44000.0)
-        self.assertAlmostEqual(ins["investable_cash"],
-                               100000.0 - 44000.0 - (plan["due_total"] or 0))
+        # The short loan's payoff falls before the next pay day, so it is
+        # already in due_total and is not taken a second time; the overdue
+        # long loan is not in due_total and is taken once as a payoff.
+        self.assertAlmostEqual(plan["due_total"], 44000.0)
+        self.assertAlmostEqual(ins["loan_payoffs_soon"], 9000.0)
+        self.assertAlmostEqual(ins["investable_cash"], 47000.0)
+
+
+    def test_payoff_after_pay_day_counts_once(self):
+        rows = [{"key": "L", "source": "Actual", "name": "Loan",
+                 "group": "Loans", "counted": True, "sgd": -10000.0}]
+        cfg = {"loan_ends": {"L": "2027-02-15"}, "pay_day": 26}
+        plan = self.m.compute_bills(rows, cfg, self.today)
+        self.assertEqual(plan["due_total"], 0.0)
+        model = {"as_of": "2026-12-06", "groups": {"Cash": 50000.0},
+                 "plan": plan}
+        ins = self.m.insights_projection(model, None, cfg, 50000.0, 10000.0)
+        self.assertAlmostEqual(ins["loan_payoffs_soon"], 10000.0)
+        self.assertAlmostEqual(ins["investable_cash"], 40000.0)
+
+    def test_overdue_uncounted_and_paid_off_loans(self):
+        rows = [{"key": "Over", "source": "Actual", "name": "Over",
+                 "group": "Loans", "counted": True, "sgd": -3000.0},
+                {"key": "Mirror", "source": "Actual", "name": "Mirror",
+                 "group": "Loans", "counted": False, "sgd": -3000.0},
+                {"key": "Done", "source": "Actual", "name": "Done",
+                 "group": "Loans", "counted": True, "sgd": 0.0}]
+        cfg = {"loan_ends": {"Over": "2026-11-01", "Mirror": "2027-01-05",
+                             "Done": "2027-01-05"}}
+        plan = self.m.compute_bills(rows, cfg, self.today)
+        loans = [b for b in plan["bills"] if b["kind"] == "loan"]
+        self.assertEqual([(b["name"], b["overdue"]) for b in loans],
+                         [("Over payoff", True)])
+        self.assertEqual(plan["due_total"], 0.0)
+        model = {"as_of": "2026-12-06", "groups": {"Cash": 9000.0},
+                 "plan": plan}
+        ins = self.m.insights_projection(model, None, cfg, 9000.0, 3000.0)
+        self.assertAlmostEqual(ins["loan_payoffs_soon"], 3000.0)
+
+    def test_bad_stored_dates_do_not_crash(self):
+        r = self.manual_row()
+        cfg = {"checked": {r["key"]: 12345}, "loan_ends": {"L": "soon"},
+               "loan_instalments": {"L": 500}}
+        self.assertEqual(self.m.actual_freshness(r, cfg, self.today, 30, 90)
+                         ["date"], "2026-06-01")
+        rows = [{"key": "L", "source": "Actual", "name": "L",
+                 "group": "Loans", "counted": True, "sgd": -100.0}]
+        plan = self.m.compute_bills(rows, cfg, self.today)
+        self.assertFalse([b for b in plan["bills"] if b["kind"] == "loan"])
+        model = {"as_of": "2026-12-06", "groups": {}, "plan": plan}
+        ins = self.m.insights_projection(model, None, cfg, 0.0, 0.0)
+        self.assertEqual(ins["loan_instalments"], 500.0)
+
+    def test_checked_does_not_move_a_statement_account(self):
+        accts = [{"id": "c", "name": "Card"}]
+        txns = [{"account": "c", "date": "2026-08-01", "amount": -100,
+                 "reconciled": False, "tombstone": False, "is_child": False}]
+        rows, _, _ = self.m.actual_rows("B", "SGD", accts, txns, self.today, 2)
+        r = rows[0]
+        r.update(sgd=-1.0, counted=True, group="Credit cards", values={})
+        cfg = {"checked": {r["key"]: "2026-12-05"}}
+        f = self.m.actual_freshness(r, cfg, self.today, 30, 90)
+        self.assertEqual(f["date"], "2026-08-01")
