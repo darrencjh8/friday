@@ -990,8 +990,14 @@ class NewRoutesTests(unittest.TestCase):
         status, ctype, body = self.get("/sw.js")
         self.assertEqual(status, 200)
         self.assertIn("application/javascript", ctype)
-        self.assertIn(b"networth-v3", body)
         self.assertIn(b"withTimeout", body)
+        # Versioned by the front-end files, so any change is a new worker,
+        # and it waits for the page to say when to switch.
+        version = json.loads(self.get("/api/version")[2])["version"]
+        self.assertRegex(version, r"^[0-9a-f]{12}$")
+        self.assertIn(("networth-" + version).encode(), body)
+        self.assertIn(b"SKIP_WAITING", body)
+        self.assertNotIn(b"self.skipWaiting()));", body)
         for path, size in (("/icons/icon-192.png", 192),
                            ("/icons/icon-512.png", 512)):
             status, ctype, body = self.get(path)
@@ -1559,3 +1565,15 @@ class InsightsTests(unittest.TestCase):
         self.assertAlmostEqual(ins["liquid_assets"], 80000.0)
         self.assertAlmostEqual(ins["debt_asset_ratio"], 10000 / 150000, 4)
         self.assertAlmostEqual(ins["growth_12m"], 60.0)
+
+
+
+class VersionTests(unittest.TestCase):
+    def test_version_follows_the_front_end_files(self):
+        m = load_module()
+        a = m.web_version()
+        self.assertEqual(a, m.web_version())
+        real = m._web_file
+        m._web_file = lambda name: (real(name) or b"") + (
+            b"/* changed */" if name == "app.js" else b"")
+        self.assertNotEqual(a, m.web_version())

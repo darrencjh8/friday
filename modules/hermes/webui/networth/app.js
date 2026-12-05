@@ -1218,12 +1218,17 @@ async function viewSettings(view) {
       <div class="row between"><div><b>Install as an app</b><div class="small muted">Add it to your home screen</div></div>
       <button class="btn" id="installBtn">Install</button></div>
       <div class="divider"></div>
+      <div class="row between"><div><b>App version</b><div class="small muted" id="appVersion">…</div></div>
+      <button class="btn" id="checkUpd">Check for updates</button></div>
+      <div class="divider"></div>
       <div class="row between"><div><b>Editing key</b><div class="small muted">${editToken() ? "Saved on this device" : "Needed to change settings from the app"}</div></div>
       <button class="btn" id="tokenBtn">${editToken() ? "Forget" : "Add"}</button></div>
     </section>
     <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Plan.</p>`;
   $$("#thSeg button").forEach((b) => b.onclick = () => { applyTheme(b.dataset.t); $$("#thSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#hdSeg button").forEach((b) => b.onclick = () => { hidden = b.dataset.h === "1"; pref.set("hide", hidden ? "1" : "0"); applyHidden(); $$("#hdSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
+  getJSON("/version").then((v) => { $("#appVersion").textContent = v.version + " · updates install by themselves"; }).catch(() => { $("#appVersion").textContent = "unknown"; });
+  $("#checkUpd").onclick = () => checkForUpdate(true);
   $("#tokenBtn").onclick = async () => {
     if (editToken()) { pref.set("token", ""); toast("Editing key removed"); }
     else if (await askToken()) toast("Editing key saved");
@@ -1233,6 +1238,65 @@ async function viewSettings(view) {
     if (window._bip) { window._bip.prompt(); window._bip = null; }
     else toast("Use your browser's menu: Add to Home screen");
   };
+}
+
+/* ---------- app updates ---------- */
+
+// A new front end is a new service worker (its file carries the version).
+// It waits until we say: at once if the app has just opened, on the user's
+// tap, or when the app goes to the background, so nothing is interrupted.
+const BOOT_AT = Date.now();
+let swReg = null, interacted = false, reloading = false;
+const hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+["pointerdown", "keydown"].forEach((ev) => addEventListener(ev, () => { interacted = true; }, {once: true, capture: true}));
+
+function applyUpdate() {
+  const w = swReg && swReg.waiting;
+  if (w) w.postMessage({type: "SKIP_WAITING"});
+}
+function updateReady() {
+  if (!(swReg && swReg.waiting)) return;
+  if (document.hidden || (!interacted && Date.now() - BOOT_AT < 8000)) { applyUpdate(); return; }
+  if ($("#updateBar")) return;
+  const bar = document.createElement("div");
+  bar.id = "updateBar"; bar.className = "update-bar"; bar.setAttribute("role", "status");
+  bar.innerHTML = `${icon("refresh")}<span>A new version is ready</span>
+    <button class="btn primary" id="updNow">Update</button><button class="icon-btn" id="updLater" aria-label="Later">${icon("x")}</button>`;
+  document.body.appendChild(bar);
+  $("#updNow").onclick = () => { $("#updNow").disabled = true; applyUpdate(); };
+  $("#updLater").onclick = () => bar.remove();
+}
+async function checkForUpdate(manual) {
+  if (!swReg) return false;
+  try { await swReg.update(); } catch (e) { if (manual) toast("Could not check for updates"); return false; }
+  if (swReg.waiting) { updateReady(); return true; }
+  if (manual) toast("You have the latest version");
+  return false;
+}
+async function setupUpdates() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    // First install also takes control; only a replaced version reloads.
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  try {
+    swReg = await navigator.serviceWorker.register(MOUNT + "/sw.js", {updateViaCache: "none"});
+  } catch (e) { return; }
+  if (swReg.waiting && hadController) applyUpdate();
+  swReg.addEventListener("updatefound", () => {
+    const w = swReg.installing;
+    if (!w) return;
+    w.addEventListener("statechange", () => {
+      if (w.state === "installed" && navigator.serviceWorker.controller) updateReady();
+    });
+  });
+  setInterval(() => checkForUpdate(false), 15 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { if (swReg.waiting) applyUpdate(); }
+    else checkForUpdate(false);
+  });
 }
 
 /* ---------- boot ---------- */
@@ -1255,5 +1319,5 @@ $("#reloadBtn").onclick = async () => {
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => route());
 applyHidden();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register(MOUNT + "/sw.js").catch(() => {});
+setupUpdates();
 route();
