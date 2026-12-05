@@ -86,6 +86,11 @@ try:
         # surface skips it via the `skipped` flag set by pullFlexXml; match that
         # here, and also accept the bare error string so both surfaces agree.
         if r.get('skipped') or detail == 'Not configured':
+            # A skip with a real reason (IBKR 1003, statement not available)
+            # is not a failure either, but it gets one line so the leg still
+            # shows in the daily summary. It does not match FAILED below.
+            if detail and detail != 'Not configured':
+                print(f'  {leg}: skipped ({detail})')
             continue
         # taxonomy_export reports "skipped" per configuration gap, which is
         # configuration absence rather than a failed write, so it must not warn

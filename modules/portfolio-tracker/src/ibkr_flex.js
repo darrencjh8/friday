@@ -42,10 +42,55 @@ function checkFlexError(xml) {
 }
 
 /**
- * Pull the latest IBKR flex query XML.
- * @returns {Promise<{success: boolean, xml?: string, error?: string}>}
+ * A network-level failure worth retrying: undici's bare "fetch failed"
+ * (DNS, connect, TLS, reset), an AbortSignal.timeout abort, or an HTTP 429/5xx
+ * thrown as "... HTTP <status> ...". HTTP 4xx and IBKR <Status>Fail</Status>
+ * responses (returned, not thrown) are never retried.
+ * Kept identical to the copy in onedrive.js.
  */
-export async function pullFlexXml() {
+function isTransientFetchError(e) {
+    return (
+        (e instanceof TypeError && e.message === "fetch failed") ||
+        e?.name === "TimeoutError" ||
+        /HTTP (429|5\d\d)/.test(e?.message || "")
+    );
+}
+
+/**
+ * Turn an IBKR Fail response into the leg result. Error 1003 (statement not
+ * available) is skipped, not failed: the Flex Query period is multi-day, so
+ * the next successful run imports the missed day. It is never retried either,
+ * because it is a deterministic IBKR refusal and refusals count toward the
+ * 1025 lock.
+ */
+function flexFailure(flexError) {
+    console.log(
+        JSON.stringify({
+            event: "ibkr_flex_error",
+            errorCode: flexError.errorCode,
+            errorMessage: flexError.errorMessage,
+        }),
+    );
+    return {
+        success: false,
+        ...(flexError.errorCode === "1003" && { skipped: true }),
+        error: `IBKR Flex error ${flexError.errorCode}: ${flexError.errorMessage}`,
+    };
+}
+
+/**
+ * Pull the latest IBKR flex query XML.
+ *
+ * Transient fetch failures are retried up to 3 attempts total (delays 30s,
+ * then 60s), restarting from SendRequest because a reference code may be
+ * single-use. Retrying stops once elapsed time plus the next delay would
+ * exceed retryBudgetMs, so a hanging fetch cannot burn the sync's curl budget.
+ * @returns {Promise<{success: boolean, xml?: string, error?: string, skipped?: boolean}>}
+ */
+export async function pullFlexXml({
+    retryDelays = [30000, 60000],
+    retryBudgetMs = 90000,
+} = {}) {
     const token = process.env.IBKR_FLEX_TOKEN;
     const queryId = process.env.IBKR_FLEX_QUERY_ID;
 
@@ -67,104 +112,95 @@ export async function pullFlexXml() {
         };
     }
 
-    try {
-        // Step 1: Request the flex statement
-        const params = new URLSearchParams({ t: token, q: queryId, v: "3" });
-        const resp = await fetch(`${IBKR_SEND_URL}?${params}`, {
+    const started = Date.now();
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await requestFlexOnce(token, queryId);
+        } catch (e) {
+            const delay = retryDelays[attempt];
+            if (
+                delay !== undefined &&
+                isTransientFetchError(e) &&
+                Date.now() - started + delay <= retryBudgetMs
+            ) {
+                await sleep(delay);
+                continue;
+            }
+            // Node's "fetch failed" hides the reason in e.cause (e.g.
+            // getaddrinfo ENOTFOUND); keep it so the log names the hop.
+            const error = e.cause?.message
+                ? `${e.message} (${e.cause.message})`
+                : e.message;
+            console.log(JSON.stringify({ event: "ibkr_flex_error", error }));
+            return { success: false, error };
+        }
+    }
+}
+
+/** One SendRequest (+ GetStatement) round trip; throws on transport errors. */
+async function requestFlexOnce(token, queryId) {
+    // Step 1: Request the flex statement
+    const params = new URLSearchParams({ t: token, q: queryId, v: "3" });
+    const resp = await fetch(`${IBKR_SEND_URL}?${params}`, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(30000),
+    });
+
+    if (!resp.ok) {
+        throw new Error(`IBKR Flex Web Service returned HTTP ${resp.status}`);
+    }
+
+    const text = await resp.text();
+
+    // Check if the response indicates a failure (e.g. token expired)
+    const flexError = checkFlexError(text);
+    if (flexError) return flexFailure(flexError);
+
+    // Step 2: Fetch the statement using the reference code
+    // Response: <FlexStatementResponse><Status>Success</Status><ReferenceCode>1234567890</ReferenceCode><url>...</url></FlexStatementResponse>
+    if (text.includes("<ReferenceCode>")) {
+        const refMatch = text.match(/<ReferenceCode>(.*?)<\/ReferenceCode>/);
+        const urlMatch = text.match(/<Url>(.*?)<\/Url>/);
+        if (!refMatch) {
+            throw new Error("ReferenceCode found but could not extract value");
+        }
+
+        // Use the URL from the response (can be gdcdyn, ndcdyn, etc.)
+        const getUrl = urlMatch
+            ? urlMatch[1]
+            : "https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement";
+
+        const refParams = new URLSearchParams({
+            t: token,
+            q: refMatch[1],
+            v: "3",
+        });
+        const refResp = await fetch(`${getUrl}?${refParams}`, {
             headers: { "User-Agent": USER_AGENT },
             signal: AbortSignal.timeout(30000),
         });
 
-        if (!resp.ok) {
+        if (!refResp.ok) {
             throw new Error(
-                `IBKR Flex Web Service returned HTTP ${resp.status}`,
+                `IBKR Flex reference request failed: HTTP ${refResp.status}`,
             );
         }
 
-        const text = await resp.text();
+        const refText = await refResp.text();
 
-        // Check if the response indicates a failure (e.g. token expired)
-        const flexError = checkFlexError(text);
-        if (flexError) {
-            console.log(
-                JSON.stringify({
-                    event: "ibkr_flex_error",
-                    errorCode: flexError.errorCode,
-                    errorMessage: flexError.errorMessage,
-                }),
-            );
-            return {
-                success: false,
-                error: `IBKR Flex error ${flexError.errorCode}: ${flexError.errorMessage}`,
-            };
-        }
+        // Check the second response for failures too
+        const refFlexError = checkFlexError(refText);
+        if (refFlexError) return flexFailure(refFlexError);
 
-        // Step 2: Fetch the statement using the reference code
-        // Response: <FlexStatementResponse><Status>Success</Status><ReferenceCode>1234567890</ReferenceCode><url>...</url></FlexStatementResponse>
-        if (text.includes("<ReferenceCode>")) {
-            const refMatch = text.match(
-                /<ReferenceCode>(.*?)<\/ReferenceCode>/,
-            );
-            const urlMatch = text.match(/<Url>(.*?)<\/Url>/);
-            if (!refMatch) {
-                throw new Error(
-                    "ReferenceCode found but could not extract value",
-                );
-            }
-
-            // Use the URL from the response (can be gdcdyn, ndcdyn, etc.)
-            const getUrl = urlMatch
-                ? urlMatch[1]
-                : "https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement";
-
-            const refParams = new URLSearchParams({
-                t: token,
-                q: refMatch[1],
-                v: "3",
-            });
-            const refResp = await fetch(`${getUrl}?${refParams}`, {
-                headers: { "User-Agent": USER_AGENT },
-                signal: AbortSignal.timeout(30000),
-            });
-
-            if (!refResp.ok) {
-                throw new Error(
-                    `IBKR Flex reference request failed: HTTP ${refResp.status}`,
-                );
-            }
-
-            const refText = await refResp.text();
-
-            // Check the second response for failures too
-            const refFlexError = checkFlexError(refText);
-            if (refFlexError) {
-                console.log(
-                    JSON.stringify({
-                        event: "ibkr_flex_error",
-                        errorCode: refFlexError.errorCode,
-                        errorMessage: refFlexError.errorMessage,
-                    }),
-                );
-                return {
-                    success: false,
-                    error: `IBKR Flex error ${refFlexError.errorCode}: ${refFlexError.errorMessage}`,
-                };
-            }
-
-            return { success: true, xml: refText };
-        }
-
-        // Step 1 response may contain the data directly (Status=Success with inline data)
-        return { success: true, xml: text };
-    } catch (e) {
-        console.log(
-            JSON.stringify({
-                event: "ibkr_flex_error",
-                error: e.message,
-            }),
-        );
-        return { success: false, error: e.message };
+        return { success: true, xml: refText };
     }
+
+    // Step 1 response may contain the data directly (Status=Success with inline data)
+    return { success: true, xml: text };
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // Allow running directly: node src/ibkr_flex.js [output-path]

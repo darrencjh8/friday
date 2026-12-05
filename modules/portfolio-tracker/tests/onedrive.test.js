@@ -166,7 +166,9 @@ describe("onedrive", () => {
                     json: async () => ({}),
                 });
 
-            const result = await pullFromOneDrive();
+            // A 5xx is transient and retried since #286; no delays means one
+            // attempt, so this pins the error surface without waiting 30s.
+            const result = await pullFromOneDrive(undefined, { retryDelays: [] });
             expect(result.success).toBe(false);
             expect(result.error).toContain("HTTP 500");
         });
