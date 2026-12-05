@@ -43,6 +43,9 @@ const ICON_PATHS = {
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
   x: "M18 6 6 18M6 6l12 12",
   pie: "M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10z",
+  bulb: "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z",
+  share: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13",
+  key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4",
 };
 function icon(name, cls = "") {
   const sw = name === "more" ? 3 : 1.8;
@@ -126,6 +129,56 @@ async function loadCore(force) {
   return store.loading;
 }
 
+/* ---------- editing (token kept on this device) ---------- */
+
+function editToken() { return pref.get("token", ""); }
+async function askToken() {
+  const t = window.prompt("Editing key (the reminders edit token). It is kept on this device only.");
+  if (t) pref.set("token", t.trim());
+  return t ? t.trim() : "";
+}
+async function postJSON(path, body) {
+  let token = editToken() || await askToken();
+  if (!token) throw new Error("No editing key");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(API + path, {method: "POST", headers: {
+      "Content-Type": "application/json", "Authorization": "Bearer " + token},
+      body: JSON.stringify(body)});
+    if (res.status === 401 || res.status === 403) {
+      pref.set("token", "");
+      if (attempt === 0 && (token = await askToken())) continue;
+      throw new Error("The editing key was not accepted");
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+    return data;
+  }
+}
+async function saveSetting(body, msg) {
+  try {
+    await postJSON("/settings", body);
+    store.networth = null; store.summary = null;
+    await loadCore(false);
+    toast(msg || "Saved");
+    route();
+  } catch (e) { toast(e.message); }
+}
+function askFriday(r) {
+  const a = r.action || {};
+  const text = r.refresh_mode === "manual"
+    ? `Please help me reconcile ${r.name} in Actual. The balance in the app today is S$… (I will send a screenshot).`
+    : r.source === "Actual"
+      ? `Please reconcile ${r.name} in Actual${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}. I am sending the statement now.`
+      : `Please update ${r.name} in Portfolio Performance${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}.`;
+  if (navigator.share) {
+    navigator.share({text}).catch(() => {});
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => toast("Message copied. Paste it to Friday."));
+  } else {
+    window.prompt("Send this to Friday:", text);
+  }
+}
+
 /* ---------- preferences ---------- */
 
 const pref = {
@@ -175,6 +228,9 @@ function groupOrder() {
 function freshText(r) {
   const f = r.fresh || {};
   if (r.source === "Actual") {
+    if (r.refresh_mode === "manual") return f.days == null ? "Never checked" : "Checked " + daysAgo(f.days);
+    if (f.basis === "all_reconciled") return "All reconciled";
+    if (f.basis === "waiting") return `${r.unreconciled} to reconcile, oldest ${fmtDate(r.oldest_unreconciled)}`;
     return f.days == null ? "Never reconciled" : "Reconciled " + daysAgo(f.days);
   }
   if (r.price_date) return "Prices from " + daysAgo(f.days);
@@ -322,7 +378,7 @@ function barChart(el, items, opts = {}) {
 const TABS = [
   ["/", "Home", "home"], ["/accounts", "Accounts", "accounts"],
   ["/spending", "Spending", "spending"], ["/plan", "Plan", "plan"],
-  ["/more", "More", "more"],
+  ["/insights", "Insights", "bulb"],
 ];
 const SIDE_EXTRA = [
   ["/refresh", "To update", "upload"], ["/investments", "Investments", "trend"],
@@ -333,17 +389,19 @@ function renderNav(active) {
   const badge = dueCount();
   const tab = ([p, label, ic]) => {
     const on = p === active || (p !== "/" && active.startsWith(p));
-    const b = p === "/more" && badge ? `<span class="badge">${badge}</span>` : "";
+    const b = "";
     return `<a class="tab ${on ? "active" : ""}" href="${MOUNT}${p}" data-link ${on ? 'aria-current="page"' : ""}>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
   $("#tabbar").innerHTML = TABS.map(tab).join("");
+  const mb = $("#moreBtn");
+  if (mb) { mb.href = MOUNT + "/more"; mb.innerHTML = icon("more") + (badge ? `<span class="badge">${badge}</span>` : ""); }
   const side = ([p, label, ic]) => {
     const on = p === active || (p !== "/" && active.startsWith(p));
     const b = p === "/refresh" && badge ? `<span class="badge">${badge}</span>` : "";
     return `<a class="nav-item ${on ? "active" : ""}" href="${MOUNT}${p}" data-link>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
   $("#sidebar").innerHTML = `<div class="brand"><span class="logo">${icon("trend")}</span>Net worth</div>` +
-    `<div class="nav-label">Overview</div>` + TABS.filter((t) => t[0] !== "/more").map(side).join("") +
+    `<div class="nav-label">Overview</div>` + TABS.map(side).join("") +
     `<div class="nav-label">Tools</div>` + SIDE_EXTRA.map(side).join("") +
     `<div class="spacer"></div><div class="tiny muted" style="padding:0 12px">${store.networth ? "Data read " + esc(fmtStamp(store.networth.generated_at)) : ""}</div>`;
 }
@@ -370,12 +428,13 @@ const ROUTES = [
   [/^\/spending$/, viewSpending, "/spending"],
   [/^\/plan$/, viewPlan, "/plan"],
   [/^\/more$/, viewMore, "/more"],
+  [/^\/insights$/, viewInsights, "/insights"],
   [/^\/refresh$/, viewRefresh, "/more"],
   [/^\/investments$/, viewInvestments, "/more"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
 ];
-const LEGACY = {"/activity": "/spending", "/insights": "/", "/forecast": "/plan",
+const LEGACY = {"/activity": "/spending", "/forecast": "/insights",
   "/retirement": "/plan", "/portfolio": "/investments", "/allocation": "/investments"};
 
 function currentPath() {
@@ -623,7 +682,8 @@ async function viewAccount(view, key) {
   bindRefreshButtons(view);
   let d;
   try { d = await getJSON("/account?key=" + enc(key)); } catch (e) {
-    $("#acctDetail").innerHTML = r.kind === "account" ? "" : `<p class="muted small">No history is kept for this account.</p>`;
+    $("#acctDetail").innerHTML = settingsCard(r);
+    bindSettings(r);
     return;
   }
   if (currentPath() !== "/accounts/" + key && decodeURIComponent(currentPath()) !== "/accounts/" + key) return;
@@ -652,7 +712,8 @@ async function viewAccount(view, key) {
         <span class="trail">${amt(h.value_sgd)}<span class="sub"><span class="dot ${days == null ? "never" : days < n.fresh_days ? "fresh" : days < n.stale_days ? "aging" : "stale"}"></span>${total ? Math.round(100 * (h.value_sgd || 0) / total) + "% · " : ""}${h.price_date ? esc(fmtDate(h.price_date)) : "no price"}</span></span></div>`;
       }).join("")}</section>`;
   }
-  $("#acctDetail").innerHTML = html;
+  $("#acctDetail").innerHTML = html + settingsCard(r);
+  bindSettings(r);
   if (d.history) {
     const vals = d.history.values_sgd || d.history.values;
     lineChart($("#acctChart"), d.history.labels.map((l, i) => ({xLabel: fmtMonth(l.slice(0, 7)).replace(" 20", " '"), tipLabel: "End of " + fmtMonth(l.slice(0, 7), true), y: vals[i]})), {label: "Balance by month"});
@@ -665,15 +726,16 @@ function refreshCard(r) {
   const fridayApp = n.friday_app_url ? n.friday_app_url.replace("{key}", enc(r.key)).replace("{reason}", enc(a.reason || "")) : "";
   const fridayWeb = n.friday_web_url || "";
   const appLink = (n.app_links || {})[r.key];
-  const last = r.source === "Actual" ? (r.reconciled ? `Last reconciled ${fmtDate(r.reconciled, true)}` : "Never reconciled")
+  const last = r.source === "Actual" ? (r.reconciled ? `Reconciled up to ${fmtDate(r.reconciled, true)}` : "Never reconciled")
     : r.price_date ? `Oldest price ${fmtDate(r.price_date, true)}` : r.last_activity ? `Last transaction ${fmtDate(r.last_activity, true)}` : "No updates recorded";
   return `<section class="card">
     <div class="card-head"><h2>${a.due ? "How to update" : "Keeping this up to date"}</h2><span class="small muted">${esc(last)}</span></div>
     ${a.due && a.reason ? `<div class="notice ${["stale", "never"].includes(r.fresh.level) ? "crit" : "warn"}" style="margin-top:0">${icon("alert")}<div>${esc(a.reason)}</div></div>` : ""}
     <ol class="steps">${(a.steps || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
-    ${r.source === "Actual" && r.unreconciled ? `<p class="small muted" style="margin:10px 0 0">${r.unreconciled} transaction${r.unreconciled > 1 ? "s" : ""} since the last reconcile.</p>` : ""}
+    ${r.source === "Actual" && r.unreconciled ? `<p class="small muted" style="margin:10px 0 0">${r.unreconciled} transaction${r.unreconciled > 1 ? "s" : ""} not reconciled yet${r.oldest_unreconciled ? ", oldest " + esc(fmtDate(r.oldest_unreconciled, true)) : ""}.</p>` : ""}
     <div class="row wrap" style="margin-top:14px">
-      ${fridayApp ? `<a class="btn primary" href="${esc(fridayApp)}">${icon("send")}Open in Friday</a>` : fridayWeb ? `<a class="btn primary" href="${esc(fridayWeb)}" target="_blank" rel="noopener">${icon("send")}Open Friday</a>` : ""}
+      <button class="btn primary" data-ask="${esc(r.key)}">${icon("send")}Ask Friday</button>
+      ${fridayApp ? `<a class="btn" href="${esc(fridayApp)}">Open Friday</a>` : fridayWeb ? `<a class="btn" href="${esc(fridayWeb)}" target="_blank" rel="noopener">Open Friday</a>` : ""}
       ${appLink ? `<a class="btn" href="${esc(appLink)}" target="_blank" rel="noopener">Open bank app</a>` : ""}
       ${a.due ? `<button class="btn" data-snooze="${esc(r.key)}">Remind me in a week</button>` : ""}
     </div></section>`;
@@ -682,6 +744,34 @@ function bindRefreshButtons(root) {
   $$("[data-snooze]", root).forEach((b) => b.onclick = () => {
     snooze(b.dataset.snooze, 7); toast("Hidden for 7 days"); route();
   });
+  $$("[data-ask]", root).forEach((b) => b.onclick = () => {
+    const r = store.networth.rows.find((x) => x.key === b.dataset.ask);
+    if (r) askFriday(r);
+  });
+}
+function settingsCard(r) {
+  const groups = store.networth.groups_all || groupOrder();
+  const modes = r.source === "Actual"
+    ? [["statement", "Statement to Friday"], ["manual", "I check the balance"]]
+    : [["auto", "Updates itself"], ["manual", "I check the balance"]];
+  return `<section class="card">
+    <div class="card-head"><h2>Account settings</h2><span class="small muted">${icon("key").replace("<svg", '<svg width="14" height="14"')} saved for everyone</span></div>
+    <div class="row between wrap" style="gap:12px"><div><b>Group</b><div class="small muted">Where it counts on Home and Accounts</div></div>
+      <select class="search" style="height:40px;width:auto;padding:0 10px" id="setGroup">${groups.map((g) => `<option value="${esc(g)}" ${g === r.group ? "selected" : ""}>${esc(groupName(g))}</option>`).join("")}</select></div>
+    <div class="divider"></div>
+    <div class="row between wrap" style="gap:12px"><div><b>Count in net worth</b><div class="small muted">Turn off for accounts that mirror another</div></div>
+      <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
+    <div class="divider"></div>
+    <div class="row between wrap" style="gap:12px"><div><b>How it is updated</b><div class="small muted">Decides when it shows as out of date</div></div>
+      <div class="segmented" id="setMode">${modes.map(([v, l]) => `<button data-v="${v}" class="${r.refresh_mode === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+  </section>`;
+}
+function bindSettings(r) {
+  const g = $("#setGroup");
+  if (!g) return;
+  g.onchange = () => saveSetting({action: "account", key: r.key, group: g.value}, "Moved to " + groupName(g.value));
+  $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
+  $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
 }
 
 /* ---------- Spending ---------- */
@@ -745,7 +835,7 @@ async function viewSpending(view) {
             const p = c.budgeted ? 100 * c.spent / c.budgeted : (c.spent > 0 ? 100 : 0);
             const over = c.budgeted && c.spent > c.budgeted;
             return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
-              <div class="row between"><span class="title">${esc(c.name)}</span>
+              <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
               <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
               <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
               <div class="sub" style="margin-top:4px">${c.count} transaction${c.count === 1 ? "" : "s"}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
@@ -758,6 +848,7 @@ async function viewSpending(view) {
           <div style="padding:0 18px 8px">
             <div class="search">${icon("search")}<input id="spQ" type="search" placeholder="Search payee or note" value="${esc(state.q)}" aria-label="Search transactions"></div>
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
+            ${state.category && state.category !== "__uncategorised__" ? `<label class="row small" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="sharedCat" ${(sp.shared || []).includes(state.category) ? "checked" : ""}> Shared with housemates: count their repayments in the month of the bill</label>` : ""}
           </div>
           ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
             <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
@@ -774,6 +865,13 @@ async function viewSpending(view) {
     $$("[data-cat]").forEach((b) => b.onclick = () => { state.category = state.category === b.dataset.cat ? "" : b.dataset.cat; state.page = 1; load(); });
     if ($("#uncat")) $("#uncat").onclick = () => { state.category = "__uncategorised__"; state.page = 1; load(); };
     if ($("#clearCat")) $("#clearCat").onclick = () => { state.category = ""; state.page = 1; load(); };
+    if ($("#sharedCat")) $("#sharedCat").onchange = async (e) => {
+      try {
+        await postJSON("/settings", {action: "shared_category", name: state.category, shared: e.target.checked});
+        toast(e.target.checked ? state.category + " is shared" : state.category + " is yours alone");
+        load();
+      } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+    };
     if ($("#pgPrev")) $("#pgPrev").onclick = () => { state.page--; load(); };
     if ($("#pgNext")) $("#pgNext").onclick = () => { state.page++; load(); };
     const qi = $("#spQ");
@@ -836,6 +934,7 @@ async function viewPlan(view) {
       <div>
         <h3 class="section-title">Where you could be</h3>
         <section class="card" id="forecast"><div class="skeleton"></div></section>
+        <a class="btn" style="margin-top:12px;width:100%" href="${MOUNT}/insights" data-link>${icon("bulb")}See all insights</a>
         ${aff.max_price ? `<section class="card"><div class="card-head"><h2>Home purchase budget</h2></div>
           <div class="small muted">Using CPF OA, CPF IA and cash for a ${Math.round(aff.downpayment_pct * 100)}% down payment plus ${Math.round(aff.costs_pct * 100)}% stamp duty and fees.</div>
           <dl class="kv" style="margin-top:12px"><dt>Highest price</dt><dd>${amt(aff.max_price)}</dd><dt>Down payment</dt><dd>${amt(aff.downpayment)}</dd><dt>Duty and fees</dt><dd>${amt(aff.costs)}</dd><dt>Loan needed</dt><dd>${amt(aff.loan)}</dd></dl></section>` : ""}
@@ -890,6 +989,107 @@ function renderForecast(f) {
     else if (res.status === 400) msg.textContent = err || "Could not save — try again.";
     else msg.textContent = "Could not save — try again.";
   };
+}
+
+/* ---------- Insights ---------- */
+
+async function viewInsights(view) {
+  setTitle("Insights");
+  const s = store.summary, n = store.networth;
+  const ins = s.insights || {};
+  const aff = s.affordability || {};
+  const pct = (v) => v == null ? "–" : (v * 100).toFixed(1) + "%";
+  const ratio = ins.debt_asset_ratio;
+  const ratioPill = ratio == null ? "" : ratio < 0.3 ? '<span class="pill good">Low</span>' : ratio < 0.5 ? '<span class="pill warn">Moderate</span>' : '<span class="pill crit">High</span>';
+  const runway = ins.runway_months;
+  const emTarget = ins.emergency_target;
+  const emPct = emTarget ? Math.min(100, 100 * ins.liquid_cash / emTarget) : 0;
+  view.innerHTML = `${banners()}
+  <div class="grid-2">
+    <section class="card hero">
+      <div class="hero-label">Investable cash</div>
+      <div class="hero-value">${mhtml(ins.investable_cash)}</div>
+      <div class="small" style="opacity:.85">Cash after keeping ${ins.emergency_months ?? 6} months of spending aside and paying the bills due before pay day.</div>
+      <div class="stats">
+        <div class="stat"><div class="label">Liquid cash</div><div class="value">${mhtml(ins.liquid_cash)}</div></div>
+        <div class="stat"><div class="label">Liquid assets</div><div class="value">${mhtml(ins.liquid_assets)}</div></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>How it adds up</h2></div>
+      <dl class="kv">
+        <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
+        <dt>Emergency fund (${ins.emergency_months ?? 6} months)</dt><dd>−${mhtml(emTarget)}</dd>
+        <dt>Bills before pay day</dt><dd>−${mhtml(ins.due_before_pay_day)}</dd>
+        <dt><b>Investable cash</b></dt><dd>${mhtml(ins.investable_cash)}</dd>
+      </dl>
+      <p class="tiny muted" style="margin:12px 0 0">Liquid assets are cash, investments and other assets; CPF, SRS and EPF are left out because you cannot draw them now.</p>
+    </section>
+  </div>
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-head"><h2>Emergency fund</h2><div class="segmented" id="emSeg">${[3, 6, 9, 12].map((m) => `<button data-m="${m}" class="${(ins.emergency_months ?? 6) == m ? "on" : ""}">${m}m</button>`).join("")}</div></div>
+      <div class="row between"><div class="hero-value md" style="margin:0">${runway == null ? "–" : runway + " months"}</div><span class="small muted" style="text-align:right">of spending<br>covered by cash</span></div>
+      <div class="progress ${emPct < 100 ? "over" : ""}" style="--c:var(--good)"><span style="width:${emPct}%;${emPct >= 100 ? "background:var(--good)" : ""}"></span></div>
+      <p class="small muted" style="margin:10px 0 0">Target ${mhtml(emTarget)} (${ins.emergency_months ?? 6} × average monthly spending of ${mhtml(ins.avg_spend)}).</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Saving</h2><span class="small muted">last 3 full months</span></div>
+      <div class="hero-value md">${pct(ins.savings_rate)}</div>
+      <div class="small muted">of income kept</div>
+      <div class="stats"><div class="stat"><div class="label">Income a month</div><div class="value">${mhtml(ins.avg_income)}</div></div>
+        <div class="stat"><div class="label">Spending a month</div><div class="value">${mhtml(ins.avg_spend)}</div></div></div>
+    </section>
+  </div>
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-head"><h2>Debt</h2>${ratioPill}</div>
+      <div class="hero-value md">${ratio == null ? "–" : pct(ratio)}</div>
+      <div class="small muted">of what you have is owed</div>
+      <div class="stats"><div class="stat"><div class="label">You owe</div><div class="value">${mhtml(s.owe)}</div></div>
+        <div class="stat"><div class="label">You have</div><div class="value">${mhtml(s.have)}</div></div></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Growth</h2></div>
+      <div class="hero-value md">${ins.growth_12m == null ? "–" : mhtml(ins.growth_12m, {sign: true})}</div>
+      <div class="small muted">net worth change over 12 months</div>
+      <div class="stats"><div class="stat"><div class="label">Retirement share</div><div class="value">${pct(ins.retirement_share)}</div></div>
+        <div class="stat"><div class="label">vs S&amp;P 500</div><div class="value"><a class="link" href="${MOUNT}/investments" data-link style="color:var(--accent)">See chart</a></div></div></div>
+    </section>
+  </div>
+  <section class="card">
+    <div class="card-head"><h2>Home affordability</h2></div>
+    ${aff.max_price ? `<div class="grid-2" style="margin-top:0">
+      <div><div class="hero-label">Highest price you could buy at</div><div class="hero-value md">${mhtml(aff.max_price)}</div>
+        <p class="small muted" style="margin:0">Housing budget ${mhtml(s.housing_budget)}: CPF OA ${mhtml(s.housing_parts?.oa)} + CPF IA ${mhtml(s.housing_parts?.ia)} + cash ${mhtml(s.housing_parts?.liquid_cash)}. ${Math.round(aff.downpayment_pct * 100)}% down payment and ${Math.round(aff.costs_pct * 100)}% stamp duty and fees; the rest is a loan at 75% of the price.</p></div>
+      <dl class="kv"><dt>Down payment</dt><dd>${mhtml(aff.downpayment)}</dd><dt>Stamp duty and fees</dt><dd>${mhtml(aff.costs)}</dd><dt>Loan</dt><dd>${mhtml(aff.loan)}</dd><dt>Debt to assets now</dt><dd>${pct(ratio)}</dd></dl>
+    </div>` : `<p class="small muted">${esc(aff.reason || "Not available yet.")}</p>`}
+  </section>
+  <section class="card" id="fcCard"><div class="skeleton"></div></section>
+  ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
+    ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile" style="--c:var(--accent)">${icon("info")}</span>
+      <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(nt.text)}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
+  <p class="tiny muted" style="margin:14px 6px">Facts from your own figures, not advice.</p>`;
+  $$("#emSeg button").forEach((b) => b.onclick = () => saveSetting({action: "insights", emergency_months: +b.dataset.m}, "Emergency fund: " + b.dataset.m + " months"));
+  const drawFc = async () => {
+    let f;
+    try { f = await getJSON("/forecast"); } catch (e) { $("#fcCard").innerHTML = `<p class="muted small">Forecast not available.</p>`; return; }
+    const a = f.assumptions || {};
+    $("#fcCard").innerHTML = `<div class="card-head"><h2>Forecast</h2><span class="small muted">a projection, not a promise</span></div>
+      <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
+      <div class="row wrap" style="margin-top:14px;gap:10px">
+        <label class="small muted">Added a year (S$)<br><input class="search" style="height:40px;width:150px" id="fcContrib" type="number" min="0" step="1000" value="${esc(a.annual_contribution ?? "")}"></label>
+        <label class="small muted">Growth a year (%)<br><input class="search" style="height:40px;width:110px" id="fcReturn" type="number" step="0.5" value="${esc(a.expected_return != null ? (a.expected_return * 100).toFixed(1) : "")}"></label>
+        <button class="btn" id="fcSave" style="align-self:flex-end">Save</button>
+      </div>`;
+    $("#fcSave").onclick = async () => {
+      try {
+        await postJSON("/forecast", {annual_contribution: +$("#fcContrib").value, expected_return: +$("#fcReturn").value / 100});
+        toast("Forecast updated"); drawFc();
+      } catch (e) { toast(e.message); }
+    };
+  };
+  drawFc();
 }
 
 /* ---------- More ---------- */
@@ -969,7 +1169,7 @@ async function viewInvestments(view) {
       const cmp = b.portfolio.dates.map((d) => { let j = sDates.findIndex((x) => x >= d); if (j < 0) j = sVals.length - 1; return sVals[j]; });
       lineChart($("#bChart"), b.portfolio.dates.map((d, i) => ({xLabel: fmtDate(d), tipLabel: fmtDate(d, true) + " · S&P " + cmp[i].toFixed(1), y: b.portfolio.values[i], tip: "You " + b.portfolio.values[i].toFixed(1)})),
         {compare: cmp, area: false, fmtY: (v) => v.toFixed(0), left: 40, label: "Investments vs S&P 500, rebased to 100"});
-      $("#bNote").innerHTML = `You ${(b.portfolio_return * 100).toFixed(1)}% · S&amp;P 500 ${(b.spx_return * 100).toFixed(1)}% since ${esc(fmtDate(b.coverage_start, true))} (price return, both rebased to 100).`;
+      $("#bNote").innerHTML = `You ${(b.portfolio_return * 100).toFixed(1)}% · S&amp;P 500 ${(b.spx_return * 100).toFixed(1)}% since ${esc(fmtDate(b.coverage_start, true))}, both rebased to 100. Your line is month-end value, so it includes money you added; the S&amp;P 500 is price only.`;
     } catch (e) { $("#bChart").innerHTML = `<div class="empty">Benchmark not available.</div>`; }
   };
   drawB("1Y");
@@ -1015,10 +1215,18 @@ async function viewSettings(view) {
       <div class="divider"></div>
       <div class="row between"><div><b>Install as an app</b><div class="small muted">Add it to your home screen</div></div>
       <button class="btn" id="installBtn">Install</button></div>
+      <div class="divider"></div>
+      <div class="row between"><div><b>Editing key</b><div class="small muted">${editToken() ? "Saved on this device" : "Needed to change settings from the app"}</div></div>
+      <button class="btn" id="tokenBtn">${editToken() ? "Forget" : "Add"}</button></div>
     </section>
     <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Plan.</p>`;
   $$("#thSeg button").forEach((b) => b.onclick = () => { applyTheme(b.dataset.t); $$("#thSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#hdSeg button").forEach((b) => b.onclick = () => { hidden = b.dataset.h === "1"; pref.set("hide", hidden ? "1" : "0"); applyHidden(); $$("#hdSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $("#tokenBtn").onclick = async () => {
+    if (editToken()) { pref.set("token", ""); toast("Editing key removed"); }
+    else if (await askToken()) toast("Editing key saved");
+    route();
+  };
   $("#installBtn").onclick = async () => {
     if (window._bip) { window._bip.prompt(); window._bip = null; }
     else toast("Use your browser's menu: Add to Home screen");

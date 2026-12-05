@@ -170,6 +170,21 @@ reminders server on 8300 forwards GET and POST `/networth/*` to it inside
 the container.
 Verify with `tailscale serve status`.
 
+Changing net worth settings from the app (an account's group, whether it
+counts, how it is updated; shared-cost categories; emergency fund months;
+forecast assumptions) goes through `POST /api/settings` and
+`POST /api/forecast`, which need `Authorization: Bearer
+$REMINDERS_EDIT_TOKEN` and rewrite `config.json` atomically. Up-to-date
+rules: bank and card accounts (statement) are out of date when a
+transaction older than the last statement close minus
+`statement_grace_days` (default 7) is still unreconciled, or the oldest
+unreconciled one passes `fresh_days`; manual accounts (default for
+off-budget ones, set per account) age from the last reconcile. In a shared
+category (`shared_categories`, e.g. rent split with housemates) a repayment
+counts in the month of the nearest bill within 31 days. Dates use
+`NETWORTH_TZ` (default Asia/Singapore). The S&P 500 comes from Yahoo
+Finance, with Stooq as the fallback.
+
 Editing daily habits from the page requires the edit token. Generate it
 once and store it as a GitHub secret (deploy.yml passes it into the
 container; an empty/unset token disables editing):
