@@ -1159,7 +1159,7 @@ async function viewInvestments(view) {
     </section>
     <section class="card"><div class="card-head"><h2>Against the S&amp;P 500</h2>
       <div class="segmented" id="bSeg"><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
-      <div class="legend"><span><i style="background:var(--accent)"></i>Your investments</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>
     <h3 class="section-title">Portfolios and accounts</h3>
     <section class="card flush">${ports.map(accountItem).join("")}</section>`;
@@ -1171,7 +1171,7 @@ async function viewInvestments(view) {
       const cmp = b.portfolio.dates.map((d) => { let j = sDates.findIndex((x) => x >= d); if (j < 0) j = sVals.length - 1; return sVals[j]; });
       lineChart($("#bChart"), b.portfolio.dates.map((d, i) => ({xLabel: fmtDate(d), tipLabel: fmtDate(d, true) + " · S&P " + cmp[i].toFixed(1), y: b.portfolio.values[i], tip: "You " + b.portfolio.values[i].toFixed(1)})),
         {compare: cmp, area: false, fmtY: (v) => v.toFixed(0), left: 40, label: "Investments vs S&P 500, rebased to 100"});
-      $("#bNote").innerHTML = `You ${(b.portfolio_return * 100).toFixed(1)}% · S&amp;P 500 ${(b.spx_return * 100).toFixed(1)}% since ${esc(fmtDate(b.coverage_start, true))}, both rebased to 100. Your line is month-end value, so it includes money you added; the S&amp;P 500 is price only.`;
+      $("#bNote").innerHTML = `You ${(b.portfolio_return * 100).toFixed(1)}% · S&amp;P 500 ${(b.spx_return * 100).toFixed(1)}% since ${esc(fmtDate(b.coverage_start, true))}, both rebased to 100. ${/time-weighted/.test(b.return_type || "") ? "Yours is a time-weighted return: money you added or took out is left out, so only investment gains count." : "Yours is the change in value, so it still includes money you added."} The S&amp;P 500 is price only, in SGD.`;
     } catch (e) { $("#bChart").innerHTML = `<div class="empty">Benchmark not available.</div>`; }
   };
   drawB("1Y");

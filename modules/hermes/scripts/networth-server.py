@@ -1034,6 +1034,22 @@ def parse_wiki_bills(text, today, skip=()):
     return bills
 
 
+def return_index(values, flows):
+    """Time-weighted return index (starts at 100) from month-end values.
+
+    Each month's return leaves out the money added that month (modified
+    Dietz: flows assumed mid-month), so deposits do not count as gains.
+    A month starting from (near) nothing has no return.
+    """
+    index = [100.0]
+    for i in range(1, len(values)):
+        v0, v1, f = values[i - 1], values[i], flows[i]
+        base = v0 + f / 2.0
+        r = (v1 - v0 - f) / base if base > 1.0 else 0.0
+        index.append(round(index[-1] * (1 + r), 4))
+    return index
+
+
 def month_end_networth(rows, details, labels, pp_history, exclude, rates):
     """Net worth at each month-end: Actual balances plus PP values.
 
@@ -1047,6 +1063,7 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
     by_month = {p["date"][:7]: p for p in pp_history}
     totals = []
     pp_series = {}
+    pp_flows = {}
     for i, label in enumerate(labels):
         total = 0.0
         for r in rows:
@@ -1064,11 +1081,18 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
                 pp_series.setdefault(key, [0.0] * len(labels))[i] = value
                 if key not in exclude:
                     total += value
+            for name, values in ((point.get("flows") or {}).get(kind)
+                                 or {}).items():
+                flow, _ = to_sgd(values, rates)
+                pp_flows.setdefault(prefix + name, [0.0] * len(labels))[i] = flow
         totals.append(round(total, 2))
-    for key, values in pp_series.items():
+    for key in set(pp_series) | set(pp_flows):
+        values = pp_series.get(key) or [0.0] * len(labels)
         d = details.setdefault(key, {})
         d["history"] = {"labels": labels, "values": values,
                         "values_sgd": values}
+        if key in pp_flows:
+            d["history"]["flows_sgd"] = pp_flows[key]
     return {"labels": labels, "values": totals}
 
 
@@ -1171,8 +1195,27 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                     "values_sgd") or []
                 for i, v in enumerate(vals[:len(inv)]):
                     inv[i] += v
+        flows = [0.0] * len(month_labels)
+        have_flows = False
+        for r in rows:
+            if not (r["counted"] and r["group"] == "Investments"):
+                continue
+            hist = details.get(r["key"], {}).get("history") or {}
+            if r["source"] == "Actual":
+                # Actual investment accounts: every change counts as money
+                # added (no return is assumed for them).
+                vals = hist.get("values_sgd") or []
+                for i in range(1, min(len(vals), len(flows))):
+                    flows[i] += vals[i] - vals[i - 1]
+            elif "flows_sgd" in hist:
+                have_flows = True
+                for i, f in enumerate(hist["flows_sgd"][:len(flows)]):
+                    flows[i] += f
         trend_investments = {"labels": month_labels,
                              "values": [round(v, 2) for v in inv]}
+        if have_flows:
+            trend_investments["flows"] = [round(f, 2) for f in flows]
+            trend_investments["index"] = return_index(inv, flows)
     total = sum(groups.values())
     trend = [0.0] * len(month_labels)
     for r in rows:
@@ -1876,7 +1919,12 @@ def benchmark_projection(period, model, spx=None):
     if spx is None:
         spx = fetch_spx()
     ti = model.get("trend_investments")
-    if ti and len(ti.get("labels") or []) >= 2:
+    return_type = "value change, including money added"
+    if ti and ti.get("index") and len(ti.get("labels") or []) >= 2:
+        portfolio = [{"date": d, "value": v}
+                     for d, v in zip(ti["labels"], ti["index"])]
+        return_type = "time-weighted return (money added left out)"
+    elif ti and len(ti.get("labels") or []) >= 2:
         portfolio = [{"date": d, "value": v}
                      for d, v in zip(ti["labels"], ti["values"]) if v > 0]
     else:
@@ -1928,7 +1976,7 @@ def benchmark_projection(period, model, spx=None):
     s_ret = s1 / s0 - 1
     return {"available": True, "period": period,
             "coverage_start": start, "currency": "SGD",
-            "return_type": "price return", "source": "Stooq ^SPX",
+            "return_type": return_type, "source": "Yahoo ^GSPC (Stooq fallback)",
             "spx_last_date": s_series[-1]["date"],
             "portfolio": {"dates": [p["date"] for p in p_series],
                           "values": [round(100 * p["value"] / p0, 2)
@@ -1941,7 +1989,19 @@ def benchmark_projection(period, model, spx=None):
             "gap": round(p_ret - s_ret, 4)}
 
 
-def forecast_projection(model, config):
+def _savings_per_year(model):
+    """Average monthly income minus spending (last 3 full months) x 12."""
+    try:
+        ins = insights_projection(model, _cache.get("spending"), load_config(),
+                                  0.0, 0.0)
+    except Exception:  # noqa: BLE001 - the forecast falls back
+        return None
+    if ins.get("avg_income") is None or ins.get("avg_spend") is None:
+        return None
+    return (ins["avg_income"] - ins["avg_spend"]) * 12
+
+
+def forecast_projection(model, config, savings_per_year=None):
     """Project the net worth total 5/10/20 years out (not advice).
 
     Compound growth of the current total plus an end-of-year annuity for
@@ -1978,6 +2038,9 @@ def forecast_projection(model, config):
             contrib = None
         else:
             source = "config"
+    if contrib is None and savings_per_year is not None:
+        contrib = round(savings_per_year, 2)
+        source = "savings"
     if contrib is None and len(history) >= 2:
         try:
             first = dt.date.fromisoformat(history[0]["date"])
@@ -1985,7 +2048,9 @@ def forecast_projection(model, config):
             days = (last - first).days
         except (KeyError, ValueError):
             days = 0
-        if days > 0:
+        # A few days of snapshots say nothing about a year: only a
+        # half-year window is extrapolated.
+        if days >= 180:
             contrib = round((history[-1]["total"] - history[0]["total"])
                             * 365 / days, 2)
             source = "history"
@@ -2260,7 +2325,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     q.get("period", ["1Y"])[0], model))
             elif path == "/api/forecast":
                 model = _current_model_dict(self._refresh_flag(q))
-                self._json(forecast_projection(model, load_config()))
+                self._json(forecast_projection(model, load_config(), _savings_per_year(model)))
             elif path == "/api/account":
                 key = q.get("key", [""])[0]
                 if not key:
@@ -2388,7 +2453,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": True})
                 return
             model = _current_model_dict()
-            self._json(forecast_projection(model, load_config()))
+            self._json(forecast_projection(model, load_config(), _savings_per_year(model)))
         except Exception as e:  # noqa: BLE001 - never crash the server
             traceback.print_exc()
             try:

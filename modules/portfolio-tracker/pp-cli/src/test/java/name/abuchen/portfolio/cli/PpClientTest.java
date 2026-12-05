@@ -677,6 +677,52 @@ public class PpClientTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    public void testGetStatusHistoryReportsMonthlyFlows() throws Exception {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        LocalDate today = LocalDate.now();
+        LocalDate lastMonthEnd = today.withDayOfMonth(1).minusDays(1);
+        Account cash = new Account();
+        cash.setName("Broker cash");
+        cash.setCurrencyCode("SGD");
+        client.addAccount(cash);
+        AccountTransaction dep = new AccountTransaction();
+        dep.setType(AccountTransaction.Type.DEPOSIT);
+        dep.setDateTime(lastMonthEnd.minusDays(3).atStartOfDay());
+        dep.setCurrencyCode("SGD");
+        dep.setAmount(1000_00L);
+        cash.addTransaction(dep);
+        AccountTransaction div = new AccountTransaction();
+        div.setType(AccountTransaction.Type.DIVIDENDS);
+        div.setDateTime(lastMonthEnd.minusDays(2).atStartOfDay());
+        div.setCurrencyCode("SGD");
+        div.setAmount(50_00L);
+        cash.addTransaction(div);
+        AccountTransaction out = new AccountTransaction();
+        out.setType(AccountTransaction.Type.REMOVAL);
+        out.setDateTime(lastMonthEnd.minusDays(1).atStartOfDay());
+        out.setCurrencyCode("SGD");
+        out.setAmount(200_00L);
+        cash.addTransaction(out);
+        File tmpFile = File.createTempFile("pp-status-flows-", ".xml");
+        tmpFile.deleteOnExit();
+        PpClient ppClient = new PpClient(tmpFile) {
+            @Override
+            public Client load() { return client; }
+        };
+        List<Map<String, Object>> history =
+                (List<Map<String, Object>>) ppClient.getStatus(2).get("history");
+        Map<String, Map<String, Map<String, Double>>> flows =
+                (Map<String, Map<String, Map<String, Double>>>) history.get(0).get("flows");
+        // Deposit 1000 minus removal 200; the dividend is a return, not a flow.
+        assertEquals(800.0, flows.get("accounts").get("Broker cash").get("SGD"), 0.001);
+        Map<String, Map<String, Map<String, Double>>> thisMonth =
+                (Map<String, Map<String, Map<String, Double>>>) history.get(1).get("flows");
+        assertFalse(thisMonth.get("accounts").containsKey("Broker cash"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void testGetStatusHistoryValuesPortfoliosAndAccountsAtMonthEnds() throws Exception {
         Client client = new Client();
         client.setBaseCurrency("SGD");

@@ -812,6 +812,73 @@ public class PpClient {
         return result;
     }
 
+    /**
+     * Money that crossed into (+) or out of (-) each account and portfolio in
+     * (from, to]: deposits, removals, transfers, buys/sells between cash and
+     * shares, and deliveries. Dividends, interest, fees and taxes are returns,
+     * not flows. Summed over a group, moves between two of its members cancel,
+     * so what is left is the money added from outside the group.
+     */
+    private static Map<String, Map<String, Map<String, Double>>> monthFlows(
+            Client client, LocalDate from, LocalDate to) {
+        Map<String, Map<String, Double>> accounts = new LinkedHashMap<>();
+        for (Account account : client.getAccounts()) {
+            for (AccountTransaction t : account.getTransactions()) {
+                LocalDate d = t.getDateTime().toLocalDate();
+                if (!d.isAfter(from) || d.isAfter(to)) continue;
+                int sign;
+                switch (t.getType()) {
+                    case DEPOSIT:
+                    case TRANSFER_IN:
+                    case SELL:
+                        sign = 1;
+                        break;
+                    case REMOVAL:
+                    case TRANSFER_OUT:
+                    case BUY:
+                        sign = -1;
+                        break;
+                    default:
+                        sign = 0;
+                }
+                if (sign == 0) continue;
+                accounts.computeIfAbsent(account.getName(), k -> new LinkedHashMap<>())
+                        .merge(t.getCurrencyCode(), sign * t.getAmount() / Values.Amount.divider(),
+                                Double::sum);
+            }
+        }
+        Map<String, Map<String, Double>> portfolios = new LinkedHashMap<>();
+        for (Portfolio portfolio : client.getPortfolios()) {
+            for (PortfolioTransaction t : portfolio.getTransactions()) {
+                LocalDate d = t.getDateTime().toLocalDate();
+                if (!d.isAfter(from) || d.isAfter(to)) continue;
+                int sign;
+                switch (t.getType()) {
+                    case BUY:
+                    case TRANSFER_IN:
+                    case DELIVERY_INBOUND:
+                        sign = 1;
+                        break;
+                    case SELL:
+                    case TRANSFER_OUT:
+                    case DELIVERY_OUTBOUND:
+                        sign = -1;
+                        break;
+                    default:
+                        sign = 0;
+                }
+                if (sign == 0) continue;
+                portfolios.computeIfAbsent(portfolio.getName(), k -> new LinkedHashMap<>())
+                        .merge(t.getCurrencyCode(), sign * t.getAmount() / Values.Amount.divider(),
+                                Double::sum);
+            }
+        }
+        Map<String, Map<String, Map<String, Double>>> flows = new LinkedHashMap<>();
+        flows.put("accounts", accounts);
+        flows.put("portfolios", portfolios);
+        return flows;
+    }
+
     /** Price of a security on or before a date, or null when none is known. */
     private static Long priceOnOrBefore(Security security, LocalDate date) {
         SecurityPrice best = null;
@@ -878,6 +945,7 @@ public class PpClient {
             point.put("date", date.toString());
             point.put("portfolios", portfolios);
             point.put("accounts", accounts);
+            point.put("flows", monthFlows(client, date.withDayOfMonth(1).minusDays(1), date));
             history.add(point);
         }
         return history;
