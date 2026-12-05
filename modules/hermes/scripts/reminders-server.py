@@ -31,7 +31,10 @@ SNAPSHOT = os.environ.get("REMINDERS_SNAPSHOT",
 HABITS = os.environ.get(
     "REMINDERS_HABITS",
     "/opt/data/home/wiki/entities/accounts/daily-habits.md")
-EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
+# One edit key for every owner page: the router manager key. The old
+# reminders token is only a fallback while it is still set.
+EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
+              or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
 MAX_BODY = 16384
 NETWORTH_UPSTREAM = os.environ.get("NETWORTH_UPSTREAM",
                                    "http://127.0.0.1:8301")

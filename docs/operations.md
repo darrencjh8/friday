@@ -173,8 +173,9 @@ Verify with `tailscale serve status`.
 Changing net worth settings from the app (an account's group, whether it
 counts, how it is updated; shared-cost categories; emergency fund months;
 forecast assumptions) goes through `POST /api/settings` and
-`POST /api/forecast`, which need `Authorization: Bearer
-$REMINDERS_EDIT_TOKEN` and rewrite `config.json` atomically. Up-to-date
+`POST /api/forecast`, which need `Authorization: Bearer <edit key>`; the edit key is
+`CODEX_ROUTER_AUTH_PASSWORD` (the router manager key), falling back to
+`REMINDERS_EDIT_TOKEN` while that is still set, and rewrite `config.json` atomically. Up-to-date
 rules: bank and card accounts (statement) are out of date when a
 transaction older than the last statement close minus
 `statement_grace_days` (default 7) is still unreconciled, or the oldest
@@ -185,26 +186,23 @@ counts in the month of the nearest bill within 31 days. Dates use
 `NETWORTH_TZ` (default Asia/Singapore). The S&P 500 comes from Yahoo
 Finance, with Stooq as the fallback.
 
-Editing daily habits from the page requires the edit token. Generate it
-once and store it as a GitHub secret (deploy.yml passes it into the
-container; an empty/unset token disables editing):
-
-```sh
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-gh secret set REMINDERS_EDIT_TOKEN
-```
+Editing daily habits from the page requires the edit key. The edit key is
+the router manager key, `CODEX_ROUTER_AUTH_PASSWORD` (one key for the
+router manager, the reminders page and the net worth app); deploy.yml
+passes it into the hermes container and the `reminders` and `networth` s6
+run files re-export it. `REMINDERS_EDIT_TOKEN` is only a fallback used while
+the router key is unset; it can be deleted once the router key reaches the
+container. With neither set, editing is disabled. Because the key is in the
+hermes container, the agent there could read it and change router hops:
+the owner chose one key over that separation.
 
 Edits rewrite the wiki table atomically and take effect from the next
 08:15 cron run. Removing a habit stops future task creation only —
 already-created Google Tasks are never deleted; clear them in Google
 Tasks. Titles/notes may not contain `|`, backticks, or newlines.
 
-Saving the forecast assumptions on Plan reuses the same token — one
-password, no separate secret. `REMINDERS_EDIT_TOKEN` is already in the
-hermes container environment (deploy.yml env → the hermes service
-`environment:` in `modules/docker-compose.yml`), and the `networth` s6
-run file re-exports it for the net worth server; an empty/unset token
-disables saving (the card then points at the config-file path instead).
+Saving the forecast assumptions and account settings in the net worth app
+uses the same edit key; an empty/unset key disables saving (the card then points at the config-file path instead).
 The token is pasted once into the card's Edit-token field and kept in
 that browser's localStorage; the saved values live in the config file
 and apply on every device, with no restart.

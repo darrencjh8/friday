@@ -11,6 +11,8 @@ export REMINDERS_SNAPSHOT=/opt/data/reminders/reminders.json
 # Explicit exports (not with-contenv forwarding) so the edit token and
 # habits path survive s6-setuidgid; empty token disables editing.
 export REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
+# Edit key: the router manager key (wins over the reminders token).
+export CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
 export REMINDERS_HABITS=${REMINDERS_HABITS:-/opt/data/home/wiki/entities/accounts/daily-habits.md}
 mkdir -p /opt/data/reminders
 exec s6-setuidgid hermes python3 /opt/hermes-defaults/scripts/reminders-server.py
