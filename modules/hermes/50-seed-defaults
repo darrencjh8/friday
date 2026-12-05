@@ -1104,6 +1104,12 @@ else:
     changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
     for key in changed:
         existing[key] = MANAGED[key]
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     print("cron: memory-mnemosyne-forget migrated: " + ", ".join(sorted(changed)) if changed else "cron: memory-mnemosyne-forget unchanged")
 
 directory = os.path.dirname(jobs_path)
@@ -1261,6 +1267,12 @@ else:
     changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
     for key in changed:
         existing[key] = MANAGED[key]
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     print("cron: gtasks-clear-completed migrated: " + ", ".join(sorted(changed)) if changed else "cron: gtasks-clear-completed unchanged")
 
 with open(jobs_path + ".tmp", "w") as f:
@@ -1310,6 +1322,12 @@ for name, (script, expr, display) in SEEDS.items():
         changed = [key for key, value in managed.items() if existing.get(key) != value]
         for key in changed:
             existing[key] = managed[key]
+        # Older seeds used Telegram then origin, neither reliable without a source chat.
+        # Preserve explicit operator routes such as Slack.
+        if existing.get("deliver") in (None, "telegram", "origin"):
+            existing["deliver"] = "dots"
+            existing.pop("deliver_extra", None)
+            changed.append("deliver")
         print(f"cron: {name} migrated: " + ", ".join(sorted(changed)) if changed else f"cron: {name} unchanged")
 
 with open(jobs_path + ".tmp", "w") as f:
@@ -1394,6 +1412,12 @@ else:
         # Drop the instant computed from the old expr so the scheduler recomputes it.
         existing["next_run_at"] = None
         changed.append("schedule")
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     print("cron: sgd-myr-monthly migrated: " + ", ".join(sorted(changed)) if changed else "cron: sgd-myr-monthly unchanged")
 
 with open(jobs_path + ".tmp", "w") as f:
@@ -1631,6 +1655,12 @@ else:
         # a stale one is re-anchored past the first new occurrence without firing.
         existing["next_run_at"] = None
         changed.append("schedule")
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     print("cron: memory-compact migrated: " + ", ".join(sorted(changed)) if changed else "cron: memory-compact unchanged")
 
 with open(jobs_path + ".tmp", "w") as f:
@@ -1789,6 +1819,12 @@ else:
         # a stale one is re-anchored past the first new occurrence without firing.
         existing["next_run_at"] = None
         changed.append("schedule")
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     if changed:
         print("cron: memory-approve-queue migrated: " + ", ".join(sorted(changed)))
     else:
@@ -1882,6 +1918,12 @@ else:
         # a stale one is re-anchored past the first new occurrence without firing.
         existing["next_run_at"] = None
         changed.append("schedule")
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     if changed:
         print("cron: wiki-finance-refresh migrated: " + ", ".join(sorted(changed)))
     else:
@@ -1957,6 +1999,12 @@ else:
     changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
     for key in changed:
         existing[key] = MANAGED[key]
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     if changed:
         print("cron: wiki-repo-docs migrated: " + ", ".join(sorted(changed)))
     else:
@@ -2051,6 +2099,12 @@ else:
         # a stale one is re-anchored past the first new occurrence without firing.
         existing["next_run_at"] = None
         changed.append("schedule")
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
     if changed:
         print("cron: wiki-due-reminders migrated: " + ", ".join(sorted(changed)))
     else:

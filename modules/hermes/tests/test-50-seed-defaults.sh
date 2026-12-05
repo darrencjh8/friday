@@ -905,8 +905,9 @@ python3 -c "$wiki_block_tmp" >/dev/null 2>&1
 wiki2=$(python3 -c "import json;print(len(json.load(open('$TMPDIR/wikicron/jobs.json'))['jobs']))")
 [ "$wiki2" = "1" ] && ok "idempotent: still 1 job on re-seed" || nope "wiki idempotent" "got $wiki2"
 
-# Migration: an existing install keeps schedule/enabled/deliver and only
-# receives the MANAGED prompt/skill update.
+# Migration: an existing install keeps schedule/enabled and only receives the
+# MANAGED prompt/skill update — plus the legacy deliver migration to dots
+# (friday-persona #87): a legacy deliver value moves, it is not preserved.
 rm -rf "$TMPDIR/wikicron-legacy"
 mkdir -p "$TMPDIR/wikicron-legacy"
 python3 - "$TMPDIR/wikicron-legacy/jobs.json" <<'PY'
@@ -942,14 +943,14 @@ checks = {
     "skills_updated": j.get("skills") == ["llm-wiki", "hermes-operations"],
     "schedule_not_reverted": j.get("schedule_display") == "custom",
     "disabled_stays_disabled": j.get("enabled") is False,
-    "deliver_not_reverted": j.get("deliver") == "origin",
+    "deliver_migrated": j.get("deliver") == "dots",
 }
 bad = [k for k, v in checks.items() if not v]
 print("pass" if not bad else "fail " + repr(bad))
 PY
 )
 case "$wiki_migrate" in
-    pass) ok "existing job migrated in place (prompt/skills only; schedule/enabled/deliver/user fields preserved)" ;;
+    pass) ok "existing job migrated in place (prompt/skills + deliver to dots; schedule/enabled/user fields preserved)" ;;
     *) nope "wiki migration" "$wiki_migrate" ;;
 esac
 case "$wiki_migrate_out" in
@@ -2482,6 +2483,124 @@ PY
 )
 [ "$order" = "pass" ] && ok "restore as hermes after auth and before the template seed; inline clone gone" \
     || nope "friday-memory restore order" "$order"
+
+echo ""
+echo "=== memory-approve-queue deliver migration (friday-persona #87) ==="
+# Seeded jobs still on a legacy deliver value (origin, telegram, or missing)
+# must move to dots; an explicit operator route stays. The three jobs whose
+# MANAGED dict already forces deliver dots (persona-reflection,
+# proactive-tick, hermes-board-listener) need no guard and no assertion here.
+
+# Prime jobs.json with one job on the given deliver value (ABSENT = no key).
+prime_job() {
+    prime_seed_jobs
+    mkdir -p "$TMPDIR/cron"
+    python3 - "$TMPDIR/cron/jobs.json" "$1" "$2" "${3:-}" <<'PY'
+import json, sys
+path, name, deliver = sys.argv[1], sys.argv[2], sys.argv[3]
+job = {"id": "testjob00001", "name": name, "enabled": True,
+       "schedule": {"kind": "cron", "expr": "0 8 * * *", "display": "0 8 * * *"}}
+if deliver != "ABSENT":
+    job["deliver"] = deliver
+if len(sys.argv) > 4 and sys.argv[4]:
+    job["deliver_extra"] = json.loads(sys.argv[4])
+json.dump({"jobs": [job]}, open(path, "w"))
+PY
+    export SEED_JOBS_PRIMED=1
+}
+
+# Prints "<deliver>|<has deliver_extra>|<job count>" for the named job.
+job_deliver_state() {
+    python3 - "$TMPDIR/cron/jobs.json" "$1" <<'PY'
+import json, sys
+jobs = [j for j in json.load(open(sys.argv[1]))["jobs"] if j.get("name") == sys.argv[2]]
+job = jobs[0] if jobs else {}
+print(f"{job.get('deliver', 'missing')}|{'deliver_extra' in job}|{len(jobs)}")
+PY
+}
+
+approve_snippet="$(extract_seed_block '# Seed memory-approve-queue cron job')"
+[ -n "$approve_snippet" ] || { nope "seed block extracted" "memory-approve-queue block missing from $SEED_SCRIPT"; approve_snippet=":"; }
+
+prime_job "memory-approve-queue" "origin" '{"chat_id": 123}'
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "dots|False|1" ] && ok "memory-approve-queue origin migrates to dots, deliver_extra dropped" \
+    || nope "memory-approve-queue origin migrates to dots" "got: $state"
+
+prime_job "memory-approve-queue" "telegram"
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "dots|False|1" ] && ok "memory-approve-queue telegram migrates to dots" \
+    || nope "memory-approve-queue telegram migrates to dots" "got: $state"
+
+prime_job "memory-approve-queue" "ABSENT"
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "dots|False|1" ] && ok "memory-approve-queue missing deliver migrates to dots" \
+    || nope "memory-approve-queue missing deliver migrates to dots" "got: $state"
+
+prime_job "memory-approve-queue" "slack"
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "slack|False|1" ] && ok "memory-approve-queue explicit slack route preserved" \
+    || nope "memory-approve-queue explicit slack route preserved" "got: $state"
+
+prime_job "memory-approve-queue" "dots"
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "dots|False|1" ] && ok "memory-approve-queue already on dots untouched" \
+    || nope "memory-approve-queue already on dots untouched" "got: $state"
+
+# Idempotent: a second run still leaves exactly one job on dots.
+run_seed_python "$approve_snippet" >/dev/null 2>&1 || true
+state="$(job_deliver_state "memory-approve-queue")"
+[ "$state" = "dots|False|1" ] && ok "memory-approve-queue second run idempotent" \
+    || nope "memory-approve-queue second run idempotent" "got: $state"
+
+# One assertion per other moved job: an origin job becomes dots.
+for spec in \
+    "memory-mnemosyne-forget|# Seed memory-mnemosyne-forget cron job" \
+    "memory-compact|# Seed memory-compact cron job" \
+    "wiki-finance-refresh|# Seed wiki-finance-refresh cron job" \
+    "wiki-repo-docs|# Seed wiki-repo-docs cron job" \
+    "wiki-due-reminders|# Seed wiki-due-reminders cron job" \
+    "gtasks-clear-completed|# Seed gtasks-clear-completed" \
+    "sgd-myr-monthly|# Seed sgd-myr-monthly" ; do
+    job_name="${spec%%|*}"; marker="${spec#*|}"
+    prime_job "$job_name" "origin"
+    run_seed_python "$(extract_seed_block "$marker")" >/dev/null 2>&1 || true
+    state="$(job_deliver_state "$job_name")"
+    [ "$state" = "dots|False|1" ] && ok "$job_name origin migrates to dots" \
+        || nope "$job_name origin migrates to dots" "got: $state"
+done
+
+# The shared SEEDS loop covers notion-monthly-bills-reset and actual-backup:
+# both are seeded with dots for new jobs, and a legacy value migrates too.
+prime_seed_jobs
+mkdir -p "$TMPDIR/cron"
+python3 - "$TMPDIR/cron/jobs.json" <<'PY'
+import json, sys
+jobs = [{"id": "testjob00001", "name": n, "enabled": True, "deliver": "origin",
+         "schedule": {"kind": "cron", "expr": "0 0 1 * *", "display": "1st of the month 12am"}}
+        for n in ("notion-monthly-bills-reset", "actual-backup")]
+json.dump({"jobs": jobs}, open(sys.argv[1], "w"))
+PY
+export SEED_JOBS_PRIMED=1
+run_seed_python "$(extract_seed_block '# Seed two no_agent jobs')" >/dev/null 2>&1 || true
+for job_name in notion-monthly-bills-reset actual-backup; do
+    state="$(job_deliver_state "$job_name")"
+    [ "$state" = "dots|False|1" ] && ok "$job_name origin migrates to dots" \
+        || nope "$job_name origin migrates to dots" "got: $state"
+done
+
+# skills-merge-proposals stays on Telegram on purpose: approvals reply to the
+# Telegram message and Dots keeps no reply context.
+prime_job "skills-merge-proposals" "telegram"
+run_seed_python "$(extract_seed_block '# Seed skills-merge-proposals cron job')" >/dev/null 2>&1 || true
+state="$(job_deliver_state "skills-merge-proposals")"
+[ "$state" = "telegram|False|1" ] && ok "skills-merge-proposals keeps telegram" \
+    || nope "skills-merge-proposals keeps telegram" "got: $state"
 
 echo ""
 echo "========================================="
