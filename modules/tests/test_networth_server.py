@@ -1608,3 +1608,63 @@ class ReturnIndexTests(unittest.TestCase):
         # A month starting from nothing has no return.
         self.assertEqual(m.return_index([0.0, 5000.0], [0.0, 5000.0]),
                          [100.0, 100.0])
+
+class SpendingKindTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+
+    def test_default_kinds_from_group_names(self):
+        k = self.m.group_kind
+        self.assertEqual(k("Financial Goals"), "investment")
+        self.assertEqual(k("Insurance"), "commitment")
+        self.assertEqual(k("Fixed"), "commitment")
+        self.assertEqual(k("Debt"), "commitment")
+        self.assertEqual(k("Essential"), "variable")
+        self.assertEqual(k("Wants"), "variable")
+        self.assertEqual(k("Fixed", {"Fixed": "variable"}), "variable")
+
+    def test_investments_left_out_commitments_apart(self):
+        line = lambda c, g, a: {"date": "2026-03-05", "amount": a,
+                                "kind": "expense", "category": c,
+                                "group": g, "budget": "B", "currency": "SGD",
+                                "payee": "", "notes": "", "account": "x"}
+        ledger = [line("Food", "Essential", -300),
+                  line("Life cover", "Insurance", -700),
+                  line("General Investment", "Financial Goals", -5000),
+                  line("General Investment", "Financial Goals", 1000)]
+        budgets = [("SGD", {"2026-03": {"Food": 500, "Life cover": 700,
+                                        "General Investment": 2000}},
+                    {"Food": "Essential", "Life cover": "Insurance",
+                     "General Investment": "Financial Goals"})]
+        p = self.m.spending_projection(ledger, budgets, {}, "2026-03",
+                                       dt.date(2026, 3, 20))
+        self.assertAlmostEqual(p["spent"], 300.0)
+        self.assertAlmostEqual(p["commitments"], 700.0)
+        self.assertAlmostEqual(p["total_spent"], 1000.0)
+        self.assertAlmostEqual(p["invested"], 4000.0)
+        self.assertAlmostEqual(p["budgeted"], 500.0)
+        self.assertAlmostEqual(p["budgeted_commitments"], 700.0)
+        names = {c["name"]: c["kind"] for c in p["categories"]}
+        self.assertEqual(names, {"Food": "variable",
+                                 "Life cover": "commitment"})
+        self.assertEqual(p["trend"][-1]["commitments"], 700.0)
+        kinds = {g["name"]: g["kind"] for g in p["groups"]}
+        self.assertEqual(kinds["Financial Goals"], "investment")
+        moved = self.m.spending_projection(
+            ledger, budgets, {}, "2026-03", dt.date(2026, 3, 20),
+            kinds={"Insurance": "variable"})
+        self.assertAlmostEqual(moved["spent"], 1000.0)
+        self.assertAlmostEqual(moved["commitments"], 0.0)
+
+    def test_group_kind_setting(self):
+        new = self.m.apply_settings_update(
+            {}, {"action": "group_kind", "group": "Fixed",
+                 "kind": "variable"})
+        self.assertEqual(new["group_kinds"], {"Fixed": "variable"})
+        back = self.m.apply_settings_update(
+            new, {"action": "group_kind", "group": "Fixed", "kind": None})
+        self.assertEqual(back["group_kinds"], {})
+        with self.assertRaises(ValueError):
+            self.m.apply_settings_update(
+                {}, {"action": "group_kind", "group": "Fixed",
+                     "kind": "luxury"})

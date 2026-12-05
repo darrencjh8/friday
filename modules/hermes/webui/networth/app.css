@@ -398,3 +398,5 @@ input.search { color: var(--ink); font: inherit; }
 .update-bar .btn { min-height: 36px; padding: 0 14px; }
 .update-bar .icon-btn { color: var(--bg); width: 36px; height: 36px; }
 @media (min-width: 960px) { .update-bar { left: auto; right: 24px; bottom: 24px; width: 380px; } }
+
+.card:not(.flush) button.item { width: calc(100% + 40px); }

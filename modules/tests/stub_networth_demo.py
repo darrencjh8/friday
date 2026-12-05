@@ -35,6 +35,8 @@ GROUPS = {
                               "Transport"]),
         ("Lifestyle", False, ["Shopping", "Travel", "Subscriptions"]),
         ("Family", False, ["Family Support"]),
+        ("Insurance", False, ["Life cover"]),
+        ("Financial Goals", False, ["General Investment"]),
         ("Income", True, ["Salary"]),
     ],
     MYR: [
@@ -46,7 +48,8 @@ GROUPS = {
 BUDGETED = {  # monthly budget per category, in the budget's currency
     SGD: {"Food": 650, "Household": 150, "Utilities": 120, "Rent": 1500,
           "Transport": 120, "Shopping": 300, "Travel": 200,
-          "Subscriptions": 40, "Family Support": 600},
+          "Subscriptions": 40, "Family Support": 600, "Life cover": 180,
+          "General Investment": 1500},
     MYR: {"Family Support": 1800, "Food": 150, "Utilities": 200,
           "Insurance": 350},
 }
@@ -133,6 +136,9 @@ def build():
             "Power Company", "Utilities")
         add(SGD, "sg-card", dt.date(y, m, 3), -15.98, "Music Service",
             "Subscriptions")
+        add(SGD, "sg-card", dt.date(y, m, 4), -180, "Insurer", "Life cover")
+        add(SGD, "sg-bank", dt.date(y, m, 3), -1500, "Robo-advisor",
+            "General Investment")
         for _ in range(rnd.randint(28, 38)):
             cat = rnd.choice(["Food"] * 6 + ["Transport"] * 3 +
                              ["Shopping", "Household"])

@@ -598,7 +598,7 @@ async function viewHome(view) {
   try {
     const sp = await getJSON("/spending");
     const pct = sp.budgeted ? Math.min(100, 100 * sp.spent / sp.budgeted) : 0;
-    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
+    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Variable spending in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(sp.budgeted)}<br>budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
@@ -804,8 +804,20 @@ async function viewSpending(view) {
     const pct = sp.budgeted ? 100 * sp.spent / sp.budgeted : 0;
     const base = sp.month_running ? sp.prev_spent_to_date : sp.prev_spent;
     const diff = sp.spent - base;
-    const cats = sp.categories.filter((c) => c.spent > 0 || c.count);
-    const idle = sp.categories.filter((c) => !(c.spent > 0 || c.count));
+    const variable = sp.categories.filter((c) => (c.kind || "variable") === "variable");
+    const commitments = sp.categories.filter((c) => c.kind === "commitment");
+    const cats = variable.filter((c) => c.spent > 0 || c.count);
+    const idle = variable.filter((c) => !(c.spent > 0 || c.count));
+    const catRow = (c) => {
+      const p = c.budgeted ? 100 * c.spent / c.budgeted : (c.spent > 0 ? 100 : 0);
+      const over = c.budgeted && c.spent > c.budgeted;
+      return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
+        <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
+        <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
+        <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
+        <div class="sub" style="margin-top:4px">${c.count} transaction${c.count === 1 ? "" : "s"}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
+    };
+    const cPct = sp.budgeted_commitments ? 100 * sp.commitments / sp.budgeted_commitments : 0;
     const byDate = {};
     sp.transactions.forEach((t) => (byDate[t.date] = byDate[t.date] || []).push(t));
     const catLabel = state.category === "__uncategorised__" ? "Not categorised" : state.category;
@@ -816,7 +828,7 @@ async function viewSpending(view) {
           <div class="label">${esc(fmtMonth(sp.month, true))}</div>
           <button class="icon-btn" id="mNext" ${newer ? "" : "disabled"} aria-label="Next month">${icon("right")}</button>
         </div>
-        <div class="hero-label" style="margin-top:8px">Spent</div>
+        <div class="hero-label" style="margin-top:8px">Variable spending</div>
         <div class="row between" style="align-items:flex-end">
           <div class="hero-value" style="margin-bottom:0">${mhtml(sp.spent)}</div>
           ${sp.budgeted ? `<div class="small muted" style="text-align:right;padding-bottom:6px">of ${amt(sp.budgeted)} budgeted</div>` : ""}
@@ -828,20 +840,30 @@ async function viewSpending(view) {
           <div class="stat"><div class="label">Income</div><div class="value">${mhtml(sp.income)}</div></div>
         </div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
-        <p class="tiny muted" style="margin:6px 0 0">Real spending only: transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
+        <p class="tiny muted" style="margin:6px 0 0">Day-to-day spending only. Commitments are counted separately below; money put into investments, transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
       </section>
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
+          <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
+            ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
+          ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
+          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
+          <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
+          <p class="small muted" style="margin:8px 0 0">Categories in investment groups, such as General Investment. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          <div class="divider"></div>
+          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2></div>
+          ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
+            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
+        </section>
+      </div>
       ${sp.uncategorised.count ? `<button class="notice warn" id="uncat" style="width:100%;border:0;text-align:left;cursor:pointer">${icon("alert")}<div><b>${sp.uncategorised.count} transaction${sp.uncategorised.count > 1 ? "s" : ""} not categorised</b> (${amt(sp.uncategorised.total)}). They are not in the totals until they get a category in Actual.</div></button>` : ""}
       <div class="grid-2">
-        <section class="card flush"><div class="card-head"><h2>By category</h2><span class="small muted">spent / budget</span></div>
-          ${cats.length ? cats.map((c) => {
-            const p = c.budgeted ? 100 * c.spent / c.budgeted : (c.spent > 0 ? 100 : 0);
-            const over = c.budgeted && c.spent > c.budgeted;
-            return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
-              <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
-              <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
-              <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
-              <div class="sub" style="margin-top:4px">${c.count} transaction${c.count === 1 ? "" : "s"}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
-          }).join("") : `<p class="muted small" style="padding:0 18px">No spending this month.</p>`}
+        <section class="card flush"><div class="card-head"><h2>Variable spending by category</h2><span class="small muted">spent / budget</span></div>
+          ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 18px">No spending this month.</p>`}
           ${idle.length ? `<div class="group-head"><span>Budgeted, nothing spent yet</span>${amt(idle.reduce((a, c) => a + c.budgeted, 0))}</div>
             <div class="chips" style="padding:0 18px 14px;flex-wrap:wrap">${idle.map((c) => `<span class="pill">${esc(c.name)} · ${amt(c.budgeted)}</span>`).join("")}</div>` : ""}
         </section>
@@ -861,7 +883,15 @@ async function viewSpending(view) {
         </section>
       </div>`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
-      {label: "Spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
+      {label: "Variable spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
+    $$("[data-group] button").forEach((b) => b.onclick = async () => {
+      const group = b.parentElement.dataset.group;
+      try {
+        await postJSON("/settings", {action: "group_kind", group, kind: b.dataset.kind});
+        toast(group + " counts as " + b.textContent.toLowerCase());
+        load();
+      } catch (e) { toast(e.message); }
+    });
     $("#mPrev").onclick = () => { state.month = older; state.page = 1; load(); };
     $("#mNext").onclick = () => { state.month = newer; state.page = 1; load(); };
     $$("[data-cat]").forEach((b) => b.onclick = () => { state.category = state.category === b.dataset.cat ? "" : b.dataset.cat; state.page = 1; load(); });

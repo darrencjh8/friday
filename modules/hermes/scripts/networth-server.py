@@ -587,10 +587,15 @@ def insight_notes(model, details, history, benchmark=None):
     # Real spending by category, this month vs last month (SGD).
     spending = (details or {}).get("__spending__") or _cache.get("spending")
     if spending:
+        cfg = load_config()
+        opts = {"shared": cfg.get("shared_categories") or (),
+                "kinds": cfg.get("group_kinds") or {}}
         this_p = spending_projection(spending["ledger"], spending["budgets"],
-                                     spending["rates"], this_month, today)
+                                     spending["rates"], this_month, today,
+                                     **opts)
         last_p = spending_projection(spending["ledger"], spending["budgets"],
-                                     spending["rates"], last_month, today)
+                                     spending["rates"], last_month, today,
+                                     **opts)
         total_this, total_last = this_p["spent"], last_p["spent"]
         if total_this > 0 and total_last > 0:
             direction = "up" if total_this > total_last else "down"
@@ -775,15 +780,51 @@ def attribute_shared(ledger, shared, window_days=31):
     return moved
 
 
+SPEND_KINDS = ("variable", "commitment", "investment")
+
+
+def group_kind(group, kinds=None):
+    """variable / commitment / investment for a category group.
+
+    The owner's choice (config group_kinds) wins; otherwise the group name
+    decides: savings and investment goals are investments (left out of
+    spending), insurance, debt, loans and fixed costs are commitments, and
+    everything else is variable spending.
+    """
+    chosen = (kinds or {}).get(group)
+    if chosen in SPEND_KINDS:
+        return chosen
+    low = (group or "").lower()
+    if any(w in low for w in ("invest", "financial goal", "saving")):
+        return "investment"
+    if any(w in low for w in ("insurance", "debt", "loan", "fixed",
+                              "commitment", "mortgage")):
+        return "commitment"
+    return "variable"
+
+
 def spending_projection(ledger, budgets, rates, month, today,
                         category="", query="", page=1, months_back=12,
-                        shared=()):
-    """One month of real spending in SGD: totals, categories, lines.
+                        shared=(), kinds=None):
+    """One month of spending in SGD: variable, commitments, investments.
 
-    budgets: [(currency, {month: {category: budgeted}})].
-    A budget's money sent to another budget is taken off its budgeted
-    amount for that category, so a ringgit is budgeted only once.
+    budgets: [(currency, {month: {category: budgeted}}, {category: group})].
+    Each category's group decides its kind (group_kind). Investment lines
+    are left out of spending and only reported as "invested". A budget's
+    money sent to another budget is taken off its budgeted amount for that
+    category, so a ringgit is budgeted only once.
     """
+    cat_group = {}
+    for entry in budgets:
+        if len(entry) > 2:
+            cat_group.update(entry[2] or {})
+    for line in ledger:
+        if line.get("kind") == "expense" and line.get("category") \
+                and line.get("group"):
+            cat_group.setdefault(line["category"], line["group"])
+
+    def kind_of(name):
+        return group_kind(cat_group.get(name, ""), kinds)
     this_month = today.strftime("%Y-%m")
     months = [_shift_month(this_month, -i) for i in range(months_back)]
     if month not in months:
@@ -796,6 +837,7 @@ def spending_projection(ledger, budgets, rates, month, today,
         return None if rate is None else line["amount"] * rate
 
     spent, prev_spent, counts = {}, {}, {}
+    invested = 0.0
     prev_to_date = 0.0
     # The same day of the previous month (clamped), for a fair comparison
     # while the month is still running.
@@ -804,22 +846,28 @@ def spending_projection(ledger, budgets, rates, month, today,
     moved = attribute_shared(ledger, set(shared or ()))
     income = uncat_total = 0.0
     uncat_count = 0
-    trend = {m: 0.0 for m in months}
+    trend = {m: {"variable": 0.0, "commitment": 0.0} for m in months}
     for line in ledger:
         v = sgd(line)
         if v is None:
             continue
         m = moved.get(id(line)) or _month_key(line["date"])
+        if line["kind"] == "expense" and kind_of(line["category"]) == \
+                "investment":
+            if m == month:
+                invested += -v
+            continue
         if line["kind"] == "expense":
             if m in trend:
-                trend[m] += -v
+                trend[m][kind_of(line["category"])] += -v
             if m == month:
                 spent[line["category"]] = spent.get(line["category"], 0) - v
                 counts[line["category"]] = counts.get(line["category"], 0) + 1
             elif m == prev:
                 prev_spent[line["category"]] = (
                     prev_spent.get(line["category"], 0) - v)
-                if int(line["date"][8:10]) <= cut_day:
+                if int(line["date"][8:10]) <= cut_day and kind_of(
+                        line["category"]) == "variable":
                     prev_to_date -= v
         elif line["kind"] == "to_budget" and line["category"] and m == prev:
             key = (line["currency"], line["category"])
@@ -842,7 +890,8 @@ def spending_projection(ledger, budgets, rates, month, today,
         if key[0] not in sent_currencies:
             sent[key] = value
     budgeted = {}
-    for currency, by_month in budgets:
+    for entry in budgets:
+        currency, by_month = entry[0], entry[1]
         rate = 1.0 if currency == "SGD" else rates.get(currency)
         if rate is None:
             continue
@@ -850,13 +899,20 @@ def spending_projection(ledger, budgets, rates, month, today,
             own = amount - max(0.0, sent.get((currency, name), 0.0))
             if own > 0:
                 budgeted[name] = budgeted.get(name, 0.0) + own * rate
-    names = set(spent) | {n for n, b in budgeted.items() if b > 0.5}
+    names = {n for n in set(spent) | {n for n, b in budgeted.items()
+                                       if b > 0.5}
+             if kind_of(n) != "investment"}
     cats = []
     for name in names:
         cats.append({"name": name, "spent": round(spent.get(name, 0.0), 2),
                      "budgeted": round(budgeted.get(name, 0.0), 2),
                      "prev_spent": round(prev_spent.get(name, 0.0), 2),
-                     "count": counts.get(name, 0)})
+                     "count": counts.get(name, 0),
+                     "group": cat_group.get(name, ""),
+                     "kind": kind_of(name)})
+
+    def by_kind(d, kind):
+        return round(sum(v for n, v in d.items() if kind_of(n) == kind), 2)
     cats.sort(key=lambda c: (-c["spent"], -c["budgeted"], c["name"]))
     lines = [line for line in ledger if _month_key(line["date"]) == month
              and line["kind"] in ("expense", "income", "uncategorised")]
@@ -878,18 +934,29 @@ def spending_projection(ledger, budgets, rates, month, today,
         item = dict(line)
         item["sgd"] = None if sgd(line) is None else round(sgd(line), 2)
         shown.append(item)
+    groups_seen = sorted({g for n, g in cat_group.items() if g})
     return {
         "month": month, "months": months,
-        "spent": round(sum(spent.values()), 2),
-        "prev_spent": round(sum(prev_spent.values()), 2),
+        # "spent" is variable spending, the figure the owner steers by.
+        "spent": by_kind(spent, "variable"),
+        "commitments": by_kind(spent, "commitment"),
+        "total_spent": round(by_kind(spent, "variable")
+                             + by_kind(spent, "commitment"), 2),
+        "invested": round(invested, 2),
+        "prev_spent": by_kind(prev_spent, "variable"),
+        "prev_commitments": by_kind(prev_spent, "commitment"),
         "prev_spent_to_date": round(prev_to_date, 2),
         "month_running": month == this_month,
-        "budgeted": round(sum(budgeted.values()), 2),
+        "budgeted": by_kind(budgeted, "variable"),
+        "budgeted_commitments": by_kind(budgeted, "commitment"),
+        "groups": [{"name": g, "kind": group_kind(g, kinds)}
+                   for g in groups_seen],
         "income": round(income, 2),
         "uncategorised": {"count": uncat_count,
                           "total": round(uncat_total, 2)},
         "categories": cats,
-        "trend": [{"month": m, "spent": round(trend[m], 2)}
+        "trend": [{"month": m, "spent": round(trend[m]["variable"], 2),
+                   "commitments": round(trend[m]["commitment"], 2)}
                   for m in reversed(months)],
         "transactions": shown, "total_count": total,
         "page": page, "pages": pages,
@@ -1133,7 +1200,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         ledger.extend(spending_lines(
             budget, currency, accounts, txns, payees, meta,
             [b for b in budget_ids if b != budget], today))
-        budgets.append((currency, budgeted_by_month(budget_months, meta)))
+        budgets.append((currency, budgeted_by_month(budget_months, meta),
+                        {c["name"]: c["group"] for c in meta.values()
+                         if not c["is_income"]}))
         brows, bdetails, month_labels = actual_rows(
             budget, currency, accounts, txns, today, TREND_MONTHS, payees,
             categories)
@@ -1361,6 +1430,8 @@ def apply_settings_update(config, payload, known_keys=None):
        "refresh_mode"?: "statement"|"manual"|"auto"|null}
       {"action": "shared_category", "name": N, "shared": bool}
       {"action": "insights", "emergency_months"?: n}
+      {"action": "group_kind", "group": G,
+       "kind": "variable"|"commitment"|"investment"|null}
     known_keys, when given, limits account keys to accounts that exist.
     """
     if not isinstance(payload, dict):
@@ -1416,6 +1487,20 @@ def apply_settings_update(config, payload, known_keys=None):
         if payload["shared"]:
             cats.append(name)
         new["shared_categories"] = sorted(cats)
+        return new
+    if action == "group_kind":
+        group = payload.get("group")
+        kind = payload.get("kind")
+        if not isinstance(group, str) or not group or len(group) > 120:
+            raise ValueError("group required")
+        if kind not in SPEND_KINDS and kind is not None:
+            raise ValueError("kind must be variable, commitment or investment")
+        kinds = dict(new.get("group_kinds") or {})
+        if kind is None:
+            kinds.pop(group, None)
+        else:
+            kinds[group] = kind
+        new["group_kinds"] = kinds
         return new
     if action == "insights":
         months = payload.get("emergency_months")
@@ -1735,9 +1820,15 @@ def insights_projection(model, spending, config, have, owe):
             m = _shift_month(this_month, -i)
             p = spending_projection(spending["ledger"], spending["budgets"],
                                     spending["rates"], m, today,
-                                    shared=shared)
+                                    shared=shared,
+                                    kinds=config.get("group_kinds") or {})
             if p["month"] == m:
-                months.append({"month": m, "spent": p["spent"],
+                # Living costs = variable spending plus commitments; money
+                # put into investments is not spending.
+                months.append({"month": m, "spent": p["total_spent"],
+                               "variable": p["spent"],
+                               "commitments": p["commitments"],
+                               "invested": p["invested"],
                                "income": p["income"]})
     avg_spend = (sum(m["spent"] for m in months) / len(months)
                  if months else None)
@@ -2318,7 +2409,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     q.get("month", [""])[0],
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
-                    shared=load_config().get("shared_categories") or ()))
+                    shared=load_config().get("shared_categories") or (),
+                    kinds=load_config().get("group_kinds") or {}))
             elif path == "/api/benchmark":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
