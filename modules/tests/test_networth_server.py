@@ -935,6 +935,18 @@ class NewRoutesTests(unittest.TestCase):
             except ValueError:
                 return exc.code, {}
 
+    def test_no_stale_caching_and_client_log(self):
+        for path in ("/", "/app.js", "/app.css", "/sw.js"):
+            with urllib.request.urlopen(self.base + path, timeout=5) as r:
+                self.assertEqual(r.headers.get("Cache-Control"), "no-cache",
+                                 path)
+        with urllib.request.urlopen(self.base + "/api/client-log?m=boom",
+                                    timeout=5) as r:
+            self.assertEqual(r.status, 204)
+        status, _, body = self.get("/")
+        self.assertIn(b"nwFail", body)
+        self.assertNotIn(b"document.write", body)
+
     def test_settings_post(self):
         path = self.use_config({"groups": {}})
         key = self.model["rows"][0]["key"]
@@ -978,7 +990,8 @@ class NewRoutesTests(unittest.TestCase):
         status, ctype, body = self.get("/sw.js")
         self.assertEqual(status, 200)
         self.assertIn("application/javascript", ctype)
-        self.assertIn(b"networth-v2", body)
+        self.assertIn(b"networth-v3", body)
+        self.assertIn(b"withTimeout", body)
         for path, size in (("/icons/icon-192.png", 192),
                            ("/icons/icon-512.png", 512)):
             status, ctype, body = self.get(path)
