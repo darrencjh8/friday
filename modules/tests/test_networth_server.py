@@ -1715,3 +1715,50 @@ class AccountTransferTests(unittest.TestCase):
         self.assertAlmostEqual(p["income"], 0.0)
         self.assertEqual([c["name"] for c in p["categories"]],
                          ["Loan repayments"])
+
+
+
+class CategoryKindTests(unittest.TestCase):
+    """One category can count differently from the rest of its group."""
+
+    def test_category_override_beats_group(self):
+        m = load_module()
+        line = lambda c, a: {"date": "2026-03-05", "amount": a,
+                             "kind": "expense", "category": c,
+                             "group": "Essential", "budget": "B",
+                             "currency": "SGD", "payee": "", "notes": "",
+                             "account": "x"}
+        ledger = [line("Food", -300), line("Gym", -90)]
+        budgets = [("SGD", {"2026-03": {"Food": 400, "Gym": 90}},
+                    {"Food": "Essential", "Gym": "Essential"})]
+        p = m.spending_projection(ledger, budgets, {}, "2026-03",
+                                  dt.date(2026, 3, 20),
+                                  category_kinds={"Gym": "commitment"})
+        self.assertAlmostEqual(p["spent"], 300.0)
+        self.assertAlmostEqual(p["commitments"], 90.0)
+        self.assertAlmostEqual(p["budgeted_commitments"], 90.0)
+        gym = next(c for c in p["categories"] if c["name"] == "Gym")
+        self.assertEqual(gym["kind"], "commitment")
+        self.assertTrue(gym["kind_set"])
+
+    def test_category_kind_setting(self):
+        m = load_module()
+        new = m.apply_settings_update(
+            {}, {"action": "category_kind", "name": "Gym",
+                 "kind": "commitment"})
+        self.assertEqual(new["category_kinds"], {"Gym": "commitment"})
+        back = m.apply_settings_update(
+            new, {"action": "category_kind", "name": "Gym", "kind": None})
+        self.assertEqual(back["category_kinds"], {})
+        with self.assertRaises(ValueError):
+            m.apply_settings_update(
+                {}, {"action": "category_kind", "name": "Gym",
+                     "kind": "hobby"})
+
+    def test_shared_name_takes_the_first_budgets_group(self):
+        m = load_module()
+        budgets = [("SGD", {"2026-03": {"Food": 400}}, {"Food": "Essential"}),
+                   ("MYR", {"2026-03": {"Food": 100}}, {"Food": "Malaysia"})]
+        p = m.spending_projection([], budgets, {"MYR": 0.3}, "2026-03",
+                                  dt.date(2026, 3, 20))
+        self.assertEqual(p["categories"][0]["group"], "Essential")

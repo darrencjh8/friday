@@ -853,7 +853,9 @@ async function viewSpending(view) {
         <section class="card">
           <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
           <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
-          <p class="small muted" style="margin:8px 0 0">Categories in investment groups, such as General Investment. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
           <div class="divider"></div>
           <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2></div>
           ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
@@ -872,6 +874,14 @@ async function viewSpending(view) {
           <div style="padding:0 18px 8px">
             <div class="search">${icon("search")}<input id="spQ" type="search" placeholder="Search payee or note" value="${esc(state.q)}" aria-label="Search transactions"></div>
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
+            ${state.category && state.category !== "__uncategorised__" ? (() => {
+              const c = sp.categories.find((x) => x.name === state.category) ||
+                (sp.investment_categories || []).find((x) => x.name === state.category);
+              const k = c ? c.kind : "variable";
+              return `<div class="row between wrap" style="margin-top:12px;gap:8px"><span class="small"><b>Counts as</b>${c && c.kind_set ? "" : ` <span class="muted">(from its group ${esc(c ? c.group : "")})</span>`}</span>
+                <div class="segmented" id="catKind">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+                ${c && c.kind_set ? `<button class="btn" id="catKindReset" style="margin-top:8px;min-height:34px">Use its group's setting</button>` : ""}`;
+            })() : ""}
             ${state.category && state.category !== "__uncategorised__" ? `<label class="row small" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="sharedCat" ${(sp.shared || []).includes(state.category) ? "checked" : ""}> Shared with housemates: count their repayments in the month of the bill</label>` : ""}
           </div>
           ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
@@ -884,6 +894,15 @@ async function viewSpending(view) {
       </div>`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
       {label: "Variable spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
+    const setCatKind = async (kind) => {
+      try {
+        await postJSON("/settings", {action: "category_kind", name: state.category, kind});
+        toast(kind ? state.category + " counts as " + kind : state.category + " follows its group");
+        load();
+      } catch (e) { toast(e.message); }
+    };
+    $$("#catKind button").forEach((b) => b.onclick = () => setCatKind(b.dataset.kind));
+    if ($("#catKindReset")) $("#catKindReset").onclick = () => setCatKind(null);
     $$("[data-group] button").forEach((b) => b.onclick = async () => {
       const group = b.parentElement.dataset.group;
       try {
