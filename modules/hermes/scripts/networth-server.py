@@ -32,7 +32,8 @@ GET /api/summary           Home projection (small, from one model)
 GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
-POST /api/forecast         save forecast assumptions (Bearer $REMINDERS_EDIT_TOKEN)
+POST /api/forecast         save forecast assumptions (Bearer edit key:
+                           $CODEX_ROUTER_AUTH_PASSWORD, else $REMINDERS_EDIT_TOKEN)
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
@@ -115,7 +116,10 @@ ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
     "NETWORTH_ALLOWED_CLIENTS", "").split(",") if ip.strip()}
 # Edit token for POST /api/forecast: the reminders edit token, reused so
 # there is one password. Empty/unset disables editing (403).
-EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
+# One edit key for every owner page: the router manager key. The old
+# reminders token is only a fallback while it is still set.
+EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
+              or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
 MAX_BODY = 16384
 _CONFIG_LOCK = threading.Lock()
 HTTP_TIMEOUT = 180

@@ -744,11 +744,12 @@ class ForecastUpdateTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
 
-    def test_edit_token_is_the_reminders_token(self):
-        # One password: forecast saving reuses REMINDERS_EDIT_TOKEN; a
-        # separate NETWORTH_EDIT_TOKEN is not read.
-        saved = {k: os.environ.pop(k, None)
-                 for k in ("REMINDERS_EDIT_TOKEN", "NETWORTH_EDIT_TOKEN")}
+    def test_edit_token_is_the_router_key(self):
+        # One key everywhere: the router manager key; the old reminders
+        # token is only a fallback while it is still set.
+        names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN",
+                 "NETWORTH_EDIT_TOKEN")
+        saved = {k: os.environ.pop(k, None) for k in names}
 
         def restore():
             for k, v in saved.items():
@@ -756,8 +757,11 @@ class ForecastUpdateTests(unittest.TestCase):
                 if v is not None:
                     os.environ[k] = v
         self.addCleanup(restore)
-        os.environ["REMINDERS_EDIT_TOKEN"] = "shared-token"
-        self.assertEqual(load_module().EDIT_TOKEN, "shared-token")
+        os.environ["CODEX_ROUTER_AUTH_PASSWORD"] = "router-key"
+        os.environ["REMINDERS_EDIT_TOKEN"] = "old-token"
+        self.assertEqual(load_module().EDIT_TOKEN, "router-key")
+        del os.environ["CODEX_ROUTER_AUTH_PASSWORD"]
+        self.assertEqual(load_module().EDIT_TOKEN, "old-token")
         del os.environ["REMINDERS_EDIT_TOKEN"]
         os.environ["NETWORTH_EDIT_TOKEN"] = "other-token"
         self.assertEqual(load_module().EDIT_TOKEN, "")

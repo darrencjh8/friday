@@ -762,3 +762,29 @@ class NetworthProxyTests(unittest.TestCase):
             self.get("/networthx")
         self.assertEqual(ctx.exception.code, 404)
         self.assertEqual(self.seen, [])
+
+
+
+class EditKeyTests(unittest.TestCase):
+    def test_router_key_wins_then_reminders_token(self):
+        import os
+        names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN")
+        saved = {k: os.environ.pop(k, None) for k in names}
+
+        def restore():
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+        os.environ["CODEX_ROUTER_AUTH_PASSWORD"] = "router-key"
+        os.environ["REMINDERS_EDIT_TOKEN"] = "old-token"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        module, server = load_server(Path(tmp.name) / "r.json")
+        server.server_close()
+        self.assertEqual(module.EDIT_TOKEN, "router-key")
+        del os.environ["CODEX_ROUTER_AUTH_PASSWORD"]
+        module, server = load_server(Path(tmp.name) / "r.json")
+        server.server_close()
+        self.assertEqual(module.EDIT_TOKEN, "old-token")

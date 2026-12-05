@@ -133,7 +133,7 @@ async function loadCore(force) {
 
 function editToken() { return pref.get("token", ""); }
 async function askToken() {
-  const t = window.prompt("Editing key (the reminders edit token). It is kept on this device only.");
+  const t = window.prompt("Editing key (the router manager key). It is kept on this device only.");
   if (t) pref.set("token", t.trim());
   return t ? t.trim() : "";
 }

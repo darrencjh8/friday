@@ -15,6 +15,8 @@ export NETWORTH_ALLOWED_CLIENTS=${NETWORTH_ALLOWED_CLIENTS:-}
 # Explicit export so it survives s6-setuidgid. Forecast saving reuses the
 # reminders edit token (one password); empty token disables editing.
 export REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
+# Edit key: the router manager key (wins over the reminders token).
+export CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
 mkdir -p /opt/data/networth
 chown hermes:hermes /opt/data/networth
 exec s6-setuidgid hermes python3 /opt/hermes-defaults/scripts/networth-server.py

@@ -368,6 +368,9 @@ services:
             - PARAKEET_URL=${PARAKEET_URL:-}
             - GTASKS_CLIENT_ID=${GTASKS_CLIENT_ID:-}
             - REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
+            # The router manager key doubles as the edit key for the
+            # reminders and net worth pages (one key for the owner).
+            - CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
             - GTASKS_CLIENT_SECRET=${GTASKS_CLIENT_SECRET:-}
             - GTASKS_REDIRECT_URI=${GTASKS_REDIRECT_URI:-http://localhost:9090/callback}
             - XDG_CONFIG_HOME=/opt/data/.config
