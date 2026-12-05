@@ -917,6 +917,13 @@ docker network create hermes_shared --driver bridge 2>/dev/null || true
 
 export COMPOSE_DOCKER_CLI_BUILD=1 DOCKER_BUILDKIT=1
 
+# The owner pages (reminders, net worth) take the router manager key as their
+# edit key. Hermes must not hold that key, so it gets only the SHA-256.
+if [ -n "${LITELLM_MASTER_KEY:-}" ]; then
+  ROUTER_KEY_SHA256=$(printf '%s' "$LITELLM_MASTER_KEY" | sha256sum | cut -d' ' -f1)
+  export ROUTER_KEY_SHA256
+fi
+
 # ---- scoped fallback PAT secret ----
 # The Hermes service must not receive FRIDAY_PAT as an ambient environment
 # variable: gh gives an ambient token precedence over the stored App credential.

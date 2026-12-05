@@ -132,10 +132,49 @@ async function loadCore(force) {
 /* ---------- editing (token kept on this device) ---------- */
 
 function editToken() { return pref.get("token", ""); }
-async function askToken() {
-  const t = window.prompt("Editing key (the router manager key). It is kept on this device only.");
-  if (t) pref.set("token", t.trim());
-  return t ? t.trim() : "";
+// The key a person just typed: offered to the browser's password manager
+// once the server accepts it.
+let typedKey = "";
+/* A real sign-in form (username + current-password inside a <form>) so
+   password managers offer the saved router manager key and save a new one. */
+function askToken(note) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "keydlg";
+    d.setAttribute("aria-labelledby", "keyTitle");
+    d.innerHTML = `<form method="dialog" autocomplete="on">
+      <h2 id="keyTitle">Editing key</h2>
+      <p class="small muted">${note ? `<span class="neg">${esc(note)}</span> ` : ""}Enter the router manager key. It is kept on this device only.</p>
+      <input class="vh" type="text" name="username" autocomplete="username" value="router-manager" tabindex="-1" aria-hidden="true" readonly>
+      <label class="search keyfield"><input id="editKey" type="password" name="password" autocomplete="current-password" required autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Router manager key" aria-label="Router manager key"></label>
+      <div class="row" style="gap:10px;justify-content:flex-end;margin-top:14px">
+        <button class="btn" type="button" id="keyCancel">Cancel</button>
+        <button class="btn primary" type="submit">Use key</button></div></form>`;
+    document.body.appendChild(d);
+    const form = d.querySelector("form"), input = d.querySelector("#editKey");
+    let value = "";
+    form.addEventListener("submit", () => { value = input.value.trim(); });
+    d.querySelector("#keyCancel").onclick = () => d.close();
+    d.addEventListener("close", () => {
+      d.remove();
+      if (value) { pref.set("token", value); typedKey = value; }
+      resolve(value);
+    });
+    d.showModal();
+    input.focus();
+  });
+}
+function rememberKey(token) {
+  if (token !== typedKey) return;
+  typedKey = "";
+  // Chrome and Android offer to save through this; other browsers save
+  // from the form submit above.
+  if (window.PasswordCredential && navigator.credentials) {
+    try {
+      navigator.credentials.store(new PasswordCredential({
+        id: "router-manager", password: token, name: "Router manager key"})).catch(() => {});
+    } catch (e) {}
+  }
 }
 async function postJSON(path, body) {
   let token = editToken() || await askToken();
@@ -144,13 +183,17 @@ async function postJSON(path, body) {
     const res = await fetch(API + path, {method: "POST", headers: {
       "Content-Type": "application/json", "Authorization": "Bearer " + token},
       body: JSON.stringify(body)});
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403 && data.error === "editing disabled")
+      throw new Error("Editing is turned off on the server");
     if (res.status === 401 || res.status === 403) {
       pref.set("token", "");
-      if (attempt === 0 && (token = await askToken())) continue;
+      typedKey = "";
+      if (attempt === 0 && (token = await askToken("That key was not accepted."))) continue;
       throw new Error("The editing key was not accepted");
     }
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+    rememberKey(token);
     return data;
   }
 }
@@ -1027,33 +1070,18 @@ function renderForecast(f) {
     <p class="tiny muted" style="margin:10px 0 0">Assumes ${amt(a.annual_contribution)} added a year (${esc(contribNote)}) and ${((a.expected_return || 0) * 100).toFixed(1)}% growth a year (${esc(returnNote)}). A projection, not advice.</p>
     ${field("fContrib", "Savings rate (S$/year)", `type="number" min="0" step="1" placeholder="e.g. 12000" ${a.contribution_source === "unset" ? "" : `value="${esc(a.annual_contribution)}"`}`)}
     ${field("fReturn", "Expected return (%/year)", `type="number" step="0.1" value="${((a.expected_return || 0) * 100).toFixed(1)}"`)}
-    <details style="margin-top:10px"><summary class="small muted">Edit token</summary>
-      <span class="search" style="margin-top:6px"><input id="fToken" type="password" placeholder="edit token" aria-label="Edit token"></span></details>
     <div class="row" style="margin-top:12px;gap:10px"><button class="btn primary" id="fSave">Save</button><span id="fMsg" class="small muted" role="status"></span></div>`;
-  const tok = $("#fToken");
-  tok.value = pref.get("edit-token", "");
-  tok.onchange = () => pref.set("edit-token", tok.value);
   $("#fSave").onclick = async () => {
     const msg = $("#fMsg");
     const c = $("#fContrib").value.trim(), r = $("#fReturn").value.trim();
     if (c === "" || r === "" || isNaN(+c) || isNaN(+r)) { msg.textContent = "Enter a savings rate and a return first."; return; }
-    if (!tok.value) { tok.closest("details").open = true; tok.focus(); msg.textContent = "Edit token missing or wrong — set it above."; return; }
     msg.textContent = "Saving…";
-    let res, body = null;
     try {
-      res = await fetch(API + "/forecast", {method: "POST",
-        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + tok.value},
-        body: JSON.stringify({annual_contribution: +c, expected_return: +r / 100})});
-      try { body = await res.json(); } catch (e) {}
-    } catch (e) { msg.textContent = "Could not save — try again."; return; }
-    if (res.ok && body) { renderForecast(body); return; }
-    const err = body && body.error;
-    if (res.status === 403 && err === "editing disabled")
-      msg.textContent = "Editing is disabled on the server — set REMINDERS_EDIT_TOKEN, or set forecast in /opt/data/networth/config.json.";
-    else if (res.status === 401 || res.status === 403) msg.textContent = "Edit token missing or wrong — set it above.";
-    else if (res.status === 404) msg.textContent = "Could not reach the forecast service — the app may need a redeploy.";
-    else if (res.status === 400) msg.textContent = err || "Could not save — try again.";
-    else msg.textContent = "Could not save — try again.";
+      renderForecast(await postJSON("/forecast",
+        {annual_contribution: +c, expected_return: +r / 100}));
+    } catch (e) {
+      msg.textContent = e.message === "Failed to fetch" ? "Could not save — try again." : e.message;
+    }
   };
 }
 

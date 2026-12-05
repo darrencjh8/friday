@@ -400,3 +400,11 @@ input.search { color: var(--ink); font: inherit; }
 @media (min-width: 960px) { .update-bar { left: auto; right: 24px; bottom: 24px; width: 380px; } }
 
 .card:not(.flush) button.item { width: calc(100% + 40px); }
+
+/* Editing key dialog: a real sign-in form so password managers fill it. */
+.keydlg { border: 0; padding: 22px; width: min(420px, calc(100vw - 32px)); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px rgba(0,0,0,.3); }
+.keydlg::backdrop { background: rgba(8,10,16,.45); backdrop-filter: blur(2px); }
+.keydlg h2 { margin: 0 0 6px; font-size: 18px; }
+.keydlg p { margin: 0 0 14px; }
+.keydlg .keyfield { height: 46px; }
+.vh { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

@@ -781,6 +781,26 @@ class ForecastUpdateTests(unittest.TestCase):
         os.environ["NETWORTH_EDIT_TOKEN"] = "other-token"
         self.assertEqual(load_module().EDIT_TOKEN, "")
 
+    def test_router_manager_key_by_hash(self):
+        import hashlib
+        m = load_module()
+        m.EDIT_TOKEN = "shared-password"
+        m.ROUTER_KEY_SHA256 = hashlib.sha256(b"manager-key").hexdigest()
+        self.assertTrue(m.editing_enabled())
+        self.assertTrue(m.edit_key_ok("manager-key"))
+        self.assertTrue(m.edit_key_ok("shared-password"))
+        self.assertFalse(m.edit_key_ok("manager-key "))
+        self.assertFalse(m.edit_key_ok(m.ROUTER_KEY_SHA256))
+        self.assertFalse(m.edit_key_ok(""))
+        self.assertFalse(m.edit_key_ok("kéy"))
+        m.EDIT_TOKEN = ""
+        self.assertTrue(m.editing_enabled())
+        self.assertFalse(m.edit_key_ok("shared-password"))
+        m.ROUTER_KEY_SHA256 = "not-a-hash"
+        self.assertFalse(m.edit_key_ok("manager-key"))
+        m.ROUTER_KEY_SHA256 = ""
+        self.assertFalse(m.editing_enabled())
+
     def test_apply_update_sets_only_supplied_keys(self):
         cfg = {"budgets": [{"id": "My SGD"}],
                "cpf_accounts": {"oa": ["actual:Main:CPF"]},
