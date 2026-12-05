@@ -1762,3 +1762,57 @@ class CategoryKindTests(unittest.TestCase):
         p = m.spending_projection([], budgets, {"MYR": 0.3}, "2026-03",
                                   dt.date(2026, 3, 20))
         self.assertEqual(p["categories"][0]["group"], "Essential")
+
+
+
+class LoanRepaymentInsightTests(unittest.TestCase):
+    """Paying down a loan is saving, not living costs."""
+
+    def setUp(self):
+        self.m = load_module()
+        line = lambda d, a, kind, cat, grp: {
+            "date": d, "amount": a, "kind": kind, "category": cat,
+            "group": grp, "budget": "B", "currency": "SGD", "payee": "",
+            "notes": "", "account": "x"}
+        self.ledger = []
+        for mth in ("2025-12", "2026-01", "2026-02"):
+            self.ledger += [
+                line(mth + "-05", -3000, "expense", "Food", "Essential"),
+                line(mth + "-06", -1000, "expense", "Life cover", "Insurance"),
+                line(mth + "-07", -6000, "expense",
+                     self.m.LOAN_REPAYMENTS, self.m.LOAN_REPAYMENTS),
+                line(mth + "-25", 10000, "income", "Salary", "Income")]
+        self.model = {"as_of": "2026-03-15",
+                      "groups": {"Cash": 40000.0, "Loans": -20000.0},
+                      "plan": {"due_total": 0.0}}
+        self.spending = {"ledger": self.ledger, "budgets": [], "rates": {}}
+
+    def test_savings_rate_and_emergency_leave_paydowns_out(self):
+        cfg = {"emergency_months": 6,
+               "loan_instalments": {"actual:B:Car Loan": 500}}
+        ins = self.m.insights_projection(self.model, self.spending, cfg,
+                                         40000.0, 20000.0)
+        self.assertAlmostEqual(ins["avg_spend"], 4000.0)
+        self.assertAlmostEqual(ins["avg_loan_repayments"], 6000.0)
+        self.assertAlmostEqual(ins["loan_instalments"], 500.0)
+        # (10000 - 4000) / 10000: loan repayments count as saving.
+        self.assertAlmostEqual(ins["savings_rate"], 0.6)
+        self.assertAlmostEqual(ins["emergency_target"], 6 * 4500.0)
+        self.assertAlmostEqual(ins["runway_months"], round(40000 / 4500, 1))
+
+    def test_spending_reports_loan_repayments(self):
+        p = self.m.spending_projection(self.ledger, [], {}, "2026-01",
+                                       dt.date(2026, 3, 15))
+        self.assertAlmostEqual(p["loan_repayments"], 6000.0)
+        self.assertAlmostEqual(p["commitments"], 7000.0)
+
+    def test_instalment_setting(self):
+        new = self.m.apply_settings_update(
+            {}, {"action": "account", "key": "L", "instalment": 850.5}, {"L"})
+        self.assertEqual(new["loan_instalments"], {"L": 850.5})
+        back = self.m.apply_settings_update(
+            new, {"action": "account", "key": "L", "instalment": None})
+        self.assertEqual(back["loan_instalments"], {})
+        with self.assertRaises(ValueError):
+            self.m.apply_settings_update(
+                {}, {"action": "account", "key": "L", "instalment": -5})
