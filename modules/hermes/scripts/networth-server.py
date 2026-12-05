@@ -589,7 +589,8 @@ def insight_notes(model, details, history, benchmark=None):
     if spending:
         cfg = load_config()
         opts = {"shared": cfg.get("shared_categories") or (),
-                "kinds": cfg.get("group_kinds") or {}}
+                "kinds": cfg.get("group_kinds") or {},
+                "category_kinds": cfg.get("category_kinds") or {}}
         this_p = spending_projection(spending["ledger"], spending["budgets"],
                                      spending["rates"], this_month, today,
                                      **opts)
@@ -696,6 +697,7 @@ def spending_lines(budget, currency, accounts, transactions, payees,
     """
     on_budget = {a["id"]: a.get("name") or "" for a in accounts
                  if not a.get("offbudget")}
+    off_budget = {a.get("name") or "" for a in accounts if a.get("offbudget")}
     suffixes = tuple("(%s)" % b for b in other_budgets)
     out = []
     today_s = today.isoformat()
@@ -709,10 +711,22 @@ def spending_lines(budget, currency, accounts, transactions, payees,
         parts = [s for s in (t.get("subtransactions") or [])
                  if not s.get("tombstone")] or [t]
         for s in parts:
-            if s.get("transfer_id"):
-                continue
             payee = payees.get(s.get("payee") or t.get("payee")) or \
                 t.get("imported_payee") or ""
+            if s.get("transfer_id"):
+                # Moves to an off-budget account (broker, loan, deposit)
+                # are kept so the model can classify them by that account;
+                # moves between budget accounts are just shuffling money.
+                if payee in off_budget:
+                    out.append({
+                        "date": t["date"], "budget": budget,
+                        "currency": currency,
+                        "account": on_budget[t["account"]], "payee": payee,
+                        "category": "", "group": "",
+                        "notes": s.get("notes") or t.get("notes") or "",
+                        "amount": s["amount"] / 100.0,
+                        "kind": "transfer_off", "counterpart": payee})
+                continue
             cat = cat_meta.get(s.get("category"))
             if suffixes and payee.endswith(suffixes):
                 kind = "to_budget"
@@ -731,6 +745,42 @@ def spending_lines(budget, currency, accounts, transactions, payees,
                 "notes": s.get("notes") or t.get("notes") or "",
                 "amount": s["amount"] / 100.0, "kind": kind})
     return out
+
+
+LOAN_REPAYMENTS = "Loan repayments"
+
+
+def classify_account_transfers(ledger, rows):
+    """Give moves to off-budget accounts a meaning from that account's group.
+
+    Investments / Retirement accounts: money put in (or taken out) is
+    "invest". Loans: a payment is a commitment under "Loan repayments";
+    money borrowed is neither spending nor income ("borrow"). Anything
+    else (deposits, lending) stays a plain "transfer". The category on the
+    transfer is not used: the owner books loans and brokers alike under
+    one investment category.
+    """
+    info = {(r.get("budget"), r["name"]): (r["group"], r["counted"])
+            for r in rows if r["source"] == "Actual"}
+    for line in ledger:
+        if line["kind"] != "transfer_off":
+            continue
+        g, counted = info.get((line["budget"], line["counterpart"]),
+                              (None, True))
+        # An excluded off-budget account that is not a loan is a mirror of
+        # holdings tracked in Portfolio Performance (broker, CPF, SRS).
+        if g in ("Investments", "Retirement") or (
+                not counted and g not in ("Loans", "Credit cards")):
+            line["kind"] = "invest"
+        elif g == "Loans":
+            if line["amount"] < 0:
+                line["kind"] = "expense"
+                line["category"] = LOAN_REPAYMENTS
+                line["group"] = LOAN_REPAYMENTS
+            else:
+                line["kind"] = "borrow"
+        else:
+            line["kind"] = "transfer"
 
 
 def budgeted_by_month(budget_months, cat_meta):
@@ -805,7 +855,7 @@ def group_kind(group, kinds=None):
 
 def spending_projection(ledger, budgets, rates, month, today,
                         category="", query="", page=1, months_back=12,
-                        shared=(), kinds=None):
+                        shared=(), kinds=None, category_kinds=None):
     """One month of spending in SGD: variable, commitments, investments.
 
     budgets: [(currency, {month: {category: budgeted}}, {category: group})].
@@ -817,13 +867,21 @@ def spending_projection(ledger, budgets, rates, month, today,
     cat_group = {}
     for entry in budgets:
         if len(entry) > 2:
-            cat_group.update(entry[2] or {})
+            for name, grp in (entry[2] or {}).items():
+                cat_group.setdefault(name, grp)  # first budget wins
     for line in ledger:
         if line.get("kind") == "expense" and line.get("category") \
                 and line.get("group"):
             cat_group.setdefault(line["category"], line["group"])
 
+    category_kinds = category_kinds or {}
+
     def kind_of(name):
+        # The owner's choice for one category beats its group.
+        if category_kinds.get(name) in SPEND_KINDS:
+            return category_kinds[name]
+        if name == LOAN_REPAYMENTS and name not in cat_group:
+            return "commitment"
         return group_kind(cat_group.get(name, ""), kinds)
     this_month = today.strftime("%Y-%m")
     months = [_shift_month(this_month, -i) for i in range(months_back)]
@@ -838,6 +896,7 @@ def spending_projection(ledger, budgets, rates, month, today,
 
     spent, prev_spent, counts = {}, {}, {}
     invested = 0.0
+    invested_by_cat = {}
     prev_to_date = 0.0
     # The same day of the previous month (clamped), for a fair comparison
     # while the month is still running.
@@ -852,10 +911,16 @@ def spending_projection(ledger, budgets, rates, month, today,
         if v is None:
             continue
         m = moved.get(id(line)) or _month_key(line["date"])
+        if line["kind"] == "invest":
+            if m == month:
+                invested += -v
+            continue
         if line["kind"] == "expense" and kind_of(line["category"]) == \
                 "investment":
             if m == month:
                 invested += -v
+                invested_by_cat[line["category"]] = (
+                    invested_by_cat.get(line["category"], 0.0) - v)
             continue
         if line["kind"] == "expense":
             if m in trend:
@@ -909,7 +974,8 @@ def spending_projection(ledger, budgets, rates, month, today,
                      "prev_spent": round(prev_spent.get(name, 0.0), 2),
                      "count": counts.get(name, 0),
                      "group": cat_group.get(name, ""),
-                     "kind": kind_of(name)})
+                     "kind": kind_of(name),
+                     "kind_set": name in category_kinds})
 
     def by_kind(d, kind):
         return round(sum(v for n, v in d.items() if kind_of(n) == kind), 2)
@@ -943,6 +1009,11 @@ def spending_projection(ledger, budgets, rates, month, today,
         "total_spent": round(by_kind(spent, "variable")
                              + by_kind(spent, "commitment"), 2),
         "invested": round(invested, 2),
+        "investment_categories": [
+            {"name": n, "amount": round(a, 2), "kind": "investment",
+             "group": cat_group.get(n, ""), "kind_set": n in category_kinds}
+            for n, a in sorted(invested_by_cat.items(),
+                               key=lambda kv: -abs(kv[1]))],
         "prev_spent": by_kind(prev_spent, "variable"),
         "prev_commitments": by_kind(prev_spent, "commitment"),
         "prev_spent_to_date": round(prev_to_date, 2),
@@ -1313,6 +1384,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
     plan = compute_bills(rows, config, today, wiki_bills, rates)
+    classify_account_transfers(ledger, rows)
     details["__spending__"] = {"ledger": ledger, "budgets": budgets,
                                "rates": rates}
     model = {
@@ -1430,6 +1502,8 @@ def apply_settings_update(config, payload, known_keys=None):
        "refresh_mode"?: "statement"|"manual"|"auto"|null}
       {"action": "shared_category", "name": N, "shared": bool}
       {"action": "insights", "emergency_months"?: n}
+      {"action": "category_kind", "name": N,
+       "kind": "variable"|"commitment"|"investment"|null}
       {"action": "group_kind", "group": G,
        "kind": "variable"|"commitment"|"investment"|null}
     known_keys, when given, limits account keys to accounts that exist.
@@ -1501,6 +1575,20 @@ def apply_settings_update(config, payload, known_keys=None):
         else:
             kinds[group] = kind
         new["group_kinds"] = kinds
+        return new
+    if action == "category_kind":
+        name = payload.get("name")
+        kind = payload.get("kind")
+        if not isinstance(name, str) or not name or len(name) > 120:
+            raise ValueError("name required")
+        if kind not in SPEND_KINDS and kind is not None:
+            raise ValueError("kind must be variable, commitment or investment")
+        kinds = dict(new.get("category_kinds") or {})
+        if kind is None:
+            kinds.pop(name, None)
+        else:
+            kinds[name] = kind
+        new["category_kinds"] = kinds
         return new
     if action == "insights":
         months = payload.get("emergency_months")
@@ -1821,7 +1909,9 @@ def insights_projection(model, spending, config, have, owe):
             p = spending_projection(spending["ledger"], spending["budgets"],
                                     spending["rates"], m, today,
                                     shared=shared,
-                                    kinds=config.get("group_kinds") or {})
+                                    kinds=config.get("group_kinds") or {},
+                                    category_kinds=config.get(
+                                        "category_kinds") or {})
             if p["month"] == m:
                 # Living costs = variable spending plus commitments; money
                 # put into investments is not spending.
@@ -2410,7 +2500,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
                     shared=load_config().get("shared_categories") or (),
-                    kinds=load_config().get("group_kinds") or {}))
+                    kinds=load_config().get("group_kinds") or {},
+                    category_kinds=load_config().get("category_kinds")
+                    or {}))
             elif path == "/api/benchmark":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(

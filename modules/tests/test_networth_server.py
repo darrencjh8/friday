@@ -1668,3 +1668,97 @@ class SpendingKindTests(unittest.TestCase):
             self.m.apply_settings_update(
                 {}, {"action": "group_kind", "group": "Fixed",
                      "kind": "luxury"})
+
+
+class AccountTransferTests(unittest.TestCase):
+    """Moves to off-budget accounts get their meaning from the account."""
+
+    def test_invest_loan_and_plain_transfers(self):
+        m = load_module()
+        accts = [{"id": "bank", "name": "Bank"},
+                 {"id": "brk", "name": "Broker", "offbudget": True},
+                 {"id": "loan", "name": "Car Loan", "offbudget": True},
+                 {"id": "dep", "name": "Deposit", "offbudget": True},
+                 {"id": "card", "name": "Card"}]
+        payees = {"p-brk": "Broker", "p-loan": "Car Loan",
+                  "p-dep": "Deposit", "p-card": "Card"}
+        t = lambda d, a, p: {"account": "bank", "date": d, "amount": a,
+                             "payee": p, "transfer_id": "x", "category": "inv",
+                             "tombstone": False, "is_child": False}
+        txns = [t("2026-03-02", -500000, "p-brk"),
+                t("2026-03-05", 100000, "p-brk"),
+                t("2026-03-10", -80000, "p-loan"),
+                t("2026-03-11", 4000000, "p-loan"),
+                t("2026-03-12", -30000, "p-dep"),
+                t("2026-03-13", -20000, "p-card")]
+        meta = {"inv": {"name": "General Investment",
+                        "group": "Financial Goals", "is_income": False}}
+        ledger = m.spending_lines("B", "SGD", accts, txns, payees, meta, [],
+                                  dt.date(2026, 3, 20))
+        self.assertEqual(len(ledger), 5)  # the card bill is not kept
+        rows = [{"source": "Actual", "budget": "B", "name": "Broker",
+                 "group": "Other assets", "counted": False},
+                {"source": "Actual", "budget": "B", "name": "Car Loan",
+                 "group": "Loans", "counted": True},
+                {"source": "Actual", "budget": "B", "name": "Deposit",
+                 "group": "Other assets", "counted": True}]
+        m.classify_account_transfers(ledger, rows)
+        kinds = [(l["kind"], l["amount"]) for l in ledger]
+        self.assertEqual(kinds, [("invest", -5000.0), ("invest", 1000.0),
+                                 ("expense", -800.0), ("borrow", 40000.0),
+                                 ("transfer", -300.0)])
+        p = m.spending_projection(ledger, [], {}, "2026-03",
+                                  dt.date(2026, 3, 20))
+        self.assertAlmostEqual(p["invested"], 4000.0)
+        self.assertAlmostEqual(p["commitments"], 800.0)
+        self.assertAlmostEqual(p["spent"], 0.0)
+        self.assertAlmostEqual(p["income"], 0.0)
+        self.assertEqual([c["name"] for c in p["categories"]],
+                         ["Loan repayments"])
+
+
+
+class CategoryKindTests(unittest.TestCase):
+    """One category can count differently from the rest of its group."""
+
+    def test_category_override_beats_group(self):
+        m = load_module()
+        line = lambda c, a: {"date": "2026-03-05", "amount": a,
+                             "kind": "expense", "category": c,
+                             "group": "Essential", "budget": "B",
+                             "currency": "SGD", "payee": "", "notes": "",
+                             "account": "x"}
+        ledger = [line("Food", -300), line("Gym", -90)]
+        budgets = [("SGD", {"2026-03": {"Food": 400, "Gym": 90}},
+                    {"Food": "Essential", "Gym": "Essential"})]
+        p = m.spending_projection(ledger, budgets, {}, "2026-03",
+                                  dt.date(2026, 3, 20),
+                                  category_kinds={"Gym": "commitment"})
+        self.assertAlmostEqual(p["spent"], 300.0)
+        self.assertAlmostEqual(p["commitments"], 90.0)
+        self.assertAlmostEqual(p["budgeted_commitments"], 90.0)
+        gym = next(c for c in p["categories"] if c["name"] == "Gym")
+        self.assertEqual(gym["kind"], "commitment")
+        self.assertTrue(gym["kind_set"])
+
+    def test_category_kind_setting(self):
+        m = load_module()
+        new = m.apply_settings_update(
+            {}, {"action": "category_kind", "name": "Gym",
+                 "kind": "commitment"})
+        self.assertEqual(new["category_kinds"], {"Gym": "commitment"})
+        back = m.apply_settings_update(
+            new, {"action": "category_kind", "name": "Gym", "kind": None})
+        self.assertEqual(back["category_kinds"], {})
+        with self.assertRaises(ValueError):
+            m.apply_settings_update(
+                {}, {"action": "category_kind", "name": "Gym",
+                     "kind": "hobby"})
+
+    def test_shared_name_takes_the_first_budgets_group(self):
+        m = load_module()
+        budgets = [("SGD", {"2026-03": {"Food": 400}}, {"Food": "Essential"}),
+                   ("MYR", {"2026-03": {"Food": 100}}, {"Food": "Malaysia"})]
+        p = m.spending_projection([], budgets, {"MYR": 0.3}, "2026-03",
+                                  dt.date(2026, 3, 20))
+        self.assertEqual(p["categories"][0]["group"], "Essential")
