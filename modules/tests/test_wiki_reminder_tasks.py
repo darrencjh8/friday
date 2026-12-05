@@ -34,7 +34,8 @@ class WikiReminderTaskTests(unittest.TestCase):
         tick = text.split("# Seed proactive-tick cron job")[1].split("MANAGED = {")[0]
         for prompt in (due, tick):
             for name in ("manual-pay", "auto-charge-no-action",
-                         "auto-charge-watch", "auto-charge-record", "Handling"):
+                         "auto-charge-watch", "auto-charge-record", "not-mine",
+                         "Handling"):
                 self.assertIn(name, prompt)
         self.assertIn("recurring-payments.md", tick)
 

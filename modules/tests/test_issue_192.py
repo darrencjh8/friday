@@ -70,10 +70,12 @@ class TestIssue192(unittest.TestCase):
         # The old rule dated a task only when the email stated a date;
         # that is what left most tasks undated.
         self.assertNotIn("only when the email states the date", prompt)
-        # Undated mail gets the creation date: the `Today:` date at the
-        # top of the tick's data block (Asia/Singapore), named in the
-        # Track step itself as the `-d` fallback.
+        # Mail without a stated due date gets no task (it stays in Gmail),
+        # so there is no `Today:` fallback; `Today:` only resolves
+        # relative dates.
         self.assertIn("Today:", track)
+        self.assertIn("no stated due date", track)
+        self.assertNotIn("otherwise use the `Today:` date", track)
 
     def test_wiki_due_reminders_helper_always_dates_tasks(self):
         with tempfile.TemporaryDirectory() as tmp:

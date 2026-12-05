@@ -45,6 +45,7 @@ HANDLING = {
                                  "amount-change", "date-change",
                                  "missing-statement")),
     "auto-charge-record": ("on-date", ("failed-charge", "missing-posting")),
+    "not-mine": (None, ()),
 }
 
 
