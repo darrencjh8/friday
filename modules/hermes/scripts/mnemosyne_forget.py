@@ -5,7 +5,8 @@ Mnemosyne's sleep consolidation only compresses; nothing is ever dropped, so a
 date the owner corrected keeps resurfacing in recall and sleep proposals. This
 script is the forget half, run weekly before sleep:
 
-  candidates          List rows that look stale and write them to
+  candidates          List rows that look stale and were not already judged
+                      and write them to
                       $HERMES_HOME/tmp/mnemosyne-forget-candidates.json for the
                       forget cron agent to judge. Read-only.
   apply --plan FILE   Forget the rows a plan names, after re-checking every
@@ -17,8 +18,9 @@ A plan is {"forget": [{"id": ..., "reason": ..., "evidence_id": ...}]}. Each
 reason is verified against the database, so the agent cannot drop a durable
 fact on its own judgment:
 
-  superseded         evidence_id names a newer owner message ("[USER] ...")
-                     that reads as a correction and shares the row's subject.
+  superseded         evidence_id names a newer, short owner message ("[USER]
+                     ...") that reads as a correction and shares a real part of
+                     the row's words, not counting gateway or attachment text.
   expired            the row is a one-off (reminder, deadline) whose event_date
                      has passed, and nothing marks it as recurring.
   noise              the row is test noise such as a memory probe.
@@ -51,8 +53,9 @@ DB = os.path.join(DATA_DIR, "mnemosyne.db")
 CANDIDATES = os.path.join(HOME, "tmp", "mnemosyne-forget-candidates.json")
 ARCHIVE = os.path.join(HOME, "mnemosyne", "archive", "forgotten.jsonl")
 AUDIT = os.path.join(HOME, "logs", "mnemosyne-forget-audit.jsonl")
-# Digest of the candidates left after the last successful apply; the gate stays
-# quiet while the candidate set matches it, and wakes again after a failed run.
+# Candidates the agent was shown and kept, one key per row (with its evidence),
+# recorded after a successful apply. They are not shown again until a new
+# correction names them; a run that failed before applying records nothing.
 REVIEWED = os.path.join(HOME, "cron", "mnemosyne-forget-reviewed.json")
 ARCHIVE_DAYS = int(os.environ.get("MNEMOSYNE_FORGET_ARCHIVE_DAYS", "30"))
 AUDIT_DAYS = int(os.environ.get("MNEMOSYNE_FORGET_AUDIT_DAYS", "365"))
@@ -61,6 +64,23 @@ REASONS = ("superseded", "expired", "noise", "rejected_proposal")
 OWNER = "[USER]"
 PROPOSAL_SOURCE = "sleep_model_refresh_proposal"
 CORRECTION = re.compile(r"\b(shouldn'?t|should not|not the|actually|correction|wrong|instead|no longer|update all)\b", re.I)
+# Text the gateway wraps around the owner's words. It is not what they said, and
+# its fixed wording ("instead", "correction", chat ids) made unrelated messages
+# look like corrections of each other.
+BOILERPLATE = (
+    re.compile(r"\[The user sent an? [^:\]]*:[^\]]*\]"),
+    re.compile(r"-{3} Attached Context -{3}.*", re.S),
+    re.compile(r"Gateway message origin \([^)]*\):\s*\{[^{}]*\}"),
+    re.compile(r"User correction during the turn:\s*"),
+)
+# The assistant message the owner replied to: it names the subject, but a
+# correction word inside it is the assistant's, not the owner's.
+REPLY_QUOTE = re.compile(r'\[Replying to: "(?:[^"\\]|\\.)*"\]', re.S)
+# A correction is a short message; a long one is a batch or a relayed brief that
+# touches many subjects and would "correct" all of them.
+CORRECTION_MAX_CHARS = 400
+# Words a correction shares with the row, as a share of the shorter of the two.
+OVERLAP = 0.3
 # "due" alone is not a one-off: bills are due every month.
 ONE_OFF = re.compile(r"\b(remind(er)?|deadline|one[- ]off|appointment)\b", re.I)
 RECURRING = re.compile(r"\b(every|each|daily|nightly|monthly|weekly|yearly|annual(ly)?|recurring|always|usually"
@@ -108,6 +128,24 @@ def metadata(row):
     return value if isinstance(value, dict) else {}
 
 
+def clean(text):
+    for pattern in BOILERPLATE:
+        text = pattern.sub(" ", text)
+    return text
+
+
+def own_words(row):
+    """The owner's own words in a message, without gateway text or the quoted reply."""
+    return REPLY_QUOTE.sub(" ", clean(row["content"])).replace(OWNER, "", 1).strip()
+
+
+def is_correction(row):
+    if row["_table"] != "working_memory" or not is_owner(row):
+        return False
+    words = own_words(row)
+    return len(words) <= CORRECTION_MAX_CHARS and bool(CORRECTION.search(words))
+
+
 def is_owner(row):
     return row["content"].lstrip().startswith(OWNER)
 
@@ -138,19 +176,19 @@ def load_rows(conn):
 
 
 def corrections(rows):
-    return [r for r in rows.values()
-            if r["_table"] == "working_memory" and is_owner(r) and CORRECTION.search(r["content"])]
+    return [r for r in rows.values() if is_correction(r)]
 
 
 def supersedes(fix, row):
     """True when fix is a newer owner correction about the same subject as row."""
-    if (fix["id"] == row["id"] or fix["_table"] != "working_memory" or not is_owner(fix)
-            or not CORRECTION.search(fix["content"])):
+    if fix["id"] == row["id"] or not is_correction(fix):
         return False
     fixed, written = parse_time(fix["timestamp"]), parse_time(row["timestamp"])
     if not fixed or not written or fixed <= written:
         return False
-    return len(tokens(fix["content"]) & tokens(row["content"])) >= 3
+    fix_words, row_words = tokens(clean(fix["content"])), tokens(clean(row["content"]))
+    shared = len(fix_words & row_words)
+    return shared >= 3 and shared >= OVERLAP * min(len(fix_words), len(row_words))
 
 
 def check(row, reason, evidence, today):
@@ -199,8 +237,28 @@ def find_candidates(conn):
     return found
 
 
-def digest(found):
-    return hashlib.sha256(json.dumps([[c["id"], c["hint"]] for c in found]).encode()).hexdigest()
+def review_key(candidate):
+    """A kept candidate comes back only with a different hint or new evidence."""
+    return "|".join([candidate["id"], candidate["hint"], *sorted(e["id"] for e in candidate.get("evidence", []))])
+
+
+def load_json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def reviewed_keys():
+    # A file in the old {"digest": ...} form has no keys: everything is shown once.
+    return set(load_json(REVIEWED).get("keys") or [])
+
+
+def unreviewed(found):
+    reviewed = reviewed_keys()
+    return [c for c in found if review_key(c) not in reviewed]
 
 
 def write_candidates(found):
@@ -216,7 +274,7 @@ def cmd_candidates(_args):
         found = []
     else:
         with contextlib.closing(connect(readonly=True)) as conn:
-            found = find_candidates(conn)
+            found = unreviewed(find_candidates(conn))
     write_candidates(found)
     print(json.dumps({"candidates": len(found), "file": CANDIDATES}))
     return 0
@@ -264,12 +322,17 @@ def append_jsonl(path, entries):
 
 
 def mark_reviewed():
-    """Record the candidates left after a successful apply as reviewed."""
+    """Record the candidates the agent was shown and kept, after a successful apply."""
     with contextlib.closing(connect(readonly=True)) as conn:
-        found = find_candidates(conn)
+        current = {review_key(c) for c in find_candidates(conn)}
+    shown = {review_key(c) for c in load_json(CANDIDATES).get("candidates") or []}
+    # Keys of rows that were forgotten or are no longer candidates are dropped.
+    keys = (reviewed_keys() | shown) & current
     os.makedirs(os.path.dirname(REVIEWED), exist_ok=True)
-    with open(REVIEWED, "w", encoding="utf-8") as handle:
-        json.dump({"digest": digest(found)}, handle)
+    tmp = REVIEWED + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump({"keys": sorted(keys)}, handle)
+    os.replace(tmp, REVIEWED)
 
 
 def bookkeep(report, *steps):
