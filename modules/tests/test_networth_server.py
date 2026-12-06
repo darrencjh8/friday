@@ -2142,17 +2142,72 @@ class CategoriesPageTests(unittest.TestCase):
             {}, {"action": "mirror", "key": "actual:B:CPF",
                  "of": ["pp:CPF OA", "pp:CPF SA"]})
         self.assertEqual(new["mirrors"],
-                         {"actual:B:CPF": ["pp:CPF OA", "pp:CPF SA"]})
+                         {"actual:B:CPF": {"of": ["pp:CPF OA", "pp:CPF SA"]}})
+        why = m.apply_settings_update(
+            new, {"action": "mirror", "key": "actual:B:CPF",
+                  "why": "PP splits it by OA and SA"})
+        self.assertEqual(why["mirrors"]["actual:B:CPF"],
+                         {"of": ["pp:CPF OA", "pp:CPF SA"],
+                          "why": "PP splits it by OA and SA"})
         note = m.apply_settings_update(
             new, {"action": "mirror", "key": "pp:Warchest",
                   "of": "Actual budget envelopes"})
         self.assertEqual(note["mirrors"]["pp:Warchest"],
-                         "Actual budget envelopes")
+                         {"note": "Actual budget envelopes"})
         back = m.apply_settings_update(
             note, {"action": "mirror", "key": "actual:B:CPF", "of": None})
         self.assertEqual(list(back["mirrors"]), ["pp:Warchest"])
         for bad in ({"key": "a", "of": []}, {"key": "a", "of": ["a"]},
                     {"key": "a", "of": 3}, {"key": "", "of": "x"},
-                    {"key": "a", "of": "x" * 201}):
+                    {"key": "a", "of": "x" * 201},
+                    {"key": "a", "why": "x" * 301},
+                    {"key": "a", "of": ["b"], "extra": 1}):
             with self.assertRaises(ValueError):
                 m.apply_settings_update({}, dict(bad, action="mirror"))
+
+
+class MirrorCompareTests(unittest.TestCase):
+    """Mirrors are compared with the accounts they copy."""
+
+    def row(self, key, values, sgd, counted=True):
+        return {"key": key, "name": key.split(":")[-1], "values": values,
+                "sgd": sgd, "counted": counted}
+
+    def test_native_currency_and_flags(self):
+        m = load_module()
+        rows = [self.row("actual:S:Bursa", {"SGD": 2000.0}, 2000.0, False),
+                self.row("actual:M:Bursa", {"MYR": 6000.0}, 1860.0, False),
+                self.row("pp-portfolio:Bursa", {"MYR": 7000.0}, 2170.0),
+                self.row("actual:M:EPF", {"MYR": 100.0}, 31.0),
+                self.row("pp:EPF", {"MYR": 100.0}, 31.0, False)]
+        checks = m.compare_mirrors(rows, {
+            "actual:S:Bursa": ["pp-portfolio:Bursa"],
+            "actual:M:Bursa": {"of": ["pp-portfolio:Bursa"], "why": "same"},
+            "pp:EPF": {"of": ["actual:M:EPF"]},
+            "pp:Gone": ["actual:M:EPF"]})
+        by = {r["key"]: r for r in rows}
+        mb = by["actual:M:Bursa"]["mirror"]
+        self.assertEqual((mb["currency"], mb["diff"], mb["ok"], mb["why"]),
+                         ("MYR", -1000.0, False, "same"))
+        sb = by["actual:S:Bursa"]["mirror"]
+        self.assertEqual((sb["currency"], sb["diff"]), ("SGD", -170.0))
+        self.assertTrue(by["pp:EPF"]["mirror"]["ok"])
+        self.assertEqual(sorted(by["pp-portfolio:Bursa"]["mirrored_by"]),
+                         ["actual:M:Bursa", "actual:S:Bursa"])
+        self.assertEqual(by["actual:M:EPF"]["mirrored_by"], ["pp:EPF"])
+        self.assertEqual(len(checks), 3)
+        self.assertEqual([c["ok"] for c in checks], [False, False, True])
+
+    def test_scheme_setting(self):
+        m = load_module()
+        cfg = {"retirement": {"epf": ["pp:EPF"], "cpf": ["pp:CPF"]}}
+        new = m.apply_settings_update(
+            cfg, {"action": "account", "key": "actual:M:EPF",
+                  "scheme": "epf"})
+        new = m.apply_settings_update(
+            new, {"action": "account", "key": "pp:EPF", "scheme": None})
+        self.assertEqual(new["retirement"],
+                         {"epf": ["actual:M:EPF"], "cpf": ["pp:CPF"]})
+        with self.assertRaises(ValueError):
+            m.apply_settings_update(
+                cfg, {"action": "account", "key": "a", "scheme": "401k"})

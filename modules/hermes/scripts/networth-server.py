@@ -894,6 +894,7 @@ def attribute_shared(ledger, shared, window_days=31):
 # "excluded": money that only funds spending recorded elsewhere (e.g. a
 # category that sends money to the other budget, where the real bills are
 # booked); it is neither spending nor investment.
+RETIREMENT_SCHEMES = ("cpf", "epf", "srs")
 SPEND_KINDS = ("variable", "commitment", "investment", "excluded")
 KIND_ERROR = "kind must be variable, commitment, investment or excluded"
 
@@ -1568,6 +1569,12 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                        "a_keys": c.get("a", []), "b_keys": c.get("b", []),
                        "diff": diff, "ok": abs(diff) <= tolerance
                        and not missing, "missing": missing})
+    covered = {(tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
+               for c in checks}
+    for c in compare_mirrors(rows, config.get("mirrors")):
+        pair = (tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
+        if pair not in covered and pair[::-1] not in covered:
+            checks.append(c)
     wiki_bills = []
     if wiki_text:
         try:
@@ -1691,12 +1698,84 @@ def _read_config_strict():
     return data
 
 
+def mirror_entry(value):
+    """A mirrors config value as {"of": [keys], "note": str, "why": str}.
+
+    Older values are a list of keys or a plain note string.
+    """
+    if isinstance(value, list):
+        return {"of": list(value), "note": "", "why": ""}
+    if isinstance(value, str):
+        return {"of": [], "note": value, "why": ""}
+    if isinstance(value, dict):
+        of = value.get("of")
+        return {"of": list(of) if isinstance(of, list) else [],
+                "note": value.get("note") if isinstance(
+                    value.get("note"), str) else "",
+                "why": value.get("why") if isinstance(
+                    value.get("why"), str) else ""}
+    return {"of": [], "note": "", "why": ""}
+
+
+def compare_mirrors(rows, mirrors):
+    """Set row["mirror"] on mirrored rows and row["mirrored_by"] on the
+    accounts they copy, comparing the two balances.
+
+    The comparison is in the mirror's own currency when it and every
+    account it copies share one currency, else in SGD. Differences
+    within max(S$50, 1%) are fine. Returns the comparisons as checks.
+    """
+    by_key = {r["key"]: r for r in rows}
+    checks = []
+    for r in rows:
+        r.setdefault("mirrored_by", [])
+    for key, value in (mirrors or {}).items():
+        r = by_key.get(key)
+        if r is None:
+            continue
+        m = mirror_entry(value)
+        targets = [by_key[k] for k in m["of"] if k in by_key]
+        missing = [k for k in m["of"] if k not in by_key]
+        info = dict(m, missing=missing, currency=None, value=None,
+                    target=None, diff=None,
+                    ok=False if missing else None)
+        if targets:
+            for t in targets:
+                t["mirrored_by"].append(key)
+            own = list(r.get("values") or {})
+            cur = own[0] if len(own) == 1 and all(
+                list(t.get("values") or {}) == own for t in targets) else None
+            if cur:
+                a = r["values"][cur]
+                b = sum(t["values"][cur] for t in targets)
+                rate = abs(r["sgd"] / a) if a else 1.0
+            else:
+                cur, a, b, rate = "SGD", r["sgd"], sum(
+                    t["sgd"] for t in targets), 1.0
+            diff = a - b
+            tolerance = max(50.0 / (rate or 1.0), 0.01 * max(abs(a), abs(b)))
+            ok = abs(diff) <= tolerance and not missing
+            info.update(currency=cur, value=round(a, 2), target=round(b, 2),
+                        diff=round(diff, 2), ok=ok)
+            checks.append({"label": "Mirror: %s" % r["name"],
+                           "a": r["sgd"],
+                           "b": sum(t["sgd"] for t in targets),
+                           "a_keys": [key], "b_keys": m["of"],
+                           "diff": r["sgd"] - sum(t["sgd"] for t in targets),
+                           "ok": ok, "missing": missing})
+        r["mirror"] = info
+    return checks
+
+
 def apply_settings_update(config, payload, known_keys=None):
     """New config with one app setting changed. Pure; raises ValueError.
 
     payload forms:
       {"action": "account", "key": K, "group"?: G, "counted"?: bool,
-       "refresh_mode"?: "statement"|"manual"|"auto"|null}
+       "refresh_mode"?: "statement"|"manual"|"auto"|null,
+       "scheme"?: "cpf"|"epf"|"srs"|null}
+      {"action": "mirror", "key": K, "of"?: [keys]|note|null,
+       "note"?: str, "why"?: str}
       {"action": "shared_category", "name": N, "shared": bool}
       {"action": "insights", "emergency_months"?: n}
       {"action": "category_kind", "name": N,
@@ -1717,7 +1796,7 @@ def apply_settings_update(config, payload, known_keys=None):
             raise ValueError("unknown account")
         extra = set(payload) - {"action", "key", "group", "counted",
                                 "refresh_mode", "instalment", "checked",
-                                "ends_on"}
+                                "ends_on", "scheme"}
         for field, store_key in (("checked", "checked"),
                                  ("ends_on", "loan_ends")):
             if field not in payload:
@@ -1755,6 +1834,16 @@ def apply_settings_update(config, payload, known_keys=None):
             if not c:
                 exclude.append(key)
             new["exclude"] = exclude
+        if "scheme" in payload:
+            sch = payload["scheme"]
+            if sch is not None and sch not in RETIREMENT_SCHEMES:
+                raise ValueError("scheme must be one of %s"
+                                 % ", ".join(RETIREMENT_SCHEMES))
+            retirement = {k: [x for x in (v or []) if x != key]
+                          for k, v in (new.get("retirement") or {}).items()}
+            if sch:
+                retirement.setdefault(sch, []).append(key)
+            new["retirement"] = retirement
         if "instalment" in payload:
             v = payload["instalment"]
             inst = dict(new.get("loan_instalments") or {})
@@ -1817,20 +1906,38 @@ def apply_settings_update(config, payload, known_keys=None):
         new["category_kinds"] = kinds
         return new
     if action == "mirror":
+        # {"key", "of": [keys] | "note" | null, "note"?, "why"?}
         key, of = payload.get("key"), payload.get("of")
         if not isinstance(key, str) or not key or len(key) > 200:
             raise ValueError("key required")
+        extra = set(payload) - {"action", "key", "of", "note", "why"}
+        if extra:
+            raise ValueError("unknown field: %s" % sorted(extra)[0])
         if of is not None and not (
                 (isinstance(of, str) and 0 < len(of) <= 200) or
                 (isinstance(of, list) and 0 < len(of) <= 10 and all(
                     isinstance(k, str) and 0 < len(k) <= 200 and k != key
                     for k in of))):
             raise ValueError("of must be account keys or a short note")
+        for field in ("note", "why"):
+            v = payload.get(field)
+            if v is not None and not (isinstance(v, str) and len(v) <= 300):
+                raise ValueError("%s must be text up to 300 characters"
+                                 % field)
         mirrors = dict(new.get("mirrors") or {})
-        if of is None:
+        entry = mirror_entry(mirrors.get(key))
+        if "of" in payload:
+            if isinstance(of, str):
+                entry["of"], entry["note"] = [], of
+            else:
+                entry["of"] = list(of or [])
+        for field in ("note", "why"):
+            if field in payload:
+                entry[field] = (payload[field] or "").strip()
+        if not (entry["of"] or entry["note"] or entry["why"]):
             mirrors.pop(key, None)
         else:
-            mirrors[key] = of
+            mirrors[key] = {k: v for k, v in entry.items() if v}
         new["mirrors"] = mirrors
         return new
     if action == "funding_account":

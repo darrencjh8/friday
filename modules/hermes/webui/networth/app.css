@@ -419,3 +419,5 @@ input.search { color: var(--ink); font: inherit; }
 .group-head select.mini { text-transform: none; letter-spacing: 0; height: 32px; width: auto; padding: 0 8px; font-size: 13px; }
 .item .sub .mirror-ic { width: 13px; height: 13px; flex: none; }
 .item .sub .ell { overflow: hidden; text-overflow: ellipsis; }
+.crit-text { color: var(--crit); }
+textarea.search { font: inherit; resize: vertical; }
