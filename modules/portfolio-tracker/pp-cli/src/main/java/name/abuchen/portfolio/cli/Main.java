@@ -48,7 +48,33 @@ public class Main {
                             parseFiniteNonNegative(params.getOrDefault("taxes", "0"), "taxes"),
                             params.getOrDefault("notes", ""),
                             params.get("offset-account-id"),
-                            params.get("portfolio-id")
+                            params.get("portfolio-id"),
+                            params.containsKey("provisional")
+                    );
+                    break;
+                case "update-delivery":
+                    result = ppc.updateDelivery(
+                            require(params, "transaction-id"),
+                            require(params, "expected-security-id"),
+                            params.containsKey("expected-shares")
+                                ? parseFiniteNonNegative(params.get("expected-shares"), "expected-shares")
+                                : null,
+                            parseFiniteNonNegative(require(params, "shares"), "shares"),
+                            parseFiniteNonNegative(require(params, "price"), "price"),
+                            parseFiniteNonNegative(params.getOrDefault("fees", "0"), "fees"),
+                            parseFiniteNonNegative(params.getOrDefault("taxes", "0"), "taxes"),
+                            params.get("notes"),
+                            params.containsKey("confirm")
+                    );
+                    break;
+                case "reverse-delivery":
+                    result = ppc.reverseDelivery(
+                            require(params, "transaction-id"),
+                            require(params, "expected-security-id"),
+                            params.containsKey("expected-shares")
+                                ? parseFiniteNonNegative(params.get("expected-shares"), "expected-shares")
+                                : null,
+                            params.get("notes")
                     );
                     break;
                 case "balance":
@@ -169,6 +195,14 @@ public class Main {
         System.out.println("              --date <YYYY-MM-DD> --shares <n>");
         System.out.println("              --price <n> --currency <CODE>");
         System.out.println("              [--fees <n>] [--taxes <n>] [--notes <text>]");
+        System.out.println("              [--portfolio-id <id>] [--provisional]");
+        System.out.println("  update-delivery --file <path> --transaction-id <uuid>");
+        System.out.println("              --expected-security-id <id> [--expected-shares <n>]");
+        System.out.println("              --shares <n> --price <n> [--fees <n>] [--taxes <n>]");
+        System.out.println("              [--notes <text>] [--confirm]");
+        System.out.println("  reverse-delivery --file <path> --transaction-id <uuid>");
+        System.out.println("              --expected-security-id <id> [--expected-shares <n>]");
+        System.out.println("              [--notes <text>]");
         System.out.println("  balance     --file <path> --account-id <id> --amount <n>");
         System.out.println("              --currency <CODE> --date <YYYY-MM-DD> [--notes <text>]");
         System.out.println("  taxonomy    --file <path> --names <tax1,tax2,...>");

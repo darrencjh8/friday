@@ -55,6 +55,16 @@ function createMockBridge(responses = {}) {
         updateBalance: vi
             .fn()
             .mockResolvedValue(responses.balance || { status: "updated" }),
+        updateDelivery: vi
+            .fn()
+            .mockResolvedValue(
+                responses.updateDelivery || { status: "updated" },
+            ),
+        reverseDelivery: vi
+            .fn()
+            .mockResolvedValue(
+                responses.reverseDelivery || { status: "reversed" },
+            ),
         pull: vi
             .fn()
             .mockResolvedValue(
@@ -598,22 +608,84 @@ describe("ToolRegistry — PP bridge tools", () => {
             expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(1);
         });
 
-        it("rejects nonzero price and never calls the bridge", async () => {
+        it("accepts nonzero price and passes it to the bridge", async () => {
             const result = await registry.executeTool(
                 "insert_pp_transaction",
-                deliveryArgs({ price: 0.01 }),
+                deliveryArgs({ shares: 10, price: 2.5 }),
             );
-            expect(result.error).toMatch(/zero-cost/i);
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledWith(
+                expect.objectContaining({ price: 2.5 }),
+            );
+        });
+
+        it("accepts nonzero fees and passes them to the bridge", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 2.5, fees: 1 }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledWith(
+                expect.objectContaining({ fees: 1 }),
+            );
+        });
+
+        it("distinguishes deliveries by price in the dedup hash", async () => {
+            await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 2.5 }),
+            );
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 3.0 }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(2);
+        });
+
+        it("distinguishes deliveries by fees in the dedup hash", async () => {
+            await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 2.5, fees: 0 }),
+            );
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 2.5, fees: 1 }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(2);
+        });
+
+        it("dedup hash matches the Java stored amount for a nonzero delivery", async () => {
+            // amountCents = price x shares x 100 + fees x 100 + taxes x 100
+            const dedup2 = new DedupJournal(":memory:");
+            dedup2.record(
+                "2026-06-01",
+                2600,
+                "acct-1",
+                "prev-txn-id",
+                "sec-aapl",
+                "DeliveryInbound",
+                "1000000000",
+                "portfolio-uuid-1",
+            );
+            const reg2 = new ToolRegistry(cfg, dedup2, memory, mockBridge);
+            const result = await reg2.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 10, price: 2.5, fees: 1 }),
+            );
+            expect(result.status).toBe("duplicate");
             expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
         });
 
-        it("rejects nonzero fees and never calls the bridge", async () => {
-            const result = await registry.executeTool(
+        it("passes provisional through to the bridge", async () => {
+            await registry.executeTool(
                 "insert_pp_transaction",
-                deliveryArgs({ fees: 1 }),
+                deliveryArgs({ provisional: true }),
             );
-            expect(result.error).toMatch(/zero-cost/i);
-            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+            expect(mockBridge.insertTransaction).toHaveBeenCalledWith(
+                expect.objectContaining({ provisional: true }),
+            );
         });
 
         it("rejects missing portfolio_id and never calls the bridge", async () => {
@@ -679,6 +751,206 @@ describe("ToolRegistry — PP bridge tools", () => {
             );
             expect(result.error).toMatch(/shares/i);
             expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
+    });
+
+    // ---- correct_pp_delivery (friday-persona #115) ----
+
+    describe("correct_pp_delivery", () => {
+        const correctArgs = (overrides = {}) => ({
+            action: "update",
+            transaction_id: "txn-uuid-1",
+            expected_security_id: "sec-aapl",
+            shares: 12,
+            price: 3.0,
+            ...overrides,
+        });
+
+        // Same zero-cost delivery as the insert tests, for the reverse test's
+        // re-insert check.
+        const deliveryArgs = (overrides = {}) => ({
+            account_id: "acct-1",
+            security_id: "sec-aapl",
+            type: "DeliveryInbound",
+            date: "2026-06-01",
+            shares: 0.12345678,
+            price: 0,
+            currency_code: "SGD",
+            fees: 0,
+            taxes: 0,
+            portfolio_id: "portfolio-uuid-1",
+            ...overrides,
+        });
+
+        it("errors on missing transaction_id and never calls the bridge", async () => {
+            const args = correctArgs();
+            delete args.transaction_id;
+            const result = await registry.executeTool("correct_pp_delivery", args);
+            expect(result.error).toMatch(/transaction_id/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+            expect(mockBridge.reverseDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on missing expected_security_id and never calls the bridge", async () => {
+            const args = correctArgs();
+            delete args.expected_security_id;
+            const result = await registry.executeTool("correct_pp_delivery", args);
+            expect(result.error).toMatch(/expected_security_id/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+            expect(mockBridge.reverseDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on unknown action and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "correct_pp_delivery",
+                correctArgs({ action: "delete" }),
+            );
+            expect(result.error).toMatch(/action/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+            expect(mockBridge.reverseDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on update with zero shares and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "correct_pp_delivery",
+                correctArgs({ shares: 0 }),
+            );
+            expect(result.error).toMatch(/shares/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on update with negative shares and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "correct_pp_delivery",
+                correctArgs({ shares: -1 }),
+            );
+            expect(result.error).toMatch(/shares/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on update without price and never calls the bridge", async () => {
+            const args = correctArgs();
+            delete args.price;
+            const result = await registry.executeTool("correct_pp_delivery", args);
+            expect(result.error).toMatch(/price/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+        });
+
+        it("errors on update with negative price and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "correct_pp_delivery",
+                correctArgs({ price: -0.01 }),
+            );
+            expect(result.error).toMatch(/price/i);
+            expect(mockBridge.updateDelivery).not.toHaveBeenCalled();
+        });
+
+        it("update success removes the old dedup row and records the new hash", async () => {
+            const dedup2 = new DedupJournal(":memory:");
+            // Old hash: 10 shares @ 2.50 in portfolio-uuid-1
+            dedup2.record(
+                "2026-06-01", 2500, "acct-1", "txn-uuid-1", "sec-aapl",
+                "DeliveryInbound", "1000000000", "portfolio-uuid-1",
+            );
+            const reg2 = new ToolRegistry(cfg, dedup2, memory, mockBridge);
+            mockBridge.updateDelivery.mockResolvedValue({
+                status: "updated",
+                transaction_id: "txn-uuid-1",
+                portfolio_id: "portfolio-uuid-1",
+                security_id: "sec-aapl",
+                account_id: "acct-1",
+                date: "2026-06-01",
+                shares: 1200000000,
+                amount_cents: 3600,
+                notes: "broker confirmed",
+            });
+
+            const result = await reg2.executeTool(
+                "correct_pp_delivery",
+                correctArgs(),
+            );
+            expect(result.status).toBe("updated");
+            expect(mockBridge.updateDelivery).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    transactionId: "txn-uuid-1",
+                    expectedSecurityId: "sec-aapl",
+                    shares: 12,
+                    price: 3.0,
+                }),
+            );
+            // Old row gone
+            expect(dedup2.check(
+                "2026-06-01", 2500, "acct-1", "sec-aapl",
+                "DeliveryInbound", "1000000000", "portfolio-uuid-1",
+            )).toBe(false);
+            // New hash recorded with the portfolio id from the Java result,
+            // so it matches the hash a later same-portfolio insert records
+            expect(dedup2.check(
+                "2026-06-01", 3600, "acct-1", "sec-aapl",
+                "DeliveryInbound", "1200000000", "portfolio-uuid-1",
+            )).toBe(true);
+            expect(dedup2.check(
+                "2026-06-01", 3600, "acct-1", "sec-aapl",
+                "DeliveryInbound", "1200000000", "",
+            )).toBe(false);
+        });
+
+        it("reverse success removes the original dedup row and records nothing new", async () => {
+            const dedup2 = new DedupJournal(":memory:");
+            dedup2.record(
+                "2026-06-01", 0, "acct-1", "txn-uuid-1", "sec-aapl",
+                "DeliveryInbound", "12345678", "portfolio-uuid-1",
+            );
+            const reg2 = new ToolRegistry(cfg, dedup2, memory, mockBridge);
+            mockBridge.reverseDelivery.mockResolvedValue({
+                status: "reversed",
+                transaction_id: "outbound-uuid-1",
+                reversed_transaction_id: "txn-uuid-1",
+            });
+
+            const result = await reg2.executeTool(
+                "correct_pp_delivery",
+                correctArgs({ action: "reverse" }),
+            );
+            expect(result.status).toBe("reversed");
+            expect(mockBridge.reverseDelivery).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    transactionId: "txn-uuid-1",
+                    expectedSecurityId: "sec-aapl",
+                }),
+            );
+            expect(dedup2.check(
+                "2026-06-01", 0, "acct-1", "sec-aapl",
+                "DeliveryInbound", "12345678", "portfolio-uuid-1",
+            )).toBe(false);
+            // Nothing new recorded: the same delivery inserts again
+            const reinsert = await reg2.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs(),
+            );
+            expect(reinsert).toEqual({ status: "inserted" });
+        });
+
+        it("bridge error returns { error } with no journal change", async () => {
+            const dedup2 = new DedupJournal(":memory:");
+            dedup2.record(
+                "2026-06-01", 2500, "acct-1", "txn-uuid-1", "sec-aapl",
+                "DeliveryInbound", "1000000000", "portfolio-uuid-1",
+            );
+            const reg2 = new ToolRegistry(cfg, dedup2, memory, mockBridge);
+            mockBridge.updateDelivery.mockRejectedValue(
+                new Error("Delivery txn-uuid-1 has already been reversed"),
+            );
+
+            const result = await reg2.executeTool(
+                "correct_pp_delivery",
+                correctArgs(),
+            );
+            expect(result.error).toMatch(/already been reversed/);
+            expect(dedup2.check(
+                "2026-06-01", 2500, "acct-1", "sec-aapl",
+                "DeliveryInbound", "1000000000", "portfolio-uuid-1",
+            )).toBe(true);
         });
     });
 

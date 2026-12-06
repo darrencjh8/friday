@@ -126,12 +126,13 @@ PDF trade confirmations arrive by IMAP or Telegram upload. IBKR flex data is aut
 6. **Java CLI** safely writes transactions to PP XML using PP's own model classes
 7. **Memory** learns successful matches for future accuracy
 
-## Zero-cost inbound delivery (DeliveryInbound)
+## Inbound delivery (DeliveryInbound)
 
-Record a staking reward (or any zero-cost receipt) as a genuine Portfolio
-Performance `DELIVERY_INBOUND` transaction — explicit security, portfolio,
-date, and fractional quantity, with zero acquisition cost and no cash leg.
-No buy substitution, no fabricated cost.
+Record a staking reward, a funded purchase, or awarded shares as a genuine
+Portfolio Performance `DELIVERY_INBOUND` transaction — explicit security,
+portfolio, date, and fractional quantity, with no cash leg. A funded purchase
+or awarded shares may carry a non-zero acquisition value and must not be
+silently forced to zero cost.
 
 MCP tool (`portfolio_insert_transaction`):
 
@@ -162,38 +163,93 @@ Rules:
   There is no `PP_OFFSET_MAP`, reference-account, or first-portfolio
   fallback for this type, so a delivery can never silently land in the
   wrong portfolio.
-- Zero cost: `price`, `fees`, and `taxes` must all be 0, otherwise the
-  insert is rejected.
+- Non-zero value is allowed: `price`, `fees`, and `taxes` are each
+  non-negative, and the stored amount is `price × shares + fees + taxes`
+  (PP desktop purchase semantics: gross = amount − fees − taxes =
+  price × shares). A zero-cost delivery is the same formula with all
+  three at 0. A fee-bearing delivery therefore stores a larger amount
+  than an equivalent repo-Buy, which stores amount = price × shares —
+  pre-existing Buy behaviour, out of scope.
 - Currency must match the security's currency.
 - Shares are PP 8-decimal fixed point: quantities round to 8 decimals, and
   a quantity that rounds to 0 shares is rejected.
 - Duplicates: same security, date, and quantity is a duplicate and is
-  rejected; a different quantity on the same day is a separate delivery.
-  The duplicate scope is per portfolio for deliveries — the same delivery
-  to a second portfolio inserts, while an identical repeat in the same
-  portfolio is still rejected as a duplicate.
+  rejected; a different quantity or a different price on the same day is a
+  separate delivery. The duplicate scope is per portfolio for deliveries —
+  the same delivery to a second portfolio inserts, while an identical
+  repeat in the same portfolio is still rejected as a duplicate.
 - `check_duplicate` takes no portfolio (or shares) and therefore cannot
   confirm or deny a DeliveryInbound duplicate — use the insert path's
   `{ status: "duplicate" }` result instead.
 
+### Provisional (estimated) deliveries
+
+A delivery whose units or value the broker has not confirmed yet is recorded
+as provisional: pass `provisional: true` (MCP) or `--provisional` (CLI) and
+the stored note is prefixed `[ESTIMATED] ` — the marker lives only in the
+note, there is no new PP field. A provisional entry must not cause a second
+cash deduction: like every delivery, it has no cash leg. Notes starting with
+`[ESTIMATED]` are rejected unless the provisional flag is set, so a caller
+cannot spoof the marker.
+
+### Correction workflow
+
+Once the broker confirms the actual units and value, correct the provisional
+entry — never rewrite a confirmed one in place:
+
+- **Update** a provisional delivery (`portfolio_correct_delivery` with
+  `action: "update"`, or `pp-cli.jar update-delivery`): new shares/price/
+  fees/taxes, optional new notes, and `--confirm` once the broker confirmed
+  the values. Without `--confirm` the `[ESTIMATED]` marker is kept; with
+  it the marker is dropped. Omitting `notes` keeps the existing note; a
+  caller-supplied `[ESTIMATED]` prefix is stripped and re-applied once, so
+  it never double-prefixes. The transaction UUID is unchanged.
+- **Reverse** any delivery (`action: "reverse"`, or
+  `pp-cli.jar reverse-delivery`): inserts a `DELIVERY_OUTBOUND` leg in the
+  same portfolio with the same security, date, shares, and amount, noted
+  `[REVERSAL of <uuid>]`. The original delivery is left untouched — both
+  legs stay visible as the audit trail. A reversed delivery is closed: it
+  cannot be updated or reversed again.
+- Both commands require the expected security id (read it from
+  `dumpTransactions` first), so a wrong entry cannot be corrected by
+  mistake; `expected_shares` is an optional second check.
+
+`querySecurity` cost basis blends deliveries with buys (PP semantics): a
+delivery's amount and shares count toward `total_cost_basis` and
+`avg_cost_per_share`; a zero-cost delivery dilutes the reported average
+cost. Only a reversal leg unwinds the cost its inbound added — a real
+outbound delivery never moves cost basis, exactly like SELL.
+
 Limitations:
 
-- `DELIVERY_OUTBOUND` is not added; nonzero-cost deliveries are out of
-  scope — a nonzero acquisition value, provisional/estimated marker, and
-  correction/reversal workflow belong to a follow-up issue, not this change.
-- Two genuine same-day rewards with identical security and quantity are
-  hard-rejected as duplicates with no override — re-record with a
-  distinguishing note/date if they are genuinely distinct, or wait for the
-  follow-up's correction workflow.
-- `querySecurity` `avg_cost_per_share` is computed from BUY transactions
-  only, so zero-cost deliveries raise `shares_held` but do not lower the
-  reported average cost.
+- A confirmed (non-provisional) delivery can only be undone by reversal,
+  never by in-place update.
+- A reversed delivery is closed: it cannot be updated or reversed again.
+- Update and reverse require the expected security id (from
+  `dumpTransactions`) so a wrong entry cannot be corrected by mistake;
+  expected shares is an optional second check.
+- Two genuine same-day deliveries with identical security/date/quantity/
+  amount are still hard-rejected as duplicates with no override.
+- `avg_cost_per_share` now blends deliveries with buys (PP semantics); a
+  zero-cost delivery dilutes the reported average cost; a real outbound
+  delivery never moves cost basis — only a reversal leg unwinds the cost
+  it added.
+- A fee-bearing delivery's stored amount includes its fees/taxes (PP
+  desktop semantics, gross = price × shares); the repo's Buy path stores
+  amount = price × shares, so the same fee-bearing purchase recorded as a
+  Buy shows a lower amount and cost basis — pre-existing Buy behaviour,
+  out of scope.
+- The provisional marker is a note prefix, not a PP field — PP desktop
+  shows it as note text. The reversal-pair cost unwind also reads the
+  outbound note (`"[REVERSAL of <uuid>]"`); if that note is edited in PP
+  desktop, the pair stops unwinding (shares still net to zero; cost stays).
 - Retry loss (pre-existing): the JS dedup entry is recorded after a
   successful insert but before the OneDrive push; if the push fails and a
   later pull overwrites the local file, a retry returns
   `{ status: "duplicate" }` and the delivery is lost. Do not retry blindly
   after a failed push — verify with `querySecurity` / the transactions dump
-  first.
+  first. The same applies to a correction: a retried update re-applies its
+  values (no duplicate pre-check), so verify first.
 
 ## Testing
 

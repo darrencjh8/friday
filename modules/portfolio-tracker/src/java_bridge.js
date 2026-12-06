@@ -215,6 +215,7 @@ export class PpJavaBridge {
         notes = "",
         offsetAccountId = null,
         portfolioId = null,
+        provisional = false,
     }) {
         const release = await acquireWriteLock();
         try {
@@ -247,6 +248,89 @@ export class PpJavaBridge {
             }
             if (offsetAccountId) {
                 args.push("--offset-account-id", offsetAccountId);
+            }
+            if (notes) {
+                args.push("--notes", notes);
+            }
+            if (provisional) {
+                args.push("--provisional");
+            }
+            return this._runCommand(...args);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Update a provisional delivery in place (values confirmed by the broker).
+     */
+    async updateDelivery({
+        transactionId,
+        expectedSecurityId,
+        expectedShares,
+        shares,
+        price,
+        fees = 0,
+        taxes = 0,
+        notes,
+        confirm,
+    }) {
+        const release = await acquireWriteLock();
+        try {
+            const args = [
+                "update-delivery",
+                "--file",
+                this._xmlPath,
+                "--transaction-id",
+                transactionId,
+                "--expected-security-id",
+                expectedSecurityId,
+                "--shares",
+                String(shares),
+                "--price",
+                String(price),
+                "--fees",
+                String(fees),
+                "--taxes",
+                String(taxes),
+            ];
+            if (expectedShares !== undefined && expectedShares !== null) {
+                args.push("--expected-shares", String(expectedShares));
+            }
+            if (notes) {
+                args.push("--notes", notes);
+            }
+            if (confirm) {
+                args.push("--confirm");
+            }
+            return this._runCommand(...args);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Reverse a delivery with a DELIVERY_OUTBOUND leg in the same portfolio.
+     */
+    async reverseDelivery({
+        transactionId,
+        expectedSecurityId,
+        expectedShares,
+        notes,
+    }) {
+        const release = await acquireWriteLock();
+        try {
+            const args = [
+                "reverse-delivery",
+                "--file",
+                this._xmlPath,
+                "--transaction-id",
+                transactionId,
+                "--expected-security-id",
+                expectedSecurityId,
+            ];
+            if (expectedShares !== undefined && expectedShares !== null) {
+                args.push("--expected-shares", String(expectedShares));
             }
             if (notes) {
                 args.push("--notes", notes);

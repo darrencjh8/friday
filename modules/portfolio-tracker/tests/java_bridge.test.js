@@ -545,5 +545,147 @@ describe("PpJavaBridge", () => {
                 expect.any(Object),
             );
         });
+
+        it("forwards --provisional when true and omits it when false", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "inserted" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.insertTransaction({
+                accountId: "acct-1",
+                securityId: "sec-aapl",
+                txnType: "DeliveryInbound",
+                date: "2026-06-01",
+                shares: 0.12345678,
+                price: 0,
+                currencyCode: "SGD",
+                portfolioId: "portfolio-uuid-1",
+                provisional: true,
+            });
+            expect(mockSpawn.mock.calls[0][1]).toContain("--provisional");
+
+            mockSpawn.mockClear();
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "inserted" } }),
+            );
+            await bridge.insertTransaction({
+                accountId: "acct-1",
+                securityId: "sec-aapl",
+                txnType: "DeliveryInbound",
+                date: "2026-06-01",
+                shares: 0.12345678,
+                price: 0,
+                currencyCode: "SGD",
+                portfolioId: "portfolio-uuid-1",
+                provisional: false,
+            });
+            expect(mockSpawn.mock.calls[0][1]).not.toContain("--provisional");
+        });
+    });
+
+    describe("updateDelivery / reverseDelivery", () => {
+        it("updateDelivery forwards update-delivery with all flags", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "updated" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            const result = await bridge.updateDelivery({
+                transactionId: "txn-uuid-1",
+                expectedSecurityId: "sec-aapl",
+                expectedShares: 10,
+                shares: 0.5,
+                price: 2.5,
+                fees: 1,
+                taxes: 0.5,
+                notes: "broker confirmed",
+                confirm: true,
+            });
+            expect(result).toEqual({ status: "updated" });
+            expect(mockSpawn).toHaveBeenCalledWith(
+                "java",
+                expect.arrayContaining([
+                    "update-delivery",
+                    "--transaction-id",
+                    "txn-uuid-1",
+                    "--expected-security-id",
+                    "sec-aapl",
+                    "--expected-shares",
+                    "10",
+                    "--shares",
+                    "0.5",
+                    "--price",
+                    "2.5",
+                    "--fees",
+                    "1",
+                    "--taxes",
+                    "0.5",
+                    "--notes",
+                    "broker confirmed",
+                    "--confirm",
+                ]),
+                expect.any(Object),
+            );
+        });
+
+        it("updateDelivery defaults fees/taxes to 0 and omits optional flags", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "updated" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.updateDelivery({
+                transactionId: "txn-uuid-1",
+                expectedSecurityId: "sec-aapl",
+                shares: 0.5,
+                price: 2.5,
+            });
+            const callArgs = mockSpawn.mock.calls[0][1];
+            const feesIdx = callArgs.indexOf("--fees");
+            const taxesIdx = callArgs.indexOf("--taxes");
+            expect(callArgs[feesIdx + 1]).toBe("0");
+            expect(callArgs[taxesIdx + 1]).toBe("0");
+            expect(callArgs).not.toContain("--expected-shares");
+            expect(callArgs).not.toContain("--notes");
+            expect(callArgs).not.toContain("--confirm");
+        });
+
+        it("reverseDelivery forwards reverse-delivery", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "reversed" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            const result = await bridge.reverseDelivery({
+                transactionId: "txn-uuid-1",
+                expectedSecurityId: "sec-aapl",
+                notes: "wrong portfolio",
+            });
+            expect(result).toEqual({ status: "reversed" });
+            expect(mockSpawn).toHaveBeenCalledWith(
+                "java",
+                expect.arrayContaining([
+                    "reverse-delivery",
+                    "--transaction-id",
+                    "txn-uuid-1",
+                    "--expected-security-id",
+                    "sec-aapl",
+                    "--notes",
+                    "wrong portfolio",
+                ]),
+                expect.any(Object),
+            );
+        });
+
+        it("reverseDelivery omits optional flags when absent", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "reversed" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.reverseDelivery({
+                transactionId: "txn-uuid-1",
+                expectedSecurityId: "sec-aapl",
+            });
+            const callArgs = mockSpawn.mock.calls[0][1];
+            expect(callArgs).not.toContain("--expected-shares");
+            expect(callArgs).not.toContain("--notes");
+        });
     });
 });

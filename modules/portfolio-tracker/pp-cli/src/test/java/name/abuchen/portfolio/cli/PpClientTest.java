@@ -12,6 +12,7 @@ import org.junit.Test;
 
 import name.abuchen.portfolio.model.*;
 import name.abuchen.portfolio.model.Classification.Assignment;
+import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.cli.PpClient;
 
@@ -1617,31 +1618,91 @@ public class PpClientTest {
     }
 
     @Test
-    public void testInsertDeliveryInboundRejectsNonzeroPrice() throws Exception {
+    public void testInsertDeliveryInboundNonzeroCost() throws Exception {
         Portfolio[] portfolios = new Portfolio[2];
         Client client = deliveryFixture(portfolios);
         PpClient pp = deliveryClient(client);
 
-        try {
-            insertDelivery(pp, client, portfolios[0].getUUID(), 1, 0.01, "SGD", 0, 0);
-            fail("Expected IOException for nonzero price");
-        } catch (Exception e) {
-            assertTrue(e.getMessage().contains("zero-cost"));
-        }
-        assertEquals(0, portfolios[0].getTransactions().size());
+        Map<String, Object> result = insertDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, "SGD", 0, 0);
+
+        assertEquals("inserted", result.get("status"));
+        assertNotNull(result.get("transaction_id"));
+        assertEquals(1, portfolios[0].getTransactions().size());
+        PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
+        assertEquals(PortfolioTransaction.Type.DELIVERY_INBOUND, pt.getType());
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2500, pt.getAmount());
+        assertEquals("SGD", pt.getCurrencyCode());
+        // No cash movement
+        assertTrue(client.getAccounts().get(0).getTransactions().isEmpty());
     }
 
     @Test
-    public void testInsertDeliveryInboundRejectsFees() throws Exception {
+    public void testInsertDeliveryInboundNonzeroWithFees() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        Map<String, Object> result = insertDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, "SGD", 1.00, 0);
+
+        assertEquals("inserted", result.get("status"));
+        PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
+        // amount = price x shares + fees; gross = amount - fees = price x shares
+        assertEquals(2600, pt.getAmount());
+        assertEquals(2500, pt.getGrossValueAmount());
+        assertEquals(100L, pt.getUnit(Transaction.Unit.Type.FEE)
+            .map(u -> u.getAmount().getAmount()).orElse(-1L).longValue());
+        assertTrue(client.getAccounts().get(0).getTransactions().isEmpty());
+    }
+
+    @Test
+    public void testBuyWithFeesStoresPriceTimesShares() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+
+        Map<String, Object> result = pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Buy",
+            "2026-06-01", 10, 2.50, "SGD", 1.00, 0, "", null, portfolios[0].getUUID());
+
+        assertEquals("inserted", result.get("status"));
+        PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
+        // Pre-existing Buy-path behaviour: amount = price x shares, so gross
+        // (amount - fees) is price x shares - fees, unlike a delivery.
+        assertEquals(2500, pt.getAmount());
+        assertEquals(2400, pt.getGrossValueAmount());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundZeroPriceWithFee() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        Map<String, Object> result = insertDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 0, "SGD", 1.00, 0);
+
+        assertEquals("inserted", result.get("status"));
+        PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
+        assertEquals(100, pt.getAmount());
+        // gross is never negative: amount - fees = 0
+        assertEquals(0, pt.getGrossValueAmount());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsNegativePrice() throws Exception {
         Portfolio[] portfolios = new Portfolio[2];
         Client client = deliveryFixture(portfolios);
         PpClient pp = deliveryClient(client);
 
         try {
-            insertDelivery(pp, client, portfolios[0].getUUID(), 1, 0, "SGD", 0.01, 0);
-            fail("Expected IOException for nonzero fees");
+            insertDelivery(pp, client, portfolios[0].getUUID(), 10, -0.01, "SGD", 0, 0);
+            fail("Expected IOException for negative price");
         } catch (Exception e) {
-            assertTrue(e.getMessage().contains("zero-cost"));
+            assertTrue(e.getMessage().contains("non-negative"));
         }
         assertEquals(0, portfolios[0].getTransactions().size());
     }
@@ -1726,6 +1787,602 @@ public class PpClientTest {
         // Same day/security with different shares inserts fine
         insertDelivery(pp, client, portfolios[0].getUUID(), 0.25, 0, "SGD", 0, 0);
         assertEquals(2, portfolios[0].getTransactions().size());
+    }
+
+    // ---- Non-zero delivery, provisional marker, correction (friday-persona #115) ----
+
+    private Map<String, Object> insertDeliveryWithNotes(PpClient pp, Client client, String portfolioId,
+            double shares, double price, String currency, double fees, double taxes,
+            String notes, boolean provisional) throws Exception {
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+        return pp.insertTransaction(acct.getUUID(), sec.getUUID(), "DeliveryInbound",
+            "2026-06-01", shares, price, currency, fees, taxes, notes, null, portfolioId, provisional);
+    }
+
+    private String insertProvisionalDelivery(PpClient pp, Client client, String portfolioId,
+            double shares, double price, double fees, double taxes, String notes) throws Exception {
+        Map<String, Object> result = insertDeliveryWithNotes(pp, client, portfolioId,
+            shares, price, "SGD", fees, taxes, notes, true);
+        assertEquals("inserted", result.get("status"));
+        return (String) result.get("transaction_id");
+    }
+
+    private PortfolioTransaction findTransaction(Portfolio portfolio, String uuid) {
+        for (PortfolioTransaction t : portfolio.getTransactions()) {
+            if (t.getUUID().equals(uuid)) return t;
+        }
+        return null;
+    }
+
+    private long countType(Portfolio portfolio, PortfolioTransaction.Type type) {
+        return portfolio.getTransactions().stream().filter(t -> t.getType() == type).count();
+    }
+
+    @Test
+    public void testInsertDeliveryInboundProvisionalMarker() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        insertDeliveryWithNotes(pp, client, portfolios[0].getUUID(),
+            10, 2.50, "SGD", 0, 0, "broker ref 123", true);
+        assertEquals("[ESTIMATED] broker ref 123",
+            portfolios[0].getTransactions().get(0).getNote());
+
+        // provisional=false stores notes unchanged
+        insertDeliveryWithNotes(pp, client, portfolios[0].getUUID(),
+            5, 2.50, "SGD", 0, 0, "broker ref 123", false);
+        assertEquals("broker ref 123",
+            portfolios[0].getTransactions().get(1).getNote());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsSpoofedMarker() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDeliveryWithNotes(pp, client, portfolios[0].getUUID(),
+                10, 2.50, "SGD", 0, 0, "[ESTIMATED] broker ref 123", false);
+            fail("Expected IOException for spoofed marker");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("[ESTIMATED]"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundNonzeroDuplicate() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        insertDelivery(pp, client, portfolios[0].getUUID(), 0.5, 2.50, "SGD", 0, 0);
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 0.5, 2.50, "SGD", 0, 0);
+            fail("Expected IOException for duplicate delivery");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Duplicate"));
+        }
+        assertEquals(1, portfolios[0].getTransactions().size());
+
+        // Same shares with a different price inserts (amount differs)
+        insertDelivery(pp, client, portfolios[0].getUUID(), 0.5, 3.00, "SGD", 0, 0);
+        assertEquals(2, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testUpdateDeliveryCorrectsProvisional() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+
+        // Unrelated BUY in the same portfolio
+        pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Buy",
+            "2026-06-01", 5, 10.00, "SGD", 0, 0, "unrelated buy", null, portfolios[0].getUUID());
+        PortfolioTransaction buyBefore = portfolios[0].getTransactions().get(0);
+        long buyAmountBefore = buyBefore.getAmount();
+        long buySharesBefore = buyBefore.getShares();
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        assertEquals(2, portfolios[0].getTransactions().size());
+
+        Map<String, Object> result = pp.updateDelivery(deliveryId, sec.getUUID(), null,
+            12, 3.00, 0, 0, "broker confirmed", true);
+
+        assertEquals(deliveryId, result.get("transaction_id"));
+        assertEquals(3600L, ((Number) result.get("amount_cents")).longValue());
+        assertEquals(1200_000000L, ((Number) result.get("shares")).longValue());
+        assertEquals("broker confirmed", result.get("notes"));
+        assertEquals(portfolios[0].getUUID(), result.get("portfolio_id"));
+        // Still exactly one delivery in the portfolio, same UUID
+        assertEquals(1, countType(portfolios[0], PortfolioTransaction.Type.DELIVERY_INBOUND));
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertNotNull(pt);
+        assertEquals(1200_000000L, pt.getShares());
+        assertEquals(3600, pt.getAmount());
+        assertEquals("broker confirmed", pt.getNote());
+        // No new cash movement: the account still holds only the BUY's cash leg
+        assertEquals(1, acct.getTransactions().size());
+        // Unrelated BUY untouched
+        assertEquals(buyAmountBefore, buyBefore.getAmount());
+        assertEquals(buySharesBefore, buyBefore.getShares());
+        assertEquals("unrelated buy", buyBefore.getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryKeepsMarkerWithoutConfirm() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "waiting");
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0, null, false);
+
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertEquals(1200_000000L, pt.getShares());
+        assertEquals(3600, pt.getAmount());
+        assertEquals("[ESTIMATED] waiting", pt.getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryEmptyNotesProvisional() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "");
+        assertEquals("[ESTIMATED] ", findTransaction(portfolios[0], deliveryId).getNote());
+
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0, null, false);
+        assertEquals("[ESTIMATED] ", findTransaction(portfolios[0], deliveryId).getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryKeepsNoteWhenNotesAbsent() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0, null, false);
+
+        assertEquals("[ESTIMATED] broker ref 123",
+            findTransaction(portfolios[0], deliveryId).getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryStripsEchoedMarkerOnConfirm() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0,
+            "[ESTIMATED] broker confirmed", true);
+
+        assertEquals("broker confirmed",
+            findTransaction(portfolios[0], deliveryId).getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryNoDoubleMarkerWithoutConfirm() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0,
+            "[ESTIMATED] still waiting", false);
+
+        assertEquals("[ESTIMATED] still waiting",
+            findTransaction(portfolios[0], deliveryId).getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryClearsFeeUnits() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 1.00, 0, "with fee");
+        assertEquals(100L, findTransaction(portfolios[0], deliveryId)
+            .getUnit(Transaction.Unit.Type.FEE)
+            .map(u -> u.getAmount().getAmount()).orElse(-1L).longValue());
+
+        pp.updateDelivery(deliveryId, sec.getUUID(), null, 10, 2.50, 0, 0, null, false);
+
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertTrue(pt.getUnit(Transaction.Unit.Type.FEE).isEmpty());
+        assertEquals(2500, pt.getAmount());
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsConfirmed() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        Map<String, Object> result = insertDeliveryWithNotes(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, "SGD", 0, 0, "confirmed", false);
+        String deliveryId = (String) result.get("transaction_id");
+
+        try {
+            pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 3.00, 0, 0, null, false);
+            fail("Expected IOException for confirmed delivery");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Only a provisional"));
+        }
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2500, pt.getAmount());
+        assertEquals("confirmed", pt.getNote());
+    }
+
+    @Test
+    public void testUpdateDeliveryAfterReverseThrows() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.reverseDelivery(deliveryId, sec.getUUID(), null, "wrong portfolio");
+
+        Map<String, Object> before = pp.querySecurity("Test");
+        assertEquals(0.0, (Double) before.get("shares_held_display"), 0.001);
+        assertEquals(0.0, (Double) before.get("total_cost_basis"), 0.001);
+
+        try {
+            pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 2.50, 0, 0, null, true);
+            fail("Expected IOException for reversed delivery");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("already been reversed"));
+        }
+        // No phantom shares/cost from the failed update
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2500, pt.getAmount());
+        Map<String, Object> after = pp.querySecurity("Test");
+        assertEquals(0.0, (Double) after.get("shares_held_display"), 0.001);
+        assertEquals(0.0, (Double) after.get("total_cost_basis"), 0.001);
+    }
+
+    @Test
+    public void testSecondReverseAfterUpdateAttemptThrows() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.reverseDelivery(deliveryId, sec.getUUID(), null, "wrong portfolio");
+        try {
+            pp.updateDelivery(deliveryId, sec.getUUID(), null, 12, 2.50, 0, 0, null, true);
+            fail("Expected IOException for update after reverse");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("already been reversed"));
+        }
+        try {
+            pp.reverseDelivery(deliveryId, sec.getUUID(), null, null);
+            fail("Expected IOException for second reverse");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("already been reversed"));
+        }
+        assertEquals(1, countType(portfolios[0], PortfolioTransaction.Type.DELIVERY_OUTBOUND));
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsWrongSecurityId() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        try {
+            pp.updateDelivery(deliveryId, "00000000-0000-0000-0000-000000000000",
+                null, 12, 3.00, 0, 0, null, false);
+            fail("Expected IOException for wrong security id");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Security mismatch"));
+        }
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2500, pt.getAmount());
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsWrongExpectedShares() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        try {
+            pp.updateDelivery(deliveryId, sec.getUUID(), 5.0, 12, 3.00, 0, 0, null, false);
+            fail("Expected IOException for wrong expected shares");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Shares mismatch"));
+        }
+        PortfolioTransaction pt = findTransaction(portfolios[0], deliveryId);
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2500, pt.getAmount());
+    }
+
+    @Test
+    public void testReverseDeliveryRejectsWrongSecurityId() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        try {
+            pp.reverseDelivery(deliveryId, "00000000-0000-0000-0000-000000000000", null, null);
+            fail("Expected IOException for wrong security id");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Security mismatch"));
+        }
+        assertEquals(0, countType(portfolios[0], PortfolioTransaction.Type.DELIVERY_OUTBOUND));
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsDuplicateValues() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String aId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "A");
+        insertDeliveryWithNotes(pp, client, portfolios[0].getUUID(),
+            12, 3.00, "SGD", 0, 0, "B", false);
+        try {
+            pp.updateDelivery(aId, sec.getUUID(), null, 12, 3.00, 0, 0, null, false);
+            fail("Expected IOException for duplicate update values");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("duplicate"));
+        }
+        PortfolioTransaction a = findTransaction(portfolios[0], aId);
+        assertEquals(1000_000000L, a.getShares());
+        assertEquals(2500, a.getAmount());
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsUnknownUuid() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        try {
+            pp.updateDelivery("00000000-0000-0000-0000-000000000000",
+                sec.getUUID(), null, 10, 2.50, 0, 0, null, false);
+            fail("Expected IOException for unknown UUID");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Transaction not found"));
+        }
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsNonDelivery() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+
+        Map<String, Object> buy = pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Buy",
+            "2026-06-01", 5, 10.00, "SGD", 0, 0, "", null, portfolios[0].getUUID());
+        try {
+            pp.updateDelivery((String) buy.get("transaction_id"),
+                sec.getUUID(), null, 6, 10.00, 0, 0, null, false);
+            fail("Expected IOException for non-delivery UUID");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Only a DELIVERY_INBOUND"));
+        }
+    }
+
+    @Test
+    public void testUpdateDeliveryRejectsZeroShares() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        try {
+            pp.updateDelivery(deliveryId, sec.getUUID(), null, 0, 2.50, 0, 0, null, false);
+            fail("Expected IOException for zero shares");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Shares"));
+        }
+        assertEquals(1000_000000L, findTransaction(portfolios[0], deliveryId).getShares());
+    }
+
+    @Test
+    public void testReverseDeliveryNetsToZero() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        Map<String, Object> result = pp.reverseDelivery(
+            deliveryId, sec.getUUID(), null, "wrong portfolio");
+
+        assertNotNull(result.get("transaction_id"));
+        assertEquals(deliveryId, result.get("reversed_transaction_id"));
+        assertEquals(2, portfolios[0].getTransactions().size());
+        PortfolioTransaction outbound =
+            findTransaction(portfolios[0], (String) result.get("transaction_id"));
+        assertNotNull(outbound);
+        assertEquals(PortfolioTransaction.Type.DELIVERY_OUTBOUND, outbound.getType());
+        assertEquals(sec.getUUID(), outbound.getSecurity().getUUID());
+        assertEquals(1000_000000L, outbound.getShares());
+        assertEquals(2500, outbound.getAmount());
+        assertTrue(outbound.getNote().startsWith("[REVERSAL of " + deliveryId + "]"));
+        // Original delivery untouched
+        PortfolioTransaction orig = findTransaction(portfolios[0], deliveryId);
+        assertEquals(PortfolioTransaction.Type.DELIVERY_INBOUND, orig.getType());
+        assertEquals("[ESTIMATED] broker ref 123", orig.getNote());
+        assertEquals(2500, orig.getAmount());
+        // Shares net to zero, no cash movement
+        Map<String, Object> q = pp.querySecurity("Test");
+        assertEquals(0.0, (Double) q.get("shares_held_display"), 0.001);
+        assertTrue(acct.getTransactions().isEmpty());
+    }
+
+    @Test
+    public void testReverseDeliveryUnwindsCostBasis() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        Map<String, Object> before = pp.querySecurity("Test");
+        assertEquals(25.0, (Double) before.get("total_cost_basis"), 0.001);
+        assertEquals(2.5, (Double) before.get("avg_cost_per_share"), 0.001);
+
+        pp.reverseDelivery(deliveryId, sec.getUUID(), null, null);
+
+        Map<String, Object> after = pp.querySecurity("Test");
+        assertEquals(0.0, (Double) after.get("total_cost_basis"), 0.001);
+        assertEquals(0.0, (Double) after.get("avg_cost_per_share"), 0.001);
+    }
+
+    @Test
+    public void testReverseDeliveryTwiceThrows() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        String deliveryId = insertProvisionalDelivery(pp, client,
+            portfolios[0].getUUID(), 10, 2.50, 0, 0, "broker ref 123");
+        pp.reverseDelivery(deliveryId, sec.getUUID(), null, null);
+        try {
+            pp.reverseDelivery(deliveryId, sec.getUUID(), null, null);
+            fail("Expected IOException for second reverse");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("already been reversed"));
+        }
+        assertEquals(1, countType(portfolios[0], PortfolioTransaction.Type.DELIVERY_OUTBOUND));
+    }
+
+    @Test
+    public void testReverseDeliveryRejectsUnknownUuid() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Security sec = client.getSecurities().get(0);
+
+        try {
+            pp.reverseDelivery("00000000-0000-0000-0000-000000000000",
+                sec.getUUID(), null, null);
+            fail("Expected IOException for unknown UUID");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Transaction not found"));
+        }
+    }
+
+    @Test
+    public void testQuerySecurityCostIncludesDelivery() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        insertDelivery(pp, client, portfolios[0].getUUID(), 10, 2.50, "SGD", 0, 0);
+        Map<String, Object> q = pp.querySecurity("Test");
+        assertEquals(25.0, (Double) q.get("total_cost_basis"), 0.001);
+        assertEquals(2.5, (Double) q.get("avg_cost_per_share"), 0.001);
+        assertEquals(10.0, (Double) q.get("shares_held_display"), 0.001);
+
+        // A zero-cost delivery dilutes the reported average cost
+        insertDelivery(pp, client, portfolios[0].getUUID(), 10, 0, "SGD", 0, 0);
+        q = pp.querySecurity("Test");
+        assertEquals(25.0, (Double) q.get("total_cost_basis"), 0.001);
+        assertEquals(1.25, (Double) q.get("avg_cost_per_share"), 0.001);
+        assertEquals(20.0, (Double) q.get("shares_held_display"), 0.001);
+    }
+
+    @Test
+    public void testQuerySecurityCostIgnoresRealOutboundDelivery() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+
+        pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Buy",
+            "2026-06-01", 10, 100.00, "SGD", 0, 0, "", null, portfolios[0].getUUID());
+        Map<String, Object> q = pp.querySecurity("Test");
+        assertEquals(1000.0, (Double) q.get("total_cost_basis"), 0.001);
+        assertEquals(100.0, (Double) q.get("avg_cost_per_share"), 0.001);
+
+        // Real (non-reversal) outbound of 10 valued 1500: cost untouched
+        PortfolioTransaction out = new PortfolioTransaction(
+            PortfolioTransaction.Type.DELIVERY_OUTBOUND);
+        out.setDateTime(LocalDate.of(2026, 6, 2).atStartOfDay());
+        out.setSecurity(sec);
+        out.setShares(Values.Share.factorize(10));
+        out.setMonetaryAmount(Money.of("SGD", 150000));
+        out.setCurrencyCode("SGD");
+        portfolios[0].addTransaction(out);
+        q = pp.querySecurity("Test");
+        assertEquals(1000.0, (Double) q.get("total_cost_basis"), 0.001);
+        assertEquals(100.0, (Double) q.get("avg_cost_per_share"), 0.001);
+        assertEquals(0.0, (Double) q.get("shares_held_display"), 0.001);
+
+        // Fresh BUY 10 @ 100, real outbound of 5 valued 750: avg stays 100.00
+        Portfolio[] portfolios2 = new Portfolio[2];
+        Client client2 = deliveryFixture(portfolios2);
+        PpClient pp2 = deliveryClient(client2);
+        Account acct2 = client2.getAccounts().get(0);
+        Security sec2 = client2.getSecurities().get(0);
+        pp2.insertTransaction(acct2.getUUID(), sec2.getUUID(), "Buy",
+            "2026-06-01", 10, 100.00, "SGD", 0, 0, "", null, portfolios2[0].getUUID());
+        PortfolioTransaction out2 = new PortfolioTransaction(
+            PortfolioTransaction.Type.DELIVERY_OUTBOUND);
+        out2.setDateTime(LocalDate.of(2026, 6, 2).atStartOfDay());
+        out2.setSecurity(sec2);
+        out2.setShares(Values.Share.factorize(5));
+        out2.setMonetaryAmount(Money.of("SGD", 75000));
+        out2.setCurrencyCode("SGD");
+        portfolios2[0].addTransaction(out2);
+        Map<String, Object> q2 = pp2.querySecurity("Test");
+        assertEquals(1000.0, (Double) q2.get("total_cost_basis"), 0.001);
+        assertEquals(100.0, (Double) q2.get("avg_cost_per_share"), 0.001);
+        assertEquals(5.0, (Double) q2.get("shares_held_display"), 0.001);
     }
 
 }
