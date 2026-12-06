@@ -167,7 +167,7 @@ Never run `modules/deploy.sh` (or `git pull`) manually on this host. Without `--
 | `skills-merge-proposals` | `15 4 * * 0` (every sunday 4:15am) | Skill merge proposals (no_agent) |
 | `gtasks-clear-completed` | `0 7 1 * *` (1st of the month 07:00) | Clear completed Google Tasks (no_agent) |
 | `sgd-myr-monthly` | `0 20 25-31 * *` gated to the last weekday of the month, 20:00 | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
-| `networth-mirror-review` | `5 9 1 * *` (1st of the month 09:05) | Monthly net worth mirror review (networth-mirrors skill; proposal only, writes only after approval) |
+| `networth-mirror-review` | `5 9 1 * *` (1st of the month 09:05) | Monthly net worth mirror review (networth-mirrors skill; proposal only, writes only after approval); plus the monthly bill-plan sanity step (plan.duplicates, missing amounts) |
 | `notion-monthly-bills-reset` | `0 0 1 * *` (1st of the month 00:00) | Reset monthly bills in Notion |
 | `actual-backup` | `0 0 1 * *` (1st of the month 00:00) | Back up Actual Budget data |
 | `proactive-tick` | `0 8-21 * * *` (hourly 08:00–21:00) | Proactive check-in tick |

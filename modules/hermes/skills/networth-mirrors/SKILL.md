@@ -60,6 +60,46 @@ Actual is at `http://actual-api:3000` (amounts are integer **cents**,
 (`pp-status`, `pp-portfolio`, `pp-accounts`, `pp-update-balance`,
 `pp-insert-transaction`, `ibkr-import-xml`, `pp-push`, `pp-sync-all`).
 
+## Bill-plan sanity (monthly review run)
+
+Scoped to the monthly review run; the reactive "Ask Friday to fix" flow is
+unchanged.
+
+- Read `plan.duplicates` and `plan.bills` from the same
+  `GET /api/networth?refresh=1` response as the mirror check. Each duplicates
+  entry names two bills (`a`/`b`) and reasons (`"same due date"`,
+  `"same amount"`, `"amounts about 3x/4x/12x apart"`); join each name to the
+  wiki-sourced entry in `plan.bills` (`source == "wiki"`) for amount,
+  currency, due date and cadence — names match exactly (both are the parser's
+  stripped names; card and config bills in `plan.bills` carry no `source` and
+  must not be joined).
+- Read `entities/accounts/recurring-payments.md` first, including its
+  `## Confirmed separate` list: a pair listed there is settled, never re-ask.
+  A pair that is the subject of a known open issue is already being handled;
+  its one line appears only when a message is being sent for another reason,
+  and it does not block [SILENT].
+- Also flag a wiki-sourced bill in `plan.bills` with `amount` null and
+  `amount_native` null: read its wiki row — amount cell says "variable" →
+  expected, skip; otherwise it has no amount and no variable marking, flag
+  it. (`amount` null with `amount_native` present means no exchange rate —
+  unverified, never a missing amount.)
+- A `"amounts about 3x apart"` reason may be a currency mix-up (a MYR figure
+  read as SGD — the app keys currency off the RM prefix only, so an untagged
+  MYR figure parses as SGD at face value). Judge nothing from the multiple
+  alone; ask the owner to confirm the currency of each row from its source.
+- Ask once, in the run's single message, one line per pair with the evidence,
+  and one grouped question covering all pairs (for each pair: which row is
+  the real bill, or are they separate?). A missing-amount finding is one line
+  naming the bill and its null amount, with the grouped question gaining a
+  per-bill clause (for each amount-less bill, what is the amount, or is it
+  variable?). Never edit a bill, never remove a row, never infer which row
+  is right from the figures alone.
+- When the owner confirms a pair is separate in the session, record it in
+  the `## Confirmed separate` list in the session after approval, never in
+  the run. Format (bullets, never a table — table rows are parsed as bills;
+  Plan names, parser-stripped, as shown in `plan.duplicates`):
+  `- <bill A> / <bill B> — confirmed separate <date>: <one line why>`
+
 ## The wiki
 
 Use the `llm-wiki` skill and follow its workflow and the wiki's `SCHEMA.md`.

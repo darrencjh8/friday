@@ -88,6 +88,30 @@ class NetworthMirrorReviewSeedTest(unittest.TestCase):
             self.assertEqual(after[0]["id"], "keep-me")
             self.assertEqual(after[0]["schedule"]["expr"], "0 10 1 * *")
 
+    def test_bill_plan_step_in_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jobs = Path(tmp) / "jobs.json"
+            run_block(jobs)
+            prompt = json.loads(jobs.read_text())["jobs"][0]["prompt"]
+            for fragment in (
+                "plan.duplicates",
+                "plan.bills",
+                '"Confirmed separate"',
+                "variable",
+                "amounts about 3x",
+                "Never edit a bill",
+                "plan.duplicates` was present",
+                "no new bill-plan finding is open",
+                "no bill is unverified",
+                "Do not write anything",
+                "[CRON_FAILURE]",
+                "[SILENT]",
+                "Never reply [SILENT] after a failed step",
+                "`complete` is false",
+                "`errors`",
+            ):
+                self.assertIn(fragment, prompt)
+
     def test_slack_deliver_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             jobs = Path(tmp) / "jobs.json"
