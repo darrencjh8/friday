@@ -1195,6 +1195,9 @@ async function viewPlan(view) {
         <div class="small muted">${yearAhead.length} bills · about ${amt(yearTotal / 12)} a month to set aside</div>
       </section>
     </div>
+    ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
+      <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. Ask Friday to check the wiki's recurring payments page.</div>
+      <ul class="small" style="margin:10px 0 0 18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}
     <h3 class="section-title">Next 45 days</h3>
     <section class="card flush">${upcoming.length ? upcoming.map(billItem).join("") : `<div class="empty-state"><div class="ok">${icon("tick")}</div><p>Nothing due in the next 45 days.</p></div>`}</section>
     <h3 class="section-title">Yearly and quarterly bills</h3>
