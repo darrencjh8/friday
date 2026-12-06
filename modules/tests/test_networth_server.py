@@ -2098,3 +2098,61 @@ class FundingTransferTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.m.apply_settings_update(
                     {}, dict(bad, action="funding_account"))
+
+
+class CategoriesPageTests(unittest.TestCase):
+    """The Categories page lists every category with how it counts."""
+
+    def test_categories_projection(self):
+        m = load_module()
+        line = lambda c, a, cur="SGD", d="2026-03-05": {
+            "date": d, "amount": a, "kind": "expense", "category": c,
+            "group": "Essential", "budget": "B", "currency": cur,
+            "payee": "", "notes": "", "account": "x"}
+        ledger = [line("Food", -300), line("Utilities", -50),
+                  line("SG Utilities", -100, "MYR"),
+                  line("Food", -999, d="2025-01-05")]      # too old
+        budgets = [("SGD", {}, {"Food": "Essential", "Utilities": "Essential",
+                                "Insurance": "Insurance"}),
+                   ("MYR", {}, {"SG Utilities": "Essential"})]
+        cfg = {"category_kinds": {"Food": "commitment"},
+               "category_merge": {"SG Utilities": "Utilities"},
+               "shared_categories": ["Utilities"]}
+        p = m.categories_projection(ledger, budgets, {"MYR": 0.3},
+                                    dt.date(2026, 3, 20), cfg)
+        by = {c["name"]: c for c in p["categories"]}
+        self.assertEqual(set(by), {"Food", "Utilities", "SG Utilities",
+                                   "Insurance"})
+        self.assertEqual((by["Food"]["kind"], by["Food"]["kind_set"]),
+                         ("commitment", True))
+        self.assertAlmostEqual(by["Food"]["spent_12m"], 300.0)
+        self.assertEqual(by["Insurance"]["kind"], "commitment")
+        self.assertFalse(by["Insurance"]["kind_set"])
+        self.assertEqual(by["SG Utilities"]["merged_into"], "Utilities")
+        self.assertEqual(by["SG Utilities"]["currencies"], ["MYR"])
+        self.assertAlmostEqual(by["SG Utilities"]["spent_12m"], 30.0)
+        self.assertEqual(by["Utilities"]["merged_from"], ["SG Utilities"])
+        self.assertTrue(by["Utilities"]["shared"])
+        self.assertEqual([g["name"] for g in p["groups"]],
+                         ["Essential", "Insurance"])
+
+    def test_mirror_setting(self):
+        m = load_module()
+        new = m.apply_settings_update(
+            {}, {"action": "mirror", "key": "actual:B:CPF",
+                 "of": ["pp:CPF OA", "pp:CPF SA"]})
+        self.assertEqual(new["mirrors"],
+                         {"actual:B:CPF": ["pp:CPF OA", "pp:CPF SA"]})
+        note = m.apply_settings_update(
+            new, {"action": "mirror", "key": "pp:Warchest",
+                  "of": "Actual budget envelopes"})
+        self.assertEqual(note["mirrors"]["pp:Warchest"],
+                         "Actual budget envelopes")
+        back = m.apply_settings_update(
+            note, {"action": "mirror", "key": "actual:B:CPF", "of": None})
+        self.assertEqual(list(back["mirrors"]), ["pp:Warchest"])
+        for bad in ({"key": "a", "of": []}, {"key": "a", "of": ["a"]},
+                    {"key": "a", "of": 3}, {"key": "", "of": "x"},
+                    {"key": "a", "of": "x" * 201}):
+            with self.assertRaises(ValueError):
+                m.apply_settings_update({}, dict(bad, action="mirror"))
