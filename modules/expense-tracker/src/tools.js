@@ -992,6 +992,7 @@ const DRY_RUN_READ_TOOLS = new Set([
   "fetch_unreconciled_transactions",
   "fetch_statement_history",
   "check_statement_duplicate",
+  "check_order_ref",
   "search_web",
   "resolve_merchant",
   "classify_category",
@@ -2260,6 +2261,17 @@ export class ToolRegistry {
         ? this._emailRaw.toString("utf8")
         : String(this._emailRaw);
     }
+  }
+
+  /** True when any of these marketplace order IDs was already booked. */
+  async _handle_check_order_ref({ refs }) {
+    return this._dedup.hasOrderRef(refs);
+  }
+
+  /** Called after the insert succeeded, so a failed insert stays retryable. */
+  async _handle_record_order_ref({ refs }) {
+    this._dedup.recordOrderRefs(refs);
+    return { recorded: (refs || []).length };
   }
 
   async _handle_check_statement_duplicate({

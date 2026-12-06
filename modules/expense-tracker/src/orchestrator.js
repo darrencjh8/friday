@@ -34,6 +34,7 @@ import {
 import { factNamesMerchant } from "./memory.js";
 import { amazeDescriptor, isAmaze } from "./amaze.js";
 import { leftoverWords } from "./jev.js";
+import { isShopeeOrderEmail, parseShopeePayment, routeForPaymentMethod, shopeeEvidenceText } from "./shopee.js";
 import { descriptorOf, incomingKey } from "./learning.js";
 import { offerSubject } from "./learning-notify.js";
 import {
@@ -857,6 +858,10 @@ export class AgentOrchestrator {
             linesText = "";
         }
 
+        // The body alone decides whether this is a Shopee payment confirmation:
+        // the sender and subject prepended below are the forwarder's.
+        const bodyText = emailText;
+
         // Prepend sender + subject as account-matching signals for Phase 1.
         // Skip when extractEmailContent failed — raw MIME already contains headers.
         // Use "Email-Sender:" instead of "From:" to avoid conflicting with
@@ -878,6 +883,23 @@ export class AgentOrchestrator {
                 action: "skip",
                 merchant: subject,
                 reasoning: "Card payment-received alert: the repayment is booked from the paying account's alert",
+            });
+        }
+
+        // A Shopee payment confirmation is routed by its payment method, read
+        // from the wiki, and never reaches the model's account matching.
+        const shopee = parseShopeePayment(bodyText);
+        if (shopee) {
+            return this._processShopeePayment(shopee, { msgId, from, subject });
+        }
+        // Any other Shopee order email (shipped, delivered, refund, cancelled)
+        // is not a payment: it must never reach the model's booking path, which
+        // the direct /process route would otherwise give it.
+        if (isShopeeOrderEmail(bodyText)) {
+            return this._executePhase3({
+                action: "skip",
+                merchant: "Shopee",
+                reasoning: "Shopee order email that is not a payment confirmation",
             });
         }
 
@@ -1074,6 +1096,113 @@ export class AgentOrchestrator {
         } catch {
             return false;
         }
+    }
+
+    /**
+     * Notify and leave the email unread, so the 12h retry books it once the
+     * cause (a missing wiki row, a missing account) is fixed.
+     */
+    async _holdShopee(message, details) {
+        const notified = await this._tools.executeTool("notify_user", { message });
+        if (!notified) {
+            logger.error({ event: "notify_user_failed", context: "shopee_hold" });
+            return { action: "notify_failed", details };
+        }
+        return { action: "notified", details };
+    }
+
+    /**
+     * A Shopee "payment has been confirmed" email. The wiki says what its
+     * payment method does: book to a named account, or skip (another alert
+     * books it). A method with no row, an account that does not resolve, an
+     * amount or currency that does not parse, or no order ID is held, never
+     * guessed. The merchant is `Shopee`; Phase 2 resolves payee and category
+     * the usual way, reading the items as evidence.
+     */
+    async _processShopeePayment(shopee, { msgId, from, subject }) {
+        const method = shopee.payment_method.slice(0, 60);
+        const facts = (await this._personEntityFacts()).map((f) => (typeof f === "string" ? f : f?.text || ""));
+        const route = method ? routeForPaymentMethod(facts, method) : null;
+        if (!route) {
+            return this._holdShopee(
+                `Shopee payment by "${method || "unknown method"}" has no route in the wiki (payment-method-mappings). Add a row and this email books on its next retry.`,
+                "Shopee payment method has no wiki route",
+            );
+        }
+        if (route.action === "skip") {
+            return this._executePhase3({
+                action: "skip",
+                merchant: "Shopee",
+                reasoning: `Shopee payment by ${method} is skipped by the wiki route; another alert books it`,
+            });
+        }
+        if (!shopee.currency || !isBookableAmountCents(shopee.amount_cents) || shopee.amount_cents <= 0) {
+            return this._holdShopee(
+                `Shopee payment by ${method} has no bookable amount or an unsupported currency. Check the email.`,
+                "Shopee amount or currency not bookable",
+            );
+        }
+        if (!shopee.date) {
+            return this._holdShopee(
+                `Shopee payment by ${method} has no readable payment date. Check the email.`,
+                "Shopee date missing",
+            );
+        }
+        if (!shopee.order_ids.length) {
+            return this._holdShopee(
+                `Shopee payment by ${method} carries no order ID, so a repeat could not be recognised. Check the email.`,
+                "Shopee order ID missing",
+            );
+        }
+        if (await this._tools.executeTool("check_order_ref", { refs: shopee.order_ids })) {
+            await this._tools.executeTool("mark_email_read", {});
+            await this._tools.executeTool("log_decision", {
+                action: "duplicate",
+                reasoning: `Shopee order ${shopee.order_ids.join(", ")} already booked`,
+                timestamp: new Date().toISOString(),
+            });
+            return { action: "duplicate", details: `Shopee order ${shopee.order_ids.join(", ")}` };
+        }
+
+        const budgetId = shopee.currency === this._config.primaryCurrency
+            ? this._config.primaryBudgetFile
+            : this._config.secondaryBudgetFile;
+        const ctx = await this._tools.executeTool("fetch_context", { budget_id: budgetId });
+        const accounts = ctx?.accounts || [];
+        const resolved = resolveFactAccount(route.account, accounts, accountAliases(facts, accounts));
+        if (!resolved.matched) {
+            return this._holdShopee(
+                `Shopee payment by ${method}: the wiki books it to "${route.account}" but no usable ${shopee.currency} account matched (${resolved.reason}).`,
+                "Shopee account not resolved",
+            );
+        }
+        const sellers = shopee.sellers.length ? ` from ${shopee.sellers.join(", ")}` : "";
+        return this._executePhase3(
+            await this._resolvePhase2({
+                action: "insert",
+                merchant: "Shopee",
+                // Spending is money out; a credit-card or pay-later account
+                // flips to negative anyway, so this is never positive.
+                amount_cents: -Math.abs(shopee.amount_cents),
+                date: shopee.date,
+                currency: shopee.currency,
+                account_id: resolved.id,
+                account_name: resolved.name,
+                budget_id: budgetId,
+                payee_name: "",
+                category_id: null,
+                raw_description: `Shopee order${sellers}`,
+                raw_merchant_descriptor: "",
+                notes: `Shopee order ${shopee.order_ids.join(", ")}${sellers}`,
+                reasoning: `Shopee ${method} payment, booked by the wiki route`,
+                notify_message: "",
+                _alert_id: msgId,
+                _order_refs: shopee.order_ids,
+                // The shop and item lines are what Jev reads; the delivery
+                // details are not in it.
+                _evidence: { text: shopeeEvidenceText(shopee), subject: subject || "", sender: from || "" },
+            }),
+        );
     }
 
     async _resolveMovementToOutput(movement, { allowSuffixLearning = false } = {}) {
@@ -3829,8 +3958,11 @@ export class AgentOrchestrator {
             // money: an amount+account lookback cannot tell two real transfers of
             // the same amount apart, so it silently dropped the second one
             // (issue #556, OCBC 360 -> Trust Bank S$1.00 twice on 2026-09-13).
+            // A marketplace order dedups on its order ID, checked before this
+            // point: two real orders of the same amount must both book.
             const isDuplicate =
                 !llmOutput._transfer &&
+                !llmOutput._order_refs &&
                 hasAmount &&
                 (await this._tools.executeTool("check_duplicate", {
                     date: llmOutput.date || "",
@@ -4028,6 +4160,15 @@ export class AgentOrchestrator {
                     const refused = new Error(inserted.error);
                     if (inserted.code) refused.code = inserted.code;
                     throw refused;
+                }
+                if (llmOutput._order_refs?.length) {
+                    // The row exists now. A failure here must not turn a booked
+                    // order into a retryable error, which would book it twice.
+                    try {
+                        await this._tools.executeTool("record_order_ref", { refs: llmOutput._order_refs });
+                    } catch (error) {
+                        logger.error({ event: "record_order_ref_failed", error: error.message });
+                    }
                 }
                 // Only a Misc row is a transfer leg waiting for its other leg; a
                 // credit memory or Jev named is income (#680 pairing shape).

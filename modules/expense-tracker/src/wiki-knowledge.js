@@ -36,6 +36,7 @@ export const WIKI_PAGES = [
   "people-transfers.md",
   "card-suffix-mappings.md",
   "banks-cards.md",
+  "payment-method-mappings.md",
 ];
 
 const SECRET_RE = /password|passcode|passwd|\bpin\b|\bnric\b|\bdob\b|date of birth/i;
@@ -192,7 +193,31 @@ export function wikiFacts(wikiDir) {
     if (base) facts.push(`${name} is ${article(base)} ${base} account`);
   }
 
+  facts.push(...paymentMethodFacts(read("payment-method-mappings.md")));
+
   return facts.filter((f) => !SECRET_RE.test(f));
+}
+
+/**
+ * Payment-method rows (`Payment method | Account | Action | Status`) as route
+ * facts. `skip` is a method another alert already books; `book` with an account
+ * books to it. Only `confirmed` rows count.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function paymentMethodFacts(text) {
+  const facts = [];
+  for (const row of tableRecords(text, "Payment method")) {
+    const method = key(row["payment method"] || "");
+    // A route moves money, so only a confirmed row with a known action counts:
+    // a needs-verify row, a typo in the action or a missing account books nothing.
+    if (!method || !/^confirmed$/i.test((row.status || "").trim()) || /["\r\n]/.test(method)) continue;
+    const action = (row.action || "").trim().toLowerCase();
+    const account = (row.account || "").trim();
+    if (action === "skip") facts.push(`Payment method "${method}" is skipped`);
+    else if (action === "book" && account) facts.push(`Payment method "${method}" books to account ${account}`);
+  }
+  return facts;
 }
 
 /**

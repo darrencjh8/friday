@@ -169,6 +169,48 @@ describe("WikiKnowledgeStore", () => {
     expect(facts.some((f) => f.includes("plain Gizmo = Taxi payee"))).toBe(true);
   });
 
+  it("reads the payment-method page as route facts, and a page edit is picked up", () => {
+    writeFileSync(
+      join(wiki, "payment-method-mappings.md"),
+      `${FM("Payment method mappings")}
+| Payment method | Account | Action | Status |
+|---|---|---|---|
+| \`Pay Later Demo\` | Demo Pay Later | book | confirmed |
+| Card Checkout Demo | Demo Card | book | confirmed |
+| Plain Card Demo |  | skip | confirmed |
+| Old Method | Old Account | book | rejected |
+| Blank Method |  |  | confirmed |
+| Unverified Method | Some Account | book | needs-verify |
+| Typo Method | Some Account | hold | confirmed |
+`,
+    );
+    const s = store();
+    const facts = s.listFacts();
+
+    expect(facts).toContain('Payment method "Pay Later Demo" books to account Demo Pay Later');
+    expect(facts).toContain('Payment method "Card Checkout Demo" books to account Demo Card');
+    expect(facts).toContain('Payment method "Plain Card Demo" is skipped');
+    expect(facts.some((f) => f.includes("Old Method"))).toBe(false);
+    expect(facts.some((f) => f.includes("Blank Method"))).toBe(false);
+    // A route moves money: unconfirmed rows and unknown actions book nothing.
+    expect(facts.some((f) => f.includes("Unverified Method"))).toBe(false);
+    expect(facts.some((f) => f.includes("Typo Method"))).toBe(false);
+    // Route facts must not be read as a payee, category or suffix mapping.
+    expect(facts.filter((f) => /^Payment method/.test(f) && /maps to|belongs to/.test(f))).toEqual([]);
+
+    writeFileSync(
+      join(wiki, "payment-method-mappings.md"),
+      `${FM("Payment method mappings")}
+| Payment method | Account | Action | Status |
+|---|---|---|---|
+| Pay Later Demo | Renamed Account | book | confirmed |
+`,
+    );
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(wiki, "payment-method-mappings.md"), later, later);
+    expect(s.listFacts()).toContain('Payment method "Pay Later Demo" books to account Renamed Account');
+  });
+
   it("drops rejected rows and never surfaces secret names or balances", () => {
     const facts = store().listFacts();
 
