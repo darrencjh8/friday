@@ -737,13 +737,27 @@ async function viewHome(view) {
     </section>` : ""}
   </div>`;
 
+  // The net worth chart's drawn height. Fitted below so the hero card's bottom
+  // edge meets the bottom of the right column ("What you own").
+  let nwChartH = 190;
   const drawNw = (r) => {
     const days = {"1M": 31, "3M": 92, "6M": 183, "1Y": 366}[r];
     let pts = series;
     if (days) { const cut = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); pts = series.filter((p) => p.date >= cut); }
-    lineChart($("#nwChart"), pts, {label: "Net worth", empty: "The trend starts today. Come back tomorrow to see a line."});
+    lineChart($("#nwChart"), pts, {label: "Net worth", height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   drawNw(monthly ? "2Y" : "All");
+  // Grow the chart (redrawn taller, so the line keeps its proportions) until
+  // the hero is as tall as the right column. Runs once per render, so it is
+  // idempotent: after the grow the gap is ~0 and a second run is a no-op.
+  // Skipped below 960px (single column) and when there is no chart yet.
+  if (innerWidth >= 960 && $("#nwChart")?.querySelector("svg")) {
+    const grid = view.querySelector(".grid-3-2"), hero = grid?.querySelector(".hero");
+    if (grid && hero) {
+      const gap = grid.children[1].offsetHeight - hero.offsetHeight;
+      if (gap > 4) { nwChartH = 190 + gap; drawNw(monthly ? "2Y" : "All"); }
+    }
+  }
   $$("#rangeSeg button").forEach((b) => b.onclick = () => {
     $$("#rangeSeg button").forEach((x) => x.classList.toggle("on", x === b));
     drawNw(b.dataset.r);
