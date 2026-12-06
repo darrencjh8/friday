@@ -68,7 +68,7 @@ One new type, `DeliveryInbound`, threaded through the existing insert path. No n
 - Add `"DeliveryInbound"` to the schema enum (`:180-191`).
 - Dedup amount: explicit arm in the switch — `case "DeliveryInbound": amountCents = 0;` — never the `default` arm.
 - Validation before the dedup check (trust boundary): reject with `{ error: ... }` when `shares` is not a finite positive number, or `price`/`fees`/`taxes` is nonzero. Java re-validates authoritatively; the JS check gives the MCP caller a clear error without spawning the JVM.
-- Dedup key fix (`src/dedup.js`): add an optional 6th `shares` parameter to `computeHash` (default `''`), appended to the payload. Existing hashes are unchanged — recorded entries keep matching. In `tools.js`, pass `String(args.shares)` as the shares component only for `DeliveryInbound`, in both `check` and `record`. Two different-quantity same-day deliveries then hash differently; an identical repeat still collides and returns `{ status: "duplicate" }`.
+- Dedup key fix (`src/dedup.js`): add an optional 6th `shares` parameter to `computeHash` (default `''`). Build the 5-field payload exactly as today and append `|${shares}` ONLY when shares is a non-empty string, so the payload — and therefore the sha256 — is byte-identical for every pre-upgrade entry. Thread shares through `DedupJournal.check(date, amountCents, accountId, securityId, txnType, shares='')` and `record(..., shares='')`; `bulkSeed` is unchanged (it calls `computeHash` without shares, so its hashes stay 5-field). In `tools.js`, pass `String(args.shares)` as the shares component only for `DeliveryInbound`, in both `check` and `record`. Two different-quantity same-day deliveries then hash differently; an identical repeat still collides and returns `{ status: "duplicate" }`.
 
 ### 4. MCP — `src/mcp-server.js`
 
@@ -90,7 +90,7 @@ Java — `pp-cli/src/test/java/name/abuchen/portfolio/cli/PpClientTest.java`, fo
 
 JS — `tests/java_bridge.test.js` (`describe("insertTransaction")`, `:430`): one case asserting a DeliveryInbound call forwards `--type DeliveryInbound --shares 0.12345678 --price 0` to the CLI (mocked `_runCommand`).
 
-JS — `tests/tools-extended.test.js` (`describe("insert_pp_transaction")`, `:376`): DeliveryInbound inserts with `amountCents` 0; an identical repeat returns `{ status: "duplicate" }`; a different-quantity same-day delivery inserts (dedup key includes shares); nonzero price returns an error and the bridge is never called. These tests must run in CI: add `tests/tools-extended.test.js` to the `portfolio-tracker-unit` vitest command in `.github/workflows/test.yml` and to `RENDERER_TESTS` in `tests/ci-gating.test.js` (the guard pins the list; update it in the same change).
+JS — `tests/tools-extended.test.js` (`describe("insert_pp_transaction")`, `:376`): DeliveryInbound inserts with `amountCents` 0; an identical repeat returns `{ status: "duplicate" }`; a different-quantity same-day delivery inserts (dedup key includes shares); nonzero price returns an error and the bridge is never called. Backward-compat pin — `tests/dedup.test.js`: `computeHash('2026-06-01', 10000, 'acct', 'sec', 'Buy')` equals the sha256 of the literal 5-field payload `'2026-06-01|10000|acct|sec|Buy'` (pinned vector proving no trailing separator is appended), and `computeHash(..., '0.5')` differs and equals the 6-field hash. These tests must run in CI: add `tests/tools-extended.test.js` and `tests/dedup.test.js` to the `portfolio-tracker-unit` vitest command in `.github/workflows/test.yml` and to `RENDERER_TESTS` in `tests/ci-gating.test.js` (the guard pins the list; update it in the same change).
 
 JS — `tests/mcp-server.test.js` (`describe("MCP Server — portfolio_insert_transaction ...")`, `:86`): the enum accepts `DeliveryInbound`; pull → insert → push order preserved; insert failure returns without push.
 
@@ -108,7 +108,7 @@ This touches finance records (PP transaction writes). Per BOARD.md and the issue
 
 - PP desktop may display a zero-cost delivery with a 0 purchase value and no cost basis — expected, that is what zero cost means; the README states it.
 - `Values.Share.factorize` rounds quantities past 8 decimals; a staking reward of 0.123456789 becomes 0.12345679. Documented limitation, not silently fixed.
-- The JS dedup journal is append-only by hash: old entries recorded without shares keep matching (their hash has the empty shares component), so no re-insert risk for existing transactions.
+- The JS dedup journal is append-only by hash: the shares component is appended only when non-empty, so the payload — and the hash — of every pre-upgrade entry is byte-identical and keeps matching; no re-insert risk for existing transactions. The backward-compat test pins this.
 
 ## Out of scope
 
@@ -118,4 +118,4 @@ This touches finance records (PP transaction writes). Per BOARD.md and the issue
 
 ## CI evidence required at build time
 
-`pp-cli` job (`mvn test`, gating) green on the PR head; `portfolio-tracker-unit` job (gating vitest subset, now including `tests/tools-extended.test.js`) green on the PR head. The non-gating full `portfolio-tracker` job is reported, not relied on.
+`pp-cli` job (`mvn test`, gating) green on the PR head; `portfolio-tracker-unit` job (gating vitest subset, now including `tests/tools-extended.test.js` and `tests/dedup.test.js`) green on the PR head. The non-gating full `portfolio-tracker` job is reported, not relied on.
