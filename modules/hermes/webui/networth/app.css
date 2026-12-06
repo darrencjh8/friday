@@ -149,7 +149,7 @@ button { font: inherit; color: inherit; }
   .sidebar .nav-item svg { width: 20px; height: 20px; }
   .sidebar .nav-item .badge { margin-left: auto; }
   .sidebar .spacer { flex: 1; }
-  .main { margin-left: 248px; max-width: 1140px; padding: 0 36px 56px; }
+  .main { margin-left: 248px; max-width: none; padding: 0 36px 56px; }
   .main > .topbar { margin: 0 -36px; padding: 0 28px 0 36px; height: 76px; }
   .topbar h1 { font-size: 28px; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; margin-top: 18px; }
@@ -157,6 +157,10 @@ button { font: inherit; color: inherit; }
   .grid-2 > *, .grid-3-2 > * { min-width: 0; }
   .grid-2 > .card, .grid-3-2 > .card, .grid-2 > div > .card:first-child, .grid-3-2 > div > .card:first-child { margin-top: 0; }
   #view > .grid-2:first-child, #view > .grid-3-2:first-child { margin-top: 4px; }
+}
+
+@media (min-width: 1848px) {
+  .main { max-width: 1600px; margin-left: max(248px, calc((100vw - 1848px) / 2 + 248px)); }
 }
 
 /* ---------- surfaces ---------- */
