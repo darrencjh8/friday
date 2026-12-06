@@ -221,6 +221,8 @@ button { font: inherit; color: inherit; }
 .icon-btn:active { transform: scale(.94); }
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .icon-btn svg { width: 22px; height: 22px; }
+.icon-btn.cur-btn { width: auto; min-width: 44px; padding: 0 8px; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
+.icon-btn[hidden] { display: none; }
 .icon-btn.spin svg { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

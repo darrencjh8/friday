@@ -57,8 +57,41 @@ function icon(name, cls = "") {
 
 /* ---------- formatting ---------- */
 
+/* Display currency. Every amount the server sends is in SGD unless the
+   caller passes opts.cur (a native amount, shown as is). SGD amounts are
+   converted to the chosen display currency at the server's rates (fx:
+   1 unit = n SGD); without a rate for it the app falls back to SGD. */
+const CUR_SYMBOL = {SGD: "S$", MYR: "RM", USD: "US$", GBP: "£", EUR: "€"};
+const CUR_ORDER = ["SGD", "MYR", "USD", "GBP", "EUR"];
+let dispCur = "SGD";
+function curSymbol(c) { return CUR_SYMBOL[c] || (c + " "); }
+function curRates() { return (typeof store !== "undefined" && store.networth && store.networth.fx) || {}; }
+/** Currencies the switch offers: SGD plus every currency with a rate. */
+function curChoices() {
+  const fx = curRates();
+  const have = Object.keys(fx).filter((c) => c !== "SGD" && +fx[c] > 0);
+  return ["SGD", ...CUR_ORDER.filter((c) => have.includes(c)), ...have.filter((c) => !CUR_ORDER.includes(c)).sort()];
+}
+/** The display currency in effect and its rate (SGD per unit). */
+function curNow() {
+  const r = +curRates()[dispCur];
+  return dispCur !== "SGD" && r > 0 ? {cur: dispCur, rate: r} : {cur: "SGD", rate: 1};
+}
+/** Rewrite "S$1,234" amounts inside server-written sentences. */
+function fxText(s) {
+  const {cur, rate} = curNow();
+  if (cur === "SGD" || s == null) return s;
+  return String(s).replace(/S\$(-?[\d,]+(?:\.\d+)?)/g, (m, n) => {
+    const v = parseFloat(n.replace(/,/g, "")) / rate;
+    const dp = n.includes(".") ? n.split(".")[1].length : 0;
+    return curSymbol(cur) + v.toLocaleString("en-SG", {minimumFractionDigits: dp, maximumFractionDigits: dp});
+  });
+}
+
 function money(v, opts = {}) {
   if (v == null || Number.isNaN(v)) return "–";
+  let cur = opts.cur;
+  if (!cur) { const d = curNow(); cur = d.cur; v = v / d.rate; }
   const dp = opts.dp ?? 0;
   const abs = Math.abs(v);
   let body;
@@ -66,13 +99,13 @@ function money(v, opts = {}) {
   else if (opts.compact && abs >= 1e4) body = (abs / 1e3).toFixed(abs >= 1e5 ? 0 : 1) + "k";
   else body = abs.toLocaleString("en-SG", {minimumFractionDigits: dp, maximumFractionDigits: dp});
   const sign = v < 0 ? "-" : opts.sign && v > 0 ? "+" : "";
-  return sign + (opts.cur === "MYR" ? "RM" : "S$") + body;
+  return sign + curSymbol(cur) + body;
 }
 /** Money as markup: quiet currency prefix and cents, tabular digits. */
 function mhtml(v, opts = {}) {
   if (v == null || Number.isNaN(v)) return '<span class="money">–</span>';
   const txt = money(v, opts);
-  const m = txt.match(/^([+-]?)(S\$|RM)(.*?)(\.\d+)?$/);
+  const m = txt.match(/^([+-]?)(S\$|RM|US\$|£|€|[A-Z]{3} )(.*?)(\.\d+)?$/);
   if (!m) return `<span class="money">${esc(txt)}</span>`;
   return `<span class="money">${m[1]}<span class="cur">${m[2]}</span>${m[3]}${m[4] ? `<span class="dec">${m[4]}</span>` : ""}</span>`;
 }
@@ -289,6 +322,22 @@ const pref = {
   set(k, v) { try { localStorage.setItem("nw-" + k, v); } catch (e) {} },
 };
 let hidden = pref.get("hide", "0") === "1";
+dispCur = pref.get("cur", "SGD");
+function applyCur() {
+  const b = $("#curBtn");
+  if (!b) return;
+  const {cur} = curNow();
+  b.textContent = cur;
+  b.title = "Show amounts in another currency (now " + cur + ")";
+  b.setAttribute("aria-label", b.title);
+  b.hidden = curChoices().length < 2;
+}
+function setCur(c) {
+  dispCur = c;
+  pref.set("cur", c);
+  applyCur();
+  route();
+}
 function applyHidden() {
   document.body.classList.toggle("hide-amounts", hidden);
   const b = $("#hideBtn");
@@ -574,6 +623,7 @@ async function route() {
   }
   if (seq !== renderSeq) return;
   renderNav(nav);
+  applyCur();
   view.classList.remove("page-enter");
   void view.offsetWidth;
   view.classList.add("page-enter");
@@ -688,7 +738,7 @@ async function viewHome(view) {
     <section class="card" id="homeSpend"><div class="card-head"><h2>Spending this month</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div><div class="skeleton"></div></section>
     ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
       ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile" style="--c:var(--accent)">${icon("info")}</span>
-        <span class="body" style="white-space:normal"><span class="small ink2" style="white-space:normal">${esc(nt.text)}</span></span>${icon("chev", "chev")}</a>`).join("")}
+        <span class="body" style="white-space:normal"><span class="small ink2" style="white-space:normal">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}
     </section>` : ""}
   </div>`;
 
@@ -1399,7 +1449,7 @@ async function viewInsights(view) {
   <section class="card" id="fcCard"><div class="skeleton"></div></section>
   ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
     ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile" style="--c:var(--accent)">${icon("info")}</span>
-      <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(nt.text)}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
+      <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
   <p class="tiny muted" style="margin:14px 6px">Facts from your own figures, not advice.</p>`;
   $$("#emSeg button").forEach((b) => b.onclick = () => saveSetting({action: "insights", emergency_months: +b.dataset.m}, "Emergency fund: " + b.dataset.m + " months"));
   const drawFc = async () => {
@@ -1551,6 +1601,9 @@ async function viewSettings(view) {
       <div class="row between"><div><b>Hide amounts</b><div class="small muted">Blur figures when someone is looking</div></div>
       <div class="segmented" id="hdSeg"><button data-h="0" class="${hidden ? "" : "on"}">Show</button><button data-h="1" class="${hidden ? "on" : ""}">Hide</button></div></div>
       <div class="divider"></div>
+      <div class="row between"><div><b>Currency</b><div class="small muted">Amounts shown in this currency, at today's rates</div></div>
+      <div class="segmented" id="curSeg">${curChoices().map((c) => `<button data-c="${c}" class="${curNow().cur === c ? "on" : ""}">${c}</button>`).join("")}</div></div>
+      <div class="divider"></div>
       <div class="row between"><div><b>Install as an app</b><div class="small muted">Add it to your home screen</div></div>
       <button class="btn" id="installBtn">Install</button></div>
       <div class="divider"></div>
@@ -1563,6 +1616,7 @@ async function viewSettings(view) {
     <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Plan.</p>`;
   $$("#thSeg button").forEach((b) => b.onclick = () => { applyTheme(b.dataset.t); $$("#thSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#hdSeg button").forEach((b) => b.onclick = () => { hidden = b.dataset.h === "1"; pref.set("hide", hidden ? "1" : "0"); applyHidden(); $$("#hdSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
+  $$("#curSeg button").forEach((b) => b.onclick = () => setCur(b.dataset.c));
   getJSON("/version").then((v) => { $("#appVersion").textContent = v.version + " · updates install by themselves"; }).catch(() => { $("#appVersion").textContent = "unknown"; });
   $("#checkUpd").onclick = () => checkForUpdate(true);
   $("#tokenBtn").onclick = async () => {
@@ -1652,6 +1706,10 @@ window.addEventListener("popstate", route);
 window.addEventListener("scroll", () => $("#topbar").classList.toggle("scrolled", window.scrollY > 4), {passive: true});
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window._bip = e; });
 $("#hideBtn").onclick = () => { hidden = !hidden; pref.set("hide", hidden ? "1" : "0"); applyHidden(); };
+$("#curBtn").onclick = () => {
+  const list = curChoices();
+  setCur(list[(list.indexOf(curNow().cur) + 1) % list.length]);
+};
 $("#reloadBtn").innerHTML = icon("refresh");
 $("#reloadBtn").onclick = async () => {
   try { await loadCore(true); toast("Data read just now"); route(); }
