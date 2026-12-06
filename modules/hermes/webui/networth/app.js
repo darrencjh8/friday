@@ -645,7 +645,7 @@ async function viewHome(view) {
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(sp.budgeted)}<br>budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      <div class="list" style="margin-top:8px">${sp.categories.filter((c) => c.spent > 0).slice(0, 4).map((c) => `<div class="item plain" style="min-height:46px;padding-top:8px;padding-bottom:8px">
+      <div class="list" style="margin-top:8px">${sp.categories.filter((c) => c.spent > 0 && (c.kind || "variable") === "variable").slice(0, 4).map((c) => `<div class="item plain" style="min-height:46px;padding-top:8px;padding-bottom:8px">
         <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.spent)}</span></div>`).join("") || `<p class="muted small">Nothing spent yet this month.</p>`}</div>`;
   } catch (e) {
     $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending</h2></div><p class="muted small">Could not load spending (${esc(e.message)}).</p>`;
@@ -898,28 +898,8 @@ async function viewSpending(view) {
           <div class="stat"><div class="label">Income</div><div class="value">${mhtml(sp.income)}</div></div>
         </div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
-        <p class="tiny muted" style="margin:6px 0 0">Day-to-day spending only. Commitments are counted separately below; money put into investments, transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
+        <p class="tiny muted" style="margin:6px 0 0">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
       </section>
-      <div class="grid-2">
-        <section class="card">
-          <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
-          <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
-            ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
-          ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
-          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
-          <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
-          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
-          ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
-            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
-          <div class="divider"></div>
-          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2></div>
-          ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
-            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
-        </section>
-      </div>
       ${sp.uncategorised.count ? `<button class="notice warn" id="uncat" style="width:100%;border:0;text-align:left;cursor:pointer">${icon("alert")}<div><b>${sp.uncategorised.count} transaction${sp.uncategorised.count > 1 ? "s" : ""} not categorised</b> (${amt(sp.uncategorised.total)}). They are not in the totals until they get a category in Actual.</div></button>` : ""}
       <div class="grid-2">
         <section class="card flush"><div class="card-head"><h2>Variable spending by category</h2><span class="small muted">spent / budget</span></div>
@@ -934,11 +914,16 @@ async function viewSpending(view) {
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
             ${state.category && state.category !== "__uncategorised__" ? (() => {
               const c = sp.categories.find((x) => x.name === state.category) ||
-                (sp.investment_categories || []).find((x) => x.name === state.category);
+                (sp.investment_categories || []).find((x) => x.name === state.category) ||
+                (sp.excluded_categories || []).find((x) => x.name === state.category);
+              const others = [...new Set([...sp.categories, ...(sp.investment_categories || []), ...(sp.excluded_categories || [])]
+                .map((x) => x.name))].filter((x) => x !== state.category && !(sp.merged || {})[x]).sort();
               const k = c ? c.kind : "variable";
               return `<div class="row between wrap" style="margin-top:12px;gap:8px"><span class="small"><b>Counts as</b>${c && c.kind_set ? "" : ` <span class="muted">(from its group ${esc(c ? c.group : "")})</span>`}</span>
-                <div class="segmented" id="catKind">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
-                ${c && c.kind_set ? `<button class="btn" id="catKindReset" style="margin-top:8px;min-height:34px">Use its group's setting</button>` : ""}`;
+                <div class="segmented" id="catKind">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"], ["excluded", "Not spending"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+                ${c && c.kind_set ? `<button class="btn" id="catKindReset" style="margin-top:8px;min-height:34px">Use its group's setting</button>` : ""}
+                ${c && !Object.values(sp.merged || {}).includes(state.category) ? `<div class="row between wrap" style="margin-top:12px;gap:8px"><span class="small"><b>Merge into</b> <span class="muted">(same bill under another name)</span></span>
+                  <select class="search" id="catMerge" style="height:38px;max-width:220px"><option value="">Choose a category…</option>${others.map((o) => `<option>${esc(o)}</option>`).join("")}</select></div>` : ""}`;
             })() : ""}
             ${state.category && state.category !== "__uncategorised__" ? `<label class="row small" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="sharedCat" ${(sp.shared || []).includes(state.category) ? "checked" : ""}> Shared with housemates: count their repayments in the month of the bill</label>` : ""}
           </div>
@@ -948,6 +933,34 @@ async function viewSpending(view) {
             <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.sgd, {dp: 2, sign: t.amount > 0})}</span>
             ${t.currency !== "SGD" ? `<span class="sub">${money(t.amount, {dp: 2, cur: t.currency})}</span>` : ""}</span></div>`).join("")).join("") || `<p class="muted small" style="padding:0 18px 12px">No transactions match.</p>`}
           ${sp.pages > 1 ? `<div class="pager"><button class="btn" id="pgPrev" ${sp.page <= 1 ? "disabled" : ""}>Newer</button><span class="small muted">Page ${sp.page} of ${sp.pages}</span><button class="btn" id="pgNext" ${sp.page >= sp.pages ? "disabled" : ""}>Older</button></div>` : ""}
+        </section>
+      </div>
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
+          <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
+            ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
+          ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
+          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
+          <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
+          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
+          ${(sp.excluded_categories || []).length ? `<div class="divider"></div>
+          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Not counted</h2><span class="small muted">money that funds spending booked elsewhere</span></div>
+          <div class="list">${sp.excluded_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
+          ${Object.keys(sp.merged || {}).length ? `<div class="divider"></div>
+          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Merged categories</h2></div>
+          ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
+            <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
+          <div class="divider"></div>
+          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2></div>
+          ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
+            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
         </section>
       </div>`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
@@ -960,6 +973,16 @@ async function viewSpending(view) {
       } catch (e) { toast(e.message); }
     };
     $$("#catKind button").forEach((b) => b.onclick = () => setCatKind(b.dataset.kind));
+    const setMerge = async (name, into) => {
+      try {
+        await postJSON("/settings", {action: "category_merge", name, into});
+        toast(into ? name + " now counts as " + into : name + " is its own category again");
+        if (into && state.category === name) state.category = into;
+        load();
+      } catch (e) { toast(e.message); }
+    };
+    if ($("#catMerge")) $("#catMerge").onchange = (e) => { if (e.target.value) setMerge(state.category, e.target.value); };
+    $$("[data-unmerge]").forEach((b) => b.onclick = () => setMerge(b.dataset.unmerge, null));
     if ($("#catKindReset")) $("#catKindReset").onclick = () => setCatKind(null);
     $$("[data-group] button").forEach((b) => b.onclick = async () => {
       const group = b.parentElement.dataset.group;

@@ -639,9 +639,7 @@ def insight_notes(model, details, history, benchmark=None):
     spending = (details or {}).get("__spending__") or _cache.get("spending")
     if spending:
         cfg = load_config()
-        opts = {"shared": cfg.get("shared_categories") or (),
-                "kinds": cfg.get("group_kinds") or {},
-                "category_kinds": cfg.get("category_kinds") or {}}
+        opts = spending_options(cfg)
         this_p = spending_projection(spending["ledger"], spending["budgets"],
                                      spending["rates"], this_month, today,
                                      **opts)
@@ -881,7 +879,11 @@ def attribute_shared(ledger, shared, window_days=31):
     return moved
 
 
-SPEND_KINDS = ("variable", "commitment", "investment")
+# "excluded": money that only funds spending recorded elsewhere (e.g. a
+# category that sends money to the other budget, where the real bills are
+# booked); it is neither spending nor investment.
+SPEND_KINDS = ("variable", "commitment", "investment", "excluded")
+KIND_ERROR = "kind must be variable, commitment, investment or excluded"
 
 
 def group_kind(group, kinds=None):
@@ -904,17 +906,66 @@ def group_kind(group, kinds=None):
     return "variable"
 
 
+def merge_categories(ledger, budgets, merge):
+    """The ledger and budgets with merged categories renamed.
+
+    merge: {category: category it is counted under}, e.g. two budgets'
+    names for the same bill. Pure: returns new lists, never mutates.
+    """
+    merge = {k: v for k, v in (merge or {}).items()
+             if isinstance(k, str) and isinstance(v, str) and k != v}
+    if not merge:
+        return ledger, budgets
+    new_ledger = []
+    for line in ledger:
+        into = merge.get(line.get("category"))
+        new_ledger.append(dict(line, category=into) if into else line)
+    new_budgets = []
+    for entry in budgets:
+        by_month = {}
+        for month, cats in (entry[1] or {}).items():
+            out = {}
+            for name, amount in (cats or {}).items():
+                key = merge.get(name, name)
+                out[key] = out.get(key, 0.0) + amount
+            by_month[month] = out
+        rest = list(entry[2:])
+        if rest:
+            groups = {}
+            for name, grp in (rest[0] or {}).items():
+                groups.setdefault(merge.get(name, name), grp)
+            # the target keeps its own group when it has one
+            for name, grp in (rest[0] or {}).items():
+                if name not in merge:
+                    groups[name] = grp
+            rest[0] = groups
+        new_budgets.append((entry[0], by_month, *rest))
+    return new_ledger, new_budgets
+
+
+def spending_options(config):
+    """Keyword options for spending_projection from the settings file."""
+    return {"shared": config.get("shared_categories") or (),
+            "kinds": config.get("group_kinds") or {},
+            "category_kinds": config.get("category_kinds") or {},
+            "merge": config.get("category_merge") or {}}
+
+
 def spending_projection(ledger, budgets, rates, month, today,
                         category="", query="", page=1, months_back=12,
-                        shared=(), kinds=None, category_kinds=None):
+                        shared=(), kinds=None, category_kinds=None,
+                        merge=None):
     """One month of spending in SGD: variable, commitments, investments.
 
     budgets: [(currency, {month: {category: budgeted}}, {category: group})].
     Each category's group decides its kind (group_kind). Investment lines
     are left out of spending and only reported as "invested". A budget's
     money sent to another budget is taken off its budgeted amount for that
-    category, so a ringgit is budgeted only once.
+    category, so a ringgit is budgeted only once. Categories in `merge`
+    are counted under the category they are merged into; "excluded"
+    categories are left out and only listed.
     """
+    ledger, budgets = merge_categories(ledger, budgets, merge)
     cat_group = {}
     for entry in budgets:
         if len(entry) > 2:
@@ -948,6 +999,7 @@ def spending_projection(ledger, budgets, rates, month, today,
     spent, prev_spent, counts = {}, {}, {}
     invested = 0.0
     invested_by_cat = {}
+    excluded_by_cat = {}
     prev_to_date = 0.0
     # The same day of the previous month (clamped), for a fair comparison
     # while the month is still running.
@@ -965,6 +1017,12 @@ def spending_projection(ledger, budgets, rates, month, today,
         if line["kind"] == "invest":
             if m == month:
                 invested += -v
+            continue
+        if line["kind"] == "expense" and kind_of(line["category"]) == \
+                "excluded":
+            if m == month:
+                excluded_by_cat[line["category"]] = (
+                    excluded_by_cat.get(line["category"], 0.0) - v)
             continue
         if line["kind"] == "expense" and kind_of(line["category"]) == \
                 "investment":
@@ -1017,7 +1075,7 @@ def spending_projection(ledger, budgets, rates, month, today,
                 budgeted[name] = budgeted.get(name, 0.0) + own * rate
     names = {n for n in set(spent) | {n for n, b in budgeted.items()
                                        if b > 0.5}
-             if kind_of(n) != "investment"}
+             if kind_of(n) not in ("investment", "excluded")}
     cats = []
     for name in names:
         cats.append({"name": name, "spent": round(spent.get(name, 0.0), 2),
@@ -1066,6 +1124,13 @@ def spending_projection(ledger, budgets, rates, month, today,
              "group": cat_group.get(n, ""), "kind_set": n in category_kinds}
             for n, a in sorted(invested_by_cat.items(),
                                key=lambda kv: -abs(kv[1]))],
+        "excluded_categories": [
+            {"name": n, "amount": round(a, 2), "kind": "excluded",
+             "group": cat_group.get(n, ""), "kind_set": n in category_kinds}
+            for n, a in sorted(excluded_by_cat.items(),
+                               key=lambda kv: -abs(kv[1]))],
+        "merged": {k: v for k, v in (merge or {}).items()
+                   if isinstance(k, str) and isinstance(v, str)},
         "prev_spent": by_kind(prev_spent, "variable"),
         "prev_commitments": by_kind(prev_spent, "commitment"),
         "prev_spent_to_date": round(prev_to_date, 2),
@@ -1656,7 +1721,7 @@ def apply_settings_update(config, payload, known_keys=None):
         if not isinstance(group, str) or not group or len(group) > 120:
             raise ValueError("group required")
         if kind not in SPEND_KINDS and kind is not None:
-            raise ValueError("kind must be variable, commitment or investment")
+            raise ValueError(KIND_ERROR)
         kinds = dict(new.get("group_kinds") or {})
         if kind is None:
             kinds.pop(group, None)
@@ -1670,13 +1735,33 @@ def apply_settings_update(config, payload, known_keys=None):
         if not isinstance(name, str) or not name or len(name) > 120:
             raise ValueError("name required")
         if kind not in SPEND_KINDS and kind is not None:
-            raise ValueError("kind must be variable, commitment or investment")
+            raise ValueError(KIND_ERROR)
         kinds = dict(new.get("category_kinds") or {})
         if kind is None:
             kinds.pop(name, None)
         else:
             kinds[name] = kind
         new["category_kinds"] = kinds
+        return new
+    if action == "category_merge":
+        name, into = payload.get("name"), payload.get("into")
+        if not isinstance(name, str) or not name or len(name) > 120:
+            raise ValueError("name required")
+        if into is not None and (not isinstance(into, str) or not into
+                                 or len(into) > 120 or into == name):
+            raise ValueError("into must be another category")
+        merge = dict(new.get("category_merge") or {})
+        if into is None:
+            merge.pop(name, None)
+        else:
+            if name in merge.values():
+                raise ValueError("%s already has categories merged into it"
+                                 % name)
+            if into in merge:
+                raise ValueError("%s is itself merged into %s"
+                                 % (into, merge[into]))
+            merge[name] = into
+        new["category_merge"] = merge
         return new
     if action == "insights":
         months = payload.get("emergency_months")
@@ -1988,7 +2073,6 @@ def insights_projection(model, spending, config, have, owe):
     except (KeyError, ValueError):
         today = today_local()
     groups = model.get("groups") or {}
-    shared = config.get("shared_categories") or ()
     months = []
     if spending and spending.get("ledger"):
         this_month = today.strftime("%Y-%m")
@@ -1996,10 +2080,7 @@ def insights_projection(model, spending, config, have, owe):
             m = _shift_month(this_month, -i)
             p = spending_projection(spending["ledger"], spending["budgets"],
                                     spending["rates"], m, today,
-                                    shared=shared,
-                                    kinds=config.get("group_kinds") or {},
-                                    category_kinds=config.get(
-                                        "category_kinds") or {})
+                                    **spending_options(config))
             if p["month"] == m:
                 # Living costs = variable spending plus commitments; money
                 # put into investments is not spending.
@@ -2620,10 +2701,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     q.get("month", [""])[0],
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
-                    shared=load_config().get("shared_categories") or (),
-                    kinds=load_config().get("group_kinds") or {},
-                    category_kinds=load_config().get("category_kinds")
-                    or {}))
+                    **spending_options(load_config())))
             elif path == "/api/benchmark":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
