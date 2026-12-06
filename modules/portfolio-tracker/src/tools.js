@@ -680,9 +680,16 @@ export class ToolRegistry {
                 // other types, so their hashes are byte-identical to before.
                 const sharesComponent = args.type === "DeliveryInbound"
                     ? String(Math.round(args.shares * 1e8)) : "";
+                // Portfolio component: DeliveryInbound only, so the same
+                // delivery to a second portfolio is a distinct dedup entry.
+                // Empty for all other types, so their hashes are
+                // byte-identical to before.
+                const portfolioComponent = args.type === "DeliveryInbound"
+                    ? (args._portfolio_id || "") : "";
                 if (this._dedup && this._dedup.check(
                     args.date, amountCents, args.account_id,
                     args.security_id || "", args.type, sharesComponent,
+                    portfolioComponent,
                 )) {
                     return {
                         status: "duplicate",
@@ -709,6 +716,7 @@ export class ToolRegistry {
                         args.date, amountCents, args.account_id,
                         result.transaction_id || "",
                         args.security_id || "", args.type, sharesComponent,
+                        portfolioComponent,
                     );
                 }
                 return result;

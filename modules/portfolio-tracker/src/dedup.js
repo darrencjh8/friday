@@ -10,13 +10,14 @@ import { dirname } from 'path';
 
 /**
  * Compute a deterministic hash for a transaction.
- * The optional shares component is appended only when non-empty, so the
- * payload — and therefore the hash — of every pre-upgrade entry is
- * byte-identical to the 5-field form.
+ * The optional shares and portfolio components are appended only when
+ * non-empty, so the payload — and therefore the hash — of every
+ * pre-upgrade entry is byte-identical to the 5-field form.
  */
-export function computeHash(date, amountCents, accountId, securityId = '', txnType = '', shares = '') {
+export function computeHash(date, amountCents, accountId, securityId = '', txnType = '', shares = '', portfolioId = '') {
   let payload = `${date}|${amountCents}|${accountId}|${securityId || ''}|${txnType}`;
   if (shares !== '') payload += `|${shares}`;
+  if (portfolioId !== '') payload += `|${portfolioId}`;
   return createHash('sha256').update(payload).digest('hex');
 }
 
@@ -49,8 +50,8 @@ export class DedupJournal {
    * Check if a transaction already exists.
    * @returns {boolean}
    */
-  check(date, amountCents, accountId, securityId = '', txnType = '', shares = '') {
-    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares);
+  check(date, amountCents, accountId, securityId = '', txnType = '', shares = '', portfolioId = '') {
+    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares, portfolioId);
     const row = this._db.prepare('SELECT 1 FROM dedup_journal WHERE hash = ?').get(hash);
     return row !== undefined;
   }
@@ -58,8 +59,8 @@ export class DedupJournal {
   /**
    * Record a transaction in the dedup journal.
    */
-  record(date, amountCents, accountId, correlationId, securityId = '', txnType = '', shares = '') {
-    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares);
+  record(date, amountCents, accountId, correlationId, securityId = '', txnType = '', shares = '', portfolioId = '') {
+    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares, portfolioId);
     this._db.prepare(`
       INSERT OR IGNORE INTO dedup_journal
         (hash, correlation_id, date, amount_cents, account_id, security_id, type)

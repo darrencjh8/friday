@@ -169,6 +169,12 @@ Rules:
   a quantity that rounds to 0 shares is rejected.
 - Duplicates: same security, date, and quantity is a duplicate and is
   rejected; a different quantity on the same day is a separate delivery.
+  The duplicate scope is per portfolio for deliveries — the same delivery
+  to a second portfolio inserts, while an identical repeat in the same
+  portfolio is still rejected as a duplicate.
+- `check_duplicate` takes no portfolio (or shares) and therefore cannot
+  confirm or deny a DeliveryInbound duplicate — use the insert path's
+  `{ status: "duplicate" }` result instead.
 
 Limitations:
 
