@@ -238,7 +238,7 @@ function mismatchPrompt(only) {
   const lines = [
     "Use your networth-mirrors skill.",
     "",
-    `The net worth app (data read ${n.generated_at || n.as_of}) found ${bad.length + other.length} mismatch${bad.length + other.length > 1 ? "es" : ""} between copies of the same money. The counted copy is the source of truth unless it looks out of date. Rule: money counts from its own currency, in the app made for that kind of account (Portfolio Performance for holdings, the Actual budget in that currency for balances).`,
+    `The net worth app (data read ${n.generated_at || n.as_of}) found ${bad.length + other.length} mismatch${bad.length + other.length > 1 ? "es" : ""} between copies of the same money. Rule: money counts from its own currency, in the app made for that kind of account (Portfolio Performance for holdings, the Actual budget in that currency for balances).`,
     "",
   ];
   bad.forEach((r, i) => {
@@ -256,7 +256,7 @@ function mismatchPrompt(only) {
     other.forEach((c) => lines.push(`- ${c.label}: ${plainAmt(c.a, "SGD")} [${c.a_keys.join(", ")}] vs ${plainAmt(c.b, "SGD")} [${c.b_keys.join(", ")}]`));
     lines.push("");
   }
-  lines.push("For each one, find the cause, then propose the fixes as one table and wait for my OK before writing anything. Afterwards refresh the app and tell me what is still off.");
+  lines.push("Don't guess which side is right or why. Check the wiki for what you already know about these accounts, then ask me for the statements or figures you need, all in one message. Once I've answered, propose the fixes as one table and wait for my OK before writing anything. Record what you learn in the wiki, then refresh the app and tell me what is still off.");
   return lines.join("\n");
 }
 function askFriday(r) {
