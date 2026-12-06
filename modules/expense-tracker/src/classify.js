@@ -5,6 +5,7 @@
 
 import OpenAI from "openai";
 import { extractEmailContent } from "./extractors.js";
+import { isShopeeOrderEmail, isShopeePaymentConfirmation } from "./shopee.js";
 import { logger } from "./logging.js";
 import { fromResponses, toResponsesInput } from "./llm-responses.js";
 
@@ -52,6 +53,12 @@ export async function classifyEmail(rawEmail, subject, sender, config) {
         } catch {
             body = String(rawEmail || "");
         }
+        // A Shopee payment confirmation is a transaction and every other Shopee
+        // order email is not: decided from the body, before the model, so the
+        // model can neither drop a confirmation nor let a shipped/refund email
+        // through to booking.
+        if (isShopeePaymentConfirmation(body)) return "transaction";
+        if (isShopeeOrderEmail(body)) return "skip";
         const text = [
             `Subject: ${subject}`,
             `From: ${sender}`,

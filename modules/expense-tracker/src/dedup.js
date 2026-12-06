@@ -104,6 +104,15 @@ export class DedupJournal {
         booked_at TEXT NOT NULL
       )
     `);
+        // One row per booked marketplace order, so a re-forwarded confirmation is
+        // recognised by its order ID. An amount lookback cannot tell two real
+        // orders of the same amount apart.
+        this._db.exec(`
+      CREATE TABLE IF NOT EXISTS order_refs (
+        ref TEXT PRIMARY KEY,
+        booked_at TEXT NOT NULL
+      )
+    `);
         this._db.exec(`
       CREATE TABLE IF NOT EXISTS transfer_journal (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,6 +183,20 @@ export class DedupJournal {
             )
             .get(since, until, amountCents, accountId);
         return !!row;
+    }
+
+    /** True when any of these order references was already booked. */
+    hasOrderRef(refs) {
+        const stmt = this._db.prepare("SELECT 1 FROM order_refs WHERE ref = ? LIMIT 1");
+        return (refs || []).some((ref) => !!stmt.get(String(ref)));
+    }
+
+    recordOrderRefs(refs) {
+        const stmt = this._db.prepare(
+            "INSERT OR IGNORE INTO order_refs (ref, booked_at) VALUES (?, ?)",
+        );
+        const at = new Date().toISOString();
+        for (const ref of refs || []) stmt.run(String(ref), at);
     }
 
     record(date, amountCents, accountId, payeeName) {
