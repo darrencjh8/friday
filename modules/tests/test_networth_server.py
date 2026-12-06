@@ -2041,3 +2041,60 @@ class MergeAndExcludedTests(unittest.TestCase):
         ok = m.apply_settings_update(
             {}, {"action": "category_kind", "name": "X", "kind": "excluded"})
         self.assertEqual(ok["category_kinds"], {"X": "excluded"})
+
+
+class FundingTransferTests(unittest.TestCase):
+    """Money for the other budget is not spent twice."""
+
+    def setUp(self):
+        self.m = load_module()
+        self.today = dt.date(2026, 3, 20)
+        groups = [{"name": "Living", "categories": [
+            {"id": "fam", "name": "Family"}, {"id": "food", "name": "Food"}]}]
+        self.meta = self.m.category_meta(
+            {"2026-03": {"categoryGroups": groups}})
+        self.accts = [{"id": "bank", "name": "Bank"},
+                      {"id": "mb", "name": "MY Backup"}]
+        self.payees = {"to": "Ryt (My MYR)", "fam": "Family", "shop": "Shop"}
+
+    def lines(self, txns, funding=()):
+        return self.m.spending_lines("My SGD", "SGD", self.accts, txns,
+                                     self.payees, self.meta, ["My MYR"],
+                                     self.today, funding)
+
+    def test_split_to_other_budget_counts_whole_split(self):
+        txn = {"id": "s", "account": "bank", "date": "2026-03-01",
+               "amount": -700, "payee": "to", "subtransactions": [
+                   {"amount": -500, "category": "fam", "payee": "fam"},
+                   {"amount": -200, "category": "food", "payee": "shop"}]}
+        kinds = [(l["kind"], l["amount"]) for l in self.lines([txn])]
+        self.assertEqual(kinds, [("to_budget", -5.0), ("to_budget", -2.0)])
+        # Without the other budget as parent payee the lines are spending.
+        txn["payee"] = "shop"
+        kinds = [l["kind"] for l in self.lines([txn])]
+        self.assertEqual(kinds, ["expense", "expense"])
+
+    def test_funding_account_lines_are_not_spending(self):
+        txns = [{"id": "a", "account": "mb", "date": "2026-03-02",
+                 "amount": -165, "payee": "fam", "category": "fam"},
+                {"id": "b", "account": "bank", "date": "2026-03-02",
+                 "amount": -100, "payee": "fam", "category": "fam"}]
+        got = {(l["account"], l["kind"]) for l in self.lines(
+            txns, ["actual:My SGD:MY Backup"])}
+        self.assertEqual(got, {("MY Backup", "to_budget"),
+                               ("Bank", "expense")})
+
+    def test_funding_setting(self):
+        new = self.m.apply_settings_update(
+            {}, {"action": "funding_account", "key": "actual:B:MY Backup",
+                 "funding": True})
+        self.assertEqual(new["funding_accounts"], ["actual:B:MY Backup"])
+        back = self.m.apply_settings_update(
+            new, {"action": "funding_account", "key": "actual:B:MY Backup",
+                  "funding": False})
+        self.assertEqual(back["funding_accounts"], [])
+        for bad in ({"key": "pp:x", "funding": True},
+                    {"key": "actual:B:x", "funding": "yes"}):
+            with self.assertRaises(ValueError):
+                self.m.apply_settings_update(
+                    {}, dict(bad, action="funding_account"))
