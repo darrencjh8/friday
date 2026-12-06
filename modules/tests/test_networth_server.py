@@ -1895,6 +1895,25 @@ class SpendingKindTests(unittest.TestCase):
                 for c in y["categories"]}
         self.assertEqual(cats, {"Food": (330.0, 500.0), "Fun": (50.0, 100.0)})
         self.assertEqual(y["categories"][0]["name"], "Food")
+        # Averages leave out the running month (March): Jan + Feb only.
+        self.assertEqual(y["avg_basis"], "completed")
+        self.assertEqual((y["avg_months"], y["avg_from"], y["avg_to"]),
+                         (2, "2026-01", "2026-02"))
+        self.assertAlmostEqual(y["avg_month"], 175.0)
+        self.assertAlmostEqual(y["avg_budget_month"], 350.0)  # Feb only
+        avgs = {c["name"]: c["avg"] for c in y["categories"]}
+        self.assertEqual(avgs, {"Food": 150.0, "Fun": 25.0})
+
+    def test_spending_ytd_average_in_january_uses_month_so_far(self):
+        ledger = [{"date": "2026-01-05", "amount": -120, "kind": "expense",
+                   "category": "Food", "group": "Essential", "budget": "B",
+                   "currency": "SGD", "payee": "", "notes": "",
+                   "account": "x"}]
+        y = self.m.spending_ytd(ledger, [], {}, dt.date(2026, 1, 10))
+        self.assertEqual(y["avg_basis"], "running")
+        self.assertEqual(y["avg_months"], 1)
+        self.assertAlmostEqual(y["avg_month"], 120.0)
+        self.assertIsNone(y["avg_budget_month"])
 
     def test_group_kind_setting(self):
         new = self.m.apply_settings_update(
