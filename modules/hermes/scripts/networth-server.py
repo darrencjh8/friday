@@ -1299,11 +1299,16 @@ def spending_ytd(ledger, budgets, rates, today, **options):
     budget). The running month counts its full budget. Months before the
     budgets read (SPEND_MONTHS) have spending but no budget, flagged in
     `budget_months`.
+
+    Averages per month (`avg_month`, `avg_budget_month`, each category's
+    `avg`) use only the completed months, since the running month is
+    partial; in January, with none completed, they use January so far.
+    `avg_basis` names which.
     """
     this_month = today.strftime("%Y-%m")
     year = today.strftime("%Y")
     months = ["%s-%02d" % (year, m) for m in range(1, today.month + 1)]
-    spent, budgeted = {}, {}
+    spent, budgeted, done_spent = {}, {}, {}
     total_spent = total_budgeted = 0.0
     budget_months = 0
     per_month = []
@@ -1323,16 +1328,35 @@ def spending_ytd(ledger, budgets, rates, today, **options):
             if c["kind"] != "variable":
                 continue
             spent[c["name"]] = spent.get(c["name"], 0.0) + c["spent"]
+            if m != this_month:
+                done_spent[c["name"]] = (done_spent.get(c["name"], 0.0)
+                                         + c["spent"])
             budgeted[c["name"]] = (budgeted.get(c["name"], 0.0)
                                    + c["budgeted"])
+    done = [pm for pm in per_month if pm["month"] != this_month]
+    if done:
+        basis, avg_src, by_cat = "completed", done, done_spent
+    else:
+        basis, avg_src, by_cat = "running", per_month, spent
+    n_avg = len(avg_src)
+    budgeted_src = [pm["budgeted"] for pm in avg_src if pm["budgeted"] > 0]
+
+    def avg(total, count):
+        return round(total / count, 2) if count else None
     cats = [{"name": n, "spent": round(spent.get(n, 0.0), 2),
-             "budgeted": round(budgeted.get(n, 0.0), 2)}
+             "budgeted": round(budgeted.get(n, 0.0), 2),
+             "avg": avg(by_cat.get(n, 0.0), n_avg)}
             for n in set(spent) | set(budgeted)]
     cats.sort(key=lambda c: (-c["spent"], -c["budgeted"], c["name"]))
     return {"year": year, "from": months[0], "to": this_month,
             "spent": round(total_spent, 2),
             "budgeted": round(total_budgeted, 2),
             "budget_months": budget_months, "months": per_month,
+            "avg_month": avg(sum(pm["spent"] for pm in avg_src), n_avg),
+            "avg_budget_month": avg(sum(budgeted_src), len(budgeted_src)),
+            "avg_months": n_avg, "avg_basis": basis,
+            "avg_from": avg_src[0]["month"] if avg_src else None,
+            "avg_to": avg_src[-1]["month"] if avg_src else None,
             "categories": cats}
 
 

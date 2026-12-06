@@ -328,6 +328,19 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .stat { background: var(--surface-2); border-radius: 15px; padding: 12px 14px; min-width: 0; }
 .stat .label { font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat .value { font: 700 17px/1.3 var(--font-display); margin-top: 3px; letter-spacing: -.015em; white-space: nowrap; }
+.stats.wrap-labels .label { white-space: normal; line-height: 1.3; }
+
+/* Home spending cards: category table with aligned amount columns. */
+.cat-table { margin-top: 16px; font-variant-numeric: tabular-nums; }
+.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px; gap: 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+.cat-row.head { border-top: 0; padding: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.cat-row .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cat-row .v { text-align: right; white-space: nowrap; font-weight: 650; }
+.cat-row.head .v { font-weight: 600; }
+.cat-row .v.dim { color: var(--ink-3); font-weight: 500; }
+.cat-more { display: block; margin: 6px 0 -4px auto; padding: 6px 0; background: none; border: 0; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.cat-more:hover { text-decoration: underline; }
+@media (max-width: 380px) { .cat-row { grid-template-columns: minmax(0, 1fr) 76px 84px; gap: 8px; } }
 
 /* ---------- bars ---------- */
 
