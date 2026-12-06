@@ -207,13 +207,8 @@ async function saveSetting(body, msg) {
     route();
   } catch (e) { toast(e.message); }
 }
-function askFriday(r) {
-  const a = r.action || {};
-  const text = r.refresh_mode === "manual"
-    ? `Please help me reconcile ${r.name} in Actual. The balance in the app today is S$… (I will send a screenshot).`
-    : r.source === "Actual"
-      ? `Please reconcile ${r.name} in Actual${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}. I am sending the statement now.`
-      : `Please update ${r.name} in Portfolio Performance${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}.`;
+function shareToFriday(text) {
+  if (!text) { toast("Nothing to fix any more. Refresh to see the latest."); return; }
   if (navigator.share) {
     navigator.share({text}).catch(() => {});
   } else if (navigator.clipboard) {
@@ -221,6 +216,58 @@ function askFriday(r) {
   } else {
     window.prompt("Send this to Friday:", text);
   }
+}
+function plainAmt(v, cur) {
+  return cur + " " + (+v).toLocaleString("en-SG", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+function acctFacts(r) {
+  if (!r) return "missing from the latest data";
+  const vals = Object.entries(r.values || {}).map(([c, v]) => plainAmt(v, c)).join(" + ");
+  if (r.source === "Actual") {
+    return `${r.name} (\`${r.key}\`): Actual, ${r.budget} budget${r.offbudget ? ", off-budget" : ""}, ${vals}; last reconciled ${r.reconciled || "never"}, last transaction ${r.last_activity || "none"}${r.counted ? ", counted" : ", not counted"}`;
+  }
+  return `${r.name} (\`${r.key}\`): Portfolio Performance ${r.kind === "portfolio" ? "portfolio" : "account"}, ${vals}; ${r.price_date ? "prices as of " + r.price_date : "last transaction " + (r.last_activity || "none")}${r.counted ? ", counted" : ", not counted"}`;
+}
+function mismatchPrompt(only) {
+  const n = store.networth;
+  const byKey = Object.fromEntries(n.rows.map((r) => [r.key, r]));
+  const bad = n.rows.filter((r) => r.mirror && r.mirror.ok === false && (!only || r.key === only));
+  const covered = new Set(bad.map((r) => r.key));
+  const other = only ? [] : (n.checks || []).filter((c) => !c.ok && !c.label.startsWith("Mirror: ")
+    && !c.a_keys.concat(c.b_keys).some((k) => covered.has(k)));
+  if (!bad.length && !other.length) return "";
+  const lines = [
+    "Use your networth-mirrors skill.",
+    "",
+    `The net worth app (data read ${n.generated_at || n.as_of}) found ${bad.length + other.length} mismatch${bad.length + other.length > 1 ? "es" : ""} between copies of the same money. Rule: money counts from its own currency, in the app made for that kind of account (Portfolio Performance for holdings, the Actual budget in that currency for balances).`,
+    "",
+  ];
+  bad.forEach((r, i) => {
+    const m = r.mirror;
+    const gap = m.missing && m.missing.length ? "an account it copies is missing: " + m.missing.join(", ")
+      : `the copy is ${plainAmt(Math.abs(m.diff), m.currency)} ${m.diff < 0 ? "lower" : "higher"} (${plainAmt(m.value, m.currency)} vs ${plainAmt(m.target, m.currency)})`;
+    lines.push(`${i + 1}. Not counted: ${acctFacts(r)}`);
+    m.of.forEach((k) => lines.push(`   Copies: ${acctFacts(byKey[k])}`));
+    lines.push(`   Gap: ${gap}`);
+    if (m.why) lines.push(`   Why not counted: ${m.why}`);
+    lines.push("");
+  });
+  if (other.length) {
+    lines.push("Other cross-checks that disagree (SGD):");
+    other.forEach((c) => lines.push(`- ${c.label}: ${plainAmt(c.a, "SGD")} [${c.a_keys.join(", ")}] vs ${plainAmt(c.b, "SGD")} [${c.b_keys.join(", ")}]`));
+    lines.push("");
+  }
+  lines.push("Don't guess which side is right or why. Check the wiki for what you already know about these accounts, then ask me for the statements or figures you need, all in one message. Once I've answered, propose the fixes as one table and wait for my OK before writing anything. Record what you learn in the wiki, then refresh the app and tell me what is still off.");
+  return lines.join("\n");
+}
+function askFriday(r) {
+  const a = r.action || {};
+  const text = r.refresh_mode === "manual"
+    ? `Please help me reconcile ${r.name} in Actual. The balance in the app today is S$… (I will send a screenshot).`
+    : r.source === "Actual"
+      ? `Please reconcile ${r.name} in Actual${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}. I am sending the statement now.`
+      : `Please update ${r.name} in Portfolio Performance${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}.`;
+  shareToFriday(text);
 }
 
 /* ---------- preferences ---------- */
@@ -727,7 +774,7 @@ function mirrorNotice(r) {
       : m && m.note ? `It copies ${m.note}, which is already counted.` : "It copies money that is counted in another account.";
     const cmp = m && m.value !== null && m.value !== undefined
       ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? "<b>matches</b>" : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
-    return `<div class="notice ${m && m.ok === false ? "warn" : "info"}">${icon(m && m.ok === false ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}</div></div>`;
+    return `<div class="notice ${m && m.ok === false ? "warn" : "info"}">${icon(m && m.ok === false ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}${m && m.ok === false ? `<div style="margin-top:8px"><button class="btn" data-fixmirror="${esc(r.key)}">${icon("send")}Ask Friday to fix this</button></div>` : ""}</div></div>`;
   }
   const by = r.mirrored_by || [];
   if (!by.length) return "";
@@ -835,6 +882,7 @@ function bindRefreshButtons(root) {
     const d = new Date(), today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
     saveSetting({action: "account", key: b.dataset.checked, checked: today}, "Marked as checked today");
   });
+  $$("[data-fixmirror]", root).forEach((b) => b.onclick = () => shareToFriday(mismatchPrompt(b.dataset.fixmirror)));
   $$("[data-ask]", root).forEach((b) => b.onclick = () => {
     const r = store.networth.rows.find((x) => x.key === b.dataset.ask);
     if (r) askFriday(r);
@@ -1460,9 +1508,12 @@ async function viewChecks(view) {
     <section class="card flush">${n.checks.map((c) => `<div class="item"><span class="tile" style="--c:${c.ok ? "var(--good)" : "var(--warn-dot)"}">${icon(c.ok ? "tick" : "alert")}</span>
       <span class="body"><span class="title">${esc(c.label)}</span><span class="sub">${amt(c.a)} vs ${amt(c.b)}${c.missing.length ? " · missing " + esc(c.missing.join(", ")) : ""}</span></span>
       <span class="trail"><span class="amount ${c.ok ? "" : "neg"}">${money(c.diff, {sign: true})}</span></span></div>`).join("")}</section>
-    <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>` : ""}
+    <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>
+    ${n.checks.some((c) => !c.ok) ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
+      <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}
     <h3 class="section-title">Exchange rates</h3>
     <section class="card"><dl class="kv">${Object.entries(n.fx || {}).filter(([c]) => c !== "SGD").map(([c, v]) => `<dt>1 ${esc(c)}</dt><dd>S$${(+v).toFixed(4)}</dd>`).join("")}</dl></section>`;
+  if ($("#fixAll")) $("#fixAll").onclick = () => shareToFriday(mismatchPrompt());
 }
 
 /* ---------- Settings ---------- */

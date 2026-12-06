@@ -2198,6 +2198,14 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertEqual(len(checks), 3)
         self.assertEqual([c["ok"] for c in checks], [False, False, True])
 
+    def test_missing_target_is_flagged(self):
+        m = load_module()
+        rows = [self.row("pp:Old", {"SGD": 5.0}, 5.0, False)]
+        checks = m.compare_mirrors(rows, {"pp:Old": ["pp:Nope"]})
+        self.assertFalse(rows[0]["mirror"]["ok"])
+        self.assertEqual([(c["ok"], c["missing"]) for c in checks],
+                         [(False, ["pp:Nope"])])
+
     def test_scheme_setting(self):
         m = load_module()
         cfg = {"retirement": {"epf": ["pp:EPF"], "cpf": ["pp:CPF"]}}

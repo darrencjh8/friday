@@ -1,0 +1,151 @@
+---
+name: networth-mirrors
+description: Fix mismatches between copies of the same money in the net worth app (an uncounted "mirror" account in Actual Budget or Portfolio Performance that disagrees with the counted account it copies). Use when the user sends the app's "Ask Friday to fix" message, or asks why a mirror, cross-check or "differs by" flag in the net worth app is off.
+---
+
+# Net worth mirrors
+
+Some money is recorded in more than one place: an investment account in
+Portfolio Performance (PP) and again as an off-budget account in Actual, or a
+ringgit balance in the MYR budget and again in SGD in the SGD budget. The net
+worth app counts **one** copy and marks the others as mirrors that are not
+counted. It flags a mirror whose balance differs from what it copies by more
+than max(S$50, 1%).
+
+**Which copy counts:** the one in the money's own currency, in the app made for
+that kind of account: PP for anything with holdings and prices, the Actual
+budget in that currency for balances (cash, loans, pension balances).
+
+## Rules
+
+- **Never guess.** Do not decide which side is right, what caused a gap, or
+  what an entry should be from the numbers alone. Neither copy is trusted
+  until the owner's statement, app screenshot or own words confirm the real
+  figure. A gap you cannot tie to evidence stays open.
+- **Ask for the evidence.** For each mismatch, ask the owner for what settles
+  it (see "What to ask for"). Ask for everything in one message, one line per
+  account, so the owner can reply in one go.
+- **Learn through the wiki.** Read the wiki before asking, so you do not ask
+  for something already recorded; write what you learn after the owner
+  answers (see "The wiki").
+- **Propose, then write after approval.** Once the evidence is in, show every
+  fix in one table and write nothing until the owner approves in the
+  conversation. "Go" or "all" approves the whole table; otherwise do only the
+  rows they name.
+
+## Reading the data
+
+The user's message lists each mismatch with account keys, balances in native
+currency, last reconciled date, last transaction and price date. Read the live
+figures too; they may have changed since the message was copied:
+
+| Need | Call (from the hermes container) |
+|---|---|
+| Every account, mirror and check | `curl -s http://127.0.0.1:8301/api/networth` |
+| Same, re-read from the sources | `curl -s 'http://127.0.0.1:8301/api/networth?refresh=1'` |
+| One account's history and transactions | `curl -s 'http://127.0.0.1:8301/api/account?key=<url-encoded key>'` |
+
+In `rows`, an uncounted mirror has `mirror`: `of` (keys it copies), `why`,
+`currency`, `value` (mirror), `target` (sum of what it copies), `diff`
+(value − target) and `ok`. A counted account lists its copies in
+`mirrored_by`. `checks` holds the owner's own cross-checks plus one
+"Mirror: …" check per mirror. Keys look like `actual:<budget>:<account>`,
+`pp:<account>` (a PP deposit account) and `pp-portfolio:<portfolio>`.
+
+Actual is at `http://actual-api:3000` (amounts are integer **cents**,
+`budget_id` is the budget name, URL-encoded): `GET /accounts`, `/payees`,
+`/transactions?budget_id=…&since_date=…`, `POST /transactions`,
+`POST /transactions/<id>/clear`. PP tools are on the portfolio-tracker
+(`pp-status`, `pp-portfolio`, `pp-accounts`, `pp-update-balance`,
+`pp-insert-transaction`, `ibkr-import-xml`, `pp-push`, `pp-sync-all`).
+
+## The wiki
+
+Use the `llm-wiki` skill and follow its workflow and the wiki's `SCHEMA.md`.
+The account pages live under `entities/accounts/` (start from its
+`index.md`; investments, loans and portfolio sync targets have their own
+pages). Keep what this skill learns on one page, `entities/accounts/networth-mirrors.md`,
+linked from the accounts hub; create it the first time, following the schema.
+
+**Before asking**, read that page and the related account pages for each
+mismatched account: how the owner keeps it, which statement is the real
+source, past causes of gaps, and decisions already made. Only ask for what
+the wiki does not settle, and say what you already know ("Last time the
+gap was unrecorded dividends; is that the case again?").
+
+**After the owner answers**, record per account, with the date and the
+owner's answer as the source (save their statement or screenshot under
+`raw/` as the schema says; facts given only in chat are marked as such):
+
+- which document or app holds the real figure, and how often it changes;
+- the confirmed figure and its date;
+- the cause of the gap, as the owner confirmed it;
+- how it was fixed, or that the owner chose to leave it;
+- any standing rule the owner gives ("revalue this one only at year end").
+
+Never record a guess as a fact. Name secrets and logins, never their values.
+
+## What to ask for
+
+Ask per mismatch, naming the account, both figures and their dates:
+
+| Kind of account | Ask for |
+|---|---|
+| Brokerage or investment holdings | the current holdings or balance from the broker app or the latest statement, and any trades, deposits, withdrawals or dividends since the older of the two dates |
+| Pension or government fund balance | the latest statement or app balance, with its date |
+| Loan | the current outstanding balance from the lender's app or statement |
+| Copy in another currency | whether the gap is only the exchange rate; if yes, which rate and date to use |
+| Mapping looks wrong (`missing` not empty, or the figures look unrelated) | which account this copy really mirrors |
+
+Also ask whether the owner wants the copy kept in step at all. Some copies
+are kept only to track money moved in, and the owner may prefer to leave
+them.
+
+## Fixing, once the evidence is in
+
+Match each fix to what the evidence shows; if the evidence does not settle
+it, ask again rather than choosing.
+
+- **Actual copy behind the confirmed figure:** one revaluation entry in Actual
+  (below).
+- **PP behind the confirmed figure:** add what is missing in PP from the
+  owner's documents (trades with `pp-insert-transaction`, IBKR with
+  `ibkr-import-xml`, a deposit account with `pp-update-balance`), then
+  `pp-push`. Never move Actual to match a PP figure the owner has not
+  confirmed.
+- **Exchange-rate gap on an SGD copy of ringgit money:** the scheduled
+  monthly SGD→MYR job revalues those at month end (it uses the
+  `sgd-myr-monthly` skill installed on Hermes, not one in this repo); leave
+  it to that run unless the owner asks for it now.
+- **Wrong mapping:** the owner fixes it in the app (Account settings →
+  Mirror of). Do not change which account counts or a mirror's mapping
+  yourself.
+
+### Revaluation entry in Actual
+
+For an off-budget Actual mirror (no category):
+
+- `account`: the mirror's Actual account id (from `/accounts`)
+- `date`: the date of the confirmed figure; `amount`: (confirmed − current
+  balance on that date) in that account's currency, cents
+- `payee`: the payee named **Capital Gain** for a rise or **Capital loss** for
+  a fall in that budget (id from `/payees`; if it does not exist, ask)
+- `notes`: `Reconciliation balance adjustment`
+- then `POST /transactions/<id>/clear`
+
+An on-budget mirror needs a category: ask the owner which one.
+
+## The proposal
+
+One table, one row per mismatch:
+
+| Account (mirror) | Copies | Confirmed figure (source, date) | Cause (as confirmed) | Fix |
+|---|---|---|---|---|
+
+Rows still waiting for evidence say so and have no fix. Then wait.
+
+## After writing
+
+Re-read `api/networth?refresh=1` and report what was booked (account, date,
+amount), which mismatches are cleared, and which remain and what is still
+needed. Then update the wiki page as above and log it.

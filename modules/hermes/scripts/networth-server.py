@@ -1763,6 +1763,11 @@ def compare_mirrors(rows, mirrors):
                            "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"] - sum(t["sgd"] for t in targets),
                            "ok": ok, "missing": missing})
+        elif missing:
+            checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
+                           "b": 0.0, "a_keys": [key], "b_keys": m["of"],
+                           "diff": r["sgd"], "ok": False,
+                           "missing": missing})
         r["mirror"] = info
     return checks
 
