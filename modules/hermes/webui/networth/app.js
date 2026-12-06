@@ -736,7 +736,10 @@ async function viewHome(view) {
     </div>
   </div>
   <div class="grid-2">
+    <div>
     <section class="card" id="homeSpend"><div class="card-head"><h2>Spending this month</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div><div class="skeleton"></div></section>
+    <section class="card" id="homeYtd"><div class="card-head"><h2>Spending this year</h2></div><div class="skeleton"></div></section>
+    </div>
     ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
       ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile" style="--c:var(--accent)">${icon("info")}</span>
         <span class="body" style="white-space:normal"><span class="small ink2" style="white-space:normal">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}
@@ -766,6 +769,20 @@ async function viewHome(view) {
         <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.spent)}</span></div>`).join("") || `<p class="muted small">Nothing spent yet this month.</p>`}</div>`;
   } catch (e) {
     $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending</h2></div><p class="muted small">Could not load spending (${esc(e.message)}).</p>`;
+  }
+  try {
+    const y = await getJSON("/spending-ytd");
+    const pct = y.budgeted ? Math.min(100, 100 * y.spent / y.budgeted) : 0;
+    const partial = y.budget_months < y.months.length;
+    $("#homeYtd").innerHTML = `<div class="card-head"><h2>Variable spending in ${esc(y.year)} so far</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
+      <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(y.spent)}</div>
+      ${y.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(y.budgeted)}<br>budgeted${partial ? ` (${y.budget_months} of ${y.months.length} months)` : ""}</div>` : ""}</div>
+      ${y.budgeted ? `<div class="progress ${y.spent > y.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
+      <div class="small muted" style="margin-top:6px">${esc(fmtMonth(y.from).split(" ")[0])} to ${esc(fmtMonth(y.to))}${y.months.length ? ` · about ${amt(y.spent / y.months.length)} a month` : ""}</div>
+      <div class="list" style="margin-top:8px">${y.categories.filter((c) => c.spent > 0).slice(0, 4).map((c) => `<div class="item plain" style="min-height:46px;padding-top:8px;padding-bottom:8px">
+        <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.spent)}</span></div>`).join("") || `<p class="muted small">Nothing spent yet this year.</p>`}</div>`;
+  } catch (e) {
+    $("#homeYtd").innerHTML = `<div class="card-head"><h2>Spending this year</h2></div><p class="muted small">Could not load this year's spending (${esc(e.message)}).</p>`;
   }
 }
 

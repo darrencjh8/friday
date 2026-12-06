@@ -30,6 +30,7 @@ GET /icons/icon-512.png    PWA icon
 GET /api/networth          overview model (cached CACHE_SECONDS; ?refresh=1)
 GET /api/summary           Home projection (small, from one model)
 GET /api/spending          month of real spending: ?month=&category=&q=&page=
+GET /api/spending-ytd      variable spending and budget, January to this month
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer edit key: the
@@ -1288,6 +1289,51 @@ def spending_projection(ledger, budgets, rates, month, today,
         "category": category, "query": query,
         "shared": sorted(shared or ()),
     }
+
+
+def spending_ytd(ledger, budgets, rates, today, **options):
+    """Variable spending and budget from January to this month, in SGD.
+
+    Sums spending_projection month by month, so the year uses exactly the
+    monthly rules (merges, kinds, shared costs, money sent to another
+    budget). The running month counts its full budget. Months before the
+    budgets read (SPEND_MONTHS) have spending but no budget, flagged in
+    `budget_months`.
+    """
+    this_month = today.strftime("%Y-%m")
+    year = today.strftime("%Y")
+    months = ["%s-%02d" % (year, m) for m in range(1, today.month + 1)]
+    spent, budgeted = {}, {}
+    total_spent = total_budgeted = 0.0
+    budget_months = 0
+    per_month = []
+    for m in months:
+        sp = spending_projection(ledger, budgets, rates, m, today,
+                                 months_back=max(12, today.month),
+                                 **options)
+        if sp["month"] != m:
+            continue  # outside the window spending_projection accepts
+        total_spent += sp["spent"]
+        total_budgeted += sp["budgeted"]
+        if sp["budgeted"] > 0:
+            budget_months += 1
+        per_month.append({"month": m, "spent": sp["spent"],
+                          "budgeted": sp["budgeted"]})
+        for c in sp["categories"]:
+            if c["kind"] != "variable":
+                continue
+            spent[c["name"]] = spent.get(c["name"], 0.0) + c["spent"]
+            budgeted[c["name"]] = (budgeted.get(c["name"], 0.0)
+                                   + c["budgeted"])
+    cats = [{"name": n, "spent": round(spent.get(n, 0.0), 2),
+             "budgeted": round(budgeted.get(n, 0.0), 2)}
+            for n in set(spent) | set(budgeted)]
+    cats.sort(key=lambda c: (-c["spent"], -c["budgeted"], c["name"]))
+    return {"year": year, "from": months[0], "to": this_month,
+            "spent": round(total_spent, 2),
+            "budgeted": round(total_budgeted, 2),
+            "budget_months": budget_months, "months": per_month,
+            "categories": cats}
 
 
 # --------------------------------------------------------------------------
@@ -3029,6 +3075,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     q.get("month", [""])[0],
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
+                    **spending_options(load_config())))
+            elif path == "/api/spending-ytd":
+                model = _current_model_dict(self._refresh_flag(q))
+                sp = _cache.get("spending") or {"ledger": [], "budgets": [],
+                                                 "rates": {}}
+                self._json(spending_ytd(
+                    sp["ledger"], sp["budgets"], sp["rates"],
+                    dt.date.fromisoformat(model["as_of"]),
                     **spending_options(load_config())))
             elif path == "/api/categories":
                 model = _current_model_dict(self._refresh_flag(q))
