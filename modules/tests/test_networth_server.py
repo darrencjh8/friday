@@ -1587,6 +1587,24 @@ class WikiBillTests(unittest.TestCase):
             history = self.m.record_snapshot(path, model)
             self.assertEqual([h["date"] for h in history], ["2026-03-15"])
 
+    def test_confirmed_separate_pair_leaves_the_duplicates_card(self):
+        bills = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| hs-cash | HealthShield Cash Portion | 100 | SGD | annual | 2026-02-07 | Card | manual-pay | |
+| hs-medisave | HealthShield Medisave Portion | 200 | SGD | annual | 2026-02-07 | CPF Medisave | manual-pay | |
+"""
+        bullet = ("\n## Confirmed separate\n\n- HealthShield Cash Portion / "
+                  "HealthShield Medisave Portion — confirmed separate "
+                  "2026-12-06: one policy, two rows\n")
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, wiki_text=bills + bullet)
+        self.assertEqual(model["plan"]["duplicates"], [])
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, wiki_text=bills)
+        self.assertEqual(len(model["plan"]["duplicates"]), 1)
+
 
 class DuplicateBillTests(unittest.TestCase):
     def setUp(self):
@@ -1596,9 +1614,10 @@ class DuplicateBillTests(unittest.TestCase):
         return {"name": name, "due": due, "amount_native": amount,
                 "source": source}
 
-    def pairs(self, *bills):
+    def pairs(self, *bills, confirmed=()):
         return [(d["a"], d["b"], d["reasons"])
-                for d in self.m.possible_duplicate_bills(list(bills))]
+                for d in self.m.possible_duplicate_bills(list(bills),
+                                                        confirmed)]
 
     def test_same_bill_same_due_date(self):
         got = self.pairs(self.bill("Acme Power", "2026-12-08"),
@@ -1653,6 +1672,91 @@ class DuplicateBillTests(unittest.TestCase):
              "amount_native": None, "currency": None,
              "paid_by_cpf": False}])
         self.assertEqual(len(plan["duplicates"]), 1)
+
+    BULLET = ("- HealthShield Cash Portion / HealthShield Medisave "
+              "Portion — confirmed separate 2026-12-06: one policy, "
+              "two rows\n")
+
+    def confirmed_page(self, bullet=BULLET):
+        return "## Confirmed separate\n\n" + bullet
+
+    def confirmed_pair(self):
+        return self.m.parse_confirmed_separate(
+            self.confirmed_page())
+
+    def test_parse_full_bullet_yields_exact_pair(self):
+        self.assertEqual(
+            self.confirmed_pair(),
+            {frozenset({"healthshield cash portion",
+                        "healthshield medisave portion"})})
+
+    def test_parse_normalizes_names(self):
+        got = self.m.parse_confirmed_separate(self.confirmed_page(
+            "-  HealthShield   Cash  Portion / HEALTHSHIELD Medisave "
+            "Portion — confirmed separate 2026-12-06: one policy\n"))
+        self.assertEqual(got, self.confirmed_pair())
+
+    def test_parse_is_order_insensitive(self):
+        got = self.m.parse_confirmed_separate(self.confirmed_page(
+            "- HealthShield Medisave Portion / HealthShield Cash Portion "
+            "— confirmed separate 2026-12-06: one policy, two rows\n"))
+        self.assertEqual(got, self.confirmed_pair())
+
+    def test_parse_ignores_bullets_under_other_headings(self):
+        page = ("## Bills\n\n" + self.BULLET
+                + "\n## Confirmed separate\n\n- Other One / Other Two "
+                "— confirmed separate 2026-12-06: other pair\n")
+        self.assertEqual(self.m.parse_confirmed_separate(page),
+                         {frozenset({"other one", "other two"})})
+
+    def test_parse_ignores_bullet_without_separator(self):
+        self.assertEqual(self.m.parse_confirmed_separate(
+            self.confirmed_page(
+                "- HealthShield Cash Portion — confirmed separate "
+                "2026-12-06: one policy\n")), set())
+
+    def test_parse_ignores_bullet_without_marker(self):
+        self.assertEqual(self.m.parse_confirmed_separate(
+            self.confirmed_page(
+                "- HealthShield Cash Portion / HealthShield Medisave "
+                "Portion — one policy, two rows\n")), set())
+
+    def test_parse_two_bullets_and_dedup(self):
+        page = self.confirmed_page(self.BULLET + self.BULLET
+                                   + "- Other One / Other Two — confirmed "
+                                   "separate 2026-12-06: other pair\n")
+        self.assertEqual(self.m.parse_confirmed_separate(page),
+                         {frozenset({"healthshield cash portion",
+                                     "healthshield medisave portion"}),
+                          frozenset({"other one", "other two"})})
+
+    def test_parse_en_dash_separator(self):
+        got = self.m.parse_confirmed_separate(self.confirmed_page(
+            "- HealthShield Cash Portion / HealthShield Medisave Portion "
+            "– confirmed separate 2026-12-06: one policy, two rows\n"))
+        self.assertEqual(got, self.confirmed_pair())
+
+    def test_confirmed_pair_is_suppressed(self):
+        a = self.bill("HealthShield Cash Portion", "2027-02-07")
+        b = self.bill("HealthShield Medisave Portion", "2027-02-07")
+        self.assertEqual(len(self.pairs(a, b)), 1)
+        self.assertEqual(self.pairs(a, b, confirmed=self.confirmed_pair()),
+                         [])
+
+    def test_pair_sharing_one_confirmed_name_is_still_flagged(self):
+        got = self.pairs(
+            self.bill("HealthShield Cash Portion", "2027-02-07"),
+            self.bill("HealthShield Cash Extra", "2027-02-07"),
+            confirmed=self.confirmed_pair())
+        self.assertEqual(len(got), 1)
+
+    def test_suppression_holds_with_same_due_date_and_amount(self):
+        a = self.bill("HealthShield Cash Portion", "2027-02-07", 100.0)
+        b = self.bill("HealthShield Medisave Portion", "2027-02-07", 100.0)
+        self.assertEqual(self.pairs(a, b)[0][2],
+                         ["same due date", "same amount"])
+        self.assertEqual(self.pairs(a, b, confirmed=self.confirmed_pair()),
+                         [])
 
 
 class MonthEndHistoryTests(unittest.TestCase):
