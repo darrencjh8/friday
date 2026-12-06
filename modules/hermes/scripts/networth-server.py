@@ -533,7 +533,7 @@ def _bill_tokens(name):
     return {w for w in words if w not in _DUP_STOPWORDS}
 
 
-def possible_duplicate_bills(bills):
+def possible_duplicate_bills(bills, confirmed=()):
     """Pairs of wiki bills that look like the same bill listed twice.
 
     Two bills are a pair when their names share most of their words (the
@@ -541,7 +541,9 @@ def possible_duplicate_bills(bills):
     agrees: the same due date, the same amount, or amounts a whole-number
     multiple apart (a monthly figure beside its yearly one, or an amount
     in another currency read as SGD). Only a flag for the owner to look
-    at; nothing is removed.
+    at; nothing is removed. `confirmed` is the set of name pairs from
+    parse_confirmed_separate: a pair whose two names both match a
+    confirmed entry is not flagged.
     """
     wiki = [b for b in bills if b.get("source") == "wiki"]
     out = []
@@ -576,12 +578,16 @@ def possible_duplicate_bills(bills):
                     and overlap < 0.8):
                 reasons = []
             if reasons:
-                out.append({"a": a["name"], "b": b["name"],
-                            "reasons": reasons})
+                pair = frozenset((_norm_name(a["name"]),
+                                  _norm_name(b["name"])))
+                if pair not in confirmed:
+                    out.append({"a": a["name"], "b": b["name"],
+                                "reasons": reasons})
     return out
 
 
-def compute_bills(rows, config, today, wiki_bills=(), rates=None):
+def compute_bills(rows, config, today, wiki_bills=(), rates=None,
+                  confirmed_separate=()):
     """Bills due before the next pay day, and whether they are covered.
 
     Card bills come from card accounts + statement_day config; annual bills
@@ -672,7 +678,7 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None):
                                      if r["group"] == "Cash"
                                      and r["counted"]), 2)
     return {"bills": bills,
-            "duplicates": possible_duplicate_bills(bills),
+            "duplicates": possible_duplicate_bills(bills, confirmed_separate),
             "next_pay_day": horizon.isoformat(),
             "horizon_label": horizon_label,
             "due_total": due_total,
@@ -1362,6 +1368,45 @@ def _slug_id(raw):
     return re.sub(r"[^a-z0-9]+", "-", raw.strip().lower()).strip("-")
 
 
+def _norm_name(name):
+    return " ".join(name.lower().split())
+
+
+def parse_confirmed_separate(text):
+    """Pairs of bills the owner confirmed are separate bills.
+
+    Reads the ## Confirmed separate bullets of a wiki page: each bullet
+    names two bills as `<name A> / <name B> — confirmed separate <date>:
+    <why>`. Returns a set of frozensets of the two normalized names, so
+    order does not matter and a repeated bullet dedups. A bullet that
+    does not match that shape is ignored silently: the pair stays
+    flagged, which is the safe direction.
+    """
+    confirmed = set()
+    section = ""
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if section.lower() != "confirmed separate":
+            continue
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            continue
+        low = stripped[2:].lower()
+        marker = low.find("confirmed separate")
+        if marker < 0:
+            continue
+        names = stripped[2:][:marker].rstrip("-–—: ").split(" / ")
+        if len(names) != 2:
+            continue
+        a, b = _norm_name(names[0]), _norm_name(names[1])
+        if not a or not b:
+            continue
+        confirmed.add(frozenset((a, b)))
+    return confirmed
+
+
 def parse_structured_bills(text, today, skip=()):
     """Bills from the structured ## Bills table of a wiki page.
 
@@ -1687,7 +1732,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                 wiki_text, today, config.get("bill_skip") or ())
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
-    plan = compute_bills(rows, config, today, wiki_bills, rates)
+    confirmed = (parse_confirmed_separate(wiki_text) if wiki_text else ())
+    plan = compute_bills(rows, config, today, wiki_bills, rates,
+                         confirmed_separate=confirmed)
     classify_account_transfers(ledger, rows)
     details["__spending__"] = {"ledger": ledger, "budgets": budgets,
                                "rates": rates}
