@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111213" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Net worth</title>
@@ -33,9 +33,9 @@
       fetch(MOUNT + "/api/client-log?m=" + encodeURIComponent(String(msg).slice(0, 400)));
     } catch (e) {}
     var v = document.getElementById("view");
-    if (v) v.innerHTML = '<div style="margin:24px 4px;padding:16px;border-radius:16px;background:#fdecec;color:#7a1f1f;font:14px/1.5 system-ui">' +
+    if (v) v.innerHTML = '<div style="margin:24px 4px;padding:16px;border-radius:16px;background:var(--crit-soft);color:var(--crit);font:14px/1.5 system-ui">' +
       "<b>The app could not start.</b><br>" + String(msg).replace(/[<&]/g, "") +
-      '<br><br><button onclick="location.reload()" style="font:inherit;padding:8px 14px;border-radius:10px;border:0;background:#7a1f1f;color:#fff">Try again</button></div>';
+      '<br><br><button onclick="location.reload()" style="font:inherit;padding:8px 14px;border-radius:10px;border:0;background:var(--crit);color:#fff">Try again</button></div>';
   };
   window.addEventListener("error", function (e) {
     if (!window.nwStarted) window.nwFail((e.message || "Error") + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : ""));
