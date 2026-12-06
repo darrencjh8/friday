@@ -332,6 +332,7 @@ function createTools(server, registry) {
             notes: z.string().optional().default(""),
             portfolio_id: z.string().optional(),
             offset_account_id: z.string().optional(),
+            provisional: z.boolean().optional(),
         },
         async (args) => {
             const result = {};
@@ -389,6 +390,71 @@ function createTools(server, registry) {
             // unchanged file back to OneDrive is skipped.
             if (result.insert?.status === "duplicate") {
                 return tx(result);
+            }
+
+            // 3. Push back to OneDrive
+            try {
+                result.push = await pushToOneDrive();
+            } catch (e) {
+                result.push = { status: "error", detail: e.message };
+            }
+
+            return tx(result);
+        },
+    );
+    server.tool(
+        "portfolio_correct_delivery",
+        "Pull from OneDrive → correct a provisional delivery via Java CLI → push back to OneDrive. Fully self-contained.",
+        {
+            action: z.enum(["update", "reverse"]),
+            transaction_id: z.string().min(1),
+            expected_security_id: z.string().min(1),
+            expected_shares: z.number().optional(),
+            shares: z.number().optional(),
+            price: z.number().optional(),
+            fees: z.number().default(0),
+            taxes: z.number().default(0),
+            notes: z.string().optional().default(""),
+            confirm: z.boolean().optional(),
+        },
+        async (args) => {
+            const result = {};
+
+            if (!args.transaction_id) {
+                return tx({ error: "transaction_id is required" });
+            }
+            if (!args.expected_security_id) {
+                return tx({ error: "expected_security_id is required" });
+            }
+
+            // 1. Pull from OneDrive
+            try {
+                result.pull = await pullFromOneDrive();
+            } catch (e) {
+                return tx({ error: "OneDrive pull failed", detail: e.message });
+            }
+            if (result.pull?.status === "error") {
+                return tx({
+                    error: "OneDrive pull failed",
+                    detail: result.pull,
+                });
+            }
+
+            // 2. Correct the delivery
+            try {
+                result.correct = await registry.executeTool(
+                    "correct_pp_delivery",
+                    args,
+                );
+            } catch (e) {
+                return tx({
+                    error: "Transaction correction failed",
+                    detail: e.message,
+                    pull: result.pull,
+                });
+            }
+            if (result.correct?.error) {
+                return tx({ ...result.correct, pull: result.pull });
             }
 
             // 3. Push back to OneDrive

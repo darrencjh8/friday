@@ -203,6 +203,11 @@ const TOOL_SCHEMAS = [
                     fees: { type: "number" },
                     taxes: { type: "number" },
                     notes: { type: "string" },
+                    provisional: {
+                        type: "boolean",
+                        description:
+                            "Mark a DeliveryInbound as estimated: stores an [ESTIMATED] note prefix",
+                    },
                     portfolio_id: {
                         type: "string",
                         description:
@@ -223,6 +228,54 @@ const TOOL_SCHEMAS = [
                     "fees",
                     "taxes",
                 ],
+            },
+        },
+    },
+    {
+        type: "function",
+        function: {
+            name: "correct_pp_delivery",
+            description:
+                "Correct a provisional DeliveryInbound: update its values in place, or reverse it with a DELIVERY_OUTBOUND leg.",
+            parameters: {
+                type: "object",
+                properties: {
+                    action: {
+                        type: "string",
+                        enum: ["update", "reverse"],
+                    },
+                    transaction_id: {
+                        type: "string",
+                        description: "PP UUID of the delivery to correct",
+                    },
+                    expected_security_id: {
+                        type: "string",
+                        description:
+                            "PP security UUID the delivery must belong to (from dumpTransactions)",
+                    },
+                    expected_shares: {
+                        type: "number",
+                        description:
+                            "Optional second check: shares the delivery must currently hold",
+                    },
+                    shares: {
+                        type: "number",
+                        description: "New share count (update only)",
+                    },
+                    price: {
+                        type: "number",
+                        description: "New price per share (update only)",
+                    },
+                    fees: { type: "number" },
+                    taxes: { type: "number" },
+                    notes: { type: "string" },
+                    confirm: {
+                        type: "boolean",
+                        description:
+                            "Update only: the broker confirmed these values, drop the [ESTIMATED] marker",
+                    },
+                },
+                required: ["action", "transaction_id", "expected_security_id"],
             },
         },
     },
@@ -646,9 +699,6 @@ export class ToolRegistry {
                             || Math.round(args.shares * 1e8) <= 0) {
                         return { error: "Shares must factorize to a positive share count for DeliveryInbound" };
                     }
-                    if ((args.price || 0) !== 0 || (args.fees || 0) !== 0 || (args.taxes || 0) !== 0) {
-                        return { error: "DeliveryInbound must be zero-cost: price, fees and taxes must be 0" };
-                    }
                 } else if (!args._portfolio_id && process.env.PP_OFFSET_MAP) {
                     // Resolve PP_OFFSET_MAP for portfolio routing (also done in mcp-server for MCP calls)
                     try {
@@ -670,7 +720,11 @@ export class ToolRegistry {
                         amountCents = Math.round((args.taxes || 0) * 100);
                         break;
                     case "DeliveryInbound":
-                        amountCents = 0;
+                        // Mirror the Java stored amount exactly, so the dedup
+                        // hash matches: price x shares + fees + taxes.
+                        amountCents = Math.round((args.price || 0) * Math.abs(args.shares || 0) * 100)
+                            + Math.round((args.fees || 0) * 100)
+                            + Math.round((args.taxes || 0) * 100);
                         break;
                     default: // Dividend, Deposit, Withdrawal, Interest
                         amountCents = Math.round((args.price || 0) * 100);
@@ -709,6 +763,9 @@ export class ToolRegistry {
                     notes: args.notes || "",
                     offsetAccountId: args.offset_account_id || null,
                     portfolioId: args._portfolio_id || null,
+                    // Only when true: the bridge defaults it to false, and the
+                    // existing exact-match insert tests pin the call shape.
+                    ...(args.provisional === true ? { provisional: true } : {}),
                 });
                 // Record dedup after successful insert
                 if (result.status !== "error" && this._dedup) {
@@ -720,6 +777,82 @@ export class ToolRegistry {
                     );
                 }
                 return result;
+
+            case "correct_pp_delivery":
+                if (!this._ppBridge)
+                    return { error: "PP bridge not configured" };
+
+                if (!args.transaction_id) {
+                    return { error: "transaction_id is required" };
+                }
+                if (!args.expected_security_id) {
+                    return { error: "expected_security_id is required" };
+                }
+                if (args.action !== "update" && args.action !== "reverse") {
+                    return { error: "action must be 'update' or 'reverse'" };
+                }
+                if (args.action === "update") {
+                    if (!Number.isFinite(args.shares) || args.shares <= 0
+                            || Math.round(args.shares * 1e8) <= 0) {
+                        return { error: "Shares must factorize to a positive share count for DeliveryInbound" };
+                    }
+                    if (!Number.isFinite(args.price) || args.price < 0) {
+                        return { error: "price must be a finite non-negative number" };
+                    }
+                    if (!Number.isFinite(args.fees ?? 0) || (args.fees ?? 0) < 0
+                            || !Number.isFinite(args.taxes ?? 0) || (args.taxes ?? 0) < 0) {
+                        return { error: "fees and taxes must be finite non-negative numbers" };
+                    }
+                }
+                try {
+                    let result;
+                    if (args.action === "update") {
+                        result = await this._ppBridge.updateDelivery({
+                            transactionId: args.transaction_id,
+                            expectedSecurityId: args.expected_security_id,
+                            expectedShares: args.expected_shares ?? null,
+                            shares: args.shares,
+                            price: args.price,
+                            fees: args.fees ?? 0,
+                            taxes: args.taxes ?? 0,
+                            notes: args.notes,
+                            confirm: args.confirm === true,
+                        });
+                    } else {
+                        result = await this._ppBridge.reverseDelivery({
+                            transactionId: args.transaction_id,
+                            expectedSecurityId: args.expected_security_id,
+                            expectedShares: args.expected_shares ?? null,
+                            notes: args.notes,
+                        });
+                    }
+                    if (result && result.error) return result;
+                    // Maintain the dedup journal from the Java result. The
+                    // journal row is keyed by correlation_id (the delivery
+                    // UUID), so no account/security lookup is needed.
+                    if (this._dedup) {
+                        this._dedup.removeByCorrelationId(args.transaction_id);
+                        if (args.action === "update" && result) {
+                            // Record the new hash with the portfolio id from
+                            // the Java result, so it matches the hash a later
+                            // same-portfolio insert records. The Java
+                            // live-state check stays the authoritative guard.
+                            this._dedup.record(
+                                result.date,
+                                result.amount_cents,
+                                result.account_id || "",
+                                args.transaction_id,
+                                result.security_id || "",
+                                "DeliveryInbound",
+                                String(result.shares ?? ""),
+                                result.portfolio_id || "",
+                            );
+                        }
+                    }
+                    return result;
+                } catch (e) {
+                    return { error: e.message };
+                }
 
             case "update_pp_balance":
                 if (!this._ppBridge)

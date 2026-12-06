@@ -364,8 +364,30 @@ describe("DedupJournal", () => {
         });
     });
 
-    describe("bulkSeed", () => {
-        it("inserts multiple records and returns count", () => {
+    describe("removeByCorrelationId", () => {
+        it("deletes by correlation id (check false afterwards)", () => {
+            journal.record("2026-06-01", 10000, "acct-1", "corr-1", "sec-a", "Buy");
+            expect(journal.check("2026-06-01", 10000, "acct-1", "sec-a", "Buy")).toBe(true);
+            journal.removeByCorrelationId("corr-1");
+            expect(journal.check("2026-06-01", 10000, "acct-1", "sec-a", "Buy")).toBe(false);
+        });
+
+        it("removing a missing correlation id is a no-op", () => {
+            journal.record("2026-06-01", 10000, "acct-1", "corr-1", "sec-a", "Buy");
+            expect(() => journal.removeByCorrelationId("corr-missing")).not.toThrow();
+            expect(journal.check("2026-06-01", 10000, "acct-1", "sec-a", "Buy")).toBe(true);
+        });
+
+        it("leaves other entries untouched", () => {
+            journal.record("2026-06-01", 10000, "acct-1", "corr-1", "sec-a", "Buy");
+            journal.record("2026-06-02", 20000, "acct-1", "corr-2", "sec-b", "Sell");
+            journal.removeByCorrelationId("corr-1");
+            expect(journal.check("2026-06-01", 10000, "acct-1", "sec-a", "Buy")).toBe(false);
+            expect(journal.check("2026-06-02", 20000, "acct-1", "sec-b", "Sell")).toBe(true);
+        });
+    });
+
+    describe("bulkSeed", () => {        it("inserts multiple records and returns count", () => {
             const records = [
                 ["2026-06-01", 10000, "acct-1", "corr-1", "sec-a", "Buy"],
                 ["2026-06-02", 20000, "acct-1", "corr-2", "sec-b", "Sell"],

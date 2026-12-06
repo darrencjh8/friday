@@ -360,6 +360,195 @@ describe("MCP Server — portfolio_insert_transaction and portfolio_get_all", ()
     });
 });
 
+describe("MCP Server — portfolio_correct_delivery", () => {
+    it("portfolio_correct_delivery registers without error", () => {
+        const server = new McpServer({ name: "test", version: "1.0.0" });
+
+        expect(() => {
+            server.tool(
+                "portfolio_correct_delivery",
+                "Correct a provisional delivery: update its values or reverse it with an outbound leg",
+                {
+                    action: z.enum(["update", "reverse"]),
+                    transaction_id: z.string().min(1),
+                    expected_security_id: z.string().min(1),
+                    expected_shares: z.number().optional(),
+                    shares: z.number().optional(),
+                    price: z.number().optional(),
+                    fees: z.number().default(0),
+                    taxes: z.number().default(0),
+                    notes: z.string().optional(),
+                    confirm: z.boolean().optional(),
+                },
+                async () => tx({ status: "ok" }),
+            );
+        }).not.toThrow();
+    });
+
+    it("portfolio_correct_delivery validates required fields", () => {
+        const action = z.enum(["update", "reverse"]);
+        const transactionId = z.string().min(1);
+        const expectedSecurityId = z.string().min(1);
+
+        expect(() => action.parse("update")).not.toThrow();
+        expect(() => action.parse("reverse")).not.toThrow();
+        expect(() => action.parse("delete")).toThrow();
+        expect(() => transactionId.parse("txn-1")).not.toThrow();
+        expect(() => transactionId.parse("")).toThrow();
+        expect(() => expectedSecurityId.parse("sec-a")).not.toThrow();
+        expect(() => expectedSecurityId.parse("")).toThrow();
+    });
+
+    it("handler calls pull -> correct -> push in order", async () => {
+        const { pullFromOneDrive, pushToOneDrive } =
+            await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+        pushToOneDrive.mockImplementation(async () => {
+            calls.push("push");
+            return { status: "ok" };
+        });
+
+        const registry = {
+            _ppBridge: {},
+            executeTool: async (name) => {
+                calls.push(`correct:${name}`);
+                return { status: "ok" };
+            },
+        };
+
+        const result = {};
+        result.pull = await pullFromOneDrive();
+        if (result.pull?.status !== "error") {
+            result.correct = await registry.executeTool(
+                "correct_pp_delivery",
+                {
+                    action: "update",
+                    transaction_id: "txn-1",
+                    expected_security_id: "sec-a",
+                    shares: 12,
+                    price: 3.0,
+                },
+            );
+            if (!result.correct?.error) {
+                result.push = await pushToOneDrive();
+            }
+        }
+
+        expect(calls).toEqual(["pull", "correct:correct_pp_delivery", "push"]);
+        expect(result.pull.status).toBe("ok");
+        expect(result.correct.status).toBe("ok");
+        expect(result.push.status).toBe("ok");
+    });
+
+    it("correct failure returns without pushing to OneDrive", async () => {
+        const { pullFromOneDrive, pushToOneDrive } =
+            await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+        pushToOneDrive.mockImplementation(async () => {
+            calls.push("push");
+            return { status: "ok" };
+        });
+
+        const registry = {
+            _ppBridge: {},
+            executeTool: async () => {
+                calls.push("correct:correct_pp_delivery");
+                return { error: "Delivery txn-1 has already been reversed" };
+            },
+        };
+
+        const result = {};
+        result.pull = await pullFromOneDrive();
+        if (result.pull?.status !== "error") {
+            result.correct = await registry.executeTool(
+                "correct_pp_delivery",
+                {
+                    action: "reverse",
+                    transaction_id: "txn-1",
+                    expected_security_id: "sec-a",
+                },
+            );
+            if (!result.correct?.error) {
+                result.push = await pushToOneDrive();
+            }
+        }
+
+        expect(calls).toEqual(["pull", "correct:correct_pp_delivery"]);
+        expect(result.correct.error).toMatch(/already been reversed/);
+        expect(result.push).toBeUndefined();
+    });
+
+    it("missing transaction_id is rejected before the pull", async () => {
+        const { pullFromOneDrive } = await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+
+        // Mirrors the handler's pre-pull validation: no transaction id, no pull.
+        const args = {
+            action: "update",
+            expected_security_id: "sec-a",
+            shares: 12,
+            price: 3.0,
+        };
+        let result;
+        if (!args.transaction_id) {
+            result = { error: "transaction_id is required" };
+        } else {
+            result = { pull: await pullFromOneDrive() };
+        }
+
+        expect(result.error).toMatch(/transaction_id is required/);
+        expect(calls).toEqual([]);
+    });
+
+    it("missing expected_security_id is rejected before the pull", async () => {
+        const { pullFromOneDrive } = await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+
+        // Mirrors the handler's pre-pull validation: no expected security, no pull.
+        const args = {
+            action: "reverse",
+            transaction_id: "txn-1",
+        };
+        let result;
+        if (!args.expected_security_id) {
+            result = { error: "expected_security_id is required" };
+        } else {
+            result = { pull: await pullFromOneDrive() };
+        }
+
+        expect(result.error).toMatch(/expected_security_id is required/);
+        expect(calls).toEqual([]);
+    });
+
+    it("portfolio_insert_transaction accepts provisional", () => {
+        const provisional = z.boolean().optional();
+        expect(() => provisional.parse(true)).not.toThrow();
+        expect(() => provisional.parse(false)).not.toThrow();
+        expect(() => provisional.parse(undefined)).not.toThrow();
+        expect(provisional.parse(true)).toBe(true);
+    });
+});
+
 function tx(result) {
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
 }

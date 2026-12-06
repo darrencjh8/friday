@@ -12,7 +12,8 @@ import org.junit.Test;
 
 /**
  * Real save/reload round-trip for a zero-cost DELIVERY_INBOUND
- * (friday-persona #111).
+ * (friday-persona #111) and for a non-zero provisional delivery plus its
+ * update/reverse correction (friday-persona #115).
  *
  * Excluded from Surefire: the vendored PP model jar is signed while
  * HeadlessSave is unsigned, so a real save() under Surefire throws a
@@ -106,5 +107,103 @@ public class PpClientDeliveryInboundPersistTest {
     @Test
     public void testDeliveryInboundPersistsAndReadsBackEncrypted() throws Exception {
         roundTrip(true);
+    }
+
+    // ---- Non-zero provisional delivery + correction (friday-persona #115) ----
+
+    private void roundTripNonzeroProvisional(boolean encrypted) throws Exception {
+        File tmpFile = File.createTempFile("pp-delivery-persist-115-",
+            encrypted ? ".portfolio" : ".xml");
+        tmpFile.deleteOnExit();
+        Client client = fixture(encrypted);
+        String portfolioId = client.getPortfolios().get(0).getUUID();
+        String securityId = client.getSecurities().get(0).getUUID();
+        String accountId = client.getAccounts().get(0).getUUID();
+
+        PpClient writer = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        writer.save(client);
+
+        PpClient inserter = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Map<String, Object> result = inserter.insertTransaction(accountId, securityId,
+            "DeliveryInbound", "2026-06-01", 10, 2.50, "SGD", 1.00, 0,
+            "broker ref 123", null, portfolioId, true);
+        assertEquals("inserted", result.get("status"));
+
+        PpClient reader = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Client reloaded = reader.load();
+        assertEquals(1, reloaded.getPortfolios().get(0).getTransactions().size());
+        PortfolioTransaction pt = reloaded.getPortfolios().get(0).getTransactions().get(0);
+        assertEquals(PortfolioTransaction.Type.DELIVERY_INBOUND, pt.getType());
+        assertEquals(1000_000000L, pt.getShares());
+        assertEquals(2600, pt.getAmount());
+        assertEquals(2500, pt.getGrossValueAmount());
+        assertEquals("[ESTIMATED] broker ref 123", pt.getNote());
+        assertEquals(100L, pt.getUnit(Transaction.Unit.Type.FEE)
+            .map(u -> u.getAmount().getAmount()).orElse(-1L).longValue());
+    }
+
+    @Test
+    public void testNonzeroProvisionalDeliveryPersistsAndReadsBackPlain() throws Exception {
+        roundTripNonzeroProvisional(false);
+    }
+
+    @Test
+    public void testNonzeroProvisionalDeliveryPersistsAndReadsBackEncrypted() throws Exception {
+        roundTripNonzeroProvisional(true);
+    }
+
+    private void roundTripUpdateAndReverse(boolean encrypted) throws Exception {
+        File tmpFile = File.createTempFile("pp-delivery-persist-115-",
+            encrypted ? ".portfolio" : ".xml");
+        tmpFile.deleteOnExit();
+        Client client = fixture(encrypted);
+        String portfolioId = client.getPortfolios().get(0).getUUID();
+        String securityId = client.getSecurities().get(0).getUUID();
+        String accountId = client.getAccounts().get(0).getUUID();
+
+        PpClient writer = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        writer.save(client);
+
+        PpClient inserter = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Map<String, Object> result = inserter.insertTransaction(accountId, securityId,
+            "DeliveryInbound", "2026-06-01", 10, 2.50, "SGD", 0, 0,
+            "broker ref 123", null, portfolioId, true);
+        String deliveryId = (String) result.get("transaction_id");
+
+        // Update with confirm after a reload
+        PpClient updater = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        updater.updateDelivery(deliveryId, securityId, null,
+            12, 3.00, 0, 0, "broker confirmed", true);
+
+        PpClient reader = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Client reloaded = reader.load();
+        assertEquals(1, reloaded.getPortfolios().get(0).getTransactions().size());
+        PortfolioTransaction pt = reloaded.getPortfolios().get(0).getTransactions().get(0);
+        assertEquals(deliveryId, pt.getUUID());
+        assertEquals(1200_000000L, pt.getShares());
+        assertEquals(3600, pt.getAmount());
+        assertEquals("broker confirmed", pt.getNote());
+
+        // Reverse after a reload
+        PpClient reverser = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Map<String, Object> reverseResult =
+            reverser.reverseDelivery(deliveryId, securityId, null, "wrong portfolio");
+        assertNotNull(reverseResult.get("transaction_id"));
+
+        PpClient reader2 = encrypted ? new PpClient(tmpFile, PASSWORD) : new PpClient(tmpFile);
+        Client reloaded2 = reader2.load();
+        assertEquals(2, reloaded2.getPortfolios().get(0).getTransactions().size());
+        Map<String, Object> q = reader2.querySecurity("Test");
+        assertEquals(0.0, (Double) q.get("shares_held_display"), 0.001);
+    }
+
+    @Test
+    public void testUpdateAndReversePersistPlain() throws Exception {
+        roundTripUpdateAndReverse(false);
+    }
+
+    @Test
+    public void testUpdateAndReversePersistEncrypted() throws Exception {
+        roundTripUpdateAndReverse(true);
     }
 }

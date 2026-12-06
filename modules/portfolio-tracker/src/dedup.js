@@ -69,6 +69,15 @@ export class DedupJournal {
   }
 
   /**
+   * Delete the journal row for a correlation id. No-op when absent.
+   */
+  removeByCorrelationId(correlationId) {
+    this._db.prepare(
+      "DELETE FROM dedup_journal WHERE correlation_id = ?",
+    ).run(correlationId);
+  }
+
+  /**
    * Bulk-seed multiple records in a single transaction.
    * @param {Array<[string, number, string, string, string, string]>} records
    * @returns {number} Count of new inserts

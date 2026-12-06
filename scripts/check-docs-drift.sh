@@ -348,8 +348,8 @@ grep -q 'match_broker_deposit' docs/glossary.md || fail "check 6: glossary.md RE
 grep -q "\*\*$rest_on REST" specs/002-expense-tracking/spec.md || fail "check 6: specs/002 does not say REST $rest_on on"
 grep -q "\*\*$mcp_on MCP tools\*\*" specs/002-expense-tracking/spec.md || fail "check 6: specs/002 does not say MCP $mcp_on on"
 pt_mcp=$(grep -c 'server\.tool(' modules/portfolio-tracker/src/mcp-server.js)
-[ "$pt_mcp" -eq 12 ] || fail "check 6: portfolio MCP count is $pt_mcp, expected 12"
-grep -q "12 MCP tools" specs/003-portfolio-tracker/CONTEXT.md || fail "check 6: specs/003 CONTEXT.md does not say 12 MCP tools"
+[ "$pt_mcp" -eq 13 ] || fail "check 6: portfolio MCP count is $pt_mcp, expected 13"
+grep -q "13 MCP tools" specs/003-portfolio-tracker/CONTEXT.md || fail "check 6: specs/003 CONTEXT.md does not say 13 MCP tools"
 
 # ---------------------------------------------------------------- check 7
 # test.yml job names vs docs/testing.md.

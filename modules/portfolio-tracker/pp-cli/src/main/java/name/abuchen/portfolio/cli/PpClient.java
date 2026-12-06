@@ -146,6 +146,14 @@ public class PpClient {
     public Map<String, Object> insertTransaction(String accountId, String securityId, String type,
             String dateStr, double shares, double price, String currencyCode,
             double fees, double taxes, String notes, String offsetAccountId, String portfolioId) throws IOException {
+        return insertTransaction(accountId, securityId, type, dateStr, shares, price, currencyCode,
+                fees, taxes, notes, offsetAccountId, portfolioId, false);
+    }
+
+    public Map<String, Object> insertTransaction(String accountId, String securityId, String type,
+            String dateStr, double shares, double price, String currencyCode,
+            double fees, double taxes, String notes, String offsetAccountId, String portfolioId,
+            boolean provisional) throws IOException {
 
         Client client = load();
         LocalDateTime dateTime = LocalDate.parse(dateStr).atStartOfDay();
@@ -291,17 +299,32 @@ public class PpClient {
                 throw new IOException("portfolio_id is required for DeliveryInbound");
             if (Values.Share.factorize(shares) <= 0)
                 throw new IOException("Shares must factorize to a positive share count for DeliveryInbound");
-            if (price != 0 || fees != 0 || taxes != 0)
-                throw new IOException("DeliveryInbound must be zero-cost: price, fees and taxes must be 0");
+            if (price < 0 || fees < 0 || taxes < 0)
+                throw new IOException("DeliveryInbound price, fees and taxes must be non-negative");
             if (!currencyCode.equals(security.getCurrencyCode()))
                 throw new IOException("Currency must match security currency for DeliveryInbound");
+            if (!provisional && notes != null && notes.startsWith("[ESTIMATED]"))
+                throw new IOException("Notes must not start with [ESTIMATED] unless provisional is set");
             PortfolioTransaction pt = new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_INBOUND);
             pt.setDateTime(dateTime);
             pt.setSecurity(security);
             pt.setShares(Values.Share.factorize(shares));
-            pt.setMonetaryAmount(Money.of(security.getCurrencyCode(), 0));
+            // PP purchase semantics: gross = amount - fees - taxes = price x shares
+            long amountCents = Math.round(price * shares * 100)
+                    + Math.round(fees * 100) + Math.round(taxes * 100);
+            pt.setMonetaryAmount(Money.of(security.getCurrencyCode(), amountCents));
             pt.setCurrencyCode(security.getCurrencyCode());
-            if (notes != null && !notes.isEmpty()) pt.setNote(notes);
+            String storedNotes = provisional
+                    ? "[ESTIMATED] " + (notes != null ? notes : "") : notes;
+            if (storedNotes != null && !storedNotes.isEmpty()) pt.setNote(storedNotes);
+            if (fees > 0) {
+                pt.addUnit(new Transaction.Unit(Transaction.Unit.Type.FEE,
+                        Money.of(security.getCurrencyCode(), Math.round(fees * 100))));
+            }
+            if (taxes > 0) {
+                pt.addUnit(new Transaction.Unit(Transaction.Unit.Type.TAX,
+                        Money.of(security.getCurrencyCode(), Math.round(taxes * 100))));
+            }
             // Explicit portfolio only: no PP_OFFSET_MAP, reference-account
             // match, or first-portfolio fallback for a delivery.
             Portfolio selected = findPortfolio(client, portfolioId);
@@ -319,6 +342,181 @@ public class PpClient {
         Map<String, Object> response = new HashMap<>();
         response.put("transaction_id", transactionId);
         response.put("status", "inserted");
+        return response;
+    }
+
+    /** A portfolio transaction found by UUID, with the portfolio holding it. */
+    private static final class FoundTransaction {
+        final Portfolio portfolio;
+        final PortfolioTransaction transaction;
+
+        FoundTransaction(Portfolio portfolio, PortfolioTransaction transaction) {
+            this.portfolio = portfolio;
+            this.transaction = transaction;
+        }
+    }
+
+    /** Find a portfolio transaction by UUID across all portfolios. */
+    private FoundTransaction findPortfolioTransaction(Client client, String transactionId)
+            throws IOException {
+        for (Portfolio p : client.getPortfolios()) {
+            for (PortfolioTransaction t : p.getTransactions()) {
+                if (t.getUUID().equals(transactionId)) {
+                    return new FoundTransaction(p, t);
+                }
+            }
+        }
+        throw new IOException("Transaction not found: " + transactionId);
+    }
+
+    /** Has this delivery already been reversed in this portfolio? */
+    private boolean isReversed(Portfolio portfolio, String transactionId) {
+        String prefix = "[REVERSAL of " + transactionId + "]";
+        for (PortfolioTransaction t : portfolio.getTransactions()) {
+            if (t.getType() == PortfolioTransaction.Type.DELIVERY_OUTBOUND
+                    && t.getNote() != null && t.getNote().startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    /** Is this outbound the reversal leg of a delivery inbound in this portfolio? */
+    private boolean isReversalOf(PortfolioTransaction outbound, Portfolio portfolio) {
+        String note = outbound.getNote();
+        String prefix = "[REVERSAL of ";
+        if (note == null || !note.startsWith(prefix)) return false;
+        int end = note.indexOf(']', prefix.length());
+        if (end < 0) return false;
+        String uuid = note.substring(prefix.length(), end);
+        for (PortfolioTransaction t : portfolio.getTransactions()) {
+            if (t.getType() == PortfolioTransaction.Type.DELIVERY_INBOUND
+                    && t.getUUID().equals(uuid)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Update a provisional (estimated) DELIVERY_INBOUND in place.
+     * A confirmed delivery can only be undone by reversal, never rewritten.
+     * @param expectedShares nullable — null means "do not check shares"
+     * @param notes nullable — null keeps the existing note
+     * @param confirm the broker confirmed these values: drop the [ESTIMATED] marker
+     */
+    public Map<String, Object> updateDelivery(String transactionId, String expectedSecurityId,
+            Double expectedShares, double shares, double price, double fees, double taxes,
+            String notes, boolean confirm) throws IOException {
+        Client client = load();
+        FoundTransaction found = findPortfolioTransaction(client, transactionId);
+        Portfolio portfolio = found.portfolio;
+        PortfolioTransaction pt = found.transaction;
+
+        if (pt.getType() != PortfolioTransaction.Type.DELIVERY_INBOUND)
+            throw new IOException("Only a DELIVERY_INBOUND can be updated");
+        if (pt.getNote() == null || !pt.getNote().startsWith("[ESTIMATED]"))
+            throw new IOException("Only a provisional (estimated) delivery can be updated"
+                    + " — reverse and re-insert a confirmed one");
+        if (isReversed(portfolio, transactionId))
+            throw new IOException("Delivery " + transactionId + " has already been reversed");
+        if (pt.getSecurity() == null || !pt.getSecurity().getUUID().equals(expectedSecurityId))
+            throw new IOException("Security mismatch: expected " + expectedSecurityId);
+        if (expectedShares != null && Values.Share.factorize(expectedShares) != pt.getShares())
+            throw new IOException("Shares mismatch");
+        if (Values.Share.factorize(shares) <= 0)
+            throw new IOException("Shares must factorize to a positive share count for DeliveryInbound");
+        if (price < 0 || fees < 0 || taxes < 0)
+            throw new IOException("DeliveryInbound price, fees and taxes must be non-negative");
+
+        // Duplicate check on the candidate values, excluding the updated UUID
+        long amountCents = Math.round(price * shares * 100)
+                + Math.round(fees * 100) + Math.round(taxes * 100);
+        PortfolioTransaction candidate =
+                new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_INBOUND);
+        candidate.setDateTime(pt.getDateTime());
+        candidate.setSecurity(pt.getSecurity());
+        candidate.setShares(Values.Share.factorize(shares));
+        candidate.setMonetaryAmount(Money.of(pt.getCurrencyCode(), amountCents));
+        candidate.setCurrencyCode(pt.getCurrencyCode());
+        if (isPotentialDuplicateAgainst(candidate, portfolio, transactionId))
+            throw new IOException("Update would duplicate an existing delivery");
+
+        pt.setShares(Values.Share.factorize(shares));
+        pt.setMonetaryAmount(Money.of(pt.getCurrencyCode(), amountCents));
+        pt.removeUnits(Transaction.Unit.Type.FEE);
+        pt.removeUnits(Transaction.Unit.Type.TAX);
+        if (fees > 0) {
+            pt.addUnit(new Transaction.Unit(Transaction.Unit.Type.FEE,
+                    Money.of(pt.getCurrencyCode(), Math.round(fees * 100))));
+        }
+        if (taxes > 0) {
+            pt.addUnit(new Transaction.Unit(Transaction.Unit.Type.TAX,
+                    Money.of(pt.getCurrencyCode(), Math.round(taxes * 100))));
+        }
+        String base = notes != null ? notes : (pt.getNote() != null ? pt.getNote() : "");
+        if (base.startsWith("[ESTIMATED]")) {
+            base = base.substring("[ESTIMATED]".length());
+            if (base.startsWith(" ")) base = base.substring(1);
+        }
+        pt.setNote(confirm ? base : "[ESTIMATED] " + base);
+
+        save(client);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("transaction_id", transactionId);
+        response.put("portfolio_id", portfolio.getUUID());
+        response.put("security_id", pt.getSecurity().getUUID());
+        response.put("account_id", portfolio.getReferenceAccount() != null
+                ? portfolio.getReferenceAccount().getUUID() : "");
+        response.put("date", pt.getDateTime().toLocalDate().toString());
+        response.put("shares", pt.getShares());
+        response.put("amount_cents", pt.getAmount());
+        response.put("notes", pt.getNote());
+        response.put("status", "updated");
+        return response;
+    }
+
+    /**
+     * Reverse a DELIVERY_INBOUND with a DELIVERY_OUTBOUND leg in the same
+     * portfolio. The original delivery is left untouched — both legs stay
+     * visible as the audit trail. Works for confirmed deliveries too.
+     * @param expectedShares nullable — null means "do not check shares"
+     */
+    public Map<String, Object> reverseDelivery(String transactionId, String expectedSecurityId,
+            Double expectedShares, String notes) throws IOException {
+        Client client = load();
+        FoundTransaction found = findPortfolioTransaction(client, transactionId);
+        Portfolio portfolio = found.portfolio;
+        PortfolioTransaction pt = found.transaction;
+
+        if (pt.getType() != PortfolioTransaction.Type.DELIVERY_INBOUND)
+            throw new IOException("Only a DELIVERY_INBOUND can be reversed");
+        if (isReversed(portfolio, transactionId))
+            throw new IOException("Delivery " + transactionId + " has already been reversed");
+        if (pt.getSecurity() == null || !pt.getSecurity().getUUID().equals(expectedSecurityId))
+            throw new IOException("Security mismatch: expected " + expectedSecurityId);
+        if (expectedShares != null && Values.Share.factorize(expectedShares) != pt.getShares())
+            throw new IOException("Shares mismatch");
+
+        PortfolioTransaction outbound =
+                new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_OUTBOUND);
+        outbound.setDateTime(pt.getDateTime());
+        outbound.setSecurity(pt.getSecurity());
+        outbound.setShares(pt.getShares());
+        outbound.setMonetaryAmount(Money.of(pt.getCurrencyCode(), pt.getAmount()));
+        outbound.setCurrencyCode(pt.getCurrencyCode());
+        outbound.setNote("[REVERSAL of " + transactionId + "] " + (notes != null ? notes : ""));
+        // The reversal matches the original on every duplicate field, so the
+        // duplicate check must exclude the transaction being reversed.
+        if (isPotentialDuplicateAgainst(outbound, portfolio, transactionId))
+            throw new IOException("Duplicate delivery already recorded");
+        portfolio.addTransaction(outbound);
+
+        save(client);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("transaction_id", outbound.getUUID());
+        response.put("reversed_transaction_id", transactionId);
+        response.put("portfolio_id", portfolio.getUUID());
+        response.put("security_id", pt.getSecurity().getUUID());
+        response.put("status", "reversed");
         return response;
     }
 
@@ -1050,9 +1248,16 @@ public class PpClient {
                     default:
                         break;
                 }
-                if (t.getType() == PortfolioTransaction.Type.BUY) {
+                if (t.getType() == PortfolioTransaction.Type.BUY
+                        || t.getType() == PortfolioTransaction.Type.DELIVERY_INBOUND) {
                     acctCostCents += t.getMonetaryAmount().getAmount();
                     acctBoughtShares += t.getShares();
+                } else if (t.getType() == PortfolioTransaction.Type.DELIVERY_OUTBOUND
+                        && isReversalOf(t, portfolio)) {
+                    // Only a reversal leg unwinds the cost its inbound added;
+                    // a real outbound delivery never moves cost basis, like SELL.
+                    acctCostCents -= t.getMonetaryAmount().getAmount();
+                    acctBoughtShares -= t.getShares();
                 }
             }
             totalShares += acctShares;
@@ -1210,7 +1415,14 @@ public class PpClient {
 
     /** Thin wrapper: is the delivery already in this portfolio? */
     private boolean isPotentialDuplicateAgainst(PortfolioTransaction subject, Portfolio portfolio) {
+        return isPotentialDuplicateAgainst(subject, portfolio, null);
+    }
+
+    /** Same, ignoring the transaction with this UUID (update / reverse). */
+    private boolean isPotentialDuplicateAgainst(PortfolioTransaction subject, Portfolio portfolio,
+            String excludeUuid) {
         for (PortfolioTransaction t : portfolio.getTransactions()) {
+            if (excludeUuid != null && excludeUuid.equals(t.getUUID())) continue;
             if (isPotentialDuplicate(subject, t)) return true;
         }
         return false;
