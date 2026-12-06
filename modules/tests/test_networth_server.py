@@ -1868,6 +1868,34 @@ class SpendingKindTests(unittest.TestCase):
         self.assertAlmostEqual(moved["spent"], 1000.0)
         self.assertAlmostEqual(moved["commitments"], 0.0)
 
+    def test_spending_ytd_sums_months_of_this_year(self):
+        line = lambda d, c, g, a: {"date": d, "amount": a, "kind": "expense",
+                                   "category": c, "group": g, "budget": "B",
+                                   "currency": "SGD", "payee": "",
+                                   "notes": "", "account": "x"}
+        ledger = [line("2025-12-20", "Food", "Essential", -999),  # last year
+                  line("2026-01-05", "Food", "Essential", -100),
+                  line("2026-02-05", "Food", "Essential", -200),
+                  line("2026-02-06", "Fun", "Wants", -50),
+                  line("2026-03-05", "Life cover", "Insurance", -700),
+                  line("2026-03-07", "Food", "Essential", -30)]
+        budgets = [("SGD", {"2026-02": {"Food": 250, "Fun": 100},
+                            "2026-03": {"Food": 250, "Life cover": 700}},
+                    {"Food": "Essential", "Fun": "Wants",
+                     "Life cover": "Insurance"})]
+        y = self.m.spending_ytd(ledger, budgets, {}, dt.date(2026, 3, 20))
+        self.assertEqual((y["year"], y["from"], y["to"]),
+                         ("2026", "2026-01", "2026-03"))
+        self.assertAlmostEqual(y["spent"], 380.0)  # commitments left out
+        self.assertAlmostEqual(y["budgeted"], 600.0)
+        self.assertEqual(y["budget_months"], 2)
+        self.assertEqual([mo["spent"] for mo in y["months"]],
+                         [100.0, 250.0, 30.0])
+        cats = {c["name"]: (c["spent"], c["budgeted"])
+                for c in y["categories"]}
+        self.assertEqual(cats, {"Food": (330.0, 500.0), "Fun": (50.0, 100.0)})
+        self.assertEqual(y["categories"][0]["name"], "Food")
+
     def test_group_kind_setting(self):
         new = self.m.apply_settings_update(
             {}, {"action": "group_kind", "group": "Fixed",
