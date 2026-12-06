@@ -290,27 +290,23 @@ CONFIG = {
 
 WIKI = """# Recurring payments
 
-## User-confirmed recurring payments
+## Bills
 
-| Service / obligation | Home currency amount | Cadence / timing | Funding route / notes |
-|---|---|---|---|
-| Fibre ISP | RM94.35 | Monthly; pay on the first weekend of the month | Manual |
-| Water Company | Variable | Monthly, 1st | Manual |
-| Office suite | RM540 | Annual, charged 6 Nov | Card |
-| Cloud storage | RM239.90 | Annual, 23 May | Card |
-| Mobile plan for parent | RM110 | Annual, due December | Card |
-| Gym | S$90 | Monthly | Card |
-| Income tax instalment | SGD 462.12 per payment | Monthly; charged 19/10, 17/11, 17/12 | Card |
-| Shared plan cost sharing | RM90 each | Collect annually on 1 Jan | Incoming |
-
-## Premiums
-
-| Payment | Contractual amount / cadence | Notes |
-|---|---|---|
-| Critical illness plan | RM4,712/year; 29 Sept | Card |
-| Term life (II) | S$764.73 quarterly | Next 31 Oct 2026 |
-| Long-term care top-up | S$591.22 annually | 21 Jun; automatic CPF Medisave |
-| Accident cover | S$224.11 annually | 1 Apr |
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| fibre-isp | Fibre ISP | 94.35 | MYR | monthly | 2026-03-07 | Card | manual-pay | |
+| water-company | Water Company |  | SGD | monthly | 2026-03-01 | Bank | manual-pay | variable |
+| office-suite | Office suite | 540 | MYR | annual | 2026-11-06 | Card | auto-charge-watch | |
+| cloud-storage | Cloud storage | 239.90 | MYR | annual | 2026-05-23 | Card | auto-charge-watch | |
+| mobile-plan-parent | Mobile plan for parent | 110 | MYR | annual | 2026-12-01 | Card | manual-pay | |
+| gym | Gym | 90 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| income-tax-1 | Income tax instalment | 462.12 | SGD | monthly | 2026-10-19 | GIRO | auto-charge-no-action | |
+| income-tax-2 | Income tax instalment | 462.12 | SGD | monthly | 2026-11-17 | GIRO | auto-charge-no-action | |
+| income-tax-3 | Income tax instalment | 462.12 | SGD | monthly | 2026-12-17 | GIRO | auto-charge-no-action | |
+| critical-illness-plan | Critical illness plan | 4712 | MYR | annual | 2026-09-29 | Card | auto-charge-watch | |
+| term-life-ii | Term life (II) | 764.73 | SGD | quarterly | 2026-10-31 | Card | auto-charge-watch | |
+| long-term-care-top-up | Long-term care top-up | 591.22 | SGD | annual | 2026-06-21 | CPF Medisave | auto-charge-record | record in CPF |
+| accident-cover | Accident cover | 224.11 | SGD | annual | 2026-04-01 | Card | auto-charge-watch | |
 """
 
 

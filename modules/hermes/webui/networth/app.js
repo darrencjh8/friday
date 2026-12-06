@@ -594,6 +594,7 @@ function banners() {
   const n = store.networth;
   const out = [];
   (n.errors || []).forEach((e) => out.push(`<div class="notice crit">${icon("alert")}<div>${esc(e)}</div></div>`));
+  (n.bill_errors || []).forEach((e) => out.push(`<div class="notice warn">${icon("alert")}<div>${esc(e)}</div></div>`));
   if (!n.configured) out.push(`<div class="notice warn">${icon("alert")}<div>No settings file yet, so mirrored accounts may be counted twice.</div></div>`);
   return out.join("");
 }
@@ -1177,7 +1178,7 @@ async function viewPlan(view) {
   const billItem = (b) => `<div class="item">
     <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
     <span class="body"><span class="title">${esc(b.name)}</span>
-    <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
+    <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
     <span class="trail">${b.amount != null ? amt(b.amount) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR"})}</span>` : ""}</span></div>`;
 
   view.innerHTML = `${banners()}

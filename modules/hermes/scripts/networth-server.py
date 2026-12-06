@@ -628,7 +628,7 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None):
                       else "monthly", "cadence": b["cadence"],
                       "approx_date": b["approx_date"],
                       "paid_by_cpf": b["paid_by_cpf"], "source": "wiki",
-                      "key": None})
+                      "payer": b.get("payer"), "key": None})
     for b in config.get("bills") or []:
         try:
             due = dt.date.fromisoformat(str(b.get("due"))[:10])
@@ -1294,18 +1294,12 @@ def spending_projection(ledger, budgets, rates, month, today,
 # Bills from the wiki (recurring-payments page)
 # --------------------------------------------------------------------------
 
-_MONTHS = {m: i + 1 for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
-     "nov", "dec"])}
-_AMOUNT_RE = re.compile(r"(RM|S\$|SGD)\s?([\d,]+(?:\.\d+)?)")
-_DAY_MONTH_RE = re.compile(
-    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|"
-    r"oct|nov|dec)[a-z]*\.?(?:\s+(\d{4}))?\b", re.I)
-_MONTH_ONLY_RE = re.compile(
-    r"\bdue\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b",
-    re.I)
-_SLASH_RE = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b")
-_ORDINAL_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
+_PLAIN_AMOUNT_RE = re.compile(r"^\d[\d,]*(\.\d+)?$")
+_CURRENCY = {"sgd": "SGD", "myr": "MYR", "rm": "MYR"}
+_HANDLING = ("manual-pay", "auto-charge-no-action", "auto-charge-watch",
+             "auto-charge-record", "not-mine")
+_BILL_COLUMNS = ("id", "name", "amount", "currency", "cadence", "due",
+                 "payer", "handling", "notes")
 
 
 def _safe_date(y, m, d):
@@ -1318,112 +1312,110 @@ def _add_months(d, n, day):
     return _safe_date(y, m, day)
 
 
-def _next_due(cadence, text, today):
-    """(next due date, approximate?) for a bill's cadence text, or None."""
-    low = text.lower()
-    if cadence == "monthly":
-        slashes = []
-        for d, m, y in _SLASH_RE.findall(text):
-            try:
-                slashes.append(dt.date(int(y) if y else today.year, int(m),
-                                       int(d)))
-            except ValueError:
-                pass
-        if slashes:
-            future = [d for d in sorted(slashes) if d >= today]
-            return (future[0], False) if future else None
-        if "first weekend" in low:
-            for n in (0, 1):
-                first = _add_months(today.replace(day=1), n, 1)
-                sat = first + dt.timedelta(days=(5 - first.weekday()) % 7)
-                if sat >= today:
-                    return sat, False
-        m = _ORDINAL_RE.search(text)
-        if not m:
-            return None
-        day = int(m.group(1))
-        due = _safe_date(today.year, today.month, day)
-        if due < today:
-            due = _add_months(today, 1, day)
-        return due, False
-    m = _DAY_MONTH_RE.search(text)
-    approx = False
-    if m:
-        day, month = int(m.group(1)), _MONTHS[m.group(2)[:3].lower()]
-        base = _safe_date(int(m.group(3)) if m.group(3) else today.year,
-                          month, day)
-    else:
-        mo = _MONTH_ONLY_RE.search(text)
-        if not mo:
-            return None
-        day, month, approx = 1, _MONTHS[mo.group(1)[:3].lower()], True
-        base = dt.date(today.year, month, 1)
-    step = 3 if cadence == "quarterly" else 12
-    due = base
-    while due < today and not (approx and due.year == today.year
-                               and due.month == today.month):
-        due = _add_months(due, step, day)
-    while due > today and _add_months(due, -step, day) >= today:
-        due = _add_months(due, -step, day)
-    if approx and due < today:
-        due = today  # "due December" while in December: due now
-    return due, approx
+def _slug_id(raw):
+    return re.sub(r"[^a-z0-9]+", "-", raw.strip().lower()).strip("-")
 
 
-def parse_wiki_bills(text, today, skip=()):
-    """Dated recurring bills from the markdown tables of a wiki page.
+def parse_structured_bills(text, today, skip=()):
+    """Bills from the structured ## Bills table of a wiki page.
 
-    Each table row is read as: name | amount | cadence/timing | ...
-    Rows without a recognisable cadence or date, incoming money
-    ("collect") and names containing any `skip` text are left out. The
-    first row for a name wins, so a page's main table beats later copies.
+    Returns (bills, errors): one dict per kept row, one error string per
+    dropped row or defaulted handling value. Only tables under ## Bills
+    whose header carries id, name, amount, currency, cadence, due and
+    payer are read; every other table is ignored. A bad row is dropped
+    with an error and never takes the rest of the table with it. Rows
+    whose name or notes say "collect" are incoming money, not bills.
+    `skip` matches name, id or notes (case-insensitive substring);
+    not-mine rows stay in the Plan totals, as before — handling only
+    steers the reminders job, which reads the wiki directly.
     """
-    bills, seen = [], set()
+    bills, errors, seen = [], [], set()
     section = ""
+    cols = None
+    skip_low = [s.lower() for s in skip if s]
     for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
+            cols = None
+            continue
+        if section.lower() != "bills":
             continue
         if not line.startswith("|") or set(line) <= set("|-: "):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 3:
+        low = [c.lower() for c in cells]
+        if all(c in low for c in ("id", "name", "amount", "currency",
+                                  "cadence", "due", "payer")):
+            cols = {name: low.index(name) for name in _BILL_COLUMNS
+                    if name in low}
             continue
-        name = re.sub(r"\s*\(.*?\)", "", cells[0]).strip(" *`")
-        rest = " | ".join(cells[1:])
-        low = (cells[0] + " " + rest).lower()
-        if not name or name.lower().startswith(
-                ("service", "payment", "policy", "notion", "when", "date")):
+        if cols is None:
             continue
-        if "collect" in low or any(s.lower() in low for s in skip if s):
+
+        def cell(name):
+            i = cols.get(name)
+            return cells[i] if i is not None and i < len(cells) else ""
+
+        bid = _slug_id(cell("id"))
+        name = cell("name").strip(" *`")
+        if not bid:
+            errors.append("bill row has no id (name %r)" % name)
             continue
-        if "quarterly" in low:
-            cadence = "quarterly"
-        elif re.search(r"annual|/\s?y(ea)?r\b|/y\b", low):
-            cadence = "annual"
-        elif re.search(r"monthly|/\s?m(on)?th\b", low):
-            cadence = "monthly"
-        else:
+        if bid in seen:
+            errors.append("duplicate bill id %r" % bid)
             continue
-        norm = name.lower()
-        if norm in seen:
+        if not name:
+            errors.append("bill %r has no name" % bid)
             continue
-        nd = _next_due(cadence, rest, today)
-        if nd is None:
+        if "collect" in (name + " " + cell("notes")).lower():
             continue
-        amount = currency = None
-        am = _AMOUNT_RE.search(cells[1]) or _AMOUNT_RE.search(rest)
-        if am and "variable" not in cells[1].lower():
-            currency = "MYR" if am.group(1) == "RM" else "SGD"
-            amount = float(am.group(2).replace(",", ""))
-        seen.add(norm)
+        if any(s in bid or s in name.lower()
+               or s in cell("notes").lower() for s in skip_low):
+            continue
+        amount_cell = cell("amount")
+        amount = None
+        if amount_cell:
+            if not _PLAIN_AMOUNT_RE.match(amount_cell):
+                errors.append("bill %r amount %r is not a plain number"
+                              % (bid, amount_cell))
+                continue
+            amount = float(amount_cell.replace(",", ""))
+        currency = _CURRENCY.get(cell("currency").lower())
+        if amount is not None and currency is None:
+            errors.append("bill %r has an amount but no explicit currency"
+                          % bid)
+            continue
+        cadence = cell("cadence").lower()
+        if cadence not in ("monthly", "quarterly", "annual"):
+            errors.append("bill %r has unknown cadence %r"
+                          % (bid, cell("cadence")))
+            continue
+        try:
+            anchor = dt.date.fromisoformat(cell("due"))
+        except ValueError:
+            errors.append("bill %r has unparseable due date %r"
+                          % (bid, cell("due")))
+            continue
+        step = {"monthly": 1, "quarterly": 3, "annual": 12}[cadence]
+        due = anchor
+        while due < today:
+            due = _add_months(due, step, anchor.day)
+        payer = cell("payer")
+        handling = cell("handling").lower() or "manual-pay"
+        if handling not in _HANDLING:
+            errors.append("bill %r has unknown handling %r; manual-pay"
+                          % (bid, cell("handling")))
+            handling = "manual-pay"
+        seen.add(bid)
         bills.append({
-            "name": name, "cadence": cadence, "due": nd[0].isoformat(),
-            "approx_date": nd[1], "amount_native": amount,
-            "currency": currency,
-            "paid_by_cpf": "medisave" in low or "cpf" in low,
-            "section": section})
-    return bills
+            "id": bid, "name": name, "cadence": cadence,
+            "due": due.isoformat(), "approx_date": False,
+            "amount_native": amount, "currency": currency,
+            "paid_by_cpf": "medisave" in payer.lower()
+            or "cpf" in payer.lower(),
+            "section": section, "payer": payer, "handling": handling,
+            "notes": cell("notes")})
+    return bills, errors
 
 
 def return_index(values, flows):
@@ -1642,10 +1634,11 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         if pair not in covered and pair[::-1] not in covered:
             checks.append(c)
     wiki_bills = []
+    bill_errors = []
     if wiki_text:
         try:
-            wiki_bills = parse_wiki_bills(wiki_text, today,
-                                          config.get("bill_skip") or ())
+            wiki_bills, bill_errors = parse_structured_bills(
+                wiki_text, today, config.get("bill_skip") or ())
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
     plan = compute_bills(rows, config, today, wiki_bills, rates)
@@ -1678,6 +1671,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "configured": bool(config),
         "complete": pp_status is not None and not errors,
         "errors": errors,
+        "bill_errors": bill_errors,
         "fresh_days": fresh_days,
         "stale_days": stale_days,
         "friday_app_url": config.get("friday_app_url") or "",
