@@ -1267,9 +1267,10 @@ async function viewPlan(view) {
   const bills = (plan.bills || []).slice().sort((a, b) => a.due.localeCompare(b.due));
   const upcoming = bills.filter((b) => b.overdue || (daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45));
   const yearAhead = bills.filter((b) => b.kind === "annual" && daysUntil(b.due) >= 0 && daysUntil(b.due) <= 366);
-  const yearTotal = yearAhead.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0);
+  const occ = (b) => (b.occurrences && b.occurrences.length ? b.occurrences : [b.due]);
+  const yearTotal = yearAhead.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0) * occ(b).length, 0);
   const byMonth = {};
-  yearAhead.forEach((b) => (byMonth[b.due.slice(0, 7)] = byMonth[b.due.slice(0, 7)] || []).push(b));
+  yearAhead.forEach((b) => occ(b).forEach((d) => (byMonth[d.slice(0, 7)] = byMonth[d.slice(0, 7)] || []).push({...b, due: d})));
   const covered = plan.covered;
   const retire = n.rows.filter((r) => r.group === "Retirement" && r.counted).sort((a, b) => b.sgd - a.sgd);
   const retireTotal = retire.reduce((a, r) => a + r.sgd, 0);

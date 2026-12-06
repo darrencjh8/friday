@@ -677,6 +677,8 @@ class ProjectionTests(unittest.TestCase):
         annual = next(b for b in plan["bills"] if b["kind"] == "annual")
         self.assertEqual(annual["amount"], 1200)
         self.assertEqual(annual["due"], "2026-04-15")
+        # Config bill carries no occurrences field (passthrough is wiki-only).
+        self.assertIsNone(annual.get("occurrences"))
         # Due before pay day: the card bill only; the annual one is later.
         self.assertAlmostEqual(plan["due_total"], 30.0)
         self.assertTrue(plan["covered"])
@@ -1483,6 +1485,40 @@ class WikiBillTests(unittest.TestCase):
         self.assertEqual(b["fibre"]["payer"], "Card")
         self.assertEqual(b["fibre"]["section"], "Bills")
 
+    def test_quarterly_occurrences_anchor_day_preserved(self):
+        self.assertEqual(self.by_id["term-life"]["occurrences"],
+                         ["2026-04-30", "2026-07-31", "2026-10-31",
+                          "2027-01-31"])
+
+    def test_annual_bill_has_one_occurrence(self):
+        self.assertEqual(self.by_id["suite"]["occurrences"], ["2026-11-06"])
+        self.assertEqual(self.by_id["phone-plan"]["occurrences"],
+                         ["2027-03-01"])
+
+    def test_monthly_row_has_no_occurrences(self):
+        self.assertNotIn("occurrences", self.by_id["fibre"])
+
+    def test_window_edge_and_cpf_quarterly_occurrences(self):
+        page = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| edge | Edge quarterly | 100 | SGD | quarterly | 2027-02-28 | Card | manual-pay | |
+| cpf-q | CPF quarterly | 100 | SGD | quarterly | 2025-12-31 | CPF Medisave | manual-pay | |
+"""
+        bills, errors = self.m.parse_structured_bills(
+            page, dt.date(2026, 3, 15))
+        self.assertEqual(errors, [])
+        by_id = {b["id"]: b for b in bills}
+        # Next due ~350 days out: only that date falls in the window.
+        self.assertEqual(by_id["edge"]["due"], "2027-02-28")
+        self.assertEqual(by_id["edge"]["occurrences"], ["2027-02-28"])
+        # CPF-paid quarterly still gets occurrences; exclusion is at sum time.
+        self.assertTrue(by_id["cpf-q"]["paid_by_cpf"])
+        self.assertEqual(by_id["cpf-q"]["occurrences"],
+                         ["2026-03-31", "2026-06-30", "2026-09-30",
+                          "2026-12-31"])
+
     def test_rejections(self):
         bills, errors = self.m.parse_structured_bills(
             self.BAD_PAGE, dt.date(2026, 3, 15))
@@ -1524,6 +1560,12 @@ class WikiBillTests(unittest.TestCase):
         self.assertEqual(names["Fibre"]["kind"], "monthly")
         self.assertEqual(names["Long-term care top-up"]["payer"],
                          "CPF Medisave")
+        # Passthrough: the quarterly wiki bill carries the parser's list;
+        # a monthly wiki bill carries none.
+        self.assertEqual(names["Term life"]["occurrences"],
+                         ["2026-04-30", "2026-07-31", "2026-10-31",
+                          "2027-01-31"])
+        self.assertIsNone(names["Fibre"].get("occurrences"))
 
     def test_bill_errors_leave_model_complete(self):
         page = """## Bills

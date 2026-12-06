@@ -629,7 +629,8 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None):
                       else "monthly", "cadence": b["cadence"],
                       "approx_date": b["approx_date"],
                       "paid_by_cpf": b["paid_by_cpf"], "source": "wiki",
-                      "payer": b.get("payer"), "key": None})
+                      "payer": b.get("payer"),
+                      "occurrences": b.get("occurrences"), "key": None})
     for b in config.get("bills") or []:
         try:
             due = dt.date.fromisoformat(str(b.get("due"))[:10])
@@ -1470,6 +1471,13 @@ def parse_structured_bills(text, today, skip=()):
         due = anchor
         while due < today:
             due = _add_months(due, step, anchor.day)
+        occurrences = None
+        if cadence != "monthly":
+            occurrences = []
+            occ = due
+            while occ <= today + dt.timedelta(days=366):
+                occurrences.append(occ.isoformat())
+                occ = _add_months(occ, step, anchor.day)
         payer = cell("payer")
         handling = cell("handling").lower() or "manual-pay"
         if handling not in _HANDLING:
@@ -1477,14 +1485,17 @@ def parse_structured_bills(text, today, skip=()):
                           % (bid, cell("handling")))
             handling = "manual-pay"
         seen.add(bid)
-        bills.append({
+        bill = {
             "id": bid, "name": name, "cadence": cadence,
             "due": due.isoformat(), "approx_date": False,
             "amount_native": amount, "currency": currency,
             "paid_by_cpf": "medisave" in payer.lower()
             or "cpf" in payer.lower(),
             "section": section, "payer": payer, "handling": handling,
-            "notes": cell("notes")})
+            "notes": cell("notes")}
+        if occurrences is not None:
+            bill["occurrences"] = occurrences
+        bills.append(bill)
     return bills, errors
 
 
