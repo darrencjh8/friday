@@ -1280,7 +1280,7 @@ async function viewPlan(view) {
     <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
     <span class="body"><span class="title">${esc(b.name)}</span>
     <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
-    <span class="trail">${b.amount != null ? amt(b.amount) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR"})}</span>` : ""}</span></div>`;
+    <span class="trail">${b.amount != null ? amt(b.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}</span></div>`;
 
   view.innerHTML = `${banners()}
     <div class="grid-2">
@@ -1303,7 +1303,7 @@ async function viewPlan(view) {
     <h3 class="section-title">Next 45 days</h3>
     <section class="card flush">${upcoming.length ? upcoming.map(billItem).join("") : `<div class="empty-state"><div class="ok">${icon("tick")}</div><p>Nothing due in the next 45 days.</p></div>`}</section>
     <h3 class="section-title">Yearly and quarterly bills</h3>
-    <section class="card flush">${Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0))}</div>${list.map(billItem).join("")}`).join("")
+    <section class="card flush">${Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0), {dp: 2})}</div>${list.map(billItem).join("")}`).join("")
       : `<div class="empty-state"><p>No yearly bills found. They are read from the wiki's recurring payments page.</p></div>`}</section>
     <div class="grid-2">
       <div>
