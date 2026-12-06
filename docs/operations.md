@@ -170,6 +170,15 @@ reminders server on 8300 forwards GET and POST `/networth/*` to it inside
 the container.
 Verify with `tailscale serve status`.
 
+Mirrors: when the same money is recorded in more than one place, count
+the copy kept in its own currency by the app made for that kind of
+account — Portfolio Performance for anything with holdings and prices,
+the Actual budget in the account's currency for balances (cash, loans,
+EPF). The other copies are not counted and each records in `mirrors`
+which account it copies and why. The app compares each copy with the
+counted account (in their shared currency when there is one) and flags
+differences over max(S$50, 1%) in Accounts and in Data & checks.
+
 Changing net worth settings from the app (an account's group, whether it
 counts, how it is updated; shared-cost categories; emergency fund months;
 forecast assumptions) goes through `POST /api/settings` and
