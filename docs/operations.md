@@ -124,8 +124,8 @@ date, payer; rows with "collect" or a `bill_skip` text are left out) next
 to card statement days.
 Each screen loads only what it needs: `/api/summary` for Home,
 `/api/spending` for a month of spending by category with paged
-transactions, `/api/benchmark` for the portfolio vs the S&P 500 (Stooq daily
-closes, cached in `/opt/data/networth/spx.json` for 24 h, price return in
+transactions, `/api/benchmark` for the portfolio vs the S&P 500 (Yahoo daily
+closes first, Stooq as the fallback, cached in `/opt/data/networth/spx.json` for 24 h, price return in
 SGD, both series rebased to 100). The server cache is stale-while-
 revalidate: a stale model is served at once and rebuilt in the background,
 so the app opens fast; `?refresh=1` still forces a blocking rebuild.
@@ -146,8 +146,10 @@ once at least two daily snapshots exist, else unset — a 0 contribution is
 shown only when the owner actually set 0, and the card labels each
 value's source (saved setting / recent pace / not set yet for the rate;
 setting / default for the return). The app is read-only towards both
-sources; the only write is that one endpoint, and only the two
-`forecast` keys. CPF sub-accounts (Ordinary / Special / MediSave /
+sources; the only writes are to the local `config.json`, through two
+authenticated POST endpoints — `/api/forecast` (the two `forecast` keys
+only) and `/api/settings` (account/category/shared-cost/emergency-fund
+settings). Both need the edit key. CPF sub-accounts (Ordinary / Special / MediSave /
 Investment) are mapped in config `cpf_accounts`; the live OA/IA keys are
 filled in from board issue #76. The "To update" list shows each account
 that needs updating, why (age, or a card statement
@@ -210,7 +212,9 @@ transfer category whose real bills sit in the other budget), and
 `category_merge` counts one category under another (two names for the
 same bill); both can be set from the Spending page. Dates use
 `NETWORTH_TZ` (default Asia/Singapore). The S&P 500 comes from Yahoo
-Finance, with Stooq as the fallback.
+Finance, with Stooq as the fallback; the `/api/benchmark` `source`
+label names that fetch order, not which provider supplied a cached
+series (the cache records closes plus `fetched_at`, not the provider).
 
 Editing daily habits from the page requires the edit key. The edit key is
 the router manager key, `LITELLM_MASTER_KEY` (one key for the router
