@@ -6,6 +6,7 @@ q: Who verifies the seeded job live after deploy, since the build worker has no 
 q: Does the sgd-myr-monthly legacy migration (`0 9 1 * *` → last-weekday) touch the new job? | a: no — that migration matches only the job named `sgd-myr-monthly` (50-seed-defaults:1409); the new job's default `0 9 1 * *` is its own, and the new seed block must not include a legacy-schedule rewrite.
 q: How does the run tell an SGD-copy-of-MYR exchange-rate gap (sgd-myr-monthly's job) from a real mirror gap? | a: the networth-mirrors skill already says so — an exchange-rate gap on an SGD copy of ringgit money is left to the monthly SGD→MYR job; the prompt repeats that rule and the run only asks about non-FX gaps.
 q: What is the Dots delivery channel, exactly? | a: `deliver: "dots"` in jobs.json (the approved channel; SETUP.md/design.md cron tables list sgd-myr-monthly and the other monthly jobs on dots). No guessed destination; the prompt sends one Dots message only when action is needed, [SILENT] otherwise, [CRON_FAILURE] first line on failure — the conventions the wiki-repo-docs seed already uses.
+q: How does the monthly run find its own Job id for the notepad write, with no script to print one? | a: it reads `/opt/data/cron/jobs.json` for the job named `networth-mirror-review` — the seed assigns each job an `id` (uuid hex, sgd-myr-monthly block), the same lookup `proactive-tick.py` `own_job_id()` does; the scheduler injects the notepad into every run (`proactive-tick.py:35`).
 
 ## Intent
 
@@ -33,6 +34,8 @@ One new seed block in `modules/hermes/50-seed-defaults`, placed directly after t
   > 4. Consolidate every statement/figure request and unresolved blocker into ONE short Dots message, one line per account, with dated amounts, following the skill's "What to ask for" table. Do not repeat a request for evidence already provided. If all checks pass, reply exactly [SILENT] so no message is sent.
   > 5. Do not write anything to Actual Budget or Portfolio Performance in this run. No booking, deletion, revaluation, reconciliation, portfolio mutation, money movement, or message to a third party. Writes happen only after the owner approves a proposal in the session, following the skill's proposal table and fix steps exactly as approved.
   >
+  > 6. Notepad: this job keeps a notepad across runs (shown as `## Job notepad` once it has entries). Keep a `reported` key: what you already asked for. In step 4, never repeat an item listed there unless something about it changed. After you send a message, set it to one `YYYY-MM-DD: <item>` entry per item you asked for, separated by `; `, keeping only the last 7 days. Write it only with `/opt/hermes/bin/hermes cron notepad <Job id> set reported "<value>"`, using this job's id from `/opt/data/cron/jobs.json` (the job named `networth-mirror-review`).
+  >
   > FAILURE: when a required step failed (a tool or script error, a listed skill not found, the net worth app or a source unreachable), make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
 
 - No new script, no new skill, no new gate script: the 1st-of-month 09:00 fire needs no last-weekday gate, and the prompt's own steps are the whole job. (Ponytail: the sgd-myr-monthly block plus one prompt is the entire change; a helper script would be a second place to maintain the same logic.)
@@ -45,6 +48,7 @@ One new seed block in `modules/hermes/50-seed-defaults`, placed directly after t
 | `modules/hermes/50-seed-defaults` | One seed block after the sgd-myr-monthly block (~120 lines: prompt + MANAGED/DEFAULTS + seed/migrate + atomic write), copying that block's shape. |
 | `modules/tests/test_networth_mirror_review_seed.py` (new) | Python unittest mirroring `modules/tests/test_sgd_myr_monthly_seed.py`: extracts the real seed block from the seed file (never a copy), runs it against a temp jobs.json. Tests: `test_seeds_review_job_and_keeps_dashboard_edits`, `test_second_run_is_idempotent`, `test_corrupt_jobs_file_refused`, `test_no_duplicate_job_on_reboot` (seed twice, still one job). |
 | `modules/hermes/tests/test-50-seed-defaults.sh` | Add the new job's marker to the origin→dots migration loop (`networth-mirror-review|# Seed networth-mirror-review`), reusing `extract_seed_block` / `prime_job` / `job_deliver_state`. |
+| `scripts/check-docs-drift.sh` | Bump the seeded-job count in check 5 from 23 to 24 (the new job is the 24th seed job; the same check also cross-checks the new SETUP.md/design.md rows the plan already adds). |
 | `SETUP.md`, `design.md` | One row each in the cron-jobs table, next to sgd-myr-monthly: name, `0 9 1 * *` 1st of the month 09:00, "Monthly net worth mirror review (networth-mirrors skill; proposal only, writes only after approval)". |
 
 ## Tests
@@ -63,12 +67,12 @@ No live Hermes, Actual, PP or Dots call is made by any test: the seed block is e
 
 ## Verification (build stage, not plan stage)
 
-1. `python -m unittest discover -s modules/tests -p 'test_*.py'` green; `bash modules/hermes/tests/test-50-seed-defaults.sh` green; `bash -n modules/hermes/50-seed-defaults` (shell syntax) and the PII scan clean (no account numbers, balances or secrets anywhere — the prompt and tests use only generic account keys like `actual:<budget>:<account>`).
+1. `python -m unittest discover -s modules/tests -p 'test_*.py'` green; `bash modules/hermes/tests/test-50-seed-defaults.sh` green; `bash scripts/check-docs-drift.sh` green; `bash -n modules/hermes/50-seed-defaults` (shell syntax) and the PII scan clean (no account numbers, balances or secrets anywhere — the prompt and tests use only generic account keys like `actual:<budget>:<account>`).
 2. Schedule/timezone: the seeded expr is `0 9 1 * *` with display `1st of the month 9am`, the same convention as the other SGT monthly jobs; confirm no other job already fires at 09:00 on the 1st (the 1st-of-month jobs are 00:00 actual-backup / notion-monthly-bills-reset and 07:00 gtasks-clear-completed).
 3. Boot idempotence is proved by the tests above (seed twice, one job). Live-existing migration is proved by the dashboard-edits test (existing job keeps its schedule/enabled, managed prompt refreshes).
 4. No-op / no-alert behaviour: the prompt's [SILENT] path is the only no-message path and it is unreachable after a failed step (the FAILURE line forbids it); the build re-reads the prompt text to confirm both lines are present.
 5. Post-deploy live check (done-when, not build): after the PR merges and deploys through normal CI/CD, friday-claude reads live `/opt/data/cron/jobs.json` on the host and confirms one `networth-mirror-review` job with expr `0 9 1 * *`, deliver `dots`, skills `["networth-mirrors", "llm-wiki"]`, and reports back in friday-persona #112. No manual restart, no manual production edit. The first live fire is 1 Jan 2027 09:00 SGT (or the next 1st after deploy); the run does not fake a fire to prove it.
-6. Missing/unreachable sources, source freshness, approval gate and safe delivery are prompt behaviours, verified at build only by reading the prompt against the skill (steps 3–5 above) — they cannot be executed without live sources, and the plan does not ask for a live fire. The [CRON_FAILURE] line is the observable failure signal.
+6. Missing/unreachable sources, source freshness, approval gate, repeat bound and safe delivery are prompt behaviours, verified at build only by reading the prompt against the skill (steps 3–6 above) — they cannot be executed without live sources, and the plan does not ask for a live fire. The [CRON_FAILURE] line is the observable failure signal.
 
 ## Finance / workflow safety (for independent Claude review)
 
@@ -95,7 +99,7 @@ No live Hermes, Actual, PP or Dots call is made by any test: the seed block is e
 | Monthly agent-prompt job, loads networth-mirrors + llm-wiki, refreshes app, inspects mismatch/missing-data/freshness/open work/wiki facts | Prompt steps 1–2; seed MANAGED skills |
 | Deduplicate with monthly FX reconciliation and other jobs | Prompt step 2 defers FX gaps to sgd-myr-monthly; dedup section; no 09:00 1st collision |
 | Currency-specific Actual balances + PP holdings as source types; never infer truth/cause/settlement/transactions; equal balances ≠ proof | Prompt steps 1, 3; safety section |
-| One owner message with dated amounts only when action needed; no repeated requests; stale/pending/missing distinguished; approved Dots channel; silent when all pass | Prompt steps 4, [SILENT]; deliver dots |
+| One owner message with dated amounts only when action needed; no repeated requests; stale/pending/missing distinguished; approved Dots channel; silent when all pass | Prompt steps 4 and 6 (notepad `reported` key bounds repeats across months), [SILENT]; deliver dots |
 | Gather evidence, combined proposal, wait for approval before financial writes; no auto book/delete/revalue/reconcile/mutate/move money/message third parties; no private data in repo | Prompt step 5; safety section; PII scan |
 | Established seeded-job mechanism; no duplicate jobs on reboot/deploy; preserve user-edited schedule/delivery; managed vs seed defaults distinguished | Seed block copies sgd-myr-monthly pattern; tests |
 | Test schedule, timezone, boot idempotence, live-existing migration, no-op/no-alert, missing/unreachable sources, freshness, approval gate, safe delivery | Tests + verification 1–6 |
