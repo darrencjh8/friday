@@ -811,6 +811,12 @@ function settingsCard(r) {
     <div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>Count in net worth</b><div class="small muted">Turn off for accounts that mirror another</div></div>
       <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
+    ${r.source === "Actual" ? (() => {
+      const on = (store.networth.funding_accounts || []).includes(r.key);
+      return `<div class="divider"></div>
+    <div class="row between wrap" style="gap:12px"><div><b>Spending booked in your other budget</b><div class="small muted">For an account that stands for money spent from the other budget: its spending is not counted again here</div></div>
+      <div class="segmented" id="setFunding"><button data-v="1" class="${on ? "on" : ""}">Yes</button><button data-v="0" class="${on ? "" : "on"}">No</button></div></div>`;
+    })() : ""}
     ${r.group === "Loans" ? `<div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>Monthly instalment</b><div class="small muted">What you must pay each month; used for the emergency fund</div></div>
       <input class="search" style="height:40px;width:130px" id="setInst" type="number" min="0" step="10" placeholder="S$ a month" value="${esc((store.networth.loan_instalments || {})[r.key] ?? "")}"></div>
@@ -828,6 +834,7 @@ function bindSettings(r) {
   g.onchange = () => saveSetting({action: "account", key: r.key, group: g.value}, "Moved to " + groupName(g.value));
   $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
   $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
+  $$("#setFunding button").forEach((b) => b.onclick = () => saveSetting({action: "funding_account", key: r.key, funding: b.dataset.v === "1"}, b.dataset.v === "1" ? "Its spending is counted in the other budget" : "Its spending counts here"));
   if ($("#setInstSave")) $("#setInstSave").onclick = () => {
     const v = $("#setInst").value.trim(), e = $("#setEnds").value;
     saveSetting({action: "account", key: r.key, instalment: v === "" ? null : +v, ends_on: e || null}, "Loan terms saved");

@@ -735,7 +735,7 @@ def category_meta(budget_months):
 
 
 def spending_lines(budget, currency, accounts, transactions, payees,
-                   cat_meta, other_budgets, today):
+                   cat_meta, other_budgets, today, funding_accounts=()):
     """Real spending and income lines for one budget.
 
     Kept: on-budget accounts, categorised lines, split lines one by one.
@@ -743,11 +743,19 @@ def spending_lines(budget, currency, accounts, transactions, payees,
     Lines paid to another configured budget (payee "<name> (<budget>)")
     are kept apart as kind "to_budget": that money is budgeted and spent
     again in the other budget, so it is neither spending nor income here.
+    A split whose parent is paid to another budget is such a transfer as a
+    whole, whatever payees its lines carry. So is every categorised line of
+    a funding account (`funding_accounts`, account keys): an account that
+    stands for money held in the other budget, whose real spending is
+    booked there.
     """
     on_budget = {a["id"]: a.get("name") or "" for a in accounts
                  if not a.get("offbudget")}
     off_budget = {a.get("name") or "" for a in accounts if a.get("offbudget")}
     suffixes = tuple("(%s)" % b for b in other_budgets)
+    funding = {a["id"] for a in accounts
+               if "actual:%s:%s" % (budget, a.get("name") or "")
+               in set(funding_accounts or ())}
     out = []
     today_s = today.isoformat()
     for t in transactions:
@@ -759,6 +767,9 @@ def spending_lines(budget, currency, accounts, transactions, payees,
             continue
         parts = [s for s in (t.get("subtransactions") or [])
                  if not s.get("tombstone")] or [t]
+        parent_payee = payees.get(t.get("payee")) or ""
+        to_other = bool(suffixes) and (
+            parent_payee.endswith(suffixes) or t["account"] in funding)
         for s in parts:
             payee = payees.get(s.get("payee") or t.get("payee")) or \
                 t.get("imported_payee") or ""
@@ -777,7 +788,7 @@ def spending_lines(budget, currency, accounts, transactions, payees,
                         "kind": "transfer_off", "counterpart": payee})
                 continue
             cat = cat_meta.get(s.get("category"))
-            if suffixes and payee.endswith(suffixes):
+            if suffixes and (payee.endswith(suffixes) or to_other):
                 kind = "to_budget"
             elif cat is None:
                 kind = "uncategorised"
@@ -1387,7 +1398,8 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         meta = category_meta(budget_months)
         ledger.extend(spending_lines(
             budget, currency, accounts, txns, payees, meta,
-            [b for b in budget_ids if b != budget], today))
+            [b for b in budget_ids if b != budget], today,
+            config.get("funding_accounts") or ()))
         budgets.append((currency, budgeted_by_month(budget_months, meta),
                         {c["name"]: c["group"] for c in meta.values()
                          if not c["is_income"]}))
@@ -1527,6 +1539,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "shared_categories": sorted(config.get("shared_categories") or []),
         "loan_instalments": config.get("loan_instalments") or {},
         "loan_ends": config.get("loan_ends") or {},
+        "funding_accounts": config.get("funding_accounts") or [],
         "checked": config.get("checked") or {},
         "fx": rates,
         "configured": bool(config),
@@ -1742,6 +1755,18 @@ def apply_settings_update(config, payload, known_keys=None):
         else:
             kinds[name] = kind
         new["category_kinds"] = kinds
+        return new
+    if action == "funding_account":
+        key, on = payload.get("key"), payload.get("funding")
+        if not isinstance(key, str) or not key.startswith("actual:") \
+                or len(key) > 200:
+            raise ValueError("key must be an Actual account key")
+        if not isinstance(on, bool):
+            raise ValueError("funding must be true or false")
+        keys = [k for k in (new.get("funding_accounts") or []) if k != key]
+        if on:
+            keys.append(key)
+        new["funding_accounts"] = sorted(keys)
         return new
     if action == "category_merge":
         name, into = payload.get("name"), payload.get("into")
