@@ -285,6 +285,31 @@ public class PpClient {
             account.addTransaction(at);
             transactionId = at.getUUID();
 
+        } else if ("DeliveryInbound".equals(type)) {
+            if (security == null) throw new IOException("Security required for DeliveryInbound");
+            if (portfolioId == null || portfolioId.isEmpty())
+                throw new IOException("portfolio_id is required for DeliveryInbound");
+            if (Values.Share.factorize(shares) <= 0)
+                throw new IOException("Shares must factorize to a positive share count for DeliveryInbound");
+            if (price != 0 || fees != 0 || taxes != 0)
+                throw new IOException("DeliveryInbound must be zero-cost: price, fees and taxes must be 0");
+            if (!currencyCode.equals(security.getCurrencyCode()))
+                throw new IOException("Currency must match security currency for DeliveryInbound");
+            PortfolioTransaction pt = new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_INBOUND);
+            pt.setDateTime(dateTime);
+            pt.setSecurity(security);
+            pt.setShares(Values.Share.factorize(shares));
+            pt.setMonetaryAmount(Money.of(security.getCurrencyCode(), 0));
+            pt.setCurrencyCode(security.getCurrencyCode());
+            if (notes != null && !notes.isEmpty()) pt.setNote(notes);
+            // Explicit portfolio only: no PP_OFFSET_MAP, reference-account
+            // match, or first-portfolio fallback for a delivery.
+            Portfolio selected = findPortfolio(client, portfolioId);
+            if (isPotentialDuplicateAgainst(pt, selected))
+                throw new IOException("Duplicate delivery already recorded");
+            selected.addTransaction(pt);
+            transactionId = pt.getUUID();
+
         } else {
             throw new IOException("Unknown transaction type: " + type);
         }
@@ -1181,6 +1206,14 @@ public class PpClient {
         if (!java.util.Objects.equals(other.getSecurity(), subject.getSecurity()))
             return false;
         return true;
+    }
+
+    /** Thin wrapper: is the delivery already in this portfolio? */
+    private boolean isPotentialDuplicateAgainst(PortfolioTransaction subject, Portfolio portfolio) {
+        for (PortfolioTransaction t : portfolio.getTransactions()) {
+            if (isPotentialDuplicate(subject, t)) return true;
+        }
+        return false;
     }
 
     /**

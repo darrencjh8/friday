@@ -512,5 +512,38 @@ describe("PpJavaBridge", () => {
             expect(callArgs[feesIdx + 1]).toBe("0");
             expect(callArgs[taxesIdx + 1]).toBe("0");
         });
+
+        it("forwards a zero-cost DeliveryInbound with portfolio-id", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "inserted" } }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            const result = await bridge.insertTransaction({
+                accountId: "acct-1",
+                securityId: "sec-aapl",
+                txnType: "DeliveryInbound",
+                date: "2026-06-01",
+                shares: 0.12345678,
+                price: 0,
+                currencyCode: "SGD",
+                portfolioId: "portfolio-uuid-1",
+            });
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockSpawn).toHaveBeenCalledWith(
+                "java",
+                expect.arrayContaining([
+                    "insert",
+                    "--type",
+                    "DeliveryInbound",
+                    "--shares",
+                    "0.12345678",
+                    "--price",
+                    "0",
+                    "--portfolio-id",
+                    "portfolio-uuid-1",
+                ]),
+                expect.any(Object),
+            );
+        });
     });
 });

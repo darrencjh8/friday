@@ -126,6 +126,69 @@ PDF trade confirmations arrive by IMAP or Telegram upload. IBKR flex data is aut
 6. **Java CLI** safely writes transactions to PP XML using PP's own model classes
 7. **Memory** learns successful matches for future accuracy
 
+## Zero-cost inbound delivery (DeliveryInbound)
+
+Record a staking reward (or any zero-cost receipt) as a genuine Portfolio
+Performance `DELIVERY_INBOUND` transaction — explicit security, portfolio,
+date, and fractional quantity, with zero acquisition cost and no cash leg.
+No buy substitution, no fabricated cost.
+
+MCP tool (`portfolio_insert_transaction`):
+
+```json
+{
+  "account_id": "<account UUID>",
+  "security_id": "<security UUID>",
+  "type": "DeliveryInbound",
+  "date": "2026-06-01",
+  "shares": 0.12345678,
+  "price": 0,
+  "currency_code": "SGD",
+  "portfolio_id": "<portfolio UUID>"
+}
+```
+
+CLI (`pp-cli.jar insert`):
+
+```bash
+java -jar pp-cli.jar insert --file <path> --account-id <id> \
+  --security-id <id> --type DeliveryInbound --date 2026-06-01 \
+  --shares 0.12345678 --price 0 --currency SGD --portfolio-id <id>
+```
+
+Rules:
+
+- `portfolio_id` is required — the delivery goes to that portfolio only.
+  There is no `PP_OFFSET_MAP`, reference-account, or first-portfolio
+  fallback for this type, so a delivery can never silently land in the
+  wrong portfolio.
+- Zero cost: `price`, `fees`, and `taxes` must all be 0, otherwise the
+  insert is rejected.
+- Currency must match the security's currency.
+- Shares are PP 8-decimal fixed point: quantities round to 8 decimals, and
+  a quantity that rounds to 0 shares is rejected.
+- Duplicates: same security, date, and quantity is a duplicate and is
+  rejected; a different quantity on the same day is a separate delivery.
+
+Limitations:
+
+- `DELIVERY_OUTBOUND` is not added; nonzero-cost deliveries are out of
+  scope — a nonzero acquisition value, provisional/estimated marker, and
+  correction/reversal workflow belong to a follow-up issue, not this change.
+- Two genuine same-day rewards with identical security and quantity are
+  hard-rejected as duplicates with no override — re-record with a
+  distinguishing note/date if they are genuinely distinct, or wait for the
+  follow-up's correction workflow.
+- `querySecurity` `avg_cost_per_share` is computed from BUY transactions
+  only, so zero-cost deliveries raise `shares_held` but do not lower the
+  reported average cost.
+- Retry loss (pre-existing): the JS dedup entry is recorded after a
+  successful insert but before the OneDrive push; if the push fails and a
+  later pull overwrites the local file, a retry returns
+  `{ status: "duplicate" }` and the delivery is lost. Do not retry blindly
+  after a failed push — verify with `querySecurity` / the transactions dump
+  first.
+
 ## Testing
 
 ```bash
@@ -145,7 +208,7 @@ Java CLI tests (from `modules/portfolio-tracker/pp-cli`):
 mvn test
 ```
 
-`maven-surefire-plugin` in `pp-cli/pom.xml` excludes `PpClientUpdateBalanceTest`, `PpClientUpdateBalanceEdgeTest`, and `PpClientImportIbkrTest` due to a JAR signing conflict; the pom documents running those manually against the shaded `pp-cli.jar`.
+`maven-surefire-plugin` in `pp-cli/pom.xml` excludes `PpClientUpdateBalanceTest`, `PpClientUpdateBalanceEdgeTest`, `PpClientImportIbkrTest`, and `PpClientDeliveryInboundPersistTest` due to a JAR signing conflict; the pom documents running those manually against the shaded `pp-cli.jar`. The persist test runs in both save formats (plain XML and encrypted with a synthetic password) via the `pp-cli` CI job's shaded-jar step.
 
 ## Feature Specifications
 

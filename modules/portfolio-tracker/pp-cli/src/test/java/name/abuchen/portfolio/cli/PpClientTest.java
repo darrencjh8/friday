@@ -1510,4 +1510,222 @@ public class PpClientTest {
         assertEquals(0, other.getTransactions().size());
     }
 
+    // ---- DeliveryInbound (friday-persona #111) ----
+
+    private Client deliveryFixture(Portfolio[] portfolios) {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Account acct = new Account();
+        acct.setName("Test"); acct.setCurrencyCode("SGD");
+        client.addAccount(acct);
+        Security sec = new Security();
+        sec.setName("Test"); sec.setCurrencyCode("SGD");
+        sec.addPrice(new SecurityPrice(LocalDate.now().minusDays(1), 100_00000000L));
+        client.addSecurity(sec);
+        Portfolio target = new Portfolio();
+        target.setName("Target"); target.setReferenceAccount(acct);
+        client.addPortfolio(target);
+        Portfolio other = new Portfolio();
+        other.setName("Other"); client.addPortfolio(other);
+        portfolios[0] = target;
+        portfolios[1] = other;
+        return client;
+    }
+
+    private PpClient deliveryClient(Client client) throws Exception {
+        File tmpFile = File.createTempFile("pp-delivery-", ".xml");
+        tmpFile.deleteOnExit();
+        return new PpClient(tmpFile) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { /* no-op */ }
+        };
+    }
+
+    private Map<String, Object> insertDelivery(PpClient pp, Client client, String portfolioId,
+            double shares, double price, String currency, double fees, double taxes) throws Exception {
+        Account acct = client.getAccounts().get(0);
+        Security sec = client.getSecurities().get(0);
+        return pp.insertTransaction(acct.getUUID(), sec.getUUID(), "DeliveryInbound",
+            "2026-06-01", shares, price, currency, fees, taxes, "staking reward", null, portfolioId);
+    }
+
+    @Test
+    public void testInsertDeliveryInboundZeroCost() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        Map<String, Object> result = insertDelivery(pp, client,
+            portfolios[0].getUUID(), 0.12345678, 0, "SGD", 0, 0);
+
+        assertEquals("inserted", result.get("status"));
+        assertNotNull(result.get("transaction_id"));
+        assertEquals(1, portfolios[0].getTransactions().size());
+        PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
+        assertEquals(PortfolioTransaction.Type.DELIVERY_INBOUND, pt.getType());
+        assertEquals(12345678L, pt.getShares());
+        assertEquals(0, pt.getAmount());
+        assertEquals("SGD", pt.getCurrencyCode());
+        assertEquals("staking reward", pt.getNote());
+        assertEquals(0, portfolios[1].getTransactions().size());
+        // No cash movement on either account
+        assertTrue(client.getAccounts().get(0).getTransactions().isEmpty());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundGoesToSelectedPortfolio() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        insertDelivery(pp, client, portfolios[1].getUUID(), 1, 0, "SGD", 0, 0);
+
+        assertEquals(0, portfolios[0].getTransactions().size());
+        assertEquals(1, portfolios[1].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsMissingPortfolio() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, null, 1, 0, "SGD", 0, 0);
+            fail("Expected IOException for missing portfolio_id");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("portfolio_id is required"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+        assertEquals(0, portfolios[1].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsUnknownPortfolio() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, "00000000-0000-0000-0000-000000000000", 1, 0, "SGD", 0, 0);
+            fail("Expected IOException for unknown portfolio_id");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Portfolio not found"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+        assertEquals(0, portfolios[1].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsNonzeroPrice() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 1, 0.01, "SGD", 0, 0);
+            fail("Expected IOException for nonzero price");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("zero-cost"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsFees() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 1, 0, "SGD", 0.01, 0);
+            fail("Expected IOException for nonzero fees");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("zero-cost"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRequiresShares() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 0, 0, "SGD", 0, 0);
+            fail("Expected IOException for zero shares");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Shares"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsTinyShares() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 4e-9, 0, "SGD", 0, 0);
+            fail("Expected IOException for shares factorizing to 0");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Shares"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRequiresSecurity() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            pp.insertTransaction(client.getAccounts().get(0).getUUID(), null,
+                "DeliveryInbound", "2026-06-01", 1, 0, "SGD", 0, 0, "", null,
+                portfolios[0].getUUID());
+            fail("Expected IOException for missing security");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Security required"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundRejectsCurrencyMismatch() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 1, 0, "USD", 0, 0);
+            fail("Expected IOException for currency mismatch");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Currency must match"));
+        }
+        assertEquals(0, portfolios[0].getTransactions().size());
+    }
+
+    @Test
+    public void testInsertDeliveryInboundDuplicateRejected() throws Exception {
+        Portfolio[] portfolios = new Portfolio[2];
+        Client client = deliveryFixture(portfolios);
+        PpClient pp = deliveryClient(client);
+
+        insertDelivery(pp, client, portfolios[0].getUUID(), 0.5, 0, "SGD", 0, 0);
+        try {
+            insertDelivery(pp, client, portfolios[0].getUUID(), 0.5, 0, "SGD", 0, 0);
+            fail("Expected IOException for duplicate delivery");
+        } catch (Exception e) {
+            assertTrue(e.getMessage().contains("Duplicate"));
+        }
+        assertEquals(1, portfolios[0].getTransactions().size());
+
+        // Same day/security with different shares inserts fine
+        insertDelivery(pp, client, portfolios[0].getUUID(), 0.25, 0, "SGD", 0, 0);
+        assertEquals(2, portfolios[0].getTransactions().size());
+    }
+
 }

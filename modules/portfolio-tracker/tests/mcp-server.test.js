@@ -103,6 +103,7 @@ describe("MCP Server — portfolio_insert_transaction and portfolio_get_all", ()
                         "Fee",
                         "Tax",
                         "Interest",
+                        "DeliveryInbound",
                     ]),
                     date: z.string().min(1),
                     shares: z.number(),
@@ -111,6 +112,7 @@ describe("MCP Server — portfolio_insert_transaction and portfolio_get_all", ()
                     fees: z.number().default(0),
                     taxes: z.number().default(0),
                     notes: z.string().optional().default(""),
+                    portfolio_id: z.string().optional(),
                 },
                 async () => tx({ status: "ok" }),
             );
@@ -137,11 +139,13 @@ describe("MCP Server — portfolio_insert_transaction and portfolio_get_all", ()
             "Fee",
             "Tax",
             "Interest",
+            "DeliveryInbound",
         ]);
 
         expect(() => account.parse("acc-1")).not.toThrow();
         expect(() => account.parse("")).toThrow();
         expect(() => txType.parse("Buy")).not.toThrow();
+        expect(() => txType.parse("DeliveryInbound")).not.toThrow();
         expect(() => txType.parse("Invalid")).toThrow();
     });
 
@@ -223,6 +227,136 @@ describe("MCP Server — portfolio_insert_transaction and portfolio_get_all", ()
         }
         await registry.executeTool("insert_pp_transaction", {});
         throw new Error("should not reach here");
+    });
+
+    it("duplicate insert returns without pushing to OneDrive", async () => {
+        const { pullFromOneDrive, pushToOneDrive } =
+            await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+        pushToOneDrive.mockImplementation(async () => {
+            calls.push("push");
+            return { status: "ok" };
+        });
+
+        const registry = {
+            _ppBridge: {},
+            executeTool: async () => {
+                calls.push("insert:insert_pp_transaction");
+                return { status: "duplicate" };
+            },
+        };
+
+        // Mirrors the handler: a duplicate means the file was never modified,
+        // so the push of the unchanged file is skipped.
+        const result = {};
+        result.pull = await pullFromOneDrive();
+        if (result.pull?.status !== "error") {
+            result.insert = await registry.executeTool(
+                "insert_pp_transaction",
+                {
+                    account_id: "acc-1",
+                    type: "DeliveryInbound",
+                    date: "2026-06-01",
+                    shares: 0.5,
+                    price: 0,
+                    currency_code: "SGD",
+                    portfolio_id: "portfolio-uuid-1",
+                },
+            );
+            if (!result.insert?.error && result.insert?.status !== "duplicate") {
+                result.push = await pushToOneDrive();
+            }
+        }
+
+        expect(calls).toEqual(["pull", "insert:insert_pp_transaction"]);
+        expect(result.insert.status).toBe("duplicate");
+        expect(result.push).toBeUndefined();
+    });
+
+    it("insert failure returns without pushing to OneDrive", async () => {
+        const { pullFromOneDrive, pushToOneDrive } =
+            await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+        pushToOneDrive.mockImplementation(async () => {
+            calls.push("push");
+            return { status: "ok" };
+        });
+
+        const registry = {
+            _ppBridge: {},
+            executeTool: async () => {
+                calls.push("insert:insert_pp_transaction");
+                return { error: "Transaction insert failed" };
+            },
+        };
+
+        const result = {};
+        result.pull = await pullFromOneDrive();
+        if (result.pull?.status !== "error") {
+            result.insert = await registry.executeTool(
+                "insert_pp_transaction",
+                {
+                    account_id: "acc-1",
+                    type: "Buy",
+                    date: "2026-01-01",
+                    shares: 10,
+                    price: 100,
+                    currency_code: "SGD",
+                },
+            );
+            if (!result.insert?.error) {
+                result.push = await pushToOneDrive();
+            }
+        }
+
+        expect(calls).toEqual(["pull", "insert:insert_pp_transaction"]);
+        expect(result.insert.error).toBe("Transaction insert failed");
+        expect(result.push).toBeUndefined();
+    });
+
+    it("DeliveryInbound without portfolio_id is rejected before the pull", async () => {
+        const { pullFromOneDrive, pushToOneDrive } =
+            await import("../src/onedrive.js");
+        const calls = [];
+
+        pullFromOneDrive.mockImplementation(async () => {
+            calls.push("pull");
+            return { status: "ok" };
+        });
+        pushToOneDrive.mockImplementation(async () => {
+            calls.push("push");
+            return { status: "ok" };
+        });
+
+        // Mirrors the handler's pre-pull validation: DeliveryInbound needs an
+        // explicit portfolio_id, so the pull never runs.
+        const args = {
+            account_id: "acc-1",
+            type: "DeliveryInbound",
+            date: "2026-06-01",
+            shares: 0.5,
+            price: 0,
+            currency_code: "SGD",
+        };
+        let result;
+        if (args.type === "DeliveryInbound" && !args.portfolio_id) {
+            result = { error: "portfolio_id is required for DeliveryInbound" };
+        } else {
+            result = { pull: await pullFromOneDrive() };
+        }
+
+        expect(result.error).toMatch(/portfolio_id is required/);
+        expect(calls).toEqual([]);
     });
 });
 

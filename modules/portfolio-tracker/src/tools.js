@@ -185,6 +185,7 @@ const TOOL_SCHEMAS = [
                             "Fee",
                             "Tax",
                             "Interest",
+                            "DeliveryInbound",
                         ],
                     },
                     date: { type: "string", description: "YYYY-MM-DD" },
@@ -202,6 +203,11 @@ const TOOL_SCHEMAS = [
                     fees: { type: "number" },
                     taxes: { type: "number" },
                     notes: { type: "string" },
+                    portfolio_id: {
+                        type: "string",
+                        description:
+                            "PP portfolio UUID — required when type is DeliveryInbound",
+                    },
                     offset_account_id: {
                         type: "string",
                         description: "Optional: PP account UUID for offset/cash leg (defaults to reference account of first portfolio)",
@@ -629,13 +635,28 @@ export class ToolRegistry {
                 if (!this._ppBridge)
                     return { error: "PP bridge not configured" };
 
-                // Resolve PP_OFFSET_MAP for portfolio routing (also done in mcp-server for MCP calls)
-                if (!args._portfolio_id && process.env.PP_OFFSET_MAP) {
+                if (args.type === "DeliveryInbound") {
+                    // Explicit portfolio routing only: a delivery never falls
+                    // back to PP_OFFSET_MAP[account_id].
+                    if (!args.portfolio_id) {
+                        return { error: "portfolio_id is required for DeliveryInbound" };
+                    }
+                    args._portfolio_id = args.portfolio_id;
+                    if (!Number.isFinite(args.shares) || args.shares <= 0
+                            || Math.round(args.shares * 1e8) <= 0) {
+                        return { error: "Shares must factorize to a positive share count for DeliveryInbound" };
+                    }
+                    if ((args.price || 0) !== 0 || (args.fees || 0) !== 0 || (args.taxes || 0) !== 0) {
+                        return { error: "DeliveryInbound must be zero-cost: price, fees and taxes must be 0" };
+                    }
+                } else if (!args._portfolio_id && process.env.PP_OFFSET_MAP) {
+                    // Resolve PP_OFFSET_MAP for portfolio routing (also done in mcp-server for MCP calls)
                     try {
                         const map = JSON.parse(process.env.PP_OFFSET_MAP);
                         args._portfolio_id = map[args.account_id] || null;
                     } catch (e) { /* ignore */ }
-                }                // Dedup check: compute monetary amount matching Java''s per-type logic
+                }
+                // Dedup check: compute monetary amount matching Java''s per-type logic
                 let amountCents;
                 switch (args.type) {
                     case "Buy":
@@ -648,12 +669,20 @@ export class ToolRegistry {
                     case "Tax":
                         amountCents = Math.round((args.taxes || 0) * 100);
                         break;
+                    case "DeliveryInbound":
+                        amountCents = 0;
+                        break;
                     default: // Dividend, Deposit, Withdrawal, Interest
                         amountCents = Math.round((args.price || 0) * 100);
                 }
+                // Normalized shares component: the factorized integer PP stores,
+                // so 0.123456789 and 0.12345679 hash identically. Empty for all
+                // other types, so their hashes are byte-identical to before.
+                const sharesComponent = args.type === "DeliveryInbound"
+                    ? String(Math.round(args.shares * 1e8)) : "";
                 if (this._dedup && this._dedup.check(
                     args.date, amountCents, args.account_id,
-                    args.security_id || "", args.type,
+                    args.security_id || "", args.type, sharesComponent,
                 )) {
                     return {
                         status: "duplicate",
@@ -679,7 +708,7 @@ export class ToolRegistry {
                     this._dedup.record(
                         args.date, amountCents, args.account_id,
                         result.transaction_id || "",
-                        args.security_id || "", args.type,
+                        args.security_id || "", args.type, sharesComponent,
                     );
                 }
                 return result;

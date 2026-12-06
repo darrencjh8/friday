@@ -84,11 +84,13 @@ The PP model JAR is not available on Maven Central.</description>
                     <excludes>
                         <!-- Excluded from Surefire due to JAR signing conflict (HeadlessSave).
                              Run against shaded JAR:
-                               java -cp pp-cli.jar:test-classes:junit.jar:hamcrest-core.jar \\
-                                 org.junit.runner.JUnitCore PpClientUpdateBalanceTest,PpClientUpdateBalanceEdgeTest -->
+                               mvn package -DskipTests
+                               java -cp pp-cli.jar:test-classes:junit.jar:hamcrest-core.jar \
+                                 org.junit.runner.JUnitCore PpClientUpdateBalanceTest,PpClientUpdateBalanceEdgeTest,PpClientImportIbkrTest,name.abuchen.portfolio.model.PpClientDeliveryInboundPersistTest -->
                         <exclude>**/PpClientUpdateBalanceTest.java</exclude>
                         <exclude>**/PpClientUpdateBalanceEdgeTest.java</exclude>
                         <exclude>**/PpClientImportIbkrTest.java</exclude>
+                        <exclude>**/PpClientDeliveryInboundPersistTest.java</exclude>
                     </excludes>
                 </configuration>
             </plugin>

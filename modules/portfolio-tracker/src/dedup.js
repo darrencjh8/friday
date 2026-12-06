@@ -10,9 +10,13 @@ import { dirname } from 'path';
 
 /**
  * Compute a deterministic hash for a transaction.
+ * The optional shares component is appended only when non-empty, so the
+ * payload — and therefore the hash — of every pre-upgrade entry is
+ * byte-identical to the 5-field form.
  */
-export function computeHash(date, amountCents, accountId, securityId = '', txnType = '') {
-  const payload = `${date}|${amountCents}|${accountId}|${securityId || ''}|${txnType}`;
+export function computeHash(date, amountCents, accountId, securityId = '', txnType = '', shares = '') {
+  let payload = `${date}|${amountCents}|${accountId}|${securityId || ''}|${txnType}`;
+  if (shares !== '') payload += `|${shares}`;
   return createHash('sha256').update(payload).digest('hex');
 }
 
@@ -45,8 +49,8 @@ export class DedupJournal {
    * Check if a transaction already exists.
    * @returns {boolean}
    */
-  check(date, amountCents, accountId, securityId = '', txnType = '') {
-    const hash = computeHash(date, amountCents, accountId, securityId, txnType);
+  check(date, amountCents, accountId, securityId = '', txnType = '', shares = '') {
+    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares);
     const row = this._db.prepare('SELECT 1 FROM dedup_journal WHERE hash = ?').get(hash);
     return row !== undefined;
   }
@@ -54,8 +58,8 @@ export class DedupJournal {
   /**
    * Record a transaction in the dedup journal.
    */
-  record(date, amountCents, accountId, correlationId, securityId = '', txnType = '') {
-    const hash = computeHash(date, amountCents, accountId, securityId, txnType);
+  record(date, amountCents, accountId, correlationId, securityId = '', txnType = '', shares = '') {
+    const hash = computeHash(date, amountCents, accountId, securityId, txnType, shares);
     this._db.prepare(`
       INSERT OR IGNORE INTO dedup_journal
         (hash, correlation_id, date, amount_cents, account_id, security_id, type)

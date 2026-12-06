@@ -321,6 +321,7 @@ function createTools(server, registry) {
                 "Fee",
                 "Tax",
                 "Interest",
+                "DeliveryInbound",
             ]),
             date: z.string().min(1),
             shares: z.number(),
@@ -329,19 +330,29 @@ function createTools(server, registry) {
             fees: z.number().default(0),
             taxes: z.number().default(0),
             notes: z.string().optional().default(""),
+            portfolio_id: z.string().optional(),
             offset_account_id: z.string().optional(),
         },
         async (args) => {
             const result = {};
 
-            // PP_OFFSET_MAP: account UUID → portfolio UUID for share routing
-            // (always resolved independently of offset_account_id for cash)
-            args._portfolio_id = null;
-            if (process.env.PP_OFFSET_MAP) {
-                try {
-                    const map = JSON.parse(process.env.PP_OFFSET_MAP);
-                    args._portfolio_id = map[args.account_id] || null;
-                } catch (e) { /* ignore */ }
+            if (args.type === "DeliveryInbound") {
+                // Explicit portfolio routing only: a delivery never falls back
+                // to PP_OFFSET_MAP[account_id].
+                if (!args.portfolio_id) {
+                    return tx({ error: "portfolio_id is required for DeliveryInbound" });
+                }
+                args._portfolio_id = args.portfolio_id;
+            } else {
+                // PP_OFFSET_MAP: account UUID → portfolio UUID for share routing
+                // (always resolved independently of offset_account_id for cash)
+                args._portfolio_id = null;
+                if (process.env.PP_OFFSET_MAP) {
+                    try {
+                        const map = JSON.parse(process.env.PP_OFFSET_MAP);
+                        args._portfolio_id = map[args.account_id] || null;
+                    } catch (e) { /* ignore */ }
+                }
             }
 
             // 1. Pull from OneDrive
@@ -372,6 +383,12 @@ function createTools(server, registry) {
             }
             if (result.insert?.error) {
                 return tx({ ...result.insert, pull: result.pull });
+            }
+
+            // A duplicate means the file was never modified, so pushing the
+            // unchanged file back to OneDrive is skipped.
+            if (result.insert?.status === "duplicate") {
+                return tx(result);
             }
 
             // 3. Push back to OneDrive
