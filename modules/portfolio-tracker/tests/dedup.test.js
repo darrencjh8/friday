@@ -92,6 +92,56 @@ describe("computeHash", () => {
             computeHash("2026-06-01", 10000, "acct", "sec", "Buy", ""),
         ).toBe(computeHash("2026-06-01", 10000, "acct", "sec", "Buy"));
     });
+
+    it("appends the portfolio component only when non-empty", () => {
+        const withPortfolio = computeHash(
+            "2026-06-01",
+            0,
+            "acct",
+            "sec",
+            "DeliveryInbound",
+            "12345678",
+            "portfolio-uuid-1",
+        );
+        expect(withPortfolio).not.toBe(
+            computeHash(
+                "2026-06-01",
+                0,
+                "acct",
+                "sec",
+                "DeliveryInbound",
+                "12345678",
+            ),
+        );
+        const expected = crypto
+            .createHash("sha256")
+            .update(
+                "2026-06-01|0|acct|sec|DeliveryInbound|12345678|portfolio-uuid-1",
+            )
+            .digest("hex");
+        expect(withPortfolio).toBe(expected);
+        // Empty portfolio keeps the 6-field hash exactly
+        expect(
+            computeHash(
+                "2026-06-01",
+                0,
+                "acct",
+                "sec",
+                "DeliveryInbound",
+                "12345678",
+                "",
+            ),
+        ).toBe(
+            computeHash(
+                "2026-06-01",
+                0,
+                "acct",
+                "sec",
+                "DeliveryInbound",
+                "12345678",
+            ),
+        );
+    });
 });
 
 describe("DedupJournal", () => {
@@ -222,6 +272,53 @@ describe("DedupJournal", () => {
                     "acct-1",
                     "sec-a",
                     "DeliveryInbound",
+                ),
+            ).toBe(false);
+        });
+
+        it("distinguishes same-day deliveries by portfolio", () => {
+            journal.record(
+                "2026-06-01",
+                0,
+                "acct-1",
+                "corr-1",
+                "sec-a",
+                "DeliveryInbound",
+                "12345678",
+                "portfolio-uuid-1",
+            );
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                    "12345678",
+                    "portfolio-uuid-1",
+                ),
+            ).toBe(true);
+            // Same delivery, second portfolio: a different dedup entry
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                    "12345678",
+                    "portfolio-uuid-2",
+                ),
+            ).toBe(false);
+            // No portfolio component does not match a portfolio-keyed entry
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                    "12345678",
                 ),
             ).toBe(false);
         });

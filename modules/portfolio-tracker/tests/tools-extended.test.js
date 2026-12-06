@@ -572,6 +572,19 @@ describe("ToolRegistry — PP bridge tools", () => {
             expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(2);
         });
 
+        it("inserts the same delivery into two portfolios", async () => {
+            await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs(),
+            );
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ portfolio_id: "portfolio-uuid-2" }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(2);
+        });
+
         it("treats 0.123456789 and 0.12345679 as the same delivery", async () => {
             await registry.executeTool(
                 "insert_pp_transaction",
