@@ -48,6 +48,7 @@ DOTS_CRON_JOBS = (
     "notion-monthly-bills-reset",
     "actual-backup",
     "proactive-tick",
+    "networth-mirror-review",
 )
 
 

@@ -1425,6 +1425,78 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
+# Seed networth-mirror-review (MANAGED prompt/skills; schedule, enabled and
+# deliver stay dashboard-owned): on the 1st of the month at 09:05, review the
+# net worth account mirrors per the networth-mirrors skill and bring the owner
+# one concise message only when action is needed. Proposal only: the run
+# writes nothing, and the user approves in the attached session.
+python3 <<'PYEOF' || true
+import os, json, uuid, datetime
+jobs_path = "/opt/data/cron/jobs.json"
+os.makedirs(os.path.dirname(jobs_path), exist_ok=True)
+try:
+    with open(jobs_path) as f:
+        data = json.load(f)
+    jobs = data.get("jobs", []) if isinstance(data, dict) else data
+except FileNotFoundError:
+    jobs = []
+except json.JSONDecodeError as error:
+    # Never treat an unreadable file as empty: rewriting it wipes every cron job.
+    raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
+
+PROMPT = """Monthly net worth mirror review. Follow the networth-mirrors skill and the llm-wiki skill.
+
+1. Refresh the net worth app from its sources: `GET http://127.0.0.1:8301/api/networth?refresh=1` from the hermes container, and read `complete`, `errors`, `rows` (mirrors: `mirror.of/why/currency/value/target/diff/ok/fx`; counted accounts: `mirrored_by`) and `checks` (one "Mirror: …" check per mirror), plus each row's freshness (`fresh` level/days, `price_date`, last reconciled and last transaction dates) and whether its refresh is due. If `complete` is false or `errors` is non-empty, make the first line of your reply exactly [CRON_FAILURE], list the failed sources, and report every affected mirror as unverified (not judged) — never reply [SILENT]. Treat currency-specific Actual balances and PP investment holdings as the relevant source types. Only ask for a statement the app marks due: the app models `statement_day`/`statement_lag_days`, so on the 1st last month's statements are often not out yet.
+2. Read the wiki first: `entities/accounts/networth-mirrors.md` and the related account pages under `entities/accounts/` (llm-wiki skill, wiki SCHEMA.md). Note which mismatches the wiki already settles, which open reconciliation work exists (recorded in the wiki or on a known open issue — a separate issue, do not take it over), and whether the monthly SGD→MYR job already owns the gap (an exchange-rate gap on an SGD copy of ringgit money is left to that run).
+3. For each mismatch the wiki does not settle, judge only what the evidence settles: never infer truth, cause, settlement or transactions from a discrepancy alone; never assert equal balances are proof of underlying reconciliation. Distinguish stale, pending and missing source data using each account's last reconciled date, last transaction date and price date from the refresh. A figure whose reachable sources are older than the last check is reported as unverified, not as a mismatch. A source that is unreachable, or a load that failed, is a failed step: report [CRON_FAILURE] (see FAILURE) — an unverified row is never a reason to go silent.
+4. Consolidate every statement/figure request and unresolved blocker into ONE short Dots message, one line per account, with dated amounts, following the skill's "What to ask for" table. List every still-open mismatch each month, even one already asked about: an item asked before is one line, "still open since <date> (asked <date>)", with no repeated full evidence request (the copied block's `context_from: ["self"]` prepends last run's output, and the wiki records what was already provided). If all checks pass, reply exactly [SILENT] so no message is sent — but only when every mirror check is `ok`, no row is unverified, and the API reports `complete: true`.
+5. Do not write anything in this run (Actual, PP, wiki, app settings or mirror mapping). No booking, deletion, revaluation, reconciliation, portfolio mutation, money movement, or message to a third party. Writes happen only after the owner approves a proposal in the session, following the skill's proposal table and fix steps exactly as approved.
+
+FAILURE: when a required step failed (a tool or script error, a listed skill not found, the net worth app or a source unreachable, the API reporting `complete: false` or a non-empty `errors`), make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
+"""
+
+MANAGED = {
+    "prompt": PROMPT,
+    "skills": ["networth-mirrors", "llm-wiki"],
+    "skill": "networth-mirrors",
+    "attach_to_session": True,
+}
+DEFAULTS = {
+    "schedule": {"kind": "cron", "expr": "5 9 1 * *", "display": "1st of the month 9:05am"},
+    "schedule_display": "1st of the month 9:05am",
+    "enabled": True,
+    "deliver": "dots",
+}
+
+existing = next((j for j in jobs if isinstance(j, dict) and j.get("name") == "networth-mirror-review"), None)
+if existing is None:
+    jobs.append({
+        "id": uuid.uuid4().hex[:12],
+        "name": "networth-mirror-review",
+        "context_from": ["self"],
+        "next_run_at": None,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        **DEFAULTS,
+        **MANAGED,
+    })
+    print("cron: networth-mirror-review seeded")
+else:
+    changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
+    for key in changed:
+        existing[key] = MANAGED[key]
+    # Older seeds used Telegram then origin, neither reliable without a source chat.
+    # Preserve explicit operator routes such as Slack.
+    if existing.get("deliver") in (None, "telegram", "origin"):
+        existing["deliver"] = "dots"
+        existing.pop("deliver_extra", None)
+        changed.append("deliver")
+    print("cron: networth-mirror-review migrated: " + ", ".join(sorted(changed)) if changed else "cron: networth-mirror-review unchanged")
+
+with open(jobs_path + ".tmp", "w") as f:
+    json.dump({"jobs": jobs, "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f, indent=2)
+os.replace(jobs_path + ".tmp", jobs_path)
+PYEOF
+
 # Seed daily log issue triage. The workdir is deliberately artifact-only: the
 # main agent may run the fixed wrappers but cannot browse a source checkout.
 mkdir -p /opt/data/log-issue-triage/snapshots

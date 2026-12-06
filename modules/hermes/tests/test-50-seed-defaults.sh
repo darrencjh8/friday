@@ -2566,7 +2566,8 @@ for spec in \
     "wiki-repo-docs|# Seed wiki-repo-docs cron job" \
     "wiki-due-reminders|# Seed wiki-due-reminders cron job" \
     "gtasks-clear-completed|# Seed gtasks-clear-completed" \
-    "sgd-myr-monthly|# Seed sgd-myr-monthly" ; do
+    "sgd-myr-monthly|# Seed sgd-myr-monthly" \
+    "networth-mirror-review|# Seed networth-mirror-review" ; do
     job_name="${spec%%|*}"; marker="${spec#*|}"
     prime_job "$job_name" "origin"
     run_seed_python "$(extract_seed_block "$marker")" >/dev/null 2>&1 || true
