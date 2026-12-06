@@ -42,6 +42,7 @@ const ICON_PATHS = {
   box: "M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z",
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
   x: "M18 6 6 18M6 6l12 12",
+  link: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
   pie: "M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10z",
   bulb: "M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z",
   share: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13",
@@ -425,6 +426,7 @@ const TABS = [
 ];
 const SIDE_EXTRA = [
   ["/refresh", "To update", "upload"], ["/investments", "Investments", "trend"],
+  ["/categories", "Categories", "spending"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
 function dueCount() { return (store.networth?.rows || []).filter((r) => r.action?.due && !snoozed(r.key)).length; }
@@ -476,6 +478,7 @@ const ROUTES = [
   [/^\/investments$/, viewInvestments, "/more"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
+  [/^\/categories$/, viewCategories, "/more"],
 ];
 const LEGACY = {"/activity": "/spending", "/forecast": "/insights",
   "/retirement": "/plan", "/portfolio": "/investments", "/allocation": "/investments"};
@@ -699,13 +702,23 @@ async function viewAccounts(view) {
   draw();
 }
 
+function mirrorText(r) {
+  const of = (store.networth.mirrors || {})[r.key];
+  if (!of) return "";
+  if (typeof of === "string") return "Mirror of " + of;
+  const names = of.map((k) => {
+    const m = store.networth.rows.find((x) => x.key === k);
+    return m ? m.name + (m.source === "Actual" && m.currency !== "SGD" ? " (" + m.currency + ")" : "") : k.replace(/^[^:]+:(?:[^:]+:)?/, "");
+  });
+  return "Mirror of " + names.join(", ");
+}
 function accountItem(r) {
   const meta = GROUP_META[r.group] || {};
   const native = r.source === "Actual" && r.currency !== "SGD" ? `<span class="sub">${money(r.balance, {cur: r.currency})}</span>` : "";
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
     <span class="tile" style="--c:${groupColor(r.group)}">${icon(meta.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px;font-size:11px">not counted</span>'}</span>
-    <span class="sub"><span class="dot ${r.action?.due ? r.fresh.level : "fresh"}"></span>${esc(freshText(r))}</span></span>
+    <span class="sub">${!r.counted && mirrorText(r) ? `${icon("link", "mirror-ic")}<span class="ell">${esc(mirrorText(r))}</span>` : `<span class="dot ${r.action?.due ? r.fresh.level : "fresh"}"></span>${esc(freshText(r))}`}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
 }
 
@@ -811,6 +824,22 @@ function settingsCard(r) {
     <div class="divider"></div>
     <div class="row between wrap" style="gap:12px"><div><b>Count in net worth</b><div class="small muted">Turn off for accounts that mirror another</div></div>
       <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
+    ${!r.counted ? (() => {
+      const of = (store.networth.mirrors || {})[r.key];
+      const keys = Array.isArray(of) ? of : [];
+      const choices = store.networth.rows.filter((x) => x.counted && x.key !== r.key && !keys.includes(x.key))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return `<div class="divider"></div>
+    <div><b>Mirror of</b><div class="small muted">Which counted account${keys.length > 1 ? "s" : ""} it copies, shown in Accounts</div></div>
+    <div class="chips" style="flex-wrap:wrap;margin-top:8px">${keys.map((k) => {
+      const m = store.networth.rows.find((x) => x.key === k);
+      return `<button class="chip-btn on" data-unmirror="${esc(k)}">${esc(m ? m.name : k)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button>`;
+    }).join("")}${typeof of === "string" ? `<span class="pill">${esc(of)}</span>` : ""}</div>
+    <div class="row wrap" style="gap:8px;margin-top:8px">
+      <select class="search" id="setMirror" style="height:40px;flex:1;min-width:180px"><option value="">Add an account…</option>${choices.map((x) => `<option value="${esc(x.key)}">${esc(x.name)} · ${esc(x.source === "Actual" ? x.currency : "PP")}</option>`).join("")}</select>
+      <input class="search" id="setMirrorNote" style="height:40px;flex:1;min-width:180px" placeholder="…or describe it" value="${typeof of === "string" ? esc(of) : ""}" maxlength="200">
+      <button class="btn" id="setMirrorNoteSave">Save note</button></div>`;
+    })() : ""}
     ${r.source === "Actual" ? (() => {
       const on = (store.networth.funding_accounts || []).includes(r.key);
       return `<div class="divider"></div>
@@ -834,6 +863,18 @@ function bindSettings(r) {
   g.onchange = () => saveSetting({action: "account", key: r.key, group: g.value}, "Moved to " + groupName(g.value));
   $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
   $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
+  const mirrorKeys = () => { const of = (store.networth.mirrors || {})[r.key]; return Array.isArray(of) ? of : []; };
+  if ($("#setMirror")) $("#setMirror").onchange = (e) => {
+    if (e.target.value) saveSetting({action: "mirror", key: r.key, of: [...mirrorKeys(), e.target.value]}, "Mirror saved");
+  };
+  $$("[data-unmirror]").forEach((b) => b.onclick = () => {
+    const rest = mirrorKeys().filter((k) => k !== b.dataset.unmirror);
+    saveSetting({action: "mirror", key: r.key, of: rest.length ? rest : null}, "Mirror removed");
+  });
+  if ($("#setMirrorNoteSave")) $("#setMirrorNoteSave").onclick = () => {
+    const v = $("#setMirrorNote").value.trim();
+    saveSetting({action: "mirror", key: r.key, of: v || null}, v ? "Note saved" : "Mirror cleared");
+  };
   $$("#setFunding button").forEach((b) => b.onclick = () => saveSetting({action: "funding_account", key: r.key, funding: b.dataset.v === "1"}, b.dataset.v === "1" ? "Its spending is counted in the other budget" : "Its spending counts here"));
   if ($("#setInstSave")) $("#setInstSave").onclick = () => {
     const v = $("#setInst").value.trim(), e = $("#setEnds").value;
@@ -965,7 +1006,7 @@ async function viewSpending(view) {
           ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
             <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
           <div class="divider"></div>
-          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2></div>
+          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
           ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
             <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
         </section>
@@ -1115,6 +1156,70 @@ function renderForecast(f) {
   };
 }
 
+/* ---------- Categories ---------- */
+
+const KIND_LABELS = {variable: "Variable", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
+async function viewCategories(view) {
+  setTitle("Categories", "/more");
+  view.innerHTML = skeleton();
+  let data;
+  try { data = await getJSON("/categories"); } catch (e) {
+    view.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load categories (${esc(e.message)}).</div></div>`;
+    return;
+  }
+  const cats = data.categories;
+  const targets = cats.filter((c) => !c.merged_into).map((c) => c.name).sort((a, b) => a.localeCompare(b));
+  const row = (c) => `<details class="catrow" data-name="${esc(c.name)}">
+    <summary class="item plain"><span class="body"><span class="title">${esc(c.name)}${c.shared ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
+      <span class="sub">${c.merged_into ? `Counted as <b>${esc(c.merged_into)}</b>` : esc(KIND_LABELS[c.kind] || c.kind) + (c.kind_set ? "" : " (from group)")}${c.merged_from.length ? " · includes " + esc(c.merged_from.join(", ")) : ""} · ${esc(c.currencies.join(" + "))}</span></span>
+      <span class="trail">${amt(c.spent_12m)}<span class="sub">12 months</span></span></summary>
+    <div class="catctl">
+      <label class="small"><b>Counts as</b>
+        <select class="search" data-kind-of="${esc(c.name)}">
+          <option value="" ${c.kind_set ? "" : "selected"}>Same as group (${esc(KIND_LABELS[c.group_kind])})</option>
+          ${Object.entries(KIND_LABELS).map(([v, l]) => `<option value="${v}" ${c.kind_set && c.kind === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select></label>
+      ${c.merged_from.length ? "" : `<label class="small"><b>Merge into</b>
+        <select class="search" data-merge-of="${esc(c.name)}">
+          <option value="">Not merged</option>
+          ${targets.filter((t) => t !== c.name).map((t) => `<option ${c.merged_into === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+        </select></label>`}
+      <label class="row small" style="cursor:pointer;gap:8px"><input type="checkbox" data-shared-of="${esc(c.name)}" ${c.shared ? "checked" : ""}> Shared with housemates</label>
+    </div></details>`;
+  const groups = [...new Set(cats.map((c) => c.group))];
+  view.innerHTML = `<section class="card">
+      <p class="small muted" style="margin:0">How each category counts in Spending and Insights. Tap a category to change it. Changes are saved for everyone and need the editing key. To move an <b>account</b> to another group, open it in <a class="link" href="${MOUNT}/accounts" data-link>Accounts</a> and use its Account settings.</p>
+    </section>
+    ${groups.map((g) => {
+      const gk = (data.groups.find((x) => x.name === g) || {}).kind;
+      return `<section class="card flush"><div class="group-head"><span>${esc(g || "No group")}</span>
+        ${g ? `<select class="search mini" data-group-kind="${esc(g)}" aria-label="How ${esc(g)} counts">${["variable", "commitment", "investment"].map((v) => `<option value="${v}" ${gk === v ? "selected" : ""}>${KIND_LABELS[v]}</option>`).join("")}</select>` : ""}</div>
+        ${cats.filter((c) => c.group === g).map(row).join("")}</section>`;
+    }).join("")}`;
+  const done = async (body, msg) => {
+    try {
+      await postJSON("/settings", body);
+      toast(msg);
+      store.networth = null; store.summary = null;
+      const open = [...$$("details.catrow[open]", view)].map((d) => d.dataset.name);
+      await viewCategories(view);
+      open.forEach((n) => { const d = $$("details.catrow", view).find((x) => x.dataset.name === n); if (d) d.open = true; });
+    } catch (e) { toast(e.message); viewCategories(view); }
+  };
+  $$("[data-kind-of]", view).forEach((s) => s.onchange = () => done(
+    {action: "category_kind", name: s.dataset.kindOf, kind: s.value || null},
+    s.value ? s.dataset.kindOf + " counts as " + KIND_LABELS[s.value].toLowerCase() : s.dataset.kindOf + " follows its group"));
+  $$("[data-merge-of]", view).forEach((s) => s.onchange = () => done(
+    {action: "category_merge", name: s.dataset.mergeOf, into: s.value || null},
+    s.value ? s.dataset.mergeOf + " is counted as " + s.value : s.dataset.mergeOf + " is its own category again"));
+  $$("[data-shared-of]", view).forEach((b) => b.onchange = () => done(
+    {action: "shared_category", name: b.dataset.sharedOf, shared: b.checked},
+    b.checked ? b.dataset.sharedOf + " is shared" : b.dataset.sharedOf + " is yours alone"));
+  $$("[data-group-kind]", view).forEach((s) => s.onchange = () => done(
+    {action: "group_kind", group: s.dataset.groupKind, kind: s.value},
+    s.dataset.groupKind + " counts as " + KIND_LABELS[s.value].toLowerCase()));
+}
+
 /* ---------- Insights ---------- */
 
 async function viewInsights(view) {
@@ -1228,6 +1333,7 @@ async function viewMore(view) {
   view.innerHTML = `<section class="card flush">
     ${item("/refresh", "upload", "To update", due ? due + " accounts need a fresh statement or price" : "Everything is up to date", due)}
     ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
+    ${item("/categories", "spending", "Categories", "How each category counts, merges, shared costs")}
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
   </section>

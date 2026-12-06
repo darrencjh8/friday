@@ -38,6 +38,7 @@ POST /api/forecast         save forecast assumptions (Bearer edit key: the
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
+GET /api/categories        every category: group, kind, merges, shared
 GET /api/account?key=K     one account: history, transactions or holdings
 GET /health                ok
 
@@ -954,6 +955,64 @@ def merge_categories(ledger, budgets, merge):
     return new_ledger, new_budgets
 
 
+def categories_projection(ledger, budgets, rates, today, config):
+    """Every category of every budget with how it counts.
+
+    For the Categories page: name, group, the budgets' currencies it is
+    in, its kind (and whether the owner set it), what it is merged into,
+    the categories merged into it, whether it is shared, and the last 12
+    months' spending in SGD (merges not applied, so each name shows its
+    own amount).
+    """
+    kinds = config.get("group_kinds") or {}
+    category_kinds = config.get("category_kinds") or {}
+    merge = {k: v for k, v in (config.get("category_merge") or {}).items()
+             if isinstance(k, str) and isinstance(v, str)}
+    shared = set(config.get("shared_categories") or ())
+    info = {}
+    for entry in budgets:
+        currency = entry[0]
+        for name, grp in ((entry[2] if len(entry) > 2 else {}) or {}).items():
+            c = info.setdefault(name, {"group": grp, "currencies": set()})
+            c["currencies"].add(currency)
+    since = _shift_month(today.strftime("%Y-%m"), -11)
+    spent = {}
+    for line in ledger:
+        if line.get("kind") != "expense" or not line.get("category"):
+            continue
+        c = info.setdefault(line["category"], {"group": line.get("group", ""),
+                                               "currencies": set()})
+        c["currencies"].add(line["currency"])
+        if _month_key(line["date"]) < since:
+            continue
+        rate = 1.0 if line["currency"] == "SGD" else rates.get(
+            line["currency"])
+        if rate is not None:
+            spent[line["category"]] = (spent.get(line["category"], 0.0)
+                                       - line["amount"] * rate)
+    out = []
+    for name, c in info.items():
+        chosen = category_kinds.get(name)
+        out.append({
+            "name": name, "group": c["group"] or "",
+            "currencies": sorted(c["currencies"]),
+            "kind": chosen if chosen in SPEND_KINDS
+            else ("commitment" if name == LOAN_REPAYMENTS
+                  and not c["group"] else group_kind(c["group"], kinds)),
+            "kind_set": chosen in SPEND_KINDS,
+            "group_kind": group_kind(c["group"], kinds),
+            "merged_into": merge.get(name),
+            "merged_from": sorted(k for k, v in merge.items() if v == name),
+            "shared": name in shared,
+            "spent_12m": round(spent.get(name, 0.0), 2)})
+    out.sort(key=lambda c: (c["group"].lower(), c["name"].lower()))
+    groups = sorted({c["group"] for c in out if c["group"]})
+    return {"categories": out,
+            "groups": [{"name": g, "kind": group_kind(g, kinds),
+                        "kind_set": (kinds.get(g) in SPEND_KINDS)}
+                       for g in groups]}
+
+
 def spending_options(config):
     """Keyword options for spending_projection from the settings file."""
     return {"shared": config.get("shared_categories") or (),
@@ -1540,6 +1599,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "loan_instalments": config.get("loan_instalments") or {},
         "loan_ends": config.get("loan_ends") or {},
         "funding_accounts": config.get("funding_accounts") or [],
+        "mirrors": config.get("mirrors") or {},
         "checked": config.get("checked") or {},
         "fx": rates,
         "configured": bool(config),
@@ -1755,6 +1815,23 @@ def apply_settings_update(config, payload, known_keys=None):
         else:
             kinds[name] = kind
         new["category_kinds"] = kinds
+        return new
+    if action == "mirror":
+        key, of = payload.get("key"), payload.get("of")
+        if not isinstance(key, str) or not key or len(key) > 200:
+            raise ValueError("key required")
+        if of is not None and not (
+                (isinstance(of, str) and 0 < len(of) <= 200) or
+                (isinstance(of, list) and 0 < len(of) <= 10 and all(
+                    isinstance(k, str) and 0 < len(k) <= 200 and k != key
+                    for k in of))):
+            raise ValueError("of must be account keys or a short note")
+        mirrors = dict(new.get("mirrors") or {})
+        if of is None:
+            mirrors.pop(key, None)
+        else:
+            mirrors[key] = of
+        new["mirrors"] = mirrors
         return new
     if action == "funding_account":
         key, on = payload.get("key"), payload.get("funding")
@@ -2727,6 +2804,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
                     **spending_options(load_config())))
+            elif path == "/api/categories":
+                model = _current_model_dict(self._refresh_flag(q))
+                sp = _cache.get("spending") or {"ledger": [], "budgets": [],
+                                                 "rates": {}}
+                self._json(categories_projection(
+                    sp["ledger"], sp["budgets"], sp["rates"],
+                    dt.date.fromisoformat(model["as_of"]), load_config()))
             elif path == "/api/benchmark":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
