@@ -765,7 +765,7 @@ async function viewHome(view) {
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(sp.budgeted)}<br>budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      ${topCats("mon", sp.categories.filter((c) => c.spent > 0 && (c.kind || "variable") === "variable"), "Nothing spent yet this month.",
+      ${topCats("mon", sp.categories.filter((c) => (c.spent > 0 || c.budgeted > 0.5) && (c.kind || "variable") === "variable"), "Nothing spent yet this month.",
         [{label: "Budget", get: (c) => c.budgeted, muted: true, blankZero: true}, {label: "Spent", get: (c) => c.spent}])}`;
     wireTopCats("mon");
   } catch (e) {
@@ -775,7 +775,7 @@ async function viewHome(view) {
     const y = await getJSON("/spending-ytd");
     const pct = y.budgeted ? Math.min(100, 100 * y.spent / y.budgeted) : 0;
     const partial = y.budget_months < y.months.length;
-    const ytdRows = y.categories.filter((c) => c.spent > 0);
+    const ytdRows = y.categories.filter((c) => c.spent > 0 || c.budgeted > 0.5);
     $("#homeYtd").innerHTML = `<div class="card-head"><h2>Variable spending in ${esc(y.year)} so far</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(y.spent)}</div>
       ${y.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(y.budgeted)}<br>budgeted${partial ? ` (${y.budget_months} of ${y.months.length} months)` : ""}</div>` : ""}</div>
