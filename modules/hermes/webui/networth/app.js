@@ -517,7 +517,7 @@ function fmtStamp(s) {
 function setTitle(t, back) {
   $("#title").textContent = t;
   document.title = t === "Home" ? "Net worth" : t + " · Net worth";
-  $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link aria-label="Back">${icon("back")}</a>` : "";
+  $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
 }
 function setReloading(on) {
   const b = $("#reloadBtn");
@@ -580,7 +580,9 @@ async function route() {
   await fn(view, ...args);
 }
 function go(path) {
-  history.pushState(null, "", MOUNT + path);
+  // depth counts pages opened inside the app, so Back can return to the
+  // page you came from instead of a fixed parent.
+  history.pushState({depth: ((history.state && history.state.depth) || 0) + 1}, "", MOUNT + path);
   window.scrollTo(0, 0);
   route();
 }
@@ -1636,6 +1638,10 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-link]");
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey || a.target === "_blank") return;
   e.preventDefault();
+  if (a.hasAttribute("data-back") && history.state && history.state.depth > 0) {
+    history.back();
+    return;
+  }
   const url = new URL(a.href);
   go(url.pathname.slice(MOUNT.length) + url.search);
 });
