@@ -702,15 +702,43 @@ async function viewAccounts(view) {
   draw();
 }
 
+function acctLabel(k) {
+  const m = store.networth.rows.find((x) => x.key === k);
+  if (!m) return k.replace(/^[^:]+:(?:[^:]+:)?/, "");
+  return m.name + " (" + (m.source === "Actual" ? m.currency + " budget" : "PP") + ")";
+}
 function mirrorText(r) {
-  const of = (store.networth.mirrors || {})[r.key];
-  if (!of) return "";
-  if (typeof of === "string") return "Mirror of " + of;
-  const names = of.map((k) => {
-    const m = store.networth.rows.find((x) => x.key === k);
-    return m ? m.name + (m.source === "Actual" && m.currency !== "SGD" ? " (" + m.currency + ")" : "") : k.replace(/^[^:]+:(?:[^:]+:)?/, "");
-  });
-  return "Mirror of " + names.join(", ");
+  const m = r.mirror;
+  if (!m) return "";
+  const what = m.of.length ? m.of.map(acctLabel).join(", ") : m.note;
+  return what ? "Mirror of " + what : "";
+}
+function mirrorDiffText(m) {
+  if (!m || m.ok !== false) return "";
+  if (m.missing && m.missing.length) return "an account it copies is missing";
+  return "differs by " + money(Math.abs(m.diff), {cur: m.currency});
+}
+function mirrorNotice(r) {
+  const m = r.mirror;
+  if (!r.counted) {
+    const names = m && m.of.length ? m.of.map(acctLabel).join(" + ") : "";
+    const why = m && m.why ? m.why
+      : names ? `It is the same money as ${names}, which is counted instead. Counting both would count it twice.`
+      : m && m.note ? `It copies ${m.note}, which is already counted.` : "It copies money that is counted in another account.";
+    const cmp = m && m.value !== null && m.value !== undefined
+      ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? "<b>matches</b>" : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
+    return `<div class="notice ${m && m.ok === false ? "warn" : "info"}">${icon(m && m.ok === false ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}</div></div>`;
+  }
+  const by = r.mirrored_by || [];
+  if (!by.length) return "";
+  const rows = store.networth.rows;
+  const items = by.map((k) => {
+    const x = rows.find((y) => y.key === k);
+    const d = x && mirrorDiffText(x.mirror);
+    return `<li><a class="link" href="${MOUNT}/accounts/${enc(k)}" data-link>${esc(acctLabel(k))}</a>${d ? ` · <span class="crit-text">${esc(d)}</span>` : " · matches"}</li>`;
+  }).join("");
+  const bad = by.some((k) => { const x = rows.find((y) => y.key === k); return x && x.mirror && x.mirror.ok === false; });
+  return `<div class="notice ${bad ? "warn" : "info"}">${icon(bad ? "alert" : "link")}<div>This is the counted copy. The same money is also recorded in:<ul style="margin:4px 0 0;padding-left:18px">${items}</ul></div></div>`;
 }
 function accountItem(r) {
   const meta = GROUP_META[r.group] || {};
@@ -718,7 +746,7 @@ function accountItem(r) {
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
     <span class="tile" style="--c:${groupColor(r.group)}">${icon(meta.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px;font-size:11px">not counted</span>'}</span>
-    <span class="sub">${!r.counted && mirrorText(r) ? `${icon("link", "mirror-ic")}<span class="ell">${esc(mirrorText(r))}</span>` : `<span class="dot ${r.action?.due ? r.fresh.level : "fresh"}"></span>${esc(freshText(r))}`}</span></span>
+    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false ? "alert" : "link", "mirror-ic")}<span class="ell">${esc(mirrorText(r))}${r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : `<span class="dot ${r.action?.due ? r.fresh.level : "fresh"}"></span>${esc(freshText(r))}`}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
 }
 
@@ -733,7 +761,7 @@ async function viewAccount(view, key) {
       <div class="row between"><div class="hero-label">${esc(groupName(r.group))} · ${esc(src)}</div>${freshPill(r)}</div>
       <div class="hero-value">${mhtml(r.sgd, {dp: 2})}</div>
       ${r.source === "Actual" && r.currency !== "SGD" ? `<div class="small muted">${money(r.balance, {cur: r.currency, dp: 2})}</div>` : ""}
-      ${r.counted ? "" : `<div class="notice info">${icon("info")}<div>This account mirrors another one, so it is shown but not counted in your net worth.</div></div>`}
+      ${mirrorNotice(r)}
     </section>
     ${refreshCard(r)}
     <div id="acctDetail"><section class="card"><div class="skeleton"></div><div class="skeleton"></div></section></div>`;
@@ -825,8 +853,8 @@ function settingsCard(r) {
     <div class="row between wrap" style="gap:12px"><div><b>Count in net worth</b><div class="small muted">Turn off for accounts that mirror another</div></div>
       <div class="segmented" id="setCounted"><button data-v="1" class="${r.counted ? "on" : ""}">Yes</button><button data-v="0" class="${r.counted ? "" : "on"}">No</button></div></div>
     ${!r.counted ? (() => {
-      const of = (store.networth.mirrors || {})[r.key];
-      const keys = Array.isArray(of) ? of : [];
+      const mm = r.mirror || {of: [], note: "", why: ""};
+      const keys = mm.of;
       const choices = store.networth.rows.filter((x) => x.counted && x.key !== r.key && !keys.includes(x.key))
         .sort((a, b) => a.name.localeCompare(b.name));
       return `<div class="divider"></div>
@@ -834,12 +862,16 @@ function settingsCard(r) {
     <div class="chips" style="flex-wrap:wrap;margin-top:8px">${keys.map((k) => {
       const m = store.networth.rows.find((x) => x.key === k);
       return `<button class="chip-btn on" data-unmirror="${esc(k)}">${esc(m ? m.name : k)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button>`;
-    }).join("")}${typeof of === "string" ? `<span class="pill">${esc(of)}</span>` : ""}</div>
+    }).join("")}</div>
     <div class="row wrap" style="gap:8px;margin-top:8px">
-      <select class="search" id="setMirror" style="height:40px;flex:1;min-width:180px"><option value="">Add an account…</option>${choices.map((x) => `<option value="${esc(x.key)}">${esc(x.name)} · ${esc(x.source === "Actual" ? x.currency : "PP")}</option>`).join("")}</select>
-      <input class="search" id="setMirrorNote" style="height:40px;flex:1;min-width:180px" placeholder="…or describe it" value="${typeof of === "string" ? esc(of) : ""}" maxlength="200">
-      <button class="btn" id="setMirrorNoteSave">Save note</button></div>`;
+      <select class="search" id="setMirror" style="height:40px;flex:1;min-width:180px"><option value="">Add an account…</option>${choices.map((x) => `<option value="${esc(x.key)}">${esc(acctLabel(x.key))}</option>`).join("")}</select></div>
+    <input class="search" id="setMirrorNote" style="height:40px;width:100%;margin-top:8px" placeholder="…or describe what it copies" value="${esc(mm.note || "")}" maxlength="300">
+    <textarea class="search" id="setMirrorWhy" style="width:100%;margin-top:8px;min-height:60px;padding:8px 10px" placeholder="Why it is not counted (optional)" maxlength="300">${esc(mm.why || "")}</textarea>
+    <div style="margin-top:8px;text-align:right"><button class="btn" id="setMirrorNoteSave">Save</button></div>`;
     })() : ""}
+    ${r.group === "Retirement" ? `<div class="divider"></div>
+    <div class="row between wrap" style="gap:12px"><div><b>Retirement scheme</b><div class="small muted">Used by the retirement plan</div></div>
+      <div class="segmented" id="setScheme">${[["cpf", "CPF"], ["epf", "EPF"], ["srs", "SRS"], ["", "None"]].map(([v, l]) => `<button data-v="${v}" class="${(r.scheme || "") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>` : ""}
     ${r.source === "Actual" ? (() => {
       const on = (store.networth.funding_accounts || []).includes(r.key);
       return `<div class="divider"></div>
@@ -863,7 +895,8 @@ function bindSettings(r) {
   g.onchange = () => saveSetting({action: "account", key: r.key, group: g.value}, "Moved to " + groupName(g.value));
   $$("#setCounted button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, counted: b.dataset.v === "1"}, b.dataset.v === "1" ? "Counted in net worth" : "No longer counted"));
   $$("#setMode button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, refresh_mode: b.dataset.v}, "Update method saved"));
-  const mirrorKeys = () => { const of = (store.networth.mirrors || {})[r.key]; return Array.isArray(of) ? of : []; };
+  const mirrorKeys = () => (r.mirror ? r.mirror.of : []);
+  $$("#setScheme button").forEach((b) => b.onclick = () => saveSetting({action: "account", key: r.key, scheme: b.dataset.v || null}, b.dataset.v ? "Counted as " + b.dataset.v.toUpperCase() : "Not a retirement scheme"));
   if ($("#setMirror")) $("#setMirror").onchange = (e) => {
     if (e.target.value) saveSetting({action: "mirror", key: r.key, of: [...mirrorKeys(), e.target.value]}, "Mirror saved");
   };
@@ -872,8 +905,7 @@ function bindSettings(r) {
     saveSetting({action: "mirror", key: r.key, of: rest.length ? rest : null}, "Mirror removed");
   });
   if ($("#setMirrorNoteSave")) $("#setMirrorNoteSave").onclick = () => {
-    const v = $("#setMirrorNote").value.trim();
-    saveSetting({action: "mirror", key: r.key, of: v || null}, v ? "Note saved" : "Mirror cleared");
+    saveSetting({action: "mirror", key: r.key, note: $("#setMirrorNote").value.trim(), why: $("#setMirrorWhy").value.trim()}, "Saved");
   };
   $$("#setFunding button").forEach((b) => b.onclick = () => saveSetting({action: "funding_account", key: r.key, funding: b.dataset.v === "1"}, b.dataset.v === "1" ? "Its spending is counted in the other budget" : "Its spending counts here"));
   if ($("#setInstSave")) $("#setInstSave").onclick = () => {
