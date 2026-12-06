@@ -68,7 +68,7 @@ jobs:
               with:
                   node-version: 22
             - run: npm ci
-            - run: npx vitest run tests/onedrive-legs.test.js tests/mcp-server.test.js tests/java_bridge.test.js tests/leg-coverage.test.js tests/shell-leg-coverage.test.js tests/ci-gating.test.js tests/taxonomy-export.test.js tests/loan-sync-147.test.js
+            - run: npx vitest run tests/onedrive-legs.test.js tests/mcp-server.test.js tests/java_bridge.test.js tests/leg-coverage.test.js tests/shell-leg-coverage.test.js tests/ci-gating.test.js tests/taxonomy-export.test.js tests/loan-sync-147.test.js tests/tools-extended.test.js tests/dedup.test.js
     # The guard test for the job above also runs in the full suite, so deleting the
     # gating job's test command cannot make the guard disappear with it: the full
     # job is non-gating, but it still reports, so the next person's CI log shows
@@ -121,6 +121,21 @@ jobs:
                     -Dversion=0.84.1 -Dpackaging=jar
             - name: Run Java tests
               run: mvn test
+            # Gating save/reload round-trip for the zero-cost DELIVERY_INBOUND
+            # persist test (friday-persona #111): real save() cannot run under
+            # Surefire (signed model jar vs unsigned HeadlessSave), so the
+            # excluded test runs here against the shaded jar. The test itself
+            # runs in both save formats — plain XML and encrypted with a
+            # synthetic password — so this step fails the job when either
+            # format's round-trip fails.
+            - name: DeliveryInbound save/reload round-trip (plain + encrypted)
+              run: |
+                  mvn package -DskipTests -q
+                  java --add-opens java.base/java.lang=ALL-UNNAMED \
+                    --add-opens java.base/java.util=ALL-UNNAMED \
+                    --add-opens java.base/java.lang.reflect=ALL-UNNAMED \
+                    -cp "target/pp-cli.jar:target/test-classes:$HOME/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:$HOME/.m2/repository/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar" \
+                    org.junit.runner.JUnitCore name.abuchen.portfolio.model.PpClientDeliveryInboundPersistTest
 
     compose-config:
         runs-on: ubuntu-latest

@@ -57,6 +57,41 @@ describe("computeHash", () => {
         expect(h).toHaveLength(64);
         expect(h).toMatch(/^[0-9a-f]+$/);
     });
+
+    it("pins the 5-field payload byte-for-byte (backward compat)", () => {
+        // Pre-upgrade entries hash exactly this payload; appending a shares
+        // component must not change it, or every existing entry stops matching.
+        const expected = crypto
+            .createHash("sha256")
+            .update("2026-06-01|10000|acct|sec|Buy")
+            .digest("hex");
+        expect(computeHash("2026-06-01", 10000, "acct", "sec", "Buy")).toBe(
+            expected,
+        );
+    });
+
+    it("appends the shares component only when non-empty", () => {
+        const withShares = computeHash(
+            "2026-06-01",
+            10000,
+            "acct",
+            "sec",
+            "Buy",
+            "12345678",
+        );
+        expect(withShares).not.toBe(
+            computeHash("2026-06-01", 10000, "acct", "sec", "Buy"),
+        );
+        const expected = crypto
+            .createHash("sha256")
+            .update("2026-06-01|10000|acct|sec|Buy|12345678")
+            .digest("hex");
+        expect(withShares).toBe(expected);
+        // Empty shares keeps the 5-field hash exactly
+        expect(
+            computeHash("2026-06-01", 10000, "acct", "sec", "Buy", ""),
+        ).toBe(computeHash("2026-06-01", 10000, "acct", "sec", "Buy"));
+    });
 });
 
 describe("DedupJournal", () => {
@@ -146,6 +181,49 @@ describe("DedupJournal", () => {
                 "Buy",
             );
             expect(result).toBe(false);
+        });
+
+        it("distinguishes same-day deliveries by shares", () => {
+            journal.record(
+                "2026-06-01",
+                0,
+                "acct-1",
+                "corr-1",
+                "sec-a",
+                "DeliveryInbound",
+                "12345678",
+            );
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                    "12345678",
+                ),
+            ).toBe(true);
+            // Different quantity same day is a different delivery
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                    "87654321",
+                ),
+            ).toBe(false);
+            // No shares component does not match a shares-keyed entry
+            expect(
+                journal.check(
+                    "2026-06-01",
+                    0,
+                    "acct-1",
+                    "sec-a",
+                    "DeliveryInbound",
+                ),
+            ).toBe(false);
         });
     });
 

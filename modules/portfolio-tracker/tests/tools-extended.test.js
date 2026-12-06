@@ -519,6 +519,154 @@ describe("ToolRegistry — PP bridge tools", () => {
                 expect.objectContaining({ offsetAccountId: "acct-offset-1" }),
             );
         });
+
+        // ---- DeliveryInbound (friday-persona #111) ----
+
+        const deliveryArgs = (overrides = {}) => ({
+            account_id: "acct-1",
+            security_id: "sec-aapl",
+            type: "DeliveryInbound",
+            date: "2026-06-01",
+            shares: 0.12345678,
+            price: 0,
+            currency_code: "SGD",
+            fees: 0,
+            taxes: 0,
+            portfolio_id: "portfolio-uuid-1",
+            ...overrides,
+        });
+
+        it("inserts a zero-cost delivery with amountCents 0", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs(),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    txnType: "DeliveryInbound",
+                    shares: 0.12345678,
+                    price: 0,
+                    portfolioId: "portfolio-uuid-1",
+                }),
+            );
+        });
+
+        it("rejects an identical repeat as duplicate", async () => {
+            await registry.executeTool("insert_pp_transaction", deliveryArgs());
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs(),
+            );
+            expect(result.status).toBe("duplicate");
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(1);
+        });
+
+        it("inserts a different-quantity same-day delivery", async () => {
+            await registry.executeTool("insert_pp_transaction", deliveryArgs());
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 0.5 }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(2);
+        });
+
+        it("treats 0.123456789 and 0.12345679 as the same delivery", async () => {
+            await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 0.123456789 }),
+            );
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 0.12345679 }),
+            );
+            expect(result.status).toBe("duplicate");
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(1);
+        });
+
+        it("rejects nonzero price and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ price: 0.01 }),
+            );
+            expect(result.error).toMatch(/zero-cost/i);
+            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
+
+        it("rejects nonzero fees and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ fees: 1 }),
+            );
+            expect(result.error).toMatch(/zero-cost/i);
+            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
+
+        it("rejects missing portfolio_id and never calls the bridge", async () => {
+            const args = deliveryArgs();
+            delete args.portfolio_id;
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                args,
+            );
+            expect(result.error).toMatch(/portfolio_id is required/i);
+            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
+
+        it("does not consult PP_OFFSET_MAP for DeliveryInbound", async () => {
+            process.env.PP_OFFSET_MAP = JSON.stringify({
+                "acct-1": "portfolio-from-map",
+            });
+            try {
+                await registry.executeTool(
+                    "insert_pp_transaction",
+                    deliveryArgs(),
+                );
+                const call = mockBridge.insertTransaction.mock.calls[0][0];
+                expect(call.portfolioId).toBe("portfolio-uuid-1");
+
+                // Without an explicit id it errors even though the map has one
+                const args = deliveryArgs();
+                delete args.portfolio_id;
+                const result = await registry.executeTool(
+                    "insert_pp_transaction",
+                    args,
+                );
+                expect(result.error).toMatch(/portfolio_id is required/i);
+                expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(1);
+            } finally {
+                delete process.env.PP_OFFSET_MAP;
+            }
+        });
+
+        it("rejects shares that factorize to zero and never calls the bridge", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 4e-9 }),
+            );
+            expect(result.error).toMatch(/shares/i);
+            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
+
+        it("accepts shares at the 0.5e-8 rounding boundary", async () => {
+            // Math.round(0.5e-8 * 1e8) is 1: one factorized share unit
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 0.5e-8 }),
+            );
+            expect(result).toEqual({ status: "inserted" });
+            expect(mockBridge.insertTransaction).toHaveBeenCalledTimes(1);
+        });
+
+        it("rejects shares just below the 0.5e-8 rounding boundary", async () => {
+            const result = await registry.executeTool(
+                "insert_pp_transaction",
+                deliveryArgs({ shares: 0.49e-8 }),
+            );
+            expect(result.error).toMatch(/shares/i);
+            expect(mockBridge.insertTransaction).not.toHaveBeenCalled();
+        });
     });
 
 

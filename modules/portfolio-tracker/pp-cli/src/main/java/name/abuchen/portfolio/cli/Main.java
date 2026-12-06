@@ -165,7 +165,7 @@ public class Main {
         System.out.println("  accounts    --file <path>              List all accounts and portfolios");
         System.out.println("  securities  --file <path>              List all securities");
         System.out.println("  insert      --file <path> --account-id <id> [--security-id <id>]");
-        System.out.println("              --type <Buy|Sell|Dividend|Deposit|Withdrawal|Fee|Tax|Interest>");
+        System.out.println("              --type <Buy|Sell|Dividend|Deposit|Withdrawal|Fee|Tax|Interest|DeliveryInbound>");
         System.out.println("              --date <YYYY-MM-DD> --shares <n>");
         System.out.println("              --price <n> --currency <CODE>");
         System.out.println("              [--fees <n>] [--taxes <n>] [--notes <text>]");
