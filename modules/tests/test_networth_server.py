@@ -21,6 +21,9 @@ def load_module():
     spec = importlib.util.spec_from_file_location("networth_server", SERVER)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    # Never touch the real data dir from a test.
+    mod.LAST_FETCH = os.path.join(tempfile.gettempdir(),
+                                  "networth-test-%d-last-fetch.json" % id(mod))
     return mod
 
 
@@ -1245,6 +1248,47 @@ class SWRTests(unittest.TestCase):
         self.assertTrue(self.calls)
         self.assertEqual(json.loads(got)["total"],
                          json.loads(self.m._cache["body"])["total"])
+
+    def test_restart_serves_saved_fetch(self):
+        self.m.LAST_FETCH = os.path.join(self.dir.name, "last.json")
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=False)
+        self.m.current_model(refresh=True)
+        self.assertTrue(os.path.exists(self.m.LAST_FETCH))
+        total = json.loads(self.m._cache["body"])["total"]
+        # A restart: empty cache, then warm start from the saved file.
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=True)
+        self.calls.clear()
+        self.assertTrue(self.m.warm_start())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.m._cache["body"])["total"], total)
+        self.assertEqual(self.m._cache["at"], 0.0)
+
+    def test_no_saved_fetch_or_failed_fetch(self):
+        self.m.LAST_FETCH = os.path.join(self.dir.name, "last.json")
+        self.assertFalse(self.m.warm_start())
+        self.m.fetch_sources = lambda config: (actual_data(), PP_STATUS,
+                                               ["PP unavailable"])
+        self.m.current_model(refresh=True)
+        self.assertFalse(os.path.exists(self.m.LAST_FETCH))
+
+    def test_cold_requests_share_one_fetch(self):
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=False)
+        slow = self.m.fetch_sources
+
+        def slower(config):
+            time.sleep(0.3)
+            return slow(config)
+        self.m.fetch_sources = slower
+        threads = [threading.Thread(target=self.m.current_model)
+                   for _ in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(len(self.calls), 1)
 
 
 if __name__ == "__main__":

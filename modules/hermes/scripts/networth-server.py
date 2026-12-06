@@ -70,6 +70,9 @@ Config shape (every field optional except budgets):
    "min_refresh_sgd": 50,                      # smaller accounts never due
    "fresh_days": 30, "stale_days": 90}
 Each complete build writes one snapshot a day to $NETWORTH_HISTORY.
+The last complete read of both sources is saved to $NETWORTH_LAST_FETCH;
+on start the server builds from it (marked stale) and refreshes in the
+background. With no cache, concurrent requests share one read.
 The S&P 500 daily closes are cached in $NETWORTH_SPX_CACHE (24 h TTL).
 Read-only towards both sources; the only write is POST /api/forecast to
 the local config file, and only the forecast keys. Nothing is logged
@@ -108,6 +111,10 @@ PP_STATUS_URL = os.environ.get(
 CONFIG = os.environ.get("NETWORTH_CONFIG", "/opt/data/networth/config.json")
 HISTORY = os.environ.get("NETWORTH_HISTORY",
                          "/opt/data/networth/history.json")
+# The last successful read of Actual and PP, so a restart (every deploy)
+# serves the previous figures at once while it reads the sources again.
+LAST_FETCH = os.environ.get("NETWORTH_LAST_FETCH",
+                            "/opt/data/networth/last-fetch.json")
 SPX_CACHE = os.environ.get("NETWORTH_SPX_CACHE",
                            "/opt/data/networth/spx.json")
 SPX_URL = "https://stooq.com/q/d/l/?s=%5Espx&i=d"
@@ -2191,6 +2198,42 @@ def fetch_spx():
 _cache = {"at": 0.0, "body": None, "details": {}, "spending": None,
           "raw": None, "rebuilding": False}
 _lock = threading.Lock()
+# Held while the sources are read, so requests arriving with no cache wait
+# for one read instead of each starting their own.
+_fetch_lock = threading.Lock()
+
+
+def _save_last_fetch(raw):
+    try:
+        _atomic_write_json(LAST_FETCH, list(raw))
+    except (OSError, TypeError, ValueError):
+        sys.stderr.write("networth: last fetch not saved\n")
+
+
+def _load_last_fetch():
+    try:
+        with open(LAST_FETCH) as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not (isinstance(raw, list) and len(raw) == 3):
+        return None
+    return raw
+
+
+def warm_start():
+    """Build from the saved fetch, marked stale, so the first request is
+    answered at once and refreshes in the background."""
+    raw = _load_last_fetch()
+    if raw is None:
+        return False
+    try:
+        _do_rebuild(0.0, raw)
+    except Exception as exc:  # noqa: BLE001 - fall back to a cold build
+        sys.stderr.write("networth: warm start failed: %s\n"
+                         % type(exc).__name__)
+        return False
+    return True
 
 
 def _do_rebuild(now, raw=None):
@@ -2203,6 +2246,8 @@ def _do_rebuild(now, raw=None):
     if raw is None:
         actual_data, pp, errors = fetch_sources(config)
         raw = (actual_data, pp, list(errors))
+        if not errors:
+            _save_last_fetch(raw)
     actual_data, pp, errors = raw[0], raw[1], list(raw[2])
     try:
         with open(config.get("wiki_bills") or WIKI_BILLS) as f:
@@ -2257,7 +2302,13 @@ def current_model(refresh=False, clock=time.time):
                 threading.Thread(target=_rebuild_background,
                                  daemon=True).start()
             return body
-    return _do_rebuild(now)
+    if refresh:
+        return _do_rebuild(now)
+    with _fetch_lock:
+        with _lock:
+            if _cache["body"] is not None:
+                return _cache["body"]
+        return _do_rebuild(now)
 
 
 def account_detail(key):
@@ -3081,6 +3132,8 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     args = parser.parse_args()
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
+    if not warm_start():
+        threading.Thread(target=current_model, daemon=True).start()
     print("networth server on %s:%d" % (args.host, args.port), flush=True)
     server.serve_forever()
 

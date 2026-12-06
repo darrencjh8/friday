@@ -156,7 +156,7 @@ Telegram. Installable PWA: manifest, service worker, and icons served at
 `/manifest.json`, `/sw.js`, `/icons/*`; offline it shows the last-loaded
 figures with their "updated" time, never as live. No database: one user,
 a few dozen accounts, one snapshot a day — JSON files (`config.json`,
-`history.json`, `spx.json`) plus an in-memory cache are enough. Personal
+`history.json`, `spx.json`, `last-fetch.json`) plus an in-memory cache are enough. Personal
 settings (budget names, mirrored accounts to leave out, group overrides
 and display labels, retirement mapping, `cpf_accounts` mapping, forecast
 assumptions, cross-checks, statement days,
@@ -164,7 +164,11 @@ bills, pay day and pay-from account, Friday-app and bank/broker links,
 custom refresh steps) live in `/opt/data/networth/config.json`, never
 in the repo; the shape is documented at the top of
 `modules/hermes/scripts/networth-server.py`. Each complete build stores one
-snapshot a day in `/opt/data/networth/history.json` for the trend. Shows
+snapshot a day in `/opt/data/networth/history.json` for the trend, and the
+last complete read of Actual and PP in `last-fetch.json`: after a restart
+(every deploy) the app shows those figures at once and reads the sources
+again in the background, instead of making the first visit wait for a
+full read (which can outlast the page's 60-second limit). Shows
 balances, so tailnet-only. It has no port of its own on the network: the
 reminders server on 8300 forwards GET and POST `/networth/*` to it inside
 the container.
