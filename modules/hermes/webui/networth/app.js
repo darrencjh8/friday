@@ -228,13 +228,25 @@ function acctFacts(r) {
   }
   return `${r.name} (\`${r.key}\`): Portfolio Performance ${r.kind === "portfolio" ? "portfolio" : "account"}, ${vals}; ${r.price_date ? "prices as of " + r.price_date : "last transaction " + (r.last_activity || "none")}${r.counted ? ", counted" : ", not counted"}`;
 }
-function mismatchPrompt(only) {
+function mismatches(only) {
   const n = store.networth;
-  const byKey = Object.fromEntries(n.rows.map((r) => [r.key, r]));
   const bad = n.rows.filter((r) => r.mirror && r.mirror.ok === false && (!only || r.key === only));
   const covered = new Set(bad.map((r) => r.key));
   const other = only ? [] : (n.checks || []).filter((c) => !c.ok && !c.label.startsWith("Mirror: ")
     && !c.a_keys.concat(c.b_keys).some((k) => covered.has(k)));
+  return {bad, other, count: bad.length + other.length};
+}
+function mismatchItem() {
+  const c = mismatches().count;
+  if (!c) return "";
+  return `<a class="item" href="${MOUNT}/checks" data-link><span class="tile" style="--c:var(--warn-dot)">${icon("alert")}</span>
+    <span class="body"><span class="title">${c} cop${c > 1 ? "ies don't" : "y doesn't"} match</span>
+    <span class="sub">Ask Friday to fix them in Data &amp; checks</span></span>${icon("chev", "chev")}</a>`;
+}
+function mismatchPrompt(only) {
+  const n = store.networth;
+  const byKey = Object.fromEntries(n.rows.map((r) => [r.key, r]));
+  const {bad, other} = mismatches(only);
   if (!bad.length && !other.length) return "";
   const lines = [
     "Use your networth-mirrors skill.",
@@ -614,6 +626,7 @@ async function viewHome(view) {
     tipLabel: i === tn.labels.length - 1 ? "Today" : "End of " + fmtMonth(l.slice(0, 7), true), y: tn.values[i], date: l})) : null;
   const series = monthly || daily;
   const due = dueCount();
+  const mism = mismatchItem();
   const plan = s.plan || {};
   const soon = (plan.bills || []).filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 14 && !b.paid_by_cpf);
   const soonTotal = soon.reduce((a, b) => a + (b.amount || 0), 0);
@@ -647,11 +660,12 @@ async function viewHome(view) {
       </section>
     </div>
     <div>
-      ${due || soon.length ? `<section class="card flush">
+      ${due || soon.length || mism ? `<section class="card flush">
         <div class="card-head"><h2>Needs your attention</h2></div>
         ${due ? `<a class="item" href="${MOUNT}/refresh" data-link><span class="tile" style="--c:var(--warn-dot)">${icon("upload")}</span>
           <span class="body"><span class="title">${due} account${due > 1 ? "s" : ""} to update</span>
           <span class="sub">Send the latest statements to Friday</span></span>${icon("chev", "chev")}</a>` : ""}
+        ${mism}
         ${soon.length ? `<a class="item" href="${MOUNT}/plan" data-link><span class="tile" style="--c:var(--accent)">${icon("plan")}</span>
           <span class="body"><span class="title">${soon.length} bill${soon.length > 1 ? "s" : ""} in the next 2 weeks</span>
           <span class="sub">${esc(soon.slice(0, 3).map((b) => b.name).join(", "))}</span></span>
@@ -726,7 +740,8 @@ async function viewAccounts(view) {
       return `<section class="card flush"><div class="group-head"><span>${esc(groupName(g))}</span>${amt(total)}</div>
         ${list.map(accountItem).join("")}</section>`;
     }).join("");
-    $("#acctList").innerHTML = sections || `<div class="card empty-state"><div class="ok">${icon("tick")}</div><p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`;
+    const mism = filter === "due" ? mismatchItem() : "";
+    $("#acctList").innerHTML = (mism ? `<section class="card flush">${mism}</section>` : "") + (sections || `<div class="card empty-state"><div class="ok">${icon("tick")}</div><p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`);
   };
 
   view.innerHTML = `${banners()}
@@ -1437,14 +1452,17 @@ async function viewRefresh(view) {
     <span class="tile" style="--c:${["stale", "never"].includes(r.fresh.level) ? "var(--crit)" : "var(--warn-dot)"}">${icon(GROUP_META[r.group]?.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}</span><span class="sub" style="white-space:normal">${esc(r.action.reason || freshText(r))}</span></span>
     <span class="trail">${amt(r.sgd)}</span>${icon("chev", "chev")}</a>`;
+  const mism = mismatchItem();
+  const mismCard = mism ? `<h3 class="section-title">Copies that don't match</h3><section class="card flush">${mism}</section>` : "";
   view.innerHTML = active.length ? `
     <section class="card"><div class="row">${icon("info")}<div class="small ink2">Most updates mean sending Friday the latest statement (or letting the eStatement email arrive). Friday then reconciles the account in Actual. Open an account for its exact steps.</div></div></section>
     ${kinds.map(([title, fn]) => {
       const list = active.filter(fn).sort(order);
       return list.length ? `<h3 class="section-title">${title} · ${list.length}</h3><section class="card flush">${list.map(item).join("")}</section>` : "";
     }).join("")}
+    ${mismCard}
     ${later.length ? `<h3 class="section-title">Reminded later · ${later.length}</h3><section class="card flush">${later.map(item).join("")}</section>` : ""}`
-    : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>Everything is up to date</b><p class="small">Every account has a recent statement or price.</p>${later.length ? `<p class="small">${later.length} hidden for now.</p>` : ""}</section>`;
+    : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>Everything is up to date</b><p class="small">Every account has a recent statement or price.</p>${later.length ? `<p class="small">${later.length} hidden for now.</p>` : ""}</section>${mismCard}`;
 }
 
 /* ---------- Investments ---------- */
