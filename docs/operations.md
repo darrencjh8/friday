@@ -177,7 +177,10 @@ the Actual budget in the account's currency for balances (cash, loans,
 EPF). The other copies are not counted and each records in `mirrors`
 which account it copies and why. The app compares each copy with the
 counted account (in their shared currency when there is one) and flags
-differences over max(S$50, 1%) in Accounts and in Data & checks.
+differences over max(S$50, 1%) in Accounts and in Data & checks. "Ask Friday to fix"
+(Data & checks, or a mismatched mirror's page) copies a message with every
+mismatch and its figures; Friday's `networth-mirrors` skill finds the cause
+and proposes fixes, writing only after approval.
 
 Changing net worth settings from the app (an account's group, whether it
 counts, how it is updated; shared-cost categories; emergency fund months;
