@@ -208,6 +208,7 @@ async function saveSetting(body, msg) {
   } catch (e) { toast(e.message); }
 }
 function shareToFriday(text) {
+  if (!text) { toast("Nothing to fix any more. Refresh to see the latest."); return; }
   if (navigator.share) {
     navigator.share({text}).catch(() => {});
   } else if (navigator.clipboard) {

@@ -107,7 +107,7 @@ friday/
 │   │   ├── opencode/                 # opencode/Codex CLI defaults
 │   │   ├── profiles/                 # code-reviewer (the seed retires static-analyst, qa-engineer, quality-assurance, architect, project-manager, spec-auditor)
 │   │   ├── scripts/                  # github-auth, memory-backup/restore/triage, portfolio-sync, slack-manifest, skill sync
-│   │   ├── skills/                   # expense-tracker, experience-wiki, gcal-readonly, gmail-readonly, goals, google-login, gtasks-cli, home, hermes-troubleshooting, image-gen, opencode-host, pdf-reading, shopping, skill-merge-approval, spec-auditor, wol
+│   │   ├── skills/                   # expense-tracker, experience-wiki, gcal-readonly, gmail-readonly, goals, google-login, gtasks-cli, home, hermes-troubleshooting, image-gen, networth-mirrors, opencode-host, pdf-reading, shopping, skill-merge-approval, spec-auditor, wol
 │   │   └── tests/
 │   ├── portfolio-tracker/
 │   │   ├── src/                      # orchestrator, imap, tools, mcp-server, onedrive, ibkr, sheets

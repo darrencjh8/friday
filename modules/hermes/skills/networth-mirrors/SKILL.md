@@ -113,9 +113,10 @@ it, ask again rather than choosing.
   `ibkr-import-xml`, a deposit account with `pp-update-balance`), then
   `pp-push`. Never move Actual to match a PP figure the owner has not
   confirmed.
-- **Exchange-rate gap on an SGD copy of ringgit money:** the monthly SGD→MYR
-  skill (`sgd-myr-monthly`) revalues those at month end; leave it to that run
-  unless the owner asks for it now.
+- **Exchange-rate gap on an SGD copy of ringgit money:** the scheduled
+  monthly SGD→MYR job revalues those at month end (it uses the
+  `sgd-myr-monthly` skill installed on Hermes, not one in this repo); leave
+  it to that run unless the owner asks for it now.
 - **Wrong mapping:** the owner fixes it in the app (Account settings →
   Mirror of). Do not change which account counts or a mirror's mapping
   yourself.
