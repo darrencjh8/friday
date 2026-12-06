@@ -1,103 +1,121 @@
 QUESTIONS
-q: Is the defect a missing `incoming` branch, or a wrong `direction` value? | a: a missing branch. `parseBankMovement` returns `direction: "incoming"` for the real received bodies and `resolveMovementAccounts` resolves the credited account (measured: uid 1030 resolves `source = destination = DBS Account`, `internal=false`). The route has no incoming counterpart, so control reaches the final `return null` at `:1097`.
-q: What is a received credit into an owned account — income, or a transfer? | a: the credited half of an OWN transfer, not income. uid 1030 DBS (`…ending 7222`, SGD 1000.00, ref `0173500420188350`) and uid 1029 OCBC (`360 Account (-166600)` → `Alex DBS (-667222)`, SGD 1000.00, ref `7350042018835015`) are the two legs of one transfer in the same minute; the sender on the DBS received body is the holder (`ACCOUNT HOLDER`). uid 1028 (DBS received SGD 1557.24 into 7222 from `ACCOUNT HOLDER`) is the same shape.
-q: So should the received leg book as income? | a: no. Booking `+1000` as `Misc` income while the outgoing leg books `-1000` spend counts the same money twice and inflates income. It must book as a transfer leg.
-q: Is EVERY resolvable inbound credit a transfer leg, or only a self-transfer? | a: every resolvable named inbound credit, by the repository's existing convention. A credit with no counterparty already books `Unidentified deposit` as a plain un-categorised `Misc` row (`bank-movement.test.js:1035`, `:1014`), i.e. inbound credits are never auto-classified as income; this arm extends that same convention to a *named* credit, booking it `Misc` un-categorised pending pairing. Gating on a self-transfer discriminator alone would leave an external named credit falling through to `:1097` and re-introduce the endless re-fetch loop for it, so the arm is deliberately broad and the convention is pinned by assertion 3b (a named non-self credit books and is marked read). Round-3 finding F-1.
-q: Can the received leg pair itself, like the internal arm at `:949`? | a: no. The received body names no sender bank or suffix, so the far account is unknowable from it; `resolveMovementAccounts` sets `source = other || own = own = destination`. The pair is linked from the OTHER side's pass through the existing #598 machinery (`_findExistingFarSide` at `:1957`, `_linkExistingFarSide` at `:2022`); the received leg only has to be the shape `find_link_candidate` recognises (a plain unlinked `Misc` row on the credited account).
-q: Which account is the credited one, `source` or `destination`? | a: `destination`. `resolveMovementAccounts` (`bank-movement.js:736`) computes `destination = own` and `source = other || own`, and the internal arm at `:951` already reads `bookedAccount = incoming ? destination : source`. The arm keys on `destination_account`.
-q: What must the received leg carry for `find_link_candidate` to match it? | a: `account_id` = the credited account, `amount_cents` = `+Math.abs(...)`, payee = `Misc`, **no** transfer payee and **not** linked. `find_link_candidate` matches the opposite sign, uncleared, `!transfer_id`, payee `Misc` (`tools.js:1564-1572`). A transfer payee would make Actual create its own counterpart at insert and the row would then be skipped.
-q: Does the received leg set `_transfer` / `_is_transfer`? | a: no. `_findExistingFarSide` derives the far account from `_transfer.source_account_id`/`destination_account_id` (`:1958`), and `reserveTransfer` needs a real far account id; the received leg has neither, so it must not set them. It sets `_structured_movement: true` only.
-q: Where must the arm go, exactly? | a: after the one-sided deposit branch (after `:1024`) and before the `:1026` outgoing gate. After `:1024` so the `!counterparty` deposit branch still wins for a one-sided credit (`bank-movement.test.js:1035`). Before `:1026` because that gate is the defect the incoming movement skips. After the person-hold arm (`:913`) and after `resolved.internal` (`:949`) so a person/unverified credit keeps its hold and an own-to-own leg keeps its pairing.
-q: Does an unresolvable credited account (`5500`) book or hold? | a: scoped out of this change. With no account and no live fact for `5500`, `source` is null and the movement exits at `:870`; giving it a hold needs a change to the `:657` no-account gate (a hold with `account_id: ""` is swallowed there, so the alert would still loop). That shared-gate change is its own risk and is not taken here. `5500` therefore still drops until a fact maps it. (Corrected after review round 2 finding H1.)
-q: Which account is the OTHER party on an incoming movement? | assumption: the deterministic parser's convention, `movement.counterparty`. The extractor route assigns fields the other way round (`:1229-1230`); this change does not touch that route.
-q: Does booking the credit as a transfer risk the pinned #654 person boundary? | a: yes, and the arm is scoped against it. `production-incidents.test.js:811-825` and `:857-870` pin `expect(phase1).toBeNull()` for a two-account-ambiguous and a released incoming person credit. The arm requires `movement.person_transfer !== true` and `resolved.destination_account` truthy, so those two keep dropping.
-q: Is the uid 895 Trust/OCBC row in scope? | a: no. `own` is null and the counterparty is a bank, so `destination_account` is null and the arm does not fire.
-q: Will the full suite regress? | assumption: measured, not assumed. The arm is placed to preserve `bank-movement.test.js:1035-1074` (one-sided deposit), `:266-311` (PayNow credit as transfer), and the two #654 pins; all are re-run rather than assumed.
-q: What if only the received leg ever arrives? | assumption: it books unpaired (a plain `Misc` row on the credited account) and is marked read, so it does not loop. It links later when an outgoing leg's pass finds it, or not at all if no leg ever names the far account. Accepted and stated in Risks.
+q: What currency does a zero-cost delivery carry, when its amount is 0? | assumption: the security's currency code. The caller still passes --currency / currency_code (interface stays uniform) and PpClient rejects it when it does not equal the security's currency, so a miscategorised call fails loudly instead of silently labelling the transaction.
+q: Is account-id still required for a delivery, when there is no cash leg? | assumption: yes. It stays the portfolio-routing key — portfolioId first, then PP_OFFSET_MAP / reference-account match, then first portfolio, exactly the Buy selection — and no AccountTransaction is created. The parameter is a routing key, not a cash account, for this type.
+q: Should DELIVERY_OUTBOUND be added in the same change? | assumption: no. The issue asks for inbound only; outbound is a separate change if ever needed. YAGNI.
+q: What about a nonzero-cost inbound delivery (a real purchase price on a delivery)? | assumption: out of scope. price, fees and taxes must be 0 for DeliveryInbound and are rejected otherwise; a nonzero-cost delivery is a separate issue if ever needed.
+q: Does PP accept a zero-amount DELIVERY_INBOUND through save/reload (amount 0, no cross-entry, no account leg)? | assumption: yes. Verified from the vendored 0.84.1 model jar: PortfolioTransaction(Type.DELIVERY_INBOUND) constructor exists, setters setDateTime/setSecurity/setShares/setMonetaryAmount/setCurrencyCode/setNote exist, Portfolio.addTransaction(PortfolioTransaction) exists, and the read paths already count DELIVERY_INBOUND (DumpWarchest.java:53, PpClient.java:362,697,859,912,1017). The post-approval spike plus the save/reload test prove it before implementation lands; if the spike fails the plan is revised, not the spike worked around.
+q: Staking rewards often carry more than 8 decimals — what precision survives? | assumption: PP shares are 8-decimal fixed point (Values.Share.factorize, already used by the Buy path at PpClient.java:167). Quantities round to 8 decimals via that existing path; documented as a limitation, no custom precision handling.
+q: Does the MCP tool keep the pull → insert → push flow for a delivery? | a: yes, unchanged. Insert failure returns without push (mcp-server.js:373-375), so a failed delivery never pushes a half-written file.
+q: Where does duplicate protection live — JS journal, Java, or both? | a: both, each ~10 lines, because each layer is a supported entry point. The JS DedupJournal guards MCP/REST inserts; the Java isPotentialDuplicate check guards direct CLI inserts. Neither alone covers both callers.
 
 ## Intent
 
-A bank alert saying money was **received** into an account the tracker can identify is parsed, matched, and then thrown away: never booked and never marked read, so `imap.js:86` re-fetches it `{ unseen: true }` on every idle poll and the user is told "Couldn't understand email" forever. Tracked by issue #680.
+Record staking rewards as genuine Portfolio Performance `DELIVERY_INBOUND` transactions at zero cost — explicit security, portfolio, date, precise fractional quantity, zero acquisition cost, optional notes — through the same insert interfaces Buy uses today. No buy substitution, no fabricated acquisition cost, no cash movement, existing transaction behaviour preserved. Tracked by friday-persona #111.
 
-The received money is the holder's **own transfer**, not income (uid 1030 + uid 1029 are one transfer). So the fix gives the incoming direction the counterpart of the outgoing booking block, and books the received leg as a **transfer leg on the credited account** — a plain `Misc` row that the existing #598 pairing machinery links to the outgoing leg from the outgoing side.
+## Current behaviour (measured at `1fccbb2`)
 
-## Current behaviour (measured at `3ccf684`, real accounts and the live 253-fact store)
-
-| Body | parsed | `own`/`destination` | outcome | exit |
-|---|---|---|---|---|
-| uid 1030 DBS `…ending 7222` | suffix 7222, `direction:"incoming"` | **DBS Account** | dropped | `return null` at `:1097` |
-| uid 942 DBS `…ending 5500` | suffix 5500, `direction:"incoming"` | **null** (no account, no live fact) | dropped | `return null` at `:870` |
-| uid 895 Trust OCBC `…ending 6600` | — | null (`source` = OCBC 360, the sender) | dropped, out of scope | `:1097` |
-
-End to end through `processEmail`, uid 1030: `action=notified`, no `insert_transaction`, **no** `mark_email_read`, message `Couldn't understand email from "no-reply@dbs" re: "digibank Alerts - You've received a transfer".`
-
-Why no test caught it: the existing tests carry these bodies but assert only on `parseBankMovement` (`own-account-fast-transfer-598.test.js`, `transfer-shape-resilience.test.js`). The resolver and `processEmail` path for a resolvable inbound credit were untested — the broken region.
+- `PpClient.insertTransaction` (`modules/portfolio-tracker/pp-cli/src/main/java/name/abuchen/portfolio/cli/PpClient.java:146`) handles `Buy|Sell|Dividend|Deposit|Withdrawal|Fee|Tax|Interest` and throws `Unknown transaction type` for anything else. There is no delivery branch.
+- The Buy path (`:158-221`) builds a `BuySellEntry`, which creates a cash-account leg via cross-entry. A delivery must not use it: a delivery has no account leg and no cash movement.
+- `Main.java:39-57` (`insert` command) requires `--price` and `--currency`; `--shares` defaults to 0. Its help (`:176-180`) lists the 8 types.
+- `src/java_bridge.js:205-260` `insertTransaction` is type-agnostic — it forwards `txnType` to the CLI unchanged. No change needed there except a pass-through test.
+- `src/tools.js:165-214` `insert_pp_transaction` schema enums the 8 types; the handler (`:628-684`) computes `amountCents` per type for dedup and calls the bridge, then records the dedup entry. The `default` arm computes `price * 100` — for a zero-cost delivery that is 0, but the type needs an explicit arm, not a silent default.
+- `src/dedup.js:13-17` `computeHash(date, amountCents, accountId, securityId, txnType)` has **no shares component**. Two different-quantity zero-cost deliveries for the same security on the same day hash identically, so the second would be wrongly rejected as a duplicate. This is the one latent defect the change must fix, not work around.
+- `src/mcp-server.js:310-386` `portfolio_insert_transaction` z.enums the 8 types and runs pull → insert → push.
+- Java-side duplicate logic exists but is not wired to insert: `isDuplicate` (`PpClient.java:1154`) is only used by `importIbkr` (`:1336`); `isPotentialDuplicate` (`:1170`) is the PP `DetectDuplicatesAction` comparison (same date, currency, amount, shares, security) and already fits a delivery, which is a bare `PortfolioTransaction`.
+- Read paths already handle the type: `dumpTransactions` (`:1089-1132`) lists portfolio transactions with `type` = `DELIVERY_INBOUND`, amount 0, security, date, notes — but it exposes **no `shares` field**, so exact fractional read-back is asserted in the Java test post-reload, not via the `transactions` CLI dump.
+- No open issue already covers this: friday-persona open-issue search for delivery/inbound/staking returns only #111 (#87 is an unrelated "delivers to Telegram" title).
+- CI (`.github/workflows/test.yml`): `pp-cli` job runs `mvn test` (gating); `portfolio-tracker-unit` runs a pinned vitest subset (gating) — `tests/onedrive-legs.test.js tests/mcp-server.test.js tests/java_bridge.test.js tests/leg-coverage.test.js tests/shell-leg-coverage.test.js tests/ci-gating.test.js tests/taxonomy-export.test.js tests/loan-sync-147.test.js` — and `tests/ci-gating.test.js` pins that list in `RENDERER_TESTS`. `tests/tools-extended.test.js` and `tests/dedup.test.js` are NOT in the gating list; the full `portfolio-tracker` job is `continue-on-error: true`.
 
 ## Target design
 
-One insertion: a sibling `if (movement.direction === "incoming" …)` arm, after the one-sided deposit branch (after `:1024`) and immediately before `if (movement.direction === "outgoing")` at `:1026`.
+One new type, `DeliveryInbound`, threaded through the existing insert path. No new tool, no new command, no new endpoint, no new storage.
 
-Condition: `movement.direction === "incoming"` ∧ `resolved.destination_account` truthy ∧ a `date` ∧ `movement.counterparty` named ∧ `movement.person_transfer !== true`.
+### 1. Java CLI — `PpClient.insertTransaction`, new `"DeliveryInbound"` branch
 
-**The arm is deliberately broad, not gated on a self-transfer discriminator** (round-3 finding F-1). Every named inbound credit into a resolved account books as an un-categorised `Misc` row — the same class the no-counterparty branch already books as `Unidentified deposit`. Inbound credits are never auto-classified as income by this repository; a transfer leg is simply `Misc` + un-categorised + unlinked, ready to pair. Gating on `counterparty === "ACCOUNT HOLDER"` (or on the holder's recalled legal name) would leave an external named credit falling to `:1097` and re-open the endless re-fetch loop for it, which is the very defect #680 fixes. This is pinned by assertion 3b.
-
-It books the credited leg on `resolved.destination_account`:
-
-- `account_id` / `account_name` = the credited account; `amount_cents: Math.abs(...)` (credit is positive).
-- `payee_name: "Misc"`, `category_id: null`, `raw_description: "Transfer from <counterparty>"`.
-- `_structured_movement: true`.
-- `_is_paynow` / `_paynow_merchant` are deliberately **NOT** propagated onto the booked leg (removed in code review round 1, M1). The credit has already resolved onto a known own account, so the Phase-2 PayNow identity re-check can only *refuse* it: propagating `_is_paynow` set `_hold_unresolved_paynow`, whose branch notifies and logs but never calls `mark_email_read`, leaving the alert to be re-fetched unseen forever (`imap.js:86`) — the exact loop this change removes.
-- **No** `_transfer`, **no** `_is_transfer`, **no** `payee_id` — so the row is the plain unlinked `Misc` row that `find_link_candidate` (`tools.js:1567-1572`) later matches from the outgoing side, and Actual does not create a competing counterpart at insert.
-
-Pairing then runs on the outgoing leg's pass, unchanged: `if (llmOutput._transfer)` (`:2754`) → `_findExistingFarSide` (`:2761`, `:1957`) → `_linkExistingFarSide` (`:2868`, `:2022`), matching the credited row by account, opposite sign, `Misc` payee, unlinked.
-
-Placement is load-bearing, each from a pinned test:
-- **After `:1024`** so the `!counterparty` one-sided deposit branch still books `Unidentified deposit` (`bank-movement.test.js:1035-1074`).
-- **After `:913`** so a person/unverified incoming credit keeps its `person_identity_unverified` hold (`production-incidents.test.js:793-809`, `:872-888`).
-- **After `:949`** so an own-to-own leg is still paired as a transfer by the internal arm.
-- **`person_transfer !== true`** so the released incoming person credit still drops (`production-incidents.test.js:857-870`).
-
-Deliberately **not** changed: the `:657`/`:552` no-account gate, the person hold (`:913`), the LLM-extractor route, and the parser.
-
-## Test plan (TDD; RED at base, GREEN at HEAD)
-
-RED control: `modules/expense-tracker/tests/incoming-credit-booking-680.test.js` → `incoming credit into a resolvable account (issue #680) > books the credit on the credited account as a transfer leg, not income`. Fails at base with `expected null not to be null` (measured at `3ccf684`).
-
-The file carries the real production bodies (uid 1030, uid 1029) and the real suffix facts, PII-redacted the way this repository redacts (suffixes kept so suffix-to-account pairing still resolves; names and amounts left as the alerts carry them), with the live SGD budget's account list. Assertions:
-
-1. uid 1030 books on `DBS Account`, `amount_cents` positive `100000`, `action: "insert"`, `payee_name: "Misc"`, `_structured_movement: true`, and **no** `_transfer`/`_is_transfer`/`payee_id`. (RED at base: null.)
-2. `processEmail` on uid 1030 does not return `notified`, and calls both `insert_transaction` and `mark_email_read`. (RED at base: `notified`, neither call.)
-3. A one-sided credit with **no** counterparty still books `Unidentified deposit` (`bank-movement.test.js:1035` shape), asserted here so the arm cannot steal it.
-3b. **A named non-self credit** (an external payer, not `ACCOUNT HOLDER` and not the holder's legal name) still books on the credited account as a `Misc` un-categorised row and is marked read — it does not fall through to `:1097` and loop. This pins the broad-arm convention that answers round-3 finding F-1, and asserts the arm is not scoring a self-transfer discriminator.
-4. **Pairing** is exercised by the existing `own-account-fast-transfer-598.test.js:436-471` suite, which is re-run unchanged: the received leg is the plain unlinked `Misc` row on the credited account that `find_link_candidate` matches, so the outgoing leg's `_findExistingFarSide` links it. This change deliberately adds no second pairing test that would duplicate and could diverge from #598's.
-5. **#654 person boundary** is guarded by `production-incidents.test.js:811-825` and `:857-870` (the released incoming person credit must still drop) and `:793-809` (the unreleased one must still hold) — re-run unchanged, not re-asserted here.
-
-No LLM is stubbed to a plausible answer: `orch._llm.chat` is a bare `vi.fn()`, so a null deterministic route would fall through to the extractor and fail the assertion.
-
-Tests gate command, run in full (the pack's scaffold command is a Python `unittest` discovery matching no file in this module — a misfire, not used):
-
-```
-cd modules/expense-tracker && npx vitest run
+```java
+} else if ("DeliveryInbound".equals(type)) {
+    if (security == null) throw new IOException("Security required for DeliveryInbound");
+    if (!(shares > 0)) throw new IOException("Shares must be positive for DeliveryInbound");
+    if (price != 0 || fees != 0 || taxes != 0)
+        throw new IOException("DeliveryInbound must be zero-cost: price, fees and taxes must be 0");
+    if (!currencyCode.equals(security.getCurrencyCode()))
+        throw new IOException("Currency must match security currency for DeliveryInbound");
+    PortfolioTransaction pt = new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_INBOUND);
+    pt.setDateTime(dateTime);
+    pt.setSecurity(security);
+    pt.setShares(Values.Share.factorize(shares));
+    pt.setMonetaryAmount(Money.of(security.getCurrencyCode(), 0));
+    pt.setCurrencyCode(security.getCurrencyCode());
+    if (notes != null && !notes.isEmpty()) pt.setNote(notes);
+    Portfolio selected = selectPortfolio(client, accountId, portfolioId); // extracted from the Buy branch, reused
+    if (isPotentialDuplicateAgainst(pt, selected)) throw new IOException("Duplicate delivery already recorded");
+    selected.addTransaction(pt);
+    transactionId = pt.getUUID();
+}
 ```
 
-The recorded mutation control for the new file links `node_modules` before running, because the driver's throwaway worktree carries tracked files only.
+- Portfolio selection: extract the existing Buy-branch selection (`:177-196`: portfolioId → reference-account match → first portfolio) into a private `selectPortfolio(client, accountId, portfolioId)` helper and call it from both branches. No behaviour change for Buy.
+- Duplicate check: build the `PortfolioTransaction` first, then run the existing `isPotentialDuplicate` against the selected portfolio's transactions (same date, currency, amount 0, shares, security). Identical repeat → error; different quantity same day → allowed. No new comparison logic.
+- No `BuySellEntry`, no `AccountTransaction`, no `offsetAccountId` use — the cash account is untouched. `save(client)` at the end of `insertTransaction` persists, unchanged.
+- `Main.java`: add `DeliveryInbound` to the `insert` help type list. No arg-parsing change: `--price` stays required (caller passes `0`, explicit zero cost), `--shares` required > 0 is enforced in `PpClient`, `--currency` stays required and is validated against the security.
 
-## Risks and how they are handled
+### 2. Node bridge — no production change
 
-- **Double-counting a self-transfer.** The received leg books `Misc`, not income, and pairs to the outgoing leg via #598; the outgoing leg is unchanged.
-- **Widening the pinned #654 person boundary.** The arm requires `person_transfer !== true`; test 4 asserts the released person credit and the one-sided deposit both still behave.
-- **Stealing the one-sided deposit.** The arm sits after `:1024`, so `!counterparty` deposits still book `Unidentified deposit`.
-- **Dropping the inbound PayNow hold.** `_is_paynow`/`_paynow_merchant` are deliberately **NOT** mirrored; the resolved credited leg never enters the Phase-2 PayNow hold (M1).
-- **Mis-booking a named non-self credit** (a genuine external payer). The row books `Misc` `+amount` un-categorised and is marked read; it is not income (nothing is auto-classified as income here) and pairs only if a real opposite-sign leg is later found on that account by #598. The residual is that a matching opposite-sign row could mis-link — the same exposure #598 already carries for every `Misc` credit, not new to this arm. Broad-but-conventional was chosen over a self-transfer discriminator because the discriminator would re-open the `:1097` re-fetch loop for external named credits (round-3 finding F-1; pinned by assertion 3b).
-- **Received leg stays unpaired (accepted).** If no later leg names the far account, the row is a plain `Misc` credit on the credited account and is marked read, so it does not loop. There is no re-attempt from the receiving side; accepted, and a candidate follow-up.
-- **uid 942 still drops (accepted).** `5500` has no account and no live fact; scoped out because holding it needs the `:657` gate change. It books correctly the moment a fact maps `5500` AND the credited leg is bookable — no further change here.
+`src/java_bridge.js:205-260` forwards `txnType` verbatim; a delivery flows through with `--type DeliveryInbound --shares <n> --price 0`. Test-only change (pass-through assertion).
 
-## Rollout
+### 3. Tool layer — `src/tools.js`, `insert_pp_transaction`
 
-No manual production action; the change reaches production through the PR and `deploy.yml`.
+- Add `"DeliveryInbound"` to the schema enum (`:180-191`).
+- Dedup amount: explicit arm in the switch — `case "DeliveryInbound": amountCents = 0;` — never the `default` arm.
+- Validation before the dedup check (trust boundary): reject with `{ error: ... }` when `shares` is not a finite positive number, or `price`/`fees`/`taxes` is nonzero. Java re-validates authoritatively; the JS check gives the MCP caller a clear error without spawning the JVM.
+- Dedup key fix (`src/dedup.js`): add an optional 6th `shares` parameter to `computeHash` (default `''`), appended to the payload. Existing hashes are unchanged — recorded entries keep matching. In `tools.js`, pass `String(args.shares)` as the shares component only for `DeliveryInbound`, in both `check` and `record`. Two different-quantity same-day deliveries then hash differently; an identical repeat still collides and returns `{ status: "duplicate" }`.
 
-## Non-goals
+### 4. MCP — `src/mcp-server.js`
 
-- Not the uid 895 Trust/OCBC row, and not the uid 942 unresolvable `5500` hold (both need the shared-gate change; tracked on #680).
-- Not the incoming **person** arm — `production-incidents.test.js:857-870` pins it as its own change.
-- Not the LLM-extractor field convention, the person hold, `resolveMovementAccounts`, the parser, or `mark_email_read`/`imap.js`.
+- Add `"DeliveryInbound"` to the `portfolio_insert_transaction` z.enum (`:316-325`). Nothing else: pull → insert → push and the no-push-on-insert-failure behaviour are unchanged.
+
+### 5. Docs — `modules/portfolio-tracker/README.md`
+
+Short section under the existing tool docs: MCP tool + CLI examples for a zero-cost delivery, the zero-cost rule (nonzero price/fees/taxes rejected), the 8-decimal share ceiling, the duplicate rule (same security/date/quantity = duplicate; different quantity = separate delivery), and limitations (DELIVERY_OUTBOUND not added; nonzero-cost deliveries out of scope; currency must match the security).
+
+## Tests (RED first, per the approved plan; names are the test ids)
+
+Java — `pp-cli/src/test/java/name/abuchen/portfolio/cli/PpClientTest.java`, following the existing in-memory `Client` + overridden no-op `load()`/`save()` pattern (`:1377-1530`):
+
+- `testInsertDeliveryInboundZeroCost` — 0.12345678 shares, price 0: portfolio gains one `DELIVERY_INBOUND`, `getShares()` is exactly `12345678` (8-decimal factor), amount 0, currency = security currency, note stored, `transaction_id` returned; both accounts have zero new `AccountTransaction`s (no cash movement).
+- `testInsertDeliveryInboundGoesToSelectedPortfolio` — `portfolioId` routes to the named portfolio, the other stays empty (same shape as `testInsertTransactionUsesPortfolioIdForPortfolioSelection`).
+- `testInsertDeliveryInboundRejectsNonzeroPrice` — price 0.01 throws; `testInsertDeliveryInboundRejectsFees` — fees 0.01 throws; `testInsertDeliveryInboundRequiresShares` — shares 0 throws; `testInsertDeliveryInboundRequiresSecurity` — null security throws.
+- `testInsertDeliveryInboundDuplicateRejected` — same delivery twice: second call throws; same day/security with different shares inserts.
+- `testInsertDeliveryInboundPersistsAndReadsBack` — real save/reload, not the no-op override: build the fixture `Client` in a temp file, insert via a real `PpClient(file)`, reload with a fresh `PpClient(file)`, assert the reloaded portfolio holds one `DELIVERY_INBOUND` with exact shares and amount 0, and `dumpTransactions()` lists a row with type `DELIVERY_INBOUND`, amount 0, correct security/date. Disposable fixture only; no production file touched.
+
+JS — `tests/java_bridge.test.js` (`describe("insertTransaction")`, `:430`): one case asserting a DeliveryInbound call forwards `--type DeliveryInbound --shares 0.12345678 --price 0` to the CLI (mocked `_runCommand`).
+
+JS — `tests/tools-extended.test.js` (`describe("insert_pp_transaction")`, `:376`): DeliveryInbound inserts with `amountCents` 0; an identical repeat returns `{ status: "duplicate" }`; a different-quantity same-day delivery inserts (dedup key includes shares); nonzero price returns an error and the bridge is never called. These tests must run in CI: add `tests/tools-extended.test.js` to the `portfolio-tracker-unit` vitest command in `.github/workflows/test.yml` and to `RENDERER_TESTS` in `tests/ci-gating.test.js` (the guard pins the list; update it in the same change).
+
+JS — `tests/mcp-server.test.js` (`describe("MCP Server — portfolio_insert_transaction ...")`, `:86`): the enum accepts `DeliveryInbound`; pull → insert → push order preserved; insert failure returns without push.
+
+Existing behaviour pins: the Buy/Sell insert tests in `PpClientTest.java` (`:1377-1530`), the `tools-extended.test.js` insert cases (`:376-527`), and the `mcp-server.test.js` pull/insert/push order test (`:179-194`) are re-run, not assumed. No existing test is edited except by addition.
+
+## Spike (post-approval, pre-RED, scratch only, never committed)
+
+Prove the one load-bearing model assumption outside the repo: build a disposable PP fixture (one account, one security, one portfolio), insert a zero-amount `DELIVERY_INBOUND` via the new branch shape, `save`, reload with a fresh `PpClient`, and read it back. If save/reload rejects a zero amount or drops the cross-entry-less transaction, the plan is revised and re-reviewed — the spike never becomes justification for a claim the plan did not make.
+
+## Review routing
+
+This touches finance records (PP transaction writes). Per BOARD.md and the issue, the review-clean plan goes to Claude for independent review before build; the build PR then follows the normal flow (Muse first review via subagent, Claude review via board issue when ready, CI green on the head).
+
+## Risks
+
+- PP desktop may display a zero-cost delivery with a 0 purchase value and no cost basis — expected, that is what zero cost means; the README states it.
+- `Values.Share.factorize` rounds quantities past 8 decimals; a staking reward of 0.123456789 becomes 0.12345679. Documented limitation, not silently fixed.
+- The JS dedup journal is append-only by hash: old entries recorded without shares keep matching (their hash has the empty shares component), so no re-insert risk for existing transactions.
+
+## Out of scope
+
+- `DELIVERY_OUTBOUND`; nonzero-cost deliveries; any change to Buy/Sell/Dividend/Deposit/Withdrawal/Fee/Tax/Interest handling; any change to `importIbkr`, balance sync, OneDrive pull/push, or read paths (`dumpTransactions`, `getStatus`, holdings) — they already handle the type.
+- No production portfolio mutation, no live transaction, no deployment or restart. Production changes follow PR and CI/CD only.
+- No personal holdings or account identifiers anywhere in the plan, tests, fixtures, or PR. Fixtures use synthetic securities/accounts only.
+
+## CI evidence required at build time
+
+`pp-cli` job (`mvn test`, gating) green on the PR head; `portfolio-tracker-unit` job (gating vitest subset, now including `tests/tools-extended.test.js`) green on the PR head. The non-gating full `portfolio-tracker` job is reported, not relied on.
