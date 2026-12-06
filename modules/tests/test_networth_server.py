@@ -1465,6 +1465,73 @@ class WikiBillTests(unittest.TestCase):
         self.assertEqual(names["Fibre"]["kind"], "monthly")
 
 
+class DuplicateBillTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+
+    def bill(self, name, due, amount=None, source="wiki"):
+        return {"name": name, "due": due, "amount_native": amount,
+                "source": source}
+
+    def pairs(self, *bills):
+        return [(d["a"], d["b"], d["reasons"])
+                for d in self.m.possible_duplicate_bills(list(bills))]
+
+    def test_same_bill_same_due_date(self):
+        got = self.pairs(self.bill("Acme Power", "2026-12-08"),
+                         self.bill("Acme Power utilities", "2026-12-08"))
+        self.assertEqual(got, [("Acme Power", "Acme Power utilities",
+                                ["same due date"])])
+
+    def test_amount_in_another_currency_shows_as_a_multiple(self):
+        got = self.pairs(self.bill("Acme Accident Cover", "2027-04-01", 200.0),
+                         self.bill("Accident Cover", "2027-04-01", 610.0))
+        self.assertEqual(got[0][2], ["same due date", "amounts about 3x apart"])
+
+    def test_monthly_and_yearly_figure_twelve_times_apart(self):
+        got = self.pairs(self.bill("Acme Term Cover", "2027-01-31", 700.0),
+                         self.bill("Term Cover", "2027-02-28", 8400.0))
+        self.assertEqual(got[0][2], ["amounts about 12x apart"])
+
+    def test_same_amount_on_different_dates(self):
+        got = self.pairs(self.bill("Care Cover", "2027-06-21", 500.0),
+                         self.bill("Acme Care Cover", "2027-07-19", 500.0))
+        self.assertEqual(got[0][2], ["same amount"])
+
+    def test_different_bills_are_not_flagged(self):
+        self.assertEqual(self.pairs(
+            self.bill("Water", "2027-01-01", 30.0),
+            self.bill("Fibre", "2027-01-01", 30.0),
+            self.bill("Great Legacy", "2027-06-26", 100.0),
+            self.bill("Great Critical Care", "2027-11-26", 150.0)), [])
+
+    def test_similar_names_with_nothing_else_in_common_are_not_flagged(self):
+        self.assertEqual(self.pairs(
+            self.bill("Gym", "2027-01-01", 10.0),
+            self.bill("Gym locker", "2027-05-01", 77.0)), [])
+
+    def test_a_multiple_alone_needs_a_close_name_match(self):
+        self.assertEqual(self.pairs(
+            self.bill("Beyond Critical Care", "2027-09-29", 450.0),
+            self.bill("Great Critical Care Relief", "2027-11-26", 1350.0)), [])
+
+    def test_non_wiki_bills_are_ignored(self):
+        self.assertEqual(self.pairs(
+            self.bill("Card", "2026-12-16", None, source=None),
+            self.bill("Card", "2026-12-16", None, source=None)), [])
+
+    def test_plan_exposes_the_list(self):
+        plan = self.m.compute_bills([], {}, dt.date(2026, 12, 6), [
+            {"name": "Acme Power", "cadence": "monthly", "due": "2026-12-08",
+             "approx_date": False, "amount_native": None, "currency": None,
+             "paid_by_cpf": False},
+            {"name": "Acme Power utilities", "cadence": "monthly",
+             "due": "2026-12-08", "approx_date": False,
+             "amount_native": None, "currency": None,
+             "paid_by_cpf": False}])
+        self.assertEqual(len(plan["duplicates"]), 1)
+
+
 class MonthEndHistoryTests(unittest.TestCase):
     def test_actual_plus_pp_with_exclusions(self):
         m = load_module()

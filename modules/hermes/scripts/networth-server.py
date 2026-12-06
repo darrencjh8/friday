@@ -522,6 +522,64 @@ def refresh_action(row, config, today):
             "reason": reason, "steps": steps}
 
 
+_DUP_STOPWORDS = frozenset((
+    "aia", "ii", "the", "plan", "life", "of", "and", "to", "a", "for",
+    "monthly", "yearly", "annual", "premium", "bill", "utilities"))
+
+
+def _bill_tokens(name):
+    words = re.findall(r"[a-z0-9]+", name.lower())
+    return {w for w in words if w not in _DUP_STOPWORDS}
+
+
+def possible_duplicate_bills(bills):
+    """Pairs of wiki bills that look like the same bill listed twice.
+
+    Two bills are a pair when their names share most of their words (the
+    shorter name is mostly contained in the longer) and something else
+    agrees: the same due date, the same amount, or amounts a whole-number
+    multiple apart (a monthly figure beside its yearly one, or an amount
+    in another currency read as SGD). Only a flag for the owner to look
+    at; nothing is removed.
+    """
+    wiki = [b for b in bills if b.get("source") == "wiki"]
+    out = []
+    for i, a in enumerate(wiki):
+        ta = _bill_tokens(a["name"])
+        for b in wiki[i + 1:]:
+            tb = _bill_tokens(b["name"])
+            if not ta or not tb:
+                continue
+            overlap = len(ta & tb) / min(len(ta), len(tb))
+            if overlap < 0.6:
+                continue
+            reasons = []
+            if a["due"] == b["due"]:
+                reasons.append("same due date")
+            xa, xb = a.get("amount_native"), b.get("amount_native")
+            if xa and xb:
+                lo, hi = sorted((abs(xa), abs(xb)))
+                ratio = hi / lo
+                if hi - lo < 0.01:
+                    reasons.append("same amount")
+                else:
+                    # 3x: SGD read as MYR; 4x: a quarter beside a year;
+                    # 12x: a month beside a year.
+                    for k in (3, 4, 12):
+                        if abs(ratio - k) <= 0.08 * k:
+                            reasons.append("amounts about %dx apart" % k)
+                            break
+            # An amount multiple alone is weak evidence; with only a partial
+            # name match it would flag unrelated bills.
+            if (len(reasons) == 1 and reasons[0].startswith("amounts")
+                    and overlap < 0.8):
+                reasons = []
+            if reasons:
+                out.append({"a": a["name"], "b": b["name"],
+                            "reasons": reasons})
+    return out
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None):
     """Bills due before the next pay day, and whether they are covered.
 
@@ -613,6 +671,7 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None):
                                      if r["group"] == "Cash"
                                      and r["counted"]), 2)
     return {"bills": bills,
+            "duplicates": possible_duplicate_bills(bills),
             "next_pay_day": horizon.isoformat(),
             "horizon_label": horizon_label,
             "due_total": due_total,
