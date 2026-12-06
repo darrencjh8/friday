@@ -1964,3 +1964,80 @@ class CheckedAndLoanTermTests(unittest.TestCase):
         cfg = {"checked": {r["key"]: "2026-12-05"}}
         f = self.m.actual_freshness(r, cfg, self.today, 30, 90)
         self.assertEqual(f["date"], "2026-08-01")
+
+
+class MergeAndExcludedTests(unittest.TestCase):
+    """Two names for one bill count once; funding categories not at all."""
+
+    @staticmethod
+    def line(c, a, budget="B", cur="SGD", group="Essential"):
+        return {"date": "2026-03-05", "amount": a, "kind": "expense",
+                "category": c, "group": group, "budget": budget,
+                "currency": cur, "payee": "", "notes": "", "account": "x"}
+
+    def test_merged_category_counts_under_its_target(self):
+        m = load_module()
+        ledger = [self.line("Utilities", -100),
+                  self.line("SG Utilities", -200, "M", "MYR")]
+        budgets = [("SGD", {"2026-03": {"Utilities": 100}},
+                    {"Utilities": "Essential"}),
+                   ("MYR", {"2026-03": {"SG Utilities": 200}},
+                    {"SG Utilities": "Essential"})]
+        p = m.spending_projection(ledger, budgets, {"MYR": 0.5}, "2026-03",
+                                  dt.date(2026, 3, 20),
+                                  merge={"SG Utilities": "Utilities"})
+        self.assertEqual([c["name"] for c in p["categories"]], ["Utilities"])
+        u = p["categories"][0]
+        self.assertAlmostEqual(u["spent"], 200.0)
+        self.assertAlmostEqual(u["budgeted"], 200.0)
+        self.assertEqual(u["count"], 2)
+        self.assertAlmostEqual(p["spent"], 200.0)
+        self.assertEqual(p["merged"], {"SG Utilities": "Utilities"})
+        # the ledger passed in is left as it was
+        self.assertEqual(ledger[1]["category"], "SG Utilities")
+        q = m.spending_projection(ledger, budgets, {"MYR": 0.5}, "2026-03",
+                                  dt.date(2026, 3, 20), category="Utilities",
+                                  merge={"SG Utilities": "Utilities"})
+        self.assertEqual(q["total_count"], 2)
+
+    def test_excluded_category_is_not_spending(self):
+        m = load_module()
+        ledger = [self.line("Food", -300),
+                  self.line("MY Insurances", -480, group="Insurance")]
+        budgets = [("SGD", {"2026-03": {"Food": 300, "MY Insurances": 480}},
+                    {"Food": "Essential", "MY Insurances": "Insurance"})]
+        p = m.spending_projection(ledger, budgets, {}, "2026-03",
+                                  dt.date(2026, 3, 20),
+                                  category_kinds={"MY Insurances": "excluded"})
+        self.assertAlmostEqual(p["spent"], 300.0)
+        self.assertAlmostEqual(p["commitments"], 0.0)
+        self.assertAlmostEqual(p["budgeted_commitments"], 0.0)
+        self.assertAlmostEqual(p["invested"], 0.0)
+        self.assertEqual([c["name"] for c in p["categories"]], ["Food"])
+        self.assertEqual(p["excluded_categories"],
+                         [{"name": "MY Insurances", "amount": 480.0,
+                           "kind": "excluded", "group": "Insurance",
+                           "kind_set": True}])
+        self.assertEqual(sum(x["commitments"] for x in p["trend"]), 0.0)
+
+    def test_merge_setting(self):
+        m = load_module()
+        new = m.apply_settings_update(
+            {}, {"action": "category_merge", "name": "A", "into": "B"})
+        self.assertEqual(new["category_merge"], {"A": "B"})
+        for bad in ({"name": "A", "into": "A"}, {"name": "", "into": "B"},
+                    {"name": "A", "into": 3}):
+            with self.assertRaises(ValueError):
+                m.apply_settings_update({}, dict(bad, action="category_merge"))
+        with self.assertRaises(ValueError):  # no chains
+            m.apply_settings_update(
+                new, {"action": "category_merge", "name": "C", "into": "A"})
+        with self.assertRaises(ValueError):
+            m.apply_settings_update(
+                new, {"action": "category_merge", "name": "B", "into": "C"})
+        back = m.apply_settings_update(
+            new, {"action": "category_merge", "name": "A", "into": None})
+        self.assertEqual(back["category_merge"], {})
+        ok = m.apply_settings_update(
+            {}, {"action": "category_kind", "name": "X", "kind": "excluded"})
+        self.assertEqual(ok["category_kinds"], {"X": "excluded"})

@@ -181,7 +181,12 @@ transaction older than the last statement close minus
 unreconciled one passes `fresh_days`; manual accounts (default for
 off-budget ones, set per account) age from the last reconcile. In a shared
 category (`shared_categories`, e.g. rent split with housemates) a repayment
-counts in the month of the nearest bill within 31 days. Dates use
+counts in the month of the nearest bill within 31 days. A category counts
+as variable, commitment, investment or not spending (`category_kinds`;
+"excluded" is money that only funds spending booked elsewhere, such as a
+transfer category whose real bills sit in the other budget), and
+`category_merge` counts one category under another (two names for the
+same bill); both can be set from the Spending page. Dates use
 `NETWORTH_TZ` (default Asia/Singapore). The S&P 500 comes from Yahoo
 Finance, with Stooq as the fallback.
 
