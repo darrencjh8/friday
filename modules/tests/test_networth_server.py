@@ -2219,3 +2219,33 @@ class MirrorCompareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.apply_settings_update(
                 cfg, {"action": "account", "key": "a", "scheme": "401k"})
+
+
+class MirrorFxToleranceTests(unittest.TestCase):
+    """A copy kept in another currency allows exchange-rate drift."""
+
+    def row(self, key, values, sgd, counted=True):
+        return {"key": key, "name": key.split(":")[-1], "values": values,
+                "sgd": sgd, "counted": counted}
+
+    def test_currency_copy_allows_three_percent(self):
+        m = load_module()
+        rows = [self.row("actual:S:Debts", {"SGD": -7230.0}, -7230.0, False),
+                self.row("actual:M:Loan", {"MYR": -23100.0}, -7150.0),
+                self.row("actual:S:Far", {"SGD": -7500.0}, -7500.0, False)]
+        m.compare_mirrors(rows, {"actual:S:Debts": ["actual:M:Loan"],
+                                 "actual:S:Far": ["actual:M:Loan"]})
+        near, far = rows[0]["mirror"], rows[2]["mirror"]
+        self.assertTrue(near["fx"])
+        self.assertTrue(near["ok"])          # 80 on 7150: 1.1%, rate drift
+        self.assertFalse(far["ok"])          # 350 on 7150: 4.9%
+
+    def test_mixed_currency_target_keeps_one_percent(self):
+        m = load_module()
+        rows = [self.row("actual:S:Broker", {"SGD": 10000.0}, 10000.0,
+                         False),
+                self.row("pp-portfolio:Broker",
+                         {"USD": 6000.0, "SGD": 2500.0}, 10250.0)]
+        m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]})
+        self.assertFalse(rows[0]["mirror"]["fx"])
+        self.assertFalse(rows[0]["mirror"]["ok"])   # 250 of 10250 is 2.4%

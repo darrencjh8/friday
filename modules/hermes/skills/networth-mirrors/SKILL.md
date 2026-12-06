@@ -10,7 +10,8 @@ Portfolio Performance (PP) and again as an off-budget account in Actual, or a
 ringgit balance in the MYR budget and again in SGD in the SGD budget. The net
 worth app counts **one** copy and marks the others as mirrors that are not
 counted. It flags a mirror whose balance differs from what it copies by more
-than max(S$50, 1%).
+than max(S$50, 1%), or 3% for a copy kept in another currency (exchange-rate
+drift until it is revalued).
 
 **Which copy counts:** the one in the money's own currency, in the app made for
 that kind of account: PP for anything with holdings and prices, the Actual

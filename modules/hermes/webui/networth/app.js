@@ -788,7 +788,7 @@ function mirrorNotice(r) {
       : names ? `It is the same money as ${names}, which is counted instead. Counting both would count it twice.`
       : m && m.note ? `It copies ${m.note}, which is already counted.` : "It copies money that is counted in another account.";
     const cmp = m && m.value !== null && m.value !== undefined
-      ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? "<b>matches</b>" : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
+      ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? (m.fx && Math.abs(m.diff) >= 0.005 ? `<b>matches</b>, apart from ${esc(money(Math.abs(m.diff), {cur: m.currency}))} of exchange-rate drift (copies in another currency may drift up to 3% until revalued)` : "<b>matches</b>") : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
     return `<div class="notice ${m && m.ok === false ? "warn" : "info"}">${icon(m && m.ok === false ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}${m && m.ok === false ? `<div style="margin-top:8px"><button class="btn" data-fixmirror="${esc(r.key)}">${icon("send")}Ask Friday to fix this</button></div>` : ""}</div></div>`;
   }
   const by = r.mirrored_by || [];
