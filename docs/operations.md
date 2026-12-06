@@ -118,8 +118,10 @@ lines on on-budget accounts, split lines one by one, in SGD; transfers
 between accounts and money sent to the other budget (payee
 "<account> (<budget>)") are left out, and that money is taken off the
 sending budget's category budget so it is budgeted once. Plan reads dated
-bills from the wiki's `recurring-payments.md` tables (rows with
-"collect" or a `bill_skip` text are left out) next to card statement days.
+bills from the wiki's `recurring-payments.md` `## Bills` table (one
+structured row per bill: id, amount, explicit currency, cadence, ISO due
+date, payer; rows with "collect" or a `bill_skip` text are left out) next
+to card statement days.
 Each screen loads only what it needs: `/api/summary` for Home,
 `/api/spending` for a month of spending by category with paged
 transactions, `/api/benchmark` for the portfolio vs the S&P 500 (Stooq daily

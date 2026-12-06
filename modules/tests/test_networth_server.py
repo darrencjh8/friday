@@ -1407,62 +1407,143 @@ class SpendingTests(unittest.TestCase):
 
 
 class WikiBillTests(unittest.TestCase):
-    PAGE = """## Recurring
+    PAGE = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| fibre | Fibre | 94.35 | MYR | monthly | 2026-03-07 | Card | manual-pay | |
+| water | Water |  | SGD | monthly | 2026-03-01 | Bank | manual-pay | variable |
+| suite | Office suite | 540 | MYR | annual | 2026-11-06 | Card | auto-charge-watch | |
+| phone-plan | Phone plan | 110 | MYR | annual | 2026-03-01 | Card | manual-pay | |
+| gym | Gym | 90 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| tax-1 | Income tax instalment | 462.12 | SGD | monthly | 2026-02-19 | GIRO | auto-charge-no-action | |
+| tax-2 | Income tax instalment | 462.12 | SGD | monthly | 2026-03-17 | GIRO | auto-charge-no-action | |
+| tax-3 | Income tax instalment | 462.12 | SGD | monthly | 2026-04-17 | GIRO | auto-charge-no-action | |
+| critical-plan | Critical illness plan | 4712 | MYR | annual | 2026-09-29 | Card | auto-charge-watch | |
+| term-life | Term life | 764.73 | SGD | quarterly | 2025-10-31 | Card | auto-charge-watch | |
+| care-top-up | Long-term care top-up | 591.22 | SGD | annual | 2026-06-21 | CPF Medisave | auto-charge-record | record in CPF |
+| jan-bill | January bill | 50 | SGD | monthly | 2026-01-31 | Card | manual-pay | |
+| shared-plan | Shared plan cost sharing | 90 | MYR | annual | 2026-01-01 | Card | manual-pay | collect from others |
+| sister-reminder | Sister reminder | 230 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+
+## Old list
 
 | Service | Amount | Cadence | Notes |
 |---|---|---|---|
 | Fibre (home) | RM94.35 | Monthly; pay on the first weekend of the month | x |
-| Water | Variable | Monthly, 1st | x |
 | Suite | RM540 | Annual, charged 6 Nov | x |
-| Phone plan | RM110 | Annual, due March | x |
-| Gym | S$90 | Monthly | x |
-| Tax | SGD 462.12 per payment | Monthly; charged 19/02, 17/03, 17/04/2026 | x |
-| Share of plan | RM90 each | Collect annually on 1 Jan | x |
-| Sister reminder | RM230 | Monthly, on the 1st | x |
+"""
 
-## Premiums
+    BAD_PAGE = """## Bills
 
-| Payment | Amount | Notes |
-|---|---|---|
-| Critical plan | RM4,712/year; 29 Sept | x |
-| Term life | S$764.73 quarterly | Next 31 Oct 2025 |
-| Care top-up | S$591.22 annually | 21 Jun; automatic CPF Medisave |
-| Suite | RM999 | Annual, 1 Jan |
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| good | Good bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| no-currency | No currency bill | 10 |  | monthly | 2026-03-01 | Card | manual-pay | |
+| bad-currency | Bad currency bill | 10 | EUR | monthly | 2026-03-01 | Card | manual-pay | |
+| GOOD | Duplicate of good | 20 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| bad-cadence | Bad cadence bill | 10 | SGD | weekly | 2026-03-01 | Card | manual-pay | |
+| bad-due | Bad due bill | 10 | SGD | monthly | 15 March | Card | manual-pay | |
+| symbol-amount | Symbol amount bill | S$90 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| bad-handling | Bad handling bill | 10 | SGD | monthly | 2026-03-01 | Card | mystery | |
+| !!! | No id bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
 """
 
     def setUp(self):
         self.m = load_module()
-        self.bills = {b["name"]: b for b in self.m.parse_wiki_bills(
-            self.PAGE, dt.date(2026, 3, 15), skip=["Sister"])}
+        self.bills, self.errors = self.m.parse_structured_bills(
+            self.PAGE, dt.date(2026, 3, 15), skip=["Sister"])
+        self.by_id = {b["id"]: b for b in self.bills}
 
-    def test_dates_and_amounts(self):
-        b = self.bills
-        self.assertEqual(b["Fibre"]["due"], "2026-04-04")   # first Saturday
-        self.assertEqual(b["Fibre"]["currency"], "MYR")
-        self.assertEqual(b["Water"]["amount_native"], None)
-        self.assertEqual(b["Water"]["due"], "2026-04-01")
-        self.assertEqual(b["Suite"]["due"], "2026-11-06")
-        self.assertEqual(b["Suite"]["amount_native"], 540.0)  # first wins
-        self.assertEqual(b["Phone plan"]["due"], "2026-03-15")  # approx, now
-        self.assertTrue(b["Phone plan"]["approx_date"])
-        self.assertEqual(b["Tax"]["due"], "2026-03-17")
-        self.assertEqual(b["Critical plan"]["due"], "2026-09-29")
-        self.assertEqual(b["Critical plan"]["amount_native"], 4712.0)
-        self.assertEqual(b["Term life"]["due"], "2026-04-30")  # quarterly
-        self.assertTrue(b["Care top-up"]["paid_by_cpf"])
+    def test_structured_happy_path(self):
+        b = self.by_id
+        self.assertEqual(len(self.bills), 12)
+        self.assertEqual(self.errors, [])  # header row skipped, not an error
+        self.assertEqual(b["fibre"]["due"], "2026-04-07")
+        self.assertEqual(b["fibre"]["currency"], "MYR")
+        self.assertEqual(b["fibre"]["amount_native"], 94.35)
+        self.assertEqual(b["water"]["amount_native"], None)
+        self.assertEqual(b["water"]["due"], "2026-04-01")
+        self.assertEqual(b["suite"]["due"], "2026-11-06")
+        self.assertEqual(b["suite"]["amount_native"], 540.0)
+        self.assertEqual(b["phone-plan"]["due"], "2027-03-01")
+        self.assertFalse(b["phone-plan"]["approx_date"])
+        self.assertEqual(b["gym"]["due"], "2026-04-01")
+        self.assertEqual(b["tax-1"]["due"], "2026-03-19")
+        self.assertEqual(b["tax-2"]["due"], "2026-03-17")
+        self.assertEqual(b["tax-3"]["due"], "2026-04-17")
+        self.assertEqual(b["critical-plan"]["due"], "2026-09-29")
+        self.assertEqual(b["critical-plan"]["amount_native"], 4712.0)
+        self.assertEqual(b["term-life"]["due"], "2026-04-30")  # quarterly
+        self.assertTrue(b["care-top-up"]["paid_by_cpf"])
+        self.assertEqual(b["care-top-up"]["handling"], "auto-charge-record")
+        self.assertEqual(b["care-top-up"]["notes"], "record in CPF")
+        # Anchor day survives short months: Jan 31 -> Feb 28 -> Mar 31.
+        self.assertEqual(b["jan-bill"]["due"], "2026-03-31")
+        self.assertEqual(b["fibre"]["payer"], "Card")
+        self.assertEqual(b["fibre"]["section"], "Bills")
+
+    def test_rejections(self):
+        bills, errors = self.m.parse_structured_bills(
+            self.BAD_PAGE, dt.date(2026, 3, 15))
+        self.assertEqual({b["id"] for b in bills},
+                         {"good", "bad-handling"})
+        self.assertEqual(bills[1]["handling"], "manual-pay")
+        self.assertEqual(len(errors), 8)
+        joined = " | ".join(errors)
+        for bad in ("no-currency", "bad-currency", "good", "bad-cadence",
+                    "bad-due", "symbol-amount", "bad-handling",
+                    "No id bill"):
+            self.assertIn(bad, joined)
 
     def test_skips(self):
-        for name in ("Gym", "Share of plan", "Sister reminder"):
-            self.assertNotIn(name, self.bills)
+        for bid in ("shared-plan", "sister-reminder"):
+            self.assertNotIn(bid, self.by_id)
+        # bill_skip also matches the notes column, not just the name.
+        page = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| memo-bill | Memo bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | per memo from bank |
+"""
+        bills, _ = self.m.parse_structured_bills(
+            page, dt.date(2026, 3, 15), skip=["memo"])
+        self.assertEqual(bills, [])
+
+    def test_tables_outside_bills_are_ignored(self):
+        names = {b["name"] for b in self.bills}
+        self.assertNotIn("Fibre (home)", names)
+        self.assertNotIn("Suite", names)
 
     def test_bills_join_the_plan_in_sgd(self):
         plan = self.m.compute_bills([], {}, dt.date(2026, 3, 15),
-                                    list(self.bills.values()),
-                                    {"MYR": 0.3})
+                                    list(self.bills), {"MYR": 0.3})
         names = {b["name"]: b for b in plan["bills"]}
-        self.assertAlmostEqual(names["Suite"]["amount"], 162.0)
-        self.assertEqual(names["Suite"]["kind"], "annual")
+        self.assertAlmostEqual(names["Office suite"]["amount"], 162.0)
+        self.assertEqual(names["Office suite"]["kind"], "annual")
         self.assertEqual(names["Fibre"]["kind"], "monthly")
+        self.assertEqual(names["Long-term care top-up"]["payer"],
+                         "CPF Medisave")
+
+    def test_bill_errors_leave_model_complete(self):
+        page = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| good | Good bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+| bad | Bad bill | 10 |  | monthly | 2026-03-01 | Card | manual-pay | |
+"""
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, wiki_text=page)
+        self.assertTrue(model["complete"])
+        self.assertEqual(len(model["bill_errors"]), 1)
+        self.assertIn("bad", model["bill_errors"][0])
+        names = {b["name"] for b in model["plan"]["bills"]}
+        self.assertIn("Good bill", names)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "history.json")
+            history = self.m.record_snapshot(path, model)
+            self.assertEqual([h["date"] for h in history], ["2026-03-15"])
 
 
 class DuplicateBillTests(unittest.TestCase):
