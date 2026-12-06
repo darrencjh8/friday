@@ -765,7 +765,8 @@ async function viewHome(view) {
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(sp.budgeted)}<br>budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      ${topCats("mon", sp.categories.filter((c) => c.spent > 0 && (c.kind || "variable") === "variable"), "Nothing spent yet this month.")}`;
+      ${topCats("mon", sp.categories.filter((c) => c.spent > 0 && (c.kind || "variable") === "variable"), "Nothing spent yet this month.",
+        [{label: "Budget", get: (c) => c.budgeted, muted: true, blankZero: true}, {label: "Spent", get: (c) => c.spent}])}`;
     wireTopCats("mon");
   } catch (e) {
     $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending</h2></div><p class="muted small">Could not load spending (${esc(e.message)}).</p>`;
@@ -779,29 +780,33 @@ async function viewHome(view) {
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(y.spent)}</div>
       ${y.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(y.budgeted)}<br>budgeted${partial ? ` (${y.budget_months} of ${y.months.length} months)` : ""}</div>` : ""}</div>
       ${y.budgeted ? `<div class="progress ${y.spent > y.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      ${y.avg_month != null ? `<div class="stats">
+      ${y.avg_month != null ? `<div class="stats wrap-labels">
         <div class="stat"><div class="label">Average a month</div><div class="value">${mhtml(y.avg_month)}</div></div>
         ${y.avg_budget_month ? `<div class="stat"><div class="label">Budget a month</div><div class="value">${mhtml(y.avg_budget_month)}</div></div>` : ""}
-        <div class="stat"><div class="label">Full year at this pace</div><div class="value">${mhtml(y.avg_month * 12)}</div></div>
+        <div class="stat"><div class="label">Year at this pace</div><div class="value">${mhtml(y.avg_month * 12)}</div></div>
       </div>` : ""}
-      <div class="small muted" style="margin-top:8px">${esc(fmtMonth(y.from).split(" ")[0])} to ${esc(fmtMonth(y.to))}${y.avg_month != null ? ` · averages over ${y.avg_basis === "completed" ? `${y.avg_months} full month${y.avg_months > 1 ? "s" : ""} (${esc(fmtMonth(y.avg_from).split(" ")[0])}${y.avg_months > 1 ? `–${esc(fmtMonth(y.avg_to).split(" ")[0])}` : ""}), leaving out ${esc(fmtMonth(y.to, true).split(" ")[0])} so far` : `${esc(fmtMonth(y.to, true).split(" ")[0])} so far`}` : ""}</div>
-      ${topCats("ytd", ytdRows, "Nothing spent yet this year.", (c) => c.avg != null ? `${money(c.avg)} a month` : "")}`;
+      ${y.avg_month != null ? `<div class="tiny muted" style="margin-top:8px">${y.avg_basis === "completed" ? `Averages over ${y.avg_months} full month${y.avg_months > 1 ? "s" : ""} (${esc(fmtMonth(y.avg_from).split(" ")[0])}${y.avg_months > 1 ? `–${esc(fmtMonth(y.avg_to).split(" ")[0])}` : ""}); ${esc(fmtMonth(y.to, true).split(" ")[0])} is still running.` : `Averages use ${esc(fmtMonth(y.to, true).split(" ")[0])} so far.`}</div>` : ""}
+      ${topCats("ytd", ytdRows, "Nothing spent yet this year.",
+        [{label: "A month", get: (c) => c.avg, muted: true}, {label: "So far", get: (c) => c.spent}])}`;
     wireTopCats("ytd");
   } catch (e) {
     $("#homeYtd").innerHTML = `<div class="card-head"><h2>Spending this year</h2></div><p class="muted small">Could not load this year's spending (${esc(e.message)}).</p>`;
   }
 }
 
-/** Home spending cards: the top 4 categories, the rest behind "Show all". */
-function topCats(id, rows, empty, sub) {
-  if (!rows.length) return `<p class="muted small" style="margin-top:8px">${esc(empty)}</p>`;
-  const items = rows.map((c, i) => {
-    const s = sub ? sub(c) : "";
-    return `<div class="item plain${i >= 4 ? " more-cat" : ""}" style="min-height:46px;padding-top:8px;padding-bottom:8px"${i >= 4 ? " hidden" : ""}>
-      <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.spent)}${s ? `<span class="sub">${esc(s)}</span>` : ""}</span></div>`;
-  }).join("");
-  return `<div class="list" id="${id}Cats" style="margin-top:8px">${items}</div>
-    ${rows.length > 4 ? `<button class="btn" id="${id}All" data-n="${rows.length}" style="margin-top:10px;width:100%" aria-expanded="false">Show all ${rows.length} categories</button>` : ""}`;
+/** Home spending cards: an aligned category table (name + two amount
+   columns), the top 4 rows first and the rest behind "Show all". */
+function topCats(id, rows, empty, cols) {
+  if (!rows.length) return `<p class="muted small" style="margin-top:12px">${esc(empty)}</p>`;
+  const cell = (c, col) => {
+    const v = col.get(c);
+    return `<span class="v${col.muted ? " dim" : ""}">${v == null || (col.blankZero && !v) ? "–" : esc(money(v))}</span>`;
+  };
+  const head = `<div class="cat-row head"><span>Category</span>${cols.map((col) => `<span class="v">${esc(col.label)}</span>`).join("")}</div>`;
+  const body = rows.map((c, i) => `<div class="cat-row${i >= 4 ? " more-cat" : ""}"${i >= 4 ? " hidden" : ""}>
+      <span class="n" title="${esc(c.name)}">${esc(c.name)}</span>${cols.map((col) => cell(c, col)).join("")}</div>`).join("");
+  return `<div class="cat-table" id="${id}Cats">${head}${body}</div>
+    ${rows.length > 4 ? `<button class="cat-more" id="${id}All" data-n="${rows.length}" aria-expanded="false">Show all ${rows.length}</button>` : ""}`;
 }
 function wireTopCats(id) {
   const b = $("#" + id + "All");
@@ -810,7 +815,7 @@ function wireTopCats(id) {
     const open = b.getAttribute("aria-expanded") !== "true";
     $$("#" + id + "Cats .more-cat").forEach((el) => { el.hidden = !open; });
     b.setAttribute("aria-expanded", open ? "true" : "false");
-    b.textContent = open ? "Show top 4" : `Show all ${b.dataset.n} categories`;
+    b.textContent = open ? "Show fewer" : `Show all ${b.dataset.n}`;
   };
 }
 
