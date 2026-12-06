@@ -291,6 +291,7 @@ no LLM involvement. The orchestrator is preserved for:
 | `portfolio_get_all` | none | All PP accounts, securities, holdings (`fetch_pp_portfolio`) |
 | `portfolio_query_security` | `search: string` | Security by ticker/ISIN/name incl. shares, price, market value, cost basis |
 | `portfolio_taxonomy` | `names?: string[]` (default `["Regions (Liquid)"]`) | Taxonomy breakdown with per-cell children (liquid/illiquid split) |
+| `portfolio_correct_delivery` | `action, transaction_id, expected_security_id, expected_shares?, shares?, price?, fees?, taxes?, notes?, confirm?` | Pull → correct a provisional delivery via Java CLI → push. `{pull, correct, push}` |
 
 ### Memory (added for encrypted PDF pipeline — see `specs/004-statement-reconciliation/delta-portfolio-pdf-decryption.md`)
 
@@ -299,7 +300,7 @@ no LLM involvement. The orchestrator is preserved for:
 | `portfolio_search_memory` | `query: string` | Search facts in portfolio-tracker's `MEMORY.md` (passwords, broker mappings) |
 | `portfolio_learn_fact` | `fact: string` | Learn a new fact (e.g. broker PDF password). Deduped, last-write-wins for same-key facts |
 
-> **Total: 12 MCP tools** registered in `mcp-server.js` (`portfolio_sync`, 3 OneDrive auth, 2 OneDrive IO, 4 portfolio data, 2 memory).
+> **Total: 13 MCP tools** registered in `mcp-server.js` (`portfolio_sync`, 3 OneDrive auth, 2 OneDrive IO, 5 portfolio data, 2 memory).
 
 ---
 
