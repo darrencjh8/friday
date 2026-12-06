@@ -1,103 +1,108 @@
 QUESTIONS
-q: Is the defect a missing `incoming` branch, or a wrong `direction` value? | a: a missing branch. `parseBankMovement` returns `direction: "incoming"` for the real received bodies and `resolveMovementAccounts` resolves the credited account (measured: uid 1030 resolves `source = destination = DBS Account`, `internal=false`). The route has no incoming counterpart, so control reaches the final `return null` at `:1097`.
-q: What is a received credit into an owned account — income, or a transfer? | a: the credited half of an OWN transfer, not income. uid 1030 DBS (`…ending 7222`, SGD 1000.00, ref `0173500420188350`) and uid 1029 OCBC (`360 Account (-166600)` → `Alex DBS (-667222)`, SGD 1000.00, ref `7350042018835015`) are the two legs of one transfer in the same minute; the sender on the DBS received body is the holder (`ACCOUNT HOLDER`). uid 1028 (DBS received SGD 1557.24 into 7222 from `ACCOUNT HOLDER`) is the same shape.
-q: So should the received leg book as income? | a: no. Booking `+1000` as `Misc` income while the outgoing leg books `-1000` spend counts the same money twice and inflates income. It must book as a transfer leg.
-q: Is EVERY resolvable inbound credit a transfer leg, or only a self-transfer? | a: every resolvable named inbound credit, by the repository's existing convention. A credit with no counterparty already books `Unidentified deposit` as a plain un-categorised `Misc` row (`bank-movement.test.js:1035`, `:1014`), i.e. inbound credits are never auto-classified as income; this arm extends that same convention to a *named* credit, booking it `Misc` un-categorised pending pairing. Gating on a self-transfer discriminator alone would leave an external named credit falling through to `:1097` and re-introduce the endless re-fetch loop for it, so the arm is deliberately broad and the convention is pinned by assertion 3b (a named non-self credit books and is marked read). Round-3 finding F-1.
-q: Can the received leg pair itself, like the internal arm at `:949`? | a: no. The received body names no sender bank or suffix, so the far account is unknowable from it; `resolveMovementAccounts` sets `source = other || own = own = destination`. The pair is linked from the OTHER side's pass through the existing #598 machinery (`_findExistingFarSide` at `:1957`, `_linkExistingFarSide` at `:2022`); the received leg only has to be the shape `find_link_candidate` recognises (a plain unlinked `Misc` row on the credited account).
-q: Which account is the credited one, `source` or `destination`? | a: `destination`. `resolveMovementAccounts` (`bank-movement.js:736`) computes `destination = own` and `source = other || own`, and the internal arm at `:951` already reads `bookedAccount = incoming ? destination : source`. The arm keys on `destination_account`.
-q: What must the received leg carry for `find_link_candidate` to match it? | a: `account_id` = the credited account, `amount_cents` = `+Math.abs(...)`, payee = `Misc`, **no** transfer payee and **not** linked. `find_link_candidate` matches the opposite sign, uncleared, `!transfer_id`, payee `Misc` (`tools.js:1564-1572`). A transfer payee would make Actual create its own counterpart at insert and the row would then be skipped.
-q: Does the received leg set `_transfer` / `_is_transfer`? | a: no. `_findExistingFarSide` derives the far account from `_transfer.source_account_id`/`destination_account_id` (`:1958`), and `reserveTransfer` needs a real far account id; the received leg has neither, so it must not set them. It sets `_structured_movement: true` only.
-q: Where must the arm go, exactly? | a: after the one-sided deposit branch (after `:1024`) and before the `:1026` outgoing gate. After `:1024` so the `!counterparty` deposit branch still wins for a one-sided credit (`bank-movement.test.js:1035`). Before `:1026` because that gate is the defect the incoming movement skips. After the person-hold arm (`:913`) and after `resolved.internal` (`:949`) so a person/unverified credit keeps its hold and an own-to-own leg keeps its pairing.
-q: Does an unresolvable credited account (`5500`) book or hold? | a: scoped out of this change. With no account and no live fact for `5500`, `source` is null and the movement exits at `:870`; giving it a hold needs a change to the `:657` no-account gate (a hold with `account_id: ""` is swallowed there, so the alert would still loop). That shared-gate change is its own risk and is not taken here. `5500` therefore still drops until a fact maps it. (Corrected after review round 2 finding H1.)
-q: Which account is the OTHER party on an incoming movement? | assumption: the deterministic parser's convention, `movement.counterparty`. The extractor route assigns fields the other way round (`:1229-1230`); this change does not touch that route.
-q: Does booking the credit as a transfer risk the pinned #654 person boundary? | a: yes, and the arm is scoped against it. `production-incidents.test.js:811-825` and `:857-870` pin `expect(phase1).toBeNull()` for a two-account-ambiguous and a released incoming person credit. The arm requires `movement.person_transfer !== true` and `resolved.destination_account` truthy, so those two keep dropping.
-q: Is the uid 895 Trust/OCBC row in scope? | a: no. `own` is null and the counterparty is a bank, so `destination_account` is null and the arm does not fire.
-q: Will the full suite regress? | assumption: measured, not assumed. The arm is placed to preserve `bank-movement.test.js:1035-1074` (one-sided deposit), `:266-311` (PayNow credit as transfer), and the two #654 pins; all are re-run rather than assumed.
-q: What if only the received leg ever arrives? | assumption: it books unpaired (a plain `Misc` row on the credited account) and is marked read, so it does not loop. It links later when an outgoing leg's pass finds it, or not at all if no leg ever names the far account. Accepted and stated in Risks.
+q: Does the fix build on the #111 branch, or on main? | a: the BUILD branches from origin/main AFTER #111 merges — never from fix/111-inbound-delivery and never from this plan branch. The plan itself is written against fix/111-inbound-delivery@ec39839 because the code it touches does not exist on main yet (see Dependency below). If #111 changes first (re-review revision, rebase onto newer main, or the push-route decision), the build re-verifies every cited file:line at build start; if the DeliveryInbound dedup surface changed materially (different key shape, different test files, different routing), the plan is revised and re-reviewed before build.
+q: Which portfolio value goes in the key — raw args.portfolio_id or the resolved args._portfolio_id? | a: the resolved args._portfolio_id, the value actually passed to the bridge. For DeliveryInbound it equals the required args.portfolio_id (tools.js:644), validated non-empty before the dedup check, so the key can never silently fall back to an empty component.
+q: 7th computeHash parameter, or fold the portfolio into the shares component? | a: a 7th optional parameter, appended only when non-empty — the same pattern #111 used for shares. Folding it into the shares component would be a 1-line diff but overloads the shares parameter's meaning inside a finance duplicate key; explicit beats clever here.
+q: Does the Java layer need a change? | a: no. isPotentialDuplicateAgainst already iterates only the selected portfolio's transactions (PpClient.java:1212-1217); a direct CLI insert to a second portfolio already succeeds. The bug is JS-only.
+q: Does the MCP layer (mcp-server.js) need a change? | a: no. portfolio_insert_transaction delegates to insert_pp_transaction and already sets args._portfolio_id for DeliveryInbound (mcp-server.js:342-345); the dedup check lives in tools.js alone.
+q: Does the check_duplicate tool need portfolio/shares parameters? | assumption: no, out of scope. It is a read-only probe that already cannot match shares-keyed DeliveryInbound entries (it passes no shares component, tools.js:775); adding portfolio there would not change any guard behaviour. Documented as a limitation instead.
+q: New test file, or the existing files? | a: the existing gating files (tests/tools-extended.test.js, tests/dedup.test.js) — they are already in the gating vitest list via #111, so this change needs no workflow edit and no new gating step. The RED-control tests are committed on this plan branch (d292c71) so the driver's reproduction can stage them at base.
+q: Is any hash migration needed for pre-upgrade DeliveryInbound entries? | a: no. No pre-upgrade DeliveryInbound entries exist — #111 is unmerged, so no journal anywhere holds a DeliveryInbound hash. Other types keep byte-identical hashes because the portfolio component is appended only when non-empty.
 
 ## Intent
 
-A bank alert saying money was **received** into an account the tracker can identify is parsed, matched, and then thrown away: never booked and never marked read, so `imap.js:86` re-fetches it `{ unseen: true }` on every idle poll and the user is told "Couldn't understand email" forever. Tracked by issue #680.
+Scope the JS dedup key for `insert_pp_transaction` to the resolved portfolio for `DeliveryInbound` only, so an identical zero-cost delivery to a second portfolio inserts instead of being falsely rejected as a duplicate. Nothing else changes: same key, same guard, same duplicate rule within one portfolio. Tracked by friday-persona #118; follow-up to #111.
 
-The received money is the holder's **own transfer**, not income (uid 1030 + uid 1029 are one transfer). So the fix gives the incoming direction the counterpart of the outgoing booking block, and books the received leg as a **transfer leg on the credited account** — a plain `Misc` row that the existing #598 pairing machinery links to the outgoing leg from the outgoing side.
+## Dependency — read first
 
-## Current behaviour (measured at `3ccf684`, real accounts and the live 253-fact store)
+- #111 (zero-cost PP DELIVERY_INBOUND) is NOT merged. Its build branch `fix/111-inbound-delivery` (head `ec39839f758c063df2541903fab32c6267abfbe4`) is unpushed — its push is blocked on a GitHub App workflows permission (see #111). All file:line citations below are against that head, read live from the `friday-persona-111-build-worktree`; this plan branch (`plan/118-delivery-dedup-portfolio`) is based on it for the same reason.
+- The BUILD branch for #118 is created from `origin/main` AFTER #111 merges. It must NOT be based on `fix/111-inbound-delivery` or on this plan branch. At build start, re-verify every cited line against the post-merge tree; if the DeliveryInbound dedup surface changed materially, revise this plan and re-review before building. If #111 is reworked to avoid its workflow edit, the dedup code is orthogonal (this change touches no workflow file), so the build proceeds after re-verification.
+- No workflow change is needed for #118: `tests/tools-extended.test.js` and `tests/dedup.test.js` are already in the gating `portfolio-tracker-unit` vitest list (`.github/workflows/test.yml:71`, via #111) and in `RENDERER_TESTS` (`tests/ci-gating.test.js`). No new test file, no new gating step.
 
-| Body | parsed | `own`/`destination` | outcome | exit |
-|---|---|---|---|---|
-| uid 1030 DBS `…ending 7222` | suffix 7222, `direction:"incoming"` | **DBS Account** | dropped | `return null` at `:1097` |
-| uid 942 DBS `…ending 5500` | suffix 5500, `direction:"incoming"` | **null** (no account, no live fact) | dropped | `return null` at `:870` |
-| uid 895 Trust OCBC `…ending 6600` | — | null (`source` = OCBC 360, the sender) | dropped, out of scope | `:1097` |
+## Current behaviour (measured at `ec39839`)
 
-End to end through `processEmail`, uid 1030: `action=notified`, no `insert_transaction`, **no** `mark_email_read`, message `Couldn't understand email from "no-reply@dbs" re: "digibank Alerts - You've received a transfer".`
+- `src/dedup.js:17` `computeHash(date, amountCents, accountId, securityId = '', txnType = '', shares = '')` builds the payload `${date}|${amountCents}|${accountId}|${securityId}|${txnType}`, appending `|${shares}` only when shares is non-empty. No portfolio component exists anywhere in the key. `DedupJournal.check` (`:52`) and `record` (`:61`) thread the same 6 parameters; `bulkSeed` (`:84`) calls `computeHash` without shares.
+- `src/tools.js:637-650` `insert_pp_transaction`: for `DeliveryInbound`, `portfolio_id` is required and stored as the resolved `args._portfolio_id = args.portfolio_id` (`:644`); the explicit-portfolio rule and the zero-cost / factorized-share validations run BEFORE the dedup check. `amountCents` is 0 for this type (`:672`).
+- The dedup check (`:683-691`) and record (`:708-714`) pass a normalized shares component (`:681-682`, `String(Math.round(args.shares * 1e8))` — the factorized integer PP stores) for DeliveryInbound only, `""` for every other type. Neither call passes any portfolio value, although `args._portfolio_id` is resolved just above the check and is passed to the bridge (`:704`) as `portfolioId`.
+- Java already scopes per portfolio: `PpClient.insertTransaction` builds the `PortfolioTransaction`, then `isPotentialDuplicateAgainst(pt, selected)` (`PpClient.java:308`) iterates only `selected.getTransactions()` (`:1212-1217`). A direct CLI insert of the same delivery into a second portfolio succeeds; only the JS layer rejects it.
+- `src/mcp-server.js:342-345` sets `args._portfolio_id` for DeliveryInbound and delegates the insert (and its dedup check) to `insert_pp_transaction`; no dedup logic lives in the MCP layer.
 
-Why no test caught it: the existing tests carry these bodies but assert only on `parseBankMovement` (`own-account-fast-transfer-598.test.js`, `transfer-shape-resilience.test.js`). The resolver and `processEmail` path for a resolvable inbound credit were untested — the broken region.
+## Reproduction (recorded, not asserted)
+
+- The driver-recorded run (`loop.py repro` at base `4e36ae7`, origin/main) exited 1 (`1 failed | 96 skipped`) but did NOT demonstrate the duplicate: the local default node is v24.22.1 (NODE_MODULE_VERSION 137) while the vendored `better-sqlite3` binding in the #111 build worktree's `node_modules` was compiled for node 22 (127), so `new DedupJournal` threw in its constructor before any insert ran. The first draft of this plan misdescribed that run as a duplicate failure; review round 1 caught the error (finding M2).
+- The same control re-run manually under node 22 (`PATH=/home/hatch/workspace/node22/bin:$PATH` — the node CI uses, and the node the #111 build ran its JS tests with) fails for the right reason: the second insert returns `{status: "duplicate", reason: "Duplicate transaction already recorded"}` instead of `{status: "inserted"}` (`tools-extended.test.js:584`). Output: `1 failed | 96 skipped`. The two inserts differ ONLY in `portfolio_id`, so this proves the key does not distinguish portfolios. The build's tests-gate mutation control MUST run under node 22 (same PATH prefix the #111 build used) or the RED half errors on the native module instead of failing on the duplicate.
+- The same defect was observed in the #111 review round 1 (finding M1): same security, account, date and shares into portfolio A (succeeds, dedup recorded), then portfolio B — `tools.js` returns `{status: "duplicate"}` without calling the bridge, though a direct CLI insert would succeed. No override exists: notes do not affect the hash.
 
 ## Target design
 
-One insertion: a sibling `if (movement.direction === "incoming" …)` arm, after the one-sided deposit branch (after `:1024`) and immediately before `if (movement.direction === "outgoing")` at `:1026`.
+### 1. `src/dedup.js` — optional 7th `portfolioId` parameter
 
-Condition: `movement.direction === "incoming"` ∧ `resolved.destination_account` truthy ∧ a `date` ∧ `movement.counterparty` named ∧ `movement.person_transfer !== true`.
-
-**The arm is deliberately broad, not gated on a self-transfer discriminator** (round-3 finding F-1). Every named inbound credit into a resolved account books as an un-categorised `Misc` row — the same class the no-counterparty branch already books as `Unidentified deposit`. Inbound credits are never auto-classified as income by this repository; a transfer leg is simply `Misc` + un-categorised + unlinked, ready to pair. Gating on `counterparty === "ACCOUNT HOLDER"` (or on the holder's recalled legal name) would leave an external named credit falling to `:1097` and re-open the endless re-fetch loop for it, which is the very defect #680 fixes. This is pinned by assertion 3b.
-
-It books the credited leg on `resolved.destination_account`:
-
-- `account_id` / `account_name` = the credited account; `amount_cents: Math.abs(...)` (credit is positive).
-- `payee_name: "Misc"`, `category_id: null`, `raw_description: "Transfer from <counterparty>"`.
-- `_structured_movement: true`.
-- `_is_paynow` / `_paynow_merchant` are deliberately **NOT** propagated onto the booked leg (removed in code review round 1, M1). The credit has already resolved onto a known own account, so the Phase-2 PayNow identity re-check can only *refuse* it: propagating `_is_paynow` set `_hold_unresolved_paynow`, whose branch notifies and logs but never calls `mark_email_read`, leaving the alert to be re-fetched unseen forever (`imap.js:86`) — the exact loop this change removes.
-- **No** `_transfer`, **no** `_is_transfer`, **no** `payee_id` — so the row is the plain unlinked `Misc` row that `find_link_candidate` (`tools.js:1567-1572`) later matches from the outgoing side, and Actual does not create a competing counterpart at insert.
-
-Pairing then runs on the outgoing leg's pass, unchanged: `if (llmOutput._transfer)` (`:2754`) → `_findExistingFarSide` (`:2761`, `:1957`) → `_linkExistingFarSide` (`:2868`, `:2022`), matching the credited row by account, opposite sign, `Misc` payee, unlinked.
-
-Placement is load-bearing, each from a pinned test:
-- **After `:1024`** so the `!counterparty` one-sided deposit branch still books `Unidentified deposit` (`bank-movement.test.js:1035-1074`).
-- **After `:913`** so a person/unverified incoming credit keeps its `person_identity_unverified` hold (`production-incidents.test.js:793-809`, `:872-888`).
-- **After `:949`** so an own-to-own leg is still paired as a transfer by the internal arm.
-- **`person_transfer !== true`** so the released incoming person credit still drops (`production-incidents.test.js:857-870`).
-
-Deliberately **not** changed: the `:657`/`:552` no-account gate, the person hold (`:913`), the LLM-extractor route, and the parser.
-
-## Test plan (TDD; RED at base, GREEN at HEAD)
-
-RED control: `modules/expense-tracker/tests/incoming-credit-booking-680.test.js` → `incoming credit into a resolvable account (issue #680) > books the credit on the credited account as a transfer leg, not income`. Fails at base with `expected null not to be null` (measured at `3ccf684`).
-
-The file carries the real production bodies (uid 1030, uid 1029) and the real suffix facts, PII-redacted the way this repository redacts (suffixes kept so suffix-to-account pairing still resolves; names and amounts left as the alerts carry them), with the live SGD budget's account list. Assertions:
-
-1. uid 1030 books on `DBS Account`, `amount_cents` positive `100000`, `action: "insert"`, `payee_name: "Misc"`, `_structured_movement: true`, and **no** `_transfer`/`_is_transfer`/`payee_id`. (RED at base: null.)
-2. `processEmail` on uid 1030 does not return `notified`, and calls both `insert_transaction` and `mark_email_read`. (RED at base: `notified`, neither call.)
-3. A one-sided credit with **no** counterparty still books `Unidentified deposit` (`bank-movement.test.js:1035` shape), asserted here so the arm cannot steal it.
-3b. **A named non-self credit** (an external payer, not `ACCOUNT HOLDER` and not the holder's legal name) still books on the credited account as a `Misc` un-categorised row and is marked read — it does not fall through to `:1097` and loop. This pins the broad-arm convention that answers round-3 finding F-1, and asserts the arm is not scoring a self-transfer discriminator.
-4. **Pairing** is exercised by the existing `own-account-fast-transfer-598.test.js:436-471` suite, which is re-run unchanged: the received leg is the plain unlinked `Misc` row on the credited account that `find_link_candidate` matches, so the outgoing leg's `_findExistingFarSide` links it. This change deliberately adds no second pairing test that would duplicate and could diverge from #598's.
-5. **#654 person boundary** is guarded by `production-incidents.test.js:811-825` and `:857-870` (the released incoming person credit must still drop) and `:793-809` (the unreleased one must still hold) — re-run unchanged, not re-asserted here.
-
-No LLM is stubbed to a plausible answer: `orch._llm.chat` is a bare `vi.fn()`, so a null deterministic route would fall through to the extractor and fail the assertion.
-
-Tests gate command, run in full (the pack's scaffold command is a Python `unittest` discovery matching no file in this module — a misfire, not used):
-
-```
-cd modules/expense-tracker && npx vitest run
+```js
+export function computeHash(date, amountCents, accountId, securityId = '', txnType = '', shares = '', portfolioId = '') {
+  let payload = `${date}|${amountCents}|${accountId}|${securityId || ''}|${txnType}`;
+  if (shares !== '') payload += `|${shares}`;
+  if (portfolioId !== '') payload += `|${portfolioId}`;
+  return createHash('sha256').update(payload).digest('hex');
+}
 ```
 
-The recorded mutation control for the new file links `node_modules` before running, because the driver's throwaway worktree carries tracked files only.
+- Thread `portfolioId = ''` through `DedupJournal.check(..., shares = '', portfolioId = '')` and `record(..., shares = '', portfolioId = '')`, passing it to `computeHash`. `bulkSeed` is unchanged — it seeds pre-upgrade records and never carries a portfolio; it keeps calling `computeHash` without the new parameter.
+- Payload shape for a DeliveryInbound entry becomes `date|0|accountId|securityId|DeliveryInbound|<factorizedShares>|<portfolioId>`. Portfolio ids are PP UUIDs, which contain no `|`, so no payload ambiguity. Every other type passes `''`, so its payload — and hash — is byte-identical to today; the existing 5-field and 6-field pins keep passing unchanged.
 
-## Risks and how they are handled
+### 2. `src/tools.js` — pass the resolved portfolio id for DeliveryInbound only
 
-- **Double-counting a self-transfer.** The received leg books `Misc`, not income, and pairs to the outgoing leg via #598; the outgoing leg is unchanged.
-- **Widening the pinned #654 person boundary.** The arm requires `person_transfer !== true`; test 4 asserts the released person credit and the one-sided deposit both still behave.
-- **Stealing the one-sided deposit.** The arm sits after `:1024`, so `!counterparty` deposits still book `Unidentified deposit`.
-- **Dropping the inbound PayNow hold.** `_is_paynow`/`_paynow_merchant` are deliberately **NOT** mirrored; the resolved credited leg never enters the Phase-2 PayNow hold (M1).
-- **Mis-booking a named non-self credit** (a genuine external payer). The row books `Misc` `+amount` un-categorised and is marked read; it is not income (nothing is auto-classified as income here) and pairs only if a real opposite-sign leg is later found on that account by #598. The residual is that a matching opposite-sign row could mis-link — the same exposure #598 already carries for every `Misc` credit, not new to this arm. Broad-but-conventional was chosen over a self-transfer discriminator because the discriminator would re-open the `:1097` re-fetch loop for external named credits (round-3 finding F-1; pinned by assertion 3b).
-- **Received leg stays unpaired (accepted).** If no later leg names the far account, the row is a plain `Misc` credit on the credited account and is marked read, so it does not loop. There is no re-attempt from the receiving side; accepted, and a candidate follow-up.
-- **uid 942 still drops (accepted).** `5500` has no account and no live fact; scoped out because holding it needs the `:657` gate change. It books correctly the moment a fact maps `5500` AND the credited leg is bookable — no further change here.
+- In the `insert_pp_transaction` handler, compute one portfolio component next to `sharesComponent` (`:681-682`): `const portfolioComponent = args.type === "DeliveryInbound" ? (args._portfolio_id || "") : "";` and pass it as the 7th argument in BOTH the `check` (`:683`) and the `record` (`:708`) calls. One variable, two call sites — the check and the record can never disagree.
+- Use `args._portfolio_id`, not raw `args.portfolio_id`: it is the resolved value actually handed to the bridge, and for DeliveryInbound it is validated non-empty before the dedup check (`:641-645`), so an empty component can only mean "not a delivery".
+- No other `tools.js` change: no schema change (`portfolio_id` is already required for DeliveryInbound), no amount change (still 0), no validation change, no `check_duplicate` change (see Questions — documented limitation).
 
-## Rollout
+### 3. No Java, MCP, schema, or workflow change
 
-No manual production action; the change reaches production through the PR and `deploy.yml`.
+- Java: `isPotentialDuplicateAgainst` already scopes per portfolio. MCP: delegates to `insert_pp_transaction`. Schema: `portfolio_id` already exists and is already required for this type. Workflow: the touched test files are already gating (see Dependency).
 
-## Non-goals
+### 4. Docs — `modules/portfolio-tracker/README.md`
 
-- Not the uid 895 Trust/OCBC row, and not the uid 942 unresolvable `5500` hold (both need the shared-gate change; tracked on #680).
-- Not the incoming **person** arm — `production-incidents.test.js:857-870` pins it as its own change.
-- Not the LLM-extractor field convention, the person hold, `resolveMovementAccounts`, the parser, or `mark_email_read`/`imap.js`.
+One short addition to the existing DeliveryInbound section: the duplicate scope is per portfolio for deliveries — the same delivery to a second portfolio inserts; an identical repeat in the same portfolio is still rejected as a duplicate. Plus one line noting `check_duplicate` does not take a portfolio (or shares) and therefore cannot confirm or deny a DeliveryInbound duplicate — use the insert path's `{status: "duplicate"}` result instead.
+
+## Tests (RED first, per the approved plan; names are the test ids)
+
+The tools-level case is already written as the RED control (commit `d292c71` on this plan branch); the journal-level cases are written at build time, before the production change, and must fail the same way at base.
+
+JS — `tests/tools-extended.test.js` (`describe("insert_pp_transaction")`, DeliveryInbound block at `:523`):
+
+- `inserts the same delivery into two portfolios` — insert `deliveryArgs()` (portfolio-uuid-1), then `deliveryArgs({ portfolio_id: "portfolio-uuid-2" })`; expect `{status: "inserted"}` and the bridge called twice. (Already committed as the RED control; fails at base with `{status: "duplicate"}`.)
+- No new same-portfolio test is needed: `rejects an identical repeat as duplicate` (`:540`) already pins that an identical repeat in the same portfolio is rejected and the bridge is called once. It is re-run, not assumed.
+
+JS — `tests/dedup.test.js`:
+
+- `computeHash > appends the portfolio component only when non-empty` — `computeHash(..., "12345678", "portfolio-uuid-1")` differs from the 6-field hash and equals the sha256 of the literal 7-field payload `'2026-06-01|0|acct|sec|DeliveryInbound|12345678|portfolio-uuid-1'`; empty portfolio keeps the 6-field hash exactly. (Committed on this plan branch alongside the RED control.)
+- `DedupJournal > check > distinguishes same-day deliveries by portfolio` — record with portfolio-uuid-1, check with portfolio-uuid-1 is true, with portfolio-uuid-2 is false, with no portfolio is false. (Committed on this plan branch alongside the RED control.)
+
+Existing behaviour pins (re-run, not assumed): the `computeHash` 5-field backward-compat pin and the shares-component pin in `dedup.test.js`; the DeliveryInbound cases in `tools-extended.test.js:523-640` (zero-cost insert, identical repeat duplicate, different-quantity inserts, 0.123456789/0.12345679 same, nonzero price/fees rejected, missing portfolio_id rejected, PP_OFFSET_MAP not consulted); the `mcp-server.test.js` pull → insert → push order test. No existing test is edited except by addition.
+
+## CI evidence required at build time
+
+`portfolio-tracker-unit` job (gating vitest subset, already including `tests/tools-extended.test.js` and `tests/dedup.test.js`) green on the PR head. The `pp-cli` job (`mvn test`, gating) is unaffected by this change (no Java touched) and is still reported green on the head as a sanity check. No workflow edit, no new gating step. The non-gating full `portfolio-tracker` job is reported, not relied on. The JS mutation control at build time runs under node 22 (`PATH=/home/hatch/workspace/node22/bin:$PATH`, as the #111 build did) — the default local node (v24) cannot load the vendored `better-sqlite3` binding (see Reproduction).
+
+## Review routing
+
+This touches finance-record duplicate protection, and Claude reviewed the dedup design in #111 — so per BOARD.md and the issue, the review-clean plan goes to Claude for a short independent re-review before build; the build PR then follows the normal flow (Muse first review via subagent, Claude review via board issue when ready, CI green on the head).
+
+## Revision history
+
+- Rev 1 (hash `72a3c6094bc8c93e382b492e80ebddb12ed7ab68f6896dc9cadf1ae5cf94c618`, head `d9919e0`): first review-clean plan. Review round 1: APPROVE, 0 Critical/High, 2 Medium (M1, M2).
+- Rev 2 (this revision): corrects the Reproduction paragraph per round-1 finding M2 — the driver-recorded run errored on the `better-sqlite3` native module under node 24 and never demonstrated the duplicate; the duplicate outcome is now evidenced by a manual re-run of the same control under node 22, plus the node-22 requirement for the build's mutation control. M1 (Target design §2 "7th argument in BOTH" — record takes portfolioId 8th) is NOT edited per the standing Medium rule; it stays accepted-risk onto #118 with the correction in its resolution note, and §1 threading is authoritative. Goes back for a fresh review round; do not build until re-reviewed.
+
+## Risks
+
+- The dedup journal is append-only by hash: the portfolio component is appended only when non-empty, so the payload — and the hash — of every pre-upgrade entry is byte-identical and keeps matching. No re-insert risk for existing transactions; the 5-field and 6-field pins prove it.
+- No pre-upgrade DeliveryInbound entries exist (#111 unmerged), so adding a 7th component to the DeliveryInbound key migrates nothing and orphans nothing.
+- A second portfolio receiving the same delivery is now a distinct journal entry, which is the intended behaviour — the Java layer already treats it as distinct. An identical repeat within one portfolio still collides and is still rejected; the existing test pins that.
+
+## Out of scope
+
+- Any change to the zero-cost rule, the explicit-`portfolio_id` requirement, or the Java duplicate scope.
+- `DELIVERY_OUTBOUND`; nonzero-cost deliveries; any change to Buy/Sell/Dividend/Deposit/Withdrawal/Fee/Tax/Interest handling; any change to `importIbkr`, balance sync, OneDrive pull/push, or read paths.
+- The M2 retry-loss case (dedup `record` runs after insert but before the OneDrive push): pre-existing, documented in #111, fix in a follow-up, not this change.
+- `check_duplicate` extension (see Questions): documented as a limitation, not built.
+- Hermes non-zero-basis / provisional-marker / correction work: separate follow-up issue, not this change.
+- No production portfolio mutation, no live transaction, no deployment or restart. Production changes follow PR and CI/CD only.
+- No personal holdings or account identifiers anywhere in the plan, tests, fixtures, or PR. Fixtures use synthetic securities/accounts/portfolios only.
