@@ -39,6 +39,19 @@ class WikiReminderTaskTests(unittest.TestCase):
                 self.assertIn(name, prompt)
         self.assertIn("recurring-payments.md", tick)
 
+    def test_reminder_jobs_read_handling_only_from_bills_table(self):
+        # friday-persona #130: the older tables on recurring-payments.md kept
+        # their own Handling values and the daily run hit a conflict.
+        text = SEED.read_text(encoding="utf-8")
+        due = text.split('"name": "wiki-due-reminders"')[0].rsplit("PROMPT = ", 1)[1]
+        tick = text.split("# Seed proactive-tick cron job")[1].split("MANAGED = {")[0]
+        self.assertIn("recurring bills come only from the `## Bills` table", due)
+        self.assertIn("never make a candidate or take a handling value from them", due)
+        self.assertIn("each `## Bills` row has a Handling value", due)
+        self.assertNotIn("each recurring-payment row has a Handling value", due)
+        self.assertIn("find its row in the `## Bills` table", tick)
+        self.assertIn("reference only and never set handling", tick)
+
     def test_view_tasks_exit_3_reports_plain_message_only(self):
         # Issue #320: an expired token is the CLI's plain message, not a
         # "gtasks view failed:" tool error.
