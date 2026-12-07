@@ -160,6 +160,7 @@ jobs:
       # MakeAppx is NOT on PATH on the runner: locate it under Windows Kits.
       - name: Share target package
         run: |
+          export MSYS2_ARG_CONV_EXCL="*"
           mkdir -p share-target/Assets ../../dist-desktop
           cp icons/icon.png share-target/Assets/StoreLogo.png
           cp icons/128x128.png share-target/Assets/Square150x150Logo.png
