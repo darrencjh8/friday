@@ -11,7 +11,11 @@ ringgit balance in the MYR budget and again in SGD in the SGD budget. The net
 worth app counts **one** copy and marks the others as mirrors that are not
 counted. It flags a mirror whose balance differs from what it copies by more
 than max(S$50, 1%), or 3% for a copy kept in another currency (exchange-rate
-drift until it is revalued).
+drift until it is revalued). A mirror of PP portfolios that is out of
+tolerance with nothing missing is price drift, not a mismatch — the app marks
+it `drift`, the dashboard shows a soft note, and the monthly review proposes
+the re-sync. Do not ask for evidence for a drift gap mid-month; judge it at
+the monthly review.
 
 **Which copy counts:** the one in the money's own currency, in the app made for
 that kind of account: PP for anything with holdings and prices, the Actual
@@ -48,7 +52,8 @@ figures too; they may have changed since the message was copied:
 
 In `rows`, an uncounted mirror has `mirror`: `of` (keys it copies), `why`,
 `currency`, `value` (mirror), `target` (sum of what it copies), `diff`
-(value − target) and `ok`. A counted account lists its copies in
+(value − target), `ok`, and `drift` (true when the gap is price drift since
+the last monthly sync, not a mismatch). A counted account lists its copies in
 `mirrored_by`. `checks` holds the owner's own cross-checks plus one
 "Mirror: …" check per mirror. Keys look like `actual:<budget>:<account>`,
 `pp:<account>` (a PP deposit account) and `pp-portfolio:<portfolio>`.
@@ -132,7 +137,7 @@ Ask per mismatch, naming the account, both figures and their dates:
 
 | Kind of account | Ask for |
 |---|---|
-| Brokerage or investment holdings | the current holdings or balance from the broker app or the latest statement, and any trades, deposits, withdrawals or dividends since the older of the two dates |
+| Brokerage or investment holdings (non-drift mismatch only) | the current holdings or balance from the broker app or the latest statement, and any trades, deposits, withdrawals or dividends since the older of the two dates |
 | Pension or government fund balance | the latest statement or app balance, with its date |
 | Loan | the current outstanding balance from the lender's app or statement |
 | Copy in another currency | whether the gap is only the exchange rate; if yes, which rate and date to use |
