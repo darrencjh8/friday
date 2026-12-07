@@ -1,6 +1,6 @@
 # Plan: price foreign holdings with ECB reference rates (friday-persona #146)
 
-## QUESTIONS
+QUESTIONS
 q: Where does the ECB fetch run — inside build_model or in the rebuild path? | a: In the rebuild path (_do_rebuild), passed into build_model as an optional argument, so tests call build_model with no network.
 q: File cache or in-memory cache for the day's rates? | a: In-memory module-level cache keyed by calendar date; one ECB fetch per process-day at most. No new file, no new env var. A server restart refetches once.
 q: What wins when ECB covers a currency that fx_fallback also pins? | a: ECB wins. Existing merged rates (fx_rates_used, then fx_fallback overriding) are the per-currency fallback only where ECB has no rate, and the whole fallback when ECB is down.
