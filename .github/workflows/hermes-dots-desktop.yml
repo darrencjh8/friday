@@ -162,9 +162,14 @@ jobs:
         run: |
           export MSYS2_ARG_CONV_EXCL="*"
           mkdir -p share-target/Assets ../../dist-desktop
-          cp icons/icon.png share-target/Assets/StoreLogo.png
-          cp icons/128x128.png share-target/Assets/Square150x150Logo.png
-          cp icons/32x32.png share-target/Assets/Square44x44Logo.png
+          # Tile logos must be the exact pixel size the manifest declares,
+          # or Windows shows a blank tile in the Share sheet (hermes-dots
+          # #225): the bundle sizes (512/128/32) do not match the 50/150/44
+          # slots. ImageMagick is preinstalled on the windows-latest runner.
+          # Resize from the 512 source, not the bundle sizes.
+          magick icons/icon.png -resize "50x50!" share-target/Assets/StoreLogo.png
+          magick icons/icon.png -resize "150x150!" share-target/Assets/Square150x150Logo.png
+          magick icons/icon.png -resize "44x44!" share-target/Assets/Square44x44Logo.png
           kits=(/c/Program\ Files\ \(x86\)/Windows\ Kits/10/bin/*/x64/makeappx.exe)
           makeappx="${kits[0]}"
           [ -x "$makeappx" ] || { echo "makeappx.exe not found under Windows Kits" >&2; exit 1; }
