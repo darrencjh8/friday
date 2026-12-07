@@ -263,7 +263,7 @@ function acctFacts(r) {
 }
 function mismatches(only) {
   const n = store.networth;
-  const bad = n.rows.filter((r) => r.mirror && r.mirror.ok === false && (!only || r.key === only));
+  const bad = n.rows.filter((r) => r.mirror && r.mirror.ok === false && !r.mirror.drift && (!only || r.key === only));
   const covered = new Set(bad.map((r) => r.key));
   const other = only ? [] : (n.checks || []).filter((c) => !c.ok && !c.label.startsWith("Mirror: ")
     && !c.a_keys.concat(c.b_keys).some((k) => covered.has(k)));
@@ -895,8 +895,8 @@ function mirrorNotice(r) {
       : names ? `It is the same money as ${names}, which is counted instead. Counting both would count it twice.`
       : m && m.note ? `It copies ${m.note}, which is already counted.` : "It copies money that is counted in another account.";
     const cmp = m && m.value !== null && m.value !== undefined
-      ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? (m.fx && Math.abs(m.diff) >= 0.005 ? `<b>matches</b>, apart from ${esc(money(Math.abs(m.diff), {cur: m.currency}))} of exchange-rate drift (copies in another currency may drift up to 3% until revalued)` : "<b>matches</b>") : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
-    return `<div class="notice ${m && m.ok === false ? "warn" : "info"}">${icon(m && m.ok === false ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}${m && m.ok === false ? `<div style="margin-top:8px"><button class="btn" data-fixmirror="${esc(r.key)}">${icon("send")}Ask Friday to fix this</button></div>` : ""}</div></div>`;
+      ? `<div class="small" style="margin-top:6px">This account ${money(m.value, {cur: m.currency, dp: 2})} · ${esc(names)} ${money(m.target, {cur: m.currency, dp: 2})} · ${m.ok ? (m.fx && Math.abs(m.diff) >= 0.005 ? `<b>matches</b>, apart from ${esc(money(Math.abs(m.diff), {cur: m.currency}))} of exchange-rate drift (copies in another currency may drift up to 3% until revalued)` : "<b>matches</b>") : m.drift ? `<span class="muted">price drift since the last monthly sync — PP is the source of truth; this copy is re-synced at the monthly mirror review.</span>` : `<b class="crit-text">${esc(mirrorDiffText(m))}</b>. Update whichever is out of date (this one was last updated ${esc(r.fresh?.date || "never")}).`}</div>` : "";
+    return `<div class="notice ${m && m.ok === false && !m.drift ? "warn" : "info"}">${icon(m && m.ok === false && !m.drift ? "alert" : "info")}<div><b>Not counted.</b> ${esc(why)}${cmp}${m && m.ok === false && !m.drift ? `<div style="margin-top:8px"><button class="btn" data-fixmirror="${esc(r.key)}">${icon("send")}Ask Friday to fix this</button></div>` : ""}</div></div>`;
   }
   const by = r.mirrored_by || [];
   if (!by.length) return "";
@@ -904,9 +904,10 @@ function mirrorNotice(r) {
   const items = by.map((k) => {
     const x = rows.find((y) => y.key === k);
     const d = x && mirrorDiffText(x.mirror);
-    return `<li><a class="link" href="${MOUNT}/accounts/${enc(k)}" data-link>${esc(acctLabel(k))}</a>${d ? ` · <span class="crit-text">${esc(d)}</span>` : " · matches"}</li>`;
+    const drift = x && x.mirror && x.mirror.drift;
+    return `<li><a class="link" href="${MOUNT}/accounts/${enc(k)}" data-link>${esc(acctLabel(k))}</a>${drift ? ` · <span class="muted">price drift</span>` : d ? ` · <span class="crit-text">${esc(d)}</span>` : " · matches"}</li>`;
   }).join("");
-  const bad = by.some((k) => { const x = rows.find((y) => y.key === k); return x && x.mirror && x.mirror.ok === false; });
+  const bad = by.some((k) => { const x = rows.find((y) => y.key === k); return x && x.mirror && x.mirror.ok === false && !x.mirror.drift; });
   return `<div class="notice ${bad ? "warn" : "info"}">${icon(bad ? "alert" : "link")}<div>This is the counted copy. The same money is also recorded in:<ul style="margin:4px 0 0;padding-left:18px">${items}</ul></div></div>`;
 }
 function accountItem(r) {
@@ -915,7 +916,7 @@ function accountItem(r) {
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
     <span class="tile">${icon(meta.icon || "box")}</span>
     <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px;font-size:11px">not counted</span>'}</span>
-    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : `${stamp(r)}`}</span></span>
+    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false && !r.mirror.drift ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false && !r.mirror.drift ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${r.mirror.drift ? ` · <span class="muted">price drift</span>` : r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : `${stamp(r)}`}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
 }
 
@@ -1636,11 +1637,11 @@ async function viewChecks(view) {
       ${src("Actual Budget", rows.filter((r) => r.source === "Actual"))}
       ${src("Portfolio Performance", rows.filter((r) => r.source !== "Actual"))}</section>
     ${n.checks.length ? `<h3 class="section-title">Cross-checks</h3>
-    <section class="card flush">${n.checks.map((c) => `<div class="item"><span class="tile">${icon(c.ok ? "tick" : "alert")}</span>
-      <span class="body"><span class="title">${esc(c.label)}</span><span class="sub">${amt(c.a)} vs ${amt(c.b)}${c.missing.length ? " · missing " + esc(c.missing.join(", ")) : ""}</span></span>
-      <span class="trail"><span class="amount ${c.ok ? "" : "neg"}">${money(c.diff, {sign: true})}</span></span></div>`).join("")}</section>
+    <section class="card flush">${n.checks.map((c) => `<div class="item"><span class="tile">${icon(c.ok ? "tick" : c.drift ? "info" : "alert")}</span>
+      <span class="body"><span class="title">${esc(c.label)}</span><span class="sub">${amt(c.a)} vs ${amt(c.b)}${c.missing.length ? " · missing " + esc(c.missing.join(", ")) : ""}${c.drift ? " · price drift" : ""}</span></span>
+      <span class="trail"><span class="amount ${c.ok || c.drift ? "" : "neg"}">${money(c.diff, {sign: true})}</span></span></div>`).join("")}</section>
     <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>
-    ${n.checks.some((c) => !c.ok) ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
+    ${mismatches().count ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
       <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}
     <h3 class="section-title">Exchange rates</h3>
     <section class="card"><dl class="kv">${Object.entries(n.fx || {}).filter(([c]) => c !== "SGD").map(([c, v]) => `<dt>1 ${esc(c)}</dt><dd>S$${(+v).toFixed(4)}</dd>`).join("")}</dl><p class="tiny muted" style="margin:8px 4px 0">${n.fx_as_of ? `ECB rates as of ${esc(fmtDate(n.fx_as_of, true))}` : "Fallback rates (ECB unavailable)"}</p></section>`;

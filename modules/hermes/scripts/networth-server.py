@@ -1994,7 +1994,11 @@ def compare_mirrors(rows, mirrors):
     account it copies share one currency, else in SGD. Differences
     within max(S$50, 1%) are fine; a copy in another currency (one
     currency against one other) may drift by up to 3% with the exchange
-    rate. Returns the comparisons as checks.
+    rate. A mirror out of tolerance that copies only PP securities
+    portfolios (keys starting "pp-portfolio:") with nothing missing is
+    price drift: info and the check carry drift True, but ok stays False
+    so the monthly mirror review still judges it. Returns the comparisons
+    as checks.
     """
     by_key = {r["key"]: r for r in rows}
     checks = []
@@ -2008,7 +2012,7 @@ def compare_mirrors(rows, mirrors):
         targets = [by_key[k] for k in m["of"] if k in by_key]
         missing = [k for k in m["of"] if k not in by_key]
         info = dict(m, missing=missing, currency=None, value=None,
-                    target=None, diff=None, fx=False,
+                    target=None, diff=None, fx=False, drift=False,
                     ok=False if missing else None)
         if targets:
             for t in targets:
@@ -2034,19 +2038,22 @@ def compare_mirrors(rows, mirrors):
             tolerance = max(50.0 / (rate or 1.0),
                             share * max(abs(a), abs(b)))
             ok = abs(diff) <= tolerance and not missing
+            drift = (not ok and not missing and bool(targets)
+                     and all(k.startswith("pp-portfolio:")
+                             for k in m["of"]))
             info.update(currency=cur, value=round(a, 2), target=round(b, 2),
-                        diff=round(diff, 2), ok=ok, fx=fx)
+                        diff=round(diff, 2), ok=ok, fx=fx, drift=drift)
             checks.append({"label": "Mirror: %s" % r["name"],
                            "a": r["sgd"],
                            "b": sum(t["sgd"] for t in targets),
                            "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"] - sum(t["sgd"] for t in targets),
-                           "ok": ok, "missing": missing})
+                           "ok": ok, "missing": missing, "drift": drift})
         elif missing:
             checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
                            "b": 0.0, "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"], "ok": False,
-                           "missing": missing})
+                           "missing": missing, "drift": False})
         r["mirror"] = info
     return checks
 
