@@ -984,7 +984,7 @@ prompt = j.get("prompt") or ""
 checks = {
     "name": j.get("name") == "wiki-repo-docs",
     # Must finish before the 04:00 maintenance run reads its snapshot.
-    "expr": j.get("schedule", {}).get("expr") == "30 3 * * 1",
+    "expr": j.get("schedule", {}).get("expr") == "30 3 * * *",
     "deliver": j.get("deliver") == "dots",
     "attach": j.get("attach_to_session") is True,
     "skills": j.get("skills") == ["llm-wiki", "github-issues", "knowledge-base-maintenance"],
@@ -997,7 +997,7 @@ print("pass" if not bad else "fail " + repr(bad))
 PY
 )
 case "$repos_fields" in
-    pass) ok "repos job: monday 03:30 · dots · silent unless an issue was filed or a fetch failed" ;;
+    pass) ok "repos job: daily 03:30 · dots · silent unless an issue was filed or a fetch failed" ;;
     *) nope "repos fields" "$repos_fields" ;;
 esac
 
@@ -2238,7 +2238,7 @@ case "$safety" in
 esac
 
 echo ""
-echo "=== one-time schedule migrations (wiki 04:00, compact 07:30, reminders 08:15) ==="
+echo "=== one-time schedule migrations (wiki 04:00, repos 03:30, compact 07:30, reminders 08:15) ==="
 migr=$(python3 - "$SEED_SCRIPT" "$TMPDIR" <<'PY'
 import json, re, subprocess, sys, os
 content = open(sys.argv[1], encoding="utf-8").read()
@@ -2246,6 +2246,7 @@ tmp = sys.argv[2]
 blocks = re.findall(r"<<'PYEOF'[^\n]*\n(.*?)\nPYEOF", content, re.DOTALL)
 cases = [
     ("wiki-finance-refresh", "0 9 * * 1", "every monday 9am", "0 4 * * 1", "every monday 4am"),
+    ("wiki-repo-docs", "30 3 * * 1", "every monday 3:30am", "30 3 * * *", "every day 3:30am"),
     ("memory-compact", "30 8 * * 0", "30 8 * * 0", "30 7 * * *", "30 7 * * *"),
     ("wiki-due-reminders", "0 8 * * *", "every day 8am", "15 8 * * *", "every day 8:15am"),
     ("memory-approve-queue", "0 9 * * *", "0 9 * * *", "0 8 * * *", "0 8 * * *"),

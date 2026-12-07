@@ -2047,8 +2047,8 @@ MANAGED = {
     "attach_to_session": True,
 }
 DEFAULTS = {
-    "schedule": {"kind": "cron", "expr": "30 3 * * 1", "display": "every monday 3:30am"},
-    "schedule_display": "every monday 3:30am",
+    "schedule": {"kind": "cron", "expr": "30 3 * * *", "display": "every day 3:30am"},
+    "schedule_display": "every day 3:30am",
     "enabled": True,
     "deliver": "dots",
 }
@@ -2072,6 +2072,18 @@ else:
     changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
     for key in changed:
         existing[key] = MANAGED[key]
+    # One-time move off the previous default (a weekly capture stacks a week's
+    # merges into one run). Only the exact legacy value is rewritten, so a
+    # dashboard-chosen time is never reverted.
+    LEGACY_SCHEDULE = "30 3 * * 1"
+    schedule = existing.get("schedule")
+    if isinstance(schedule, dict) and schedule.get("expr") == LEGACY_SCHEDULE:
+        existing["schedule"] = dict(DEFAULTS["schedule"])
+        existing["schedule_display"] = DEFAULTS["schedule_display"]
+        # Drop the instant computed from the old expr so the scheduler recomputes it;
+        # a stale one is re-anchored past the first new occurrence without firing.
+        existing["next_run_at"] = None
+        changed.append("schedule")
     # Older seeds used Telegram then origin, neither reliable without a source chat.
     # Preserve explicit operator routes such as Slack.
     if existing.get("deliver") in (None, "telegram", "origin"):
