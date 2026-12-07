@@ -410,6 +410,40 @@ next_spec=$((max_spec + 1))
 stated=$(grep -oE 'next is [0-9]+' SPECKIT.md | grep -oE '[0-9]+')
 [ "$stated" = "$(printf '%03d' "$next_spec")" ] || fail "check 11: SPECKIT.md says next is $stated, max spec is $(printf '%03d' "$max_spec") so next is $(printf '%03d' "$next_spec")"
 
+# --------------------------------------------------------------- check 12
+# Net worth operations docs vs the server: write endpoints and the
+# benchmark source order (friday-persona #138). The do_POST allowlist
+# and the module docstring must name the same POST endpoints, and
+# operations.md must name both in the net worth section and must not
+# carry the retired single-write claim. fetch_spx must try Yahoo
+# before Stooq, and the /api/benchmark sentence must say Yahoo first
+# with Stooq as the fallback — the source label names the fetch order,
+# not the provenance of a cached series.
+allowlist=$(grep -m1 'path not in ("/api/' modules/hermes/scripts/networth-server.py || true)
+[ -n "$allowlist" ] || fail "check 12: do_POST has no /api allowlist line"
+allowlist_eps=$(printf '%s' "$allowlist" | grep -o '/api/[a-z]*' | sort -u | tr '\n' ' ')
+docstring_eps=$(grep 'POST /api/' modules/hermes/scripts/networth-server.py | grep -o '/api/[a-z]*' | sort -u | tr '\n' ' ')
+[ "$allowlist_eps" = "$docstring_eps" ] || fail "check 12: do_POST allowlist ($allowlist_eps) disagrees with the docstring endpoints ($docstring_eps)"
+nw_section=$(awk '/^Net worth app/,0' docs/operations.md)
+grep -q 'only write is that one endpoint' docs/operations.md && fail "check 12: docs/operations.md still says the only write is that one endpoint"
+for ep in forecast settings; do
+    printf '%s\n' "$nw_section" | grep -q "POST /api/$ep" || fail "check 12: docs/operations.md net worth section does not name POST /api/$ep"
+done
+spx_start=$(grep -n '^def fetch_spx' modules/hermes/scripts/networth-server.py | cut -d: -f1)
+spx_end=$(awk -v s="$spx_start" 'NR > s && /^def /{print NR; exit}' modules/hermes/scripts/networth-server.py)
+spx_body=$(sed -n "${spx_start},${spx_end}p" modules/hermes/scripts/networth-server.py)
+yahoo_line=$(printf '%s\n' "$spx_body" | grep -n '_fetch_spx_yahoo()' | head -1 | cut -d: -f1)
+stooq_line=$(printf '%s\n' "$spx_body" | grep -n 'Request(SPX_URL' | head -1 | cut -d: -f1)
+if [ -z "$yahoo_line" ] || [ -z "$stooq_line" ] || [ "$yahoo_line" -ge "$stooq_line" ]; then
+    fail "check 12: fetch_spx does not try Yahoo before Stooq"
+fi
+bench_sentence=$(printf '%s' "$nw_section" | tr '\n' ' ' | grep -o '/api/benchmark[^.]*\.' | head -1 || true)
+[ -n "$bench_sentence" ] || fail "check 12: docs/operations.md has no /api/benchmark sentence"
+case "$bench_sentence" in
+    *Yahoo*Stooq*fallback*) ;;
+    *) fail "check 12: docs/operations.md /api/benchmark sentence does not say Yahoo first with Stooq as the fallback" ;;
+esac
+
 if [ "$status" -eq 0 ]; then
     echo "docs-drift: OK"
 fi

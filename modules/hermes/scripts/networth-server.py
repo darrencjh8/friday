@@ -75,9 +75,11 @@ The last complete read of both sources is saved to $NETWORTH_LAST_FETCH;
 on start the server builds from it (marked stale) and refreshes in the
 background. With no cache, concurrent requests share one read.
 The S&P 500 daily closes are cached in $NETWORTH_SPX_CACHE (24 h TTL).
-Read-only towards both sources; the only write is POST /api/forecast to
-the local config file, and only the forecast keys. Nothing is logged
-except errors.
+Read-only towards both sources; the only writes are to the local
+config file, through two authenticated endpoints, POST /api/forecast
+(the forecast keys only) and POST /api/settings (account, category,
+shared-cost and emergency-fund settings). Both need the edit key.
+Nothing is logged except errors.
 """
 import argparse
 import csv
@@ -2272,7 +2274,7 @@ def fetch_sources(config):
 
 
 # --------------------------------------------------------------------------
-# S&P 500 (Stooq, lazy — never during the model build)
+# S&P 500 (Yahoo first, Stooq fallback; lazy — never during the model build)
 # --------------------------------------------------------------------------
 
 _spx_cache = {"at": 0.0, "closes": None}
@@ -2753,7 +2755,7 @@ def benchmark_projection(period, model, spx=None):
 
     `spx` is the cached/fetched S&P 500 closes (list of {date, close});
     when None it is fetched lazily here. Independent of the model build:
-    a Stooq outage returns available=false, never a broken chart.
+    a failure of both providers returns available=false, never a broken chart.
     """
     history = model.get("history") or []
     if spx is None:
