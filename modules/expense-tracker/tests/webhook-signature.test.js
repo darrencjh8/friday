@@ -7,10 +7,12 @@ import { webhookSignatureHeaders } from "../src/learning-notify.js";
 describe("webhookSignatureHeaders", () => {
     it("signs '<timestamp>.<body>' with an epoch-seconds timestamp, keeping V1 alongside", () => {
         const body = JSON.stringify({ message: "hello" });
-        const headers = webhookSignatureHeaders("sekret", body, 1796609001500);
-        expect(headers["X-Webhook-Timestamp"]).toBe("1796609001");
+        const now = Date.UTC(2026, 11, 7, 1, 2, 3) + 500; // sub-second part is dropped
+        const seconds = String(Date.UTC(2026, 11, 7, 1, 2, 3) / 1000);
+        const headers = webhookSignatureHeaders("sekret", body, now);
+        expect(headers["X-Webhook-Timestamp"]).toBe(seconds);
         expect(headers["X-Webhook-Signature-V2"]).toBe(
-            createHmac("sha256", "sekret").update(`1796609001.${body}`).digest("hex"),
+            createHmac("sha256", "sekret").update(`${seconds}.${body}`).digest("hex"),
         );
         expect(headers["X-Webhook-Signature"]).toBe(createHmac("sha256", "sekret").update(body).digest("hex"));
     });
