@@ -151,6 +151,44 @@ jobs:
       # The app icon is Friday's launcher icon, never committed (persona media).
       - name: Icons
         run: npx --yes "$TAURI_CLI" icon ../../web/dist/icons/nova-default-512.png -o icons
+      # The sparse share-target package (hermes-dots #225): an empty signed
+      # .msix carrying only the manifest + icons, giving the unpackaged app
+      # package identity so Windows lists Friday as a Share Target. The
+      # manifest lives in the hermes-dots repo
+      # (desktop/src-tauri/share-target/AppxManifest.xml); its icons are
+      # staged here from the generated bundle icons, never committed.
+      # MakeAppx is NOT on PATH on the runner: locate it under Windows Kits.
+      - name: Share target package
+        run: |
+          export MSYS2_ARG_CONV_EXCL="*"
+          mkdir -p share-target/Assets ../../dist-desktop
+          cp icons/icon.png share-target/Assets/StoreLogo.png
+          cp icons/128x128.png share-target/Assets/Square150x150Logo.png
+          cp icons/32x32.png share-target/Assets/Square44x44Logo.png
+          kits=(/c/Program\ Files\ \(x86\)/Windows\ Kits/10/bin/*/x64/makeappx.exe)
+          makeappx="${kits[0]}"
+          [ -x "$makeappx" ] || { echo "makeappx.exe not found under Windows Kits" >&2; exit 1; }
+          "$makeappx" pack /d share-target /p ../../dist-desktop/Friday-share-target.msix /nv
+      # Signed in CI (owner, 7 Dec 2026: signing happens in GitHub CI, not
+      # on the host). The PFX + password come from GitHub secrets
+      # (FRIDAY_MSIX_CERT_PFX, base64 PFX; FRIDAY_MSIX_CERT_PASSWORD); the
+      # cert subject must be exactly CN=Friday to match the manifest
+      # Publisher, and the same cert must be installed to Trusted People
+      # on the host for registration to succeed.
+      - name: Sign share target package
+        env:
+          MSIX_CERT_PFX: ${{ secrets.FRIDAY_MSIX_CERT_PFX }}
+          MSIX_CERT_PASSWORD: ${{ secrets.FRIDAY_MSIX_CERT_PASSWORD }}
+        run: |
+          export MSYS2_ARG_CONV_EXCL="*"
+          [ -n "$MSIX_CERT_PFX" ] || { echo "FRIDAY_MSIX_CERT_PFX secret is not set" >&2; exit 1; }
+          pfx="$RUNNER_TEMP/friday-msix.pfx"
+          printf '%s' "$MSIX_CERT_PFX" | base64 -d > "$pfx"
+          kits=(/c/Program\ Files\ \(x86\)/Windows\ Kits/10/bin/*/x64/signtool.exe)
+          signtool="${kits[0]}"
+          [ -x "$signtool" ] || { echo "signtool.exe not found under Windows Kits" >&2; exit 1; }
+          "$signtool" sign /f "$pfx" /p "$MSIX_CERT_PASSWORD" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ../../dist-desktop/Friday-share-target.msix
+          rm -f "$pfx"
       # The voice installer (desktop/voice) ships uv, which fetches Python,
       # PyTorch and the speech models on the user's PC into the folder they
       # choose. Pinned and checked here; never committed.
