@@ -159,7 +159,7 @@ Never run `modules/deploy.sh` (or `git pull`) manually on this host. Without `--
 | `wiki-due-reminders` | `15 8 * * *` (daily 08:15) | Wiki due-date reminders |
 | `memory-approve-queue` | `0 8 * * *` (daily 08:00) | Drain the memory write-approval queue |
 | `ops-log-issues` | `30 18 * * *` (daily 18:30) | Daily log issue triage (artifact-only workdir) |
-| `wiki-repo-docs` | `30 3 * * 1` (Mondays 03:30) | Wiki repo docs refresh |
+| `wiki-repo-docs` | `30 3 * * *` (daily 03:30) | Wiki repo docs refresh |
 | `wiki-finance-refresh` | `0 4 * * 1` (Mondays 04:00) | Wiki finance refresh |
 | `memory-compact` | `30 7 * * *` (daily 07:30) | Daily merge of duplicate MEMORY.md / USER.md entries under their caps |
 | `memory-mnemosyne-forget` | `30 2 * * 0` (Sun 02:30) | Forget superseded, expired and noise Mnemosyne rows (archived 30 days) |
