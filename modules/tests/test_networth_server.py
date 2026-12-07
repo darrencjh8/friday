@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from http.server import HTTPServer
@@ -2634,3 +2635,114 @@ class MirrorFxToleranceTests(unittest.TestCase):
         m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]})
         self.assertFalse(rows[0]["mirror"]["fx"])
         self.assertFalse(rows[0]["mirror"]["ok"])   # 250 of 10250 is 2.4%
+
+
+ECB_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01"
+    xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
+  <Cube>
+    <Cube time="2026-12-04">
+      <Cube currency="USD" rate="1.0800"/>
+      <Cube currency="MYR" rate="4.5000"/>
+      <Cube currency="SGD" rate="1.4000"/>
+    </Cube>
+  </Cube>
+</gesmes:Envelope>"""
+
+
+class EcbFxTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+
+    def test_ecb_cross_rate_maths(self):
+        rates, as_of = self.m._parse_ecb_rates(ECB_XML)
+        self.assertEqual(as_of, "2026-12-04")
+        self.assertAlmostEqual(rates["USD"], 1.4000 / 1.0800, places=4)
+        self.assertAlmostEqual(rates["MYR"], 1.4000 / 4.5000, places=4)
+        self.assertAlmostEqual(rates["EUR"], 1.4000, places=4)
+        self.assertAlmostEqual(rates["SGD"], 1.0, places=4)
+
+    def test_ecb_rates_used_in_model(self):
+        ecb = self.m._parse_ecb_rates(ECB_XML)
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, ecb=ecb)
+        self.assertEqual(model["fx_as_of"], "2026-12-04")
+        # ECB wins over fx_rates_used (USD 1.3 / MYR 0.3).
+        self.assertAlmostEqual(model["fx"]["USD"], 1.4000 / 1.0800,
+                               places=4)
+        self.assertAlmostEqual(model["fx"]["MYR"], 1.4000 / 4.5000,
+                               places=4)
+        held = {h["ticker"]: h for h in
+                self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                   TODAY, ecb=ecb)[1]
+                ["pp-portfolio:Broker B"]["holdings"]}
+        self.assertAlmostEqual(held["AAA"]["value_sgd"],
+                               100.0 * 1.4000 / 1.0800, places=2)
+        self.assertAlmostEqual(held["BBB"]["value_sgd"],
+                               1000.0 * 1.4000 / 4.5000, places=2)
+
+    def test_ecb_missing_currency_falls_back(self):
+        status = json.loads(json.dumps(PP_STATUS))
+        status["summary"]["fx_rates_used"]["ZZZ"] = 2.0
+        status["holdings"].append(
+            {"ticker": "CCC", "currency": "ZZZ", "market_value": 50.0,
+             "price_date": "2026-03-14",
+             "by_portfolio": [{"portfolio_name": "Broker B", "shares": 1,
+                               "market_value": 50.0}]})
+        status["holdings"].append(
+            {"ticker": "DDD", "currency": "QQQ", "market_value": 10.0,
+             "price_date": "2026-03-14",
+             "by_portfolio": [{"portfolio_name": "Broker B", "shares": 1,
+                               "market_value": 10.0}]})
+        ecb = self.m._parse_ecb_rates(ECB_XML)
+        model, _ = self.m.build_model(CONFIG, actual_data(), status,
+                                      TODAY, ecb=ecb)
+        self.assertEqual(model["fx_as_of"], "2026-12-04")
+        self.assertAlmostEqual(model["fx"]["ZZZ"], 2.0, places=4)
+        held = {h["ticker"]: h for h in
+                self.m.build_model(CONFIG, actual_data(), status,
+                                   TODAY, ecb=ecb)[1]
+                ["pp-portfolio:Broker B"]["holdings"]}
+        self.assertAlmostEqual(held["CCC"]["value_sgd"], 100.0, places=2)
+        self.assertTrue(any("QQQ" in e for e in model["errors"]))
+
+    def test_ecb_down_falls_back(self):
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, ecb=None)
+        self.assertIsNone(model["fx_as_of"])
+        self.assertAlmostEqual(model["fx"]["USD"], 1.3, places=4)
+        self.assertAlmostEqual(model["fx"]["MYR"], 0.3, places=4)
+        with unittest.mock.patch(
+                "urllib.request.urlopen",
+                side_effect=urllib.error.URLError("down")):
+            self.assertIsNone(self.m.fetch_ecb_rates())
+
+    def test_ecb_malformed_feed_returns_none(self):
+        self.assertIsNone(self.m._parse_ecb_rates("not xml at all"))
+        no_sgd = ECB_XML.replace(
+            '      <Cube currency="SGD" rate="1.4000"/>\n', "")
+        self.assertIsNone(self.m._parse_ecb_rates(no_sgd))
+
+    def test_ecb_cache(self):
+        calls = []
+
+        def fake_fetch():
+            calls.append(1)
+            return ({"USD": 1.29}, "2026-12-04")
+
+        self.m.fetch_ecb_rates = fake_fetch
+        day = dt.date(2026, 12, 7)
+        first = self.m.get_ecb_rates(day)
+        second = self.m.get_ecb_rates(day)
+        self.assertEqual(first, ({"USD": 1.29}, "2026-12-04"))
+        self.assertEqual(second, first)
+        self.assertEqual(len(calls), 1)  # success cached per day
+
+        def failing_fetch():
+            calls.append(1)
+            return None
+
+        self.m.fetch_ecb_rates = failing_fetch
+        self.assertIsNone(self.m.get_ecb_rates(dt.date(2026, 12, 8)))
+        self.assertIsNone(self.m.get_ecb_rates(dt.date(2026, 12, 8)))
+        self.assertEqual(len(calls), 3)  # failure not cached: retried
