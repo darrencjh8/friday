@@ -154,6 +154,9 @@ class SyncScriptTests(unittest.TestCase):
         self.assertIn("recovered", alerts[1])
         for alert in alerts:
             self.assertIn("X-Webhook-Signature: feedface", alert)
+            # V2 (the gateway rejects body-only V1): a timestamp header and the V2 signature.
+            self.assertRegex(alert, r"X-Webhook-Timestamp: \d{10}")
+            self.assertIn("X-Webhook-Signature-V2: feedface", alert)
             self.assertTrue(alert.endswith("http://hermes:8644/webhooks/notify"))
         self.assertIn("failed (10 in a row)", out)
         self.assertIn("connection refused", out)

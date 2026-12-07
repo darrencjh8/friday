@@ -27,6 +27,7 @@ import {
 import { merchantKey, searchMerchant } from "./merchant-search.js";
 import { PendingLearning, incomingKey } from "./learning.js";
 import { composeNotes } from "./transaction-notes.js";
+import { webhookSignatureHeaders } from "./learning-notify.js";
 import { logger, getLogger, redactSensitive } from "./logging.js";
 
 const RETRYABLE_NOTIFY_ERROR_CODES = new Set([
@@ -2157,18 +2158,11 @@ export class ToolRegistry {
     const url = `${this._config.notifyUrl}`;
     const body = JSON.stringify({ message });
     const headers = { "Content-Type": "application/json" };
-    // Replay note (#665): this signature covers the body alone, with no
-    // timestamp and no nonce, so a captured request stays valid forever. The
-    // verifier is the upstream Hermes gateway, which recomputes the HMAC over
-    // the raw body and enforces no freshness window, so signing anything else
-    // here silently breaks notify. Replay defence has to start at the gateway.
+    // Replay note (#665): the Hermes gateway now rejects the body-only V1
+    // signature as replayable and verifies V2 (HMAC of "<timestamp>.<body>"
+    // inside a freshness window), so both are sent; V2 wins when present.
     if (this._config.notifySecret) {
-      const crypto = await import("crypto");
-      const sig = crypto
-        .createHmac("sha256", this._config.notifySecret)
-        .update(body)
-        .digest("hex");
-      headers["X-Webhook-Signature"] = sig;
+      Object.assign(headers, webhookSignatureHeaders(this._config.notifySecret, body));
     }
     let r;
     for (let attempt = 0; attempt < 2; attempt++) {

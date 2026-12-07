@@ -134,6 +134,10 @@ describe("sending an offer (#723)", () => {
         const { url, headers, raw, body } = sent[0];
         expect(url).toBe(OFFER_URL);
         expect(headers["X-Webhook-Signature"]).toBe(createHmac("sha256", SECRET).update(raw).digest("hex"));
+        // The Hermes gateway rejects body-only V1: V2 signs "<timestamp>.<body>".
+        const ts = headers["X-Webhook-Timestamp"];
+        expect(Math.abs(Date.now() / 1000 - Number(ts))).toBeLessThan(5);
+        expect(headers["X-Webhook-Signature-V2"]).toBe(createHmac("sha256", SECRET).update(`${ts}.${raw}`).digest("hex"));
         expect(Object.keys(body)).toEqual(["message"]);
         expect(body.message).toContain("360 SAVE BONUS");
         expect(body.message).toContain("Bank Interest");
