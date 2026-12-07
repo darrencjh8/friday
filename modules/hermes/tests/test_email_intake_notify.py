@@ -391,6 +391,12 @@ class WebhookSenderTest(unittest.TestCase):
         self.assertEqual(json.loads(data), {"message": "hello"})
         self.assertEqual(headers["X-Webhook-Signature"],
                          hmac.new(b"sekret", data, hashlib.sha256).hexdigest())
+        # The gateway rejects body-only V1; V2 signs "<timestamp>.<body>" with a fresh timestamp.
+        import time
+        timestamp = headers["X-Webhook-Timestamp"]
+        self.assertLessEqual(abs(time.time() - int(timestamp)), 5)
+        self.assertEqual(headers["X-Webhook-Signature-V2"],
+                         hmac.new(b"sekret", timestamp.encode() + b"." + data, hashlib.sha256).hexdigest())
         self.assertNotIn("X-Request-ID", headers)
 
     def test_request_id_header_lets_the_gateway_drop_a_retried_duplicate(self):

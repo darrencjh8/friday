@@ -153,6 +153,15 @@ describe("a budget the library closed after download (issue #799)", () => {
                 .update(init.body)
                 .digest("hex"),
         );
+        // The Hermes gateway rejects body-only V1: V2 signs "<timestamp>.<body>".
+        const ts = init.headers["X-Webhook-Timestamp"];
+        expect(Math.abs(Date.now() / 1000 - Number(ts))).toBeLessThan(5);
+        expect(init.headers["X-Webhook-Signature-V2"]).toBe(
+            crypto
+                .createHmac("sha256", "test-secret")
+                .update(`${ts}.${init.body}`)
+                .digest("hex"),
+        );
 
         // A second failing request must not warn again for the same pair.
         await accounts(

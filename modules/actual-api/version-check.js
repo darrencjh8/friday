@@ -43,9 +43,18 @@ async function notifyOnce(message) {
         const headers = { "Content-Type": "application/json" };
         const secret = process.env.HERMES_WEBHOOK_SECRET;
         if (secret) {
+            // The Hermes gateway rejects body-only HMAC (V1) as replayable and verifies
+            // V2: HMAC of "<timestamp>.<body>" with X-Webhook-Timestamp. V1 stays for
+            // older receivers; the gateway uses V2 when both are present.
+            const timestamp = String(Math.floor(Date.now() / 1000));
             headers["X-Webhook-Signature"] = crypto
                 .createHmac("sha256", secret)
                 .update(body)
+                .digest("hex");
+            headers["X-Webhook-Timestamp"] = timestamp;
+            headers["X-Webhook-Signature-V2"] = crypto
+                .createHmac("sha256", secret)
+                .update(`${timestamp}.${body}`)
                 .digest("hex");
         }
         await fetch(url, { method: "POST", headers, body });

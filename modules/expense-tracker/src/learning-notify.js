@@ -43,6 +43,20 @@ export function offerSubject(offer) {
     return `"${offer.descriptor}"${from} as ${offer.payee}${category}`;
 }
 
+/**
+ * Hermes webhook signature headers. The gateway rejects body-only HMAC (V1) as replayable and
+ * verifies V2: hex HMAC-SHA256 of "<timestamp>.<body>" with X-Webhook-Timestamp (epoch seconds).
+ * V1 is kept alongside for older receivers; the gateway uses V2 when both are present.
+ */
+export function webhookSignatureHeaders(secret, body, now = Date.now()) {
+    const timestamp = String(Math.floor(now / 1000));
+    return {
+        "X-Webhook-Signature": createHmac("sha256", secret).update(body).digest("hex"),
+        "X-Webhook-Timestamp": timestamp,
+        "X-Webhook-Signature-V2": createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex"),
+    };
+}
+
 export class LearningNotifier {
     /** `url` is the learning-offer webhook; `secret` signs the body like notify_user does. */
     constructor({ url, secret, fetchFn = fetch }) {
@@ -59,10 +73,7 @@ export class LearningNotifier {
         });
         const response = await this._fetch(this._url, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Webhook-Signature": createHmac("sha256", this._secret).update(body).digest("hex"),
-            },
+            headers: { "Content-Type": "application/json", ...webhookSignatureHeaders(this._secret, body) },
             body,
         });
         if (!response.ok) throw new Error(`learning-offer webhook failed: HTTP ${response.status}`);

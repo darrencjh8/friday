@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -142,9 +143,15 @@ class WebhookSender:
         message's journal key goes out as X-Request-ID: the gateway drops a repeat of
         the same id within its idempotency window (one hour, in memory)."""
         data = json.dumps({"message": text}).encode()
-        # The gateway recomputes the HMAC over the raw body (see notify_user in expense-tracker).
-        signature = hmac.new(self._secret.encode(), data, hashlib.sha256).hexdigest()
-        headers = {"X-Webhook-Signature": signature}
+        # The gateway rejects body-only HMAC (V1) as replayable: sign "<timestamp>.<body>" (V2)
+        # with the timestamp header. V1 stays alongside for older receivers; V2 wins when present.
+        timestamp = str(int(time.time()))
+        headers = {
+            "X-Webhook-Signature": hmac.new(self._secret.encode(), data, hashlib.sha256).hexdigest(),
+            "X-Webhook-Timestamp": timestamp,
+            "X-Webhook-Signature-V2": hmac.new(self._secret.encode(), timestamp.encode() + b"." + data,
+                                               hashlib.sha256).hexdigest(),
+        }
         if request_id is not None:
             headers["X-Request-ID"] = f"email-intake:{request_id}"
         try:

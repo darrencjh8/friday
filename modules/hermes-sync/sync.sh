@@ -119,8 +119,12 @@ notify() {
   body="{\"message\":\"$1\"}"
   set --
   if [ -n "${HERMES_WEBHOOK_SECRET:-}" ]; then
+    # The Hermes gateway rejects body-only HMAC (V1) as replayable and verifies V2:
+    # HMAC of "<timestamp>.<body>" with X-Webhook-Timestamp. Both are sent; V2 wins.
     sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$HERMES_WEBHOOK_SECRET" | sed 's/^.*= //')
-    set -- -H "X-Webhook-Signature: $sig"
+    ts=$(date +%s)
+    sig2=$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$HERMES_WEBHOOK_SECRET" | sed 's/^.*= //')
+    set -- -H "X-Webhook-Signature: $sig" -H "X-Webhook-Timestamp: $ts" -H "X-Webhook-Signature-V2: $sig2"
   fi
   curl -fsS -m 10 -H "Content-Type: application/json" "$@" -d "$body" "$NOTIFY_URL" >/dev/null \
     || log "alert not delivered"
