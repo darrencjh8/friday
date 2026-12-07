@@ -100,6 +100,7 @@ import time
 import traceback
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zlib
 try:
     from zoneinfo import ZoneInfo
@@ -166,6 +167,7 @@ WEB_DIR = os.environ.get("NETWORTH_WEB_DIR", "/opt/hermes-defaults/networth-web"
 TZ_NAME = os.environ.get("NETWORTH_TZ", "Asia/Singapore")
 YAHOO_SPX_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
                  "?range=10y&interval=1d")
+ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 GROUPS_ALL = ["Cash", "Investments", "Retirement", "Other assets",
               "Credit cards", "Loans"]
 REFRESH_MODES = ("statement", "manual", "auto")
@@ -399,6 +401,75 @@ def to_sgd(values, rates):
             continue
         total += (amount or 0.0) * rate
     return total, missing
+
+
+ECB_NS = "http://www.ecb.int/vocabulary/2002-08-01/eurofxref"
+
+
+def _parse_ecb_rates(text):
+    """Parse the ECB eurofxref feed -> ({currency: SGD-per-unit}, date).
+
+    Crosses every currency through EUR: X -> SGD = SGD-per-EUR / X-per-EUR.
+    EUR itself is SGD-per-EUR; SGD is 1.0. Returns None when the feed is
+    malformed, has no reference date, or has no SGD rate (no anchor).
+    A single currency with an unparsable or non-positive rate is skipped;
+    it falls back per currency.
+    """
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    ns = {"e": ECB_NS}
+    cube = root.find(".//e:Cube[@time]", ns)
+    if cube is None:
+        return None
+    as_of = cube.get("time")
+    if not as_of:
+        return None
+    per_eur = {}
+    for child in cube.findall("e:Cube", ns):
+        code = child.get("currency")
+        try:
+            rate = float(child.get("rate"))
+        except (TypeError, ValueError):
+            continue
+        if not code or rate <= 0:
+            continue
+        per_eur[code] = rate
+    sgd_per_eur = per_eur.get("SGD")
+    if not sgd_per_eur:
+        return None
+    rates = {"EUR": sgd_per_eur, "SGD": 1.0}
+    for code, rate in per_eur.items():
+        rates[code] = sgd_per_eur / rate
+    return rates, as_of
+
+
+def fetch_ecb_rates():
+    """Fetch ECB reference rates; None on any failure (never raises)."""
+    try:
+        with urllib.request.urlopen(ECB_URL, timeout=10) as resp:
+            return _parse_ecb_rates(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - rebuild must never fail on FX
+        sys.stderr.write("networth: ECB rates unavailable: %s\n"
+                         % type(exc).__name__)
+        return None
+
+
+_ecb_cache = {}
+
+
+def get_ecb_rates(today):
+    """(rates, as_of) for `today`, fetching at most once per day.
+
+    Only a successful fetch is cached; a failure retries on the next call.
+    """
+    if today in _ecb_cache:
+        return _ecb_cache[today]
+    result = fetch_ecb_rates()
+    if result is not None:
+        _ecb_cache[today] = result
+    return result
 
 
 def default_group(row):
@@ -1609,12 +1680,15 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
 
 
 def build_model(config, actual_data, pp_status, today, errors=(),
-                wiki_text=None):
+                wiki_text=None, ecb=None):
     """Combine both sources into (overview model, per-account details).
 
     actual_data: [(budget, currency, accounts, transactions, payees,
                    categories?)]
     pp_status: pp-status response or None when unavailable.
+    ecb: (rates, as_of) from get_ecb_rates, or None; when given, the ECB
+    rates overlay the merged rates and model["fx_as_of"] is the ECB
+    reference date, else model["fx_as_of"] is None.
     """
     fresh_days = int(config.get("fresh_days", 30))
     stale_days = int(config.get("stale_days", 90))
@@ -1632,6 +1706,10 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     rates = dict((pp_status or {}).get("summary", {}).get("fx_rates_used")
                  or {})
     rates.update(config.get("fx_fallback", {}))
+    fx_as_of = None
+    if ecb is not None:
+        rates.update(ecb[0])
+        fx_as_of = ecb[1]
     errors = list(errors)
     rows, details, month_labels = [], {}, []
     ledger, budgets = [], []
@@ -1798,6 +1876,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "mirrors": config.get("mirrors") or {},
         "checked": config.get("checked") or {},
         "fx": rates,
+        "fx_as_of": fx_as_of,
         "configured": bool(config),
         "complete": pp_status is not None and not errors,
         "errors": errors,
@@ -2438,7 +2517,8 @@ def _do_rebuild(now, raw=None):
     except OSError:
         wiki_text = None
     model, details = build_model(config, actual_data, pp,
-                                 today_local(), errors, wiki_text)
+                                 today_local(), errors, wiki_text,
+                                 ecb=get_ecb_rates(today_local()))
     spending = details.pop("__spending__", None)
     try:
         history = record_snapshot(HISTORY, model)

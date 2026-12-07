@@ -1643,7 +1643,7 @@ async function viewChecks(view) {
     ${n.checks.some((c) => !c.ok) ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
       <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}
     <h3 class="section-title">Exchange rates</h3>
-    <section class="card"><dl class="kv">${Object.entries(n.fx || {}).filter(([c]) => c !== "SGD").map(([c, v]) => `<dt>1 ${esc(c)}</dt><dd>S$${(+v).toFixed(4)}</dd>`).join("")}</dl></section>`;
+    <section class="card"><dl class="kv">${Object.entries(n.fx || {}).filter(([c]) => c !== "SGD").map(([c, v]) => `<dt>1 ${esc(c)}</dt><dd>S$${(+v).toFixed(4)}</dd>`).join("")}</dl><p class="tiny muted" style="margin:8px 4px 0">${n.fx_as_of ? `ECB rates as of ${esc(fmtDate(n.fx_as_of, true))}` : "Fallback rates (ECB unavailable)"}</p></section>`;
   if ($("#fixAll")) $("#fixAll").onclick = () => shareToFriday(mismatchPrompt());
 }
 
