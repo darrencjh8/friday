@@ -180,6 +180,7 @@ jobs:
           MSIX_CERT_PFX: ${{ secrets.FRIDAY_MSIX_CERT_PFX }}
           MSIX_CERT_PASSWORD: ${{ secrets.FRIDAY_MSIX_CERT_PASSWORD }}
         run: |
+          export MSYS2_ARG_CONV_EXCL="*"
           [ -n "$MSIX_CERT_PFX" ] || { echo "FRIDAY_MSIX_CERT_PFX secret is not set" >&2; exit 1; }
           pfx="$RUNNER_TEMP/friday-msix.pfx"
           printf '%s' "$MSIX_CERT_PFX" | base64 -d > "$pfx"
