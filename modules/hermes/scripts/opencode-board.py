@@ -64,6 +64,7 @@ SOURCES = ("router", "cron", "actual-balances")
 REPO_TRAILER = re.compile(r"(?im)^repo:\s*([A-Za-z0-9_./-]+)\s*$")
 DATA_TRAILER = re.compile(r"(?im)^prod-data:\s*([A-Za-z0-9_,\s-]+)\s*$")
 REPLY = re.compile(r"^\s*REPLY\s*:", re.IGNORECASE | re.MULTILINE)
+BLOCKED_RE = re.compile(r"(?im)^BLOCKED\s*:", re.MULTILINE)
 PR_URL_RE = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)", re.IGNORECASE)
 APPROVAL_RE = re.compile(r"(?im)^Opencode approved at ([0-9a-f]{40})\s*$")
 REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
@@ -106,7 +107,10 @@ FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
           "then the pages your task touches — and build on what it records; "
           "cite the pages you used. When finished, end "
           "with a line starting \"REPLY:\" followed by the short result "
-          "summary for the board. Keep personal details out of the REPLY "
+          "summary for the board. If you are blocked with no way forward, end "
+          "with a line starting \"BLOCKED:\" followed by what you need instead "
+          "— a BLOCKED reply keeps the issue open and alerts the owner. "
+          "Keep personal details out of the REPLY "
           "lines: no names, amounts, account numbers or addresses.\n"
           "<!-- agent:opencode -->")
 
@@ -336,6 +340,18 @@ def deliver_reply(run, issue, reply):
            f"Rephrase without personal details and end with a REPLY: line.{dropped}\n{MARKER}")
         return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
     text = reply or "(The opencode session finished without a REPLY: line.)"
+    if BLOCKED_RE.search(reply or ""):
+        # A blocked session stays open: the owner (or the next handoff) must
+        # act. Mirror gemini-board: needs-darren plus in-review, one Dots
+        # line, never a close.
+        text = BLOCKED_RE.sub("", reply).strip() or "(blocked, no reason given)"
+        gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+           f"Opencode blocked: {text}{dropped}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
+        relabel(run, number, add=["needs-darren", "status:in-review"],
+                remove=[name for name in ("status:in-progress", "status:ready")
+                        if name in issue["labels"]])
+        first = text.splitlines()[0][:150] if text else "see the issue"
+        return f"Opencode is blocked on friday-persona#{number}: {first}"
     if approval:
         text += f"\n\nOpencode approved at {approval}"
     gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
@@ -368,11 +384,22 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     lines = []
 
     # Replies first, so an issue answered and reopened in one run is not re-sent.
+    # A ready issue with a mapping is stale (sends finish by moving off
+    # ready): drop the mapping without reposting and let the sends loop
+    # start a fresh session with the current body in this same run.
     for number, session_id in sorted(state.items(), key=lambda kv: int(kv[0])):
         if number.isdigit() and int(number) in issues:
+            if "status:ready" in issues[int(number)]["labels"]:
+                del state[number]
+                if persist:
+                    save_state(state)
+                continue
             reply, done = sessions.read(session_id)
             if done:
                 line = deliver_reply(run, issues[int(number)], parse_reply(reply))
+                del state[number]
+                if persist:
+                    save_state(state)
                 if line:
                     lines.append(line)
 
