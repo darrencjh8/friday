@@ -87,6 +87,8 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertEqual(repo, "friday")
         self.assertIn("Fix test", task)
         self.assertIn("<!-- agent:opencode -->", task)
+        self.assertIn("hermes-wiki", task)
+        self.assertIn("index.md", task)
         self.assertIn("Opencode picked this up", gh.made("comment")[0][-1])
         edit = gh.made("edit")[0]
         self.assertIn("status:in-progress", edit)
