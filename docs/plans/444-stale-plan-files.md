@@ -1,9 +1,9 @@
 # Plan: delete 2 stale plan files older than 7 days (friday #444)
 
 QUESTIONS
-q: The plan file move-runtime-to-laptop.md is referenced by live docs as the home of the rollback procedure — delete the references, or move the rollback? | a: Move the Rollback section into docs/operations.md (the durable home for deploy/runbook material) and update the four referencing spots (DEPLOY.md, README.md, docs/operations.md, .github/workflows/migrate-hermes.yml header comment) to point there; then delete the plan file. Verified: the rollback is 3 steps, all still valid against the merged #343 work.
+q: The plan file move-runtime-to-laptop.md is referenced by live docs as the home of the rollback procedure — delete the references, or move the rollback? | a: Move the Rollback section (lines 83-89, including the trailing warning line) into docs/operations.md (the durable home for deploy/runbook material) and update the referencing spots (DEPLOY.md, README.md, docs/operations.md, the two test docstrings) to point there; then delete the plan file. The .github/workflows/migrate-hermes.yml header comment is NOT edited in the pushed commit — the friday-maintainer App cannot push workflow files, so that one-line edit goes out as a hand-apply patch for Darren (same route as the stale-plan-scan workflow itself). Verified: the rollback is 3 steps plus the warning, all still valid against the merged #343 work.
 q: friday-persona #20 (transferred #220) is still OPEN — does deleting the 220 plan file strand it? | a: No. The plan file is the code-side plan for Phase 1-2 only; its work merged in PR #223 on 2026-11-13. #20 stays open for the broader auto-evolving-personality work, and the plan blob remains in git history so past approvals stay verifiable. The scan listed the file because friday #220 no longer resolves via the API after the transfer.
-q: Does anything else read the two plan files at runtime or in CI? | a: No. Grep finds no code or test references. Only the four prose references to move-runtime-to-laptop.md listed above, and none to 220-persona-restore.md. The stale-plan scan workflow only lists files, never deletes.
+q: Does anything else read the two plan files at runtime or in CI? | a: No. Grep finds no code references. The only readers are prose: four doc/workflow spots plus two test-file docstrings (modules/tests/test_deploy_hermes_runner.py:1 and modules/tests/test_hermes_sync.py:1), all covered in Changes step 4. The stale-plan scan workflow only lists files, never deletes.
 q: Scope — delete only the two files listed in #444? | a: Yes. The scan's exempt list (185, 695, hermes-deepseek-flash-routing, hermes-v0217-upgrade, litellm-account-pool-fallbacks, pr-654-transfer-fix-review-findings) and every other stale file are out of scope; do not touch the scan workflow itself (friday-persona #32 owns its move, pending Claude's return 11 Dec).
 
 ## Goal
@@ -11,8 +11,9 @@ q: Scope — delete only the two files listed in #444? | a: Yes. The scan's exem
 Remove the two stale dev-loop plan files named in friday #444, both last
 touched more than 7 days ago, without breaking the live references to one
 of them. After this change `docs/plans/` no longer carries either file, the
-Hermes-back-to-server rollback stays documented in a durable home, and no
-live doc points at a deleted path.
+Hermes-back-to-server rollback stays documented in a durable home, and the
+only remaining pointer at a deleted path is the one-line workflow header
+comment, handed to Darren as a hand-apply patch (step 6).
 
 ## Fact-checks (verified 2026-12-08 in the plan worktree at HEAD 480d8f7, origin/main)
 
@@ -34,8 +35,9 @@ live doc points at a deleted path.
   `HERMES_TARGET` defaults to `friday-laptop`. The file is a legacy plan
   (no number in its name, no matching friday issue) — the scan listed it
   on age alone, as #444 says to confirm before deleting.
-- The plan file is still referenced by live prose in exactly four places,
-  all pointing at it for the rollback procedure:
+- The plan file is still referenced by live prose in exactly six places,
+  all pointing at it for the rollback procedure (verified by an
+  unfiltered `grep -rn 'move-runtime-to-laptop'` over the whole tree):
   - `.github/workflows/migrate-hermes.yml:4` (header comment: "cutover in
     docs/plans/move-runtime-to-laptop.md (to-laptop) and its rollback")
   - `DEPLOY.md:60` ("See `docs/plans/move-runtime-to-laptop.md`.")
@@ -43,7 +45,16 @@ live doc points at a deleted path.
   - `docs/operations.md:26` ("To move hermes back to the server, follow
     Rollback in `docs/plans/move-runtime-to-laptop.md`.") and
     `docs/operations.md:35` ("See `docs/plans/move-runtime-to-laptop.md`.")
-  Deleting the file without moving the rollback would leave a dead link
+  - `modules/tests/test_deploy_hermes_runner.py:1` (module docstring:
+    "deploy.yml can deploy hermes to its own runner
+    (docs/plans/move-runtime-to-laptop.md)")
+  - `modules/tests/test_hermes_sync.py:1` (module docstring:
+    "hermes-sync: the server <-> laptop folder sync
+    (move-runtime-to-laptop.md, change 4)")
+  The workflow header comment is a workflow file, so the App cannot push
+  an edit to it (see Changes step 6); the other five are fixed in the
+  pushed commit.
+  Deleting the file without moving the rollback would leave dead links
   and remove the only documented way back to the server.
 - The scan's rule (`.github/workflows/stale-plan-scan.yml`, read only):
   last `git log` touch older than 7 days, minus a 6-file exempt list,
@@ -63,34 +74,58 @@ live doc points at a deleted path.
 1. Delete `docs/plans/220-persona-restore.md` (`git rm`). Nothing
    references it; its implementing PR is merged and the code is live.
 2. Move the `## Rollback` section of
-   `docs/plans/move-runtime-to-laptop.md` (3 steps, verbatim) into
+   `docs/plans/move-runtime-to-laptop.md` — lines 83-89, the three
+   numbered steps plus the trailing warning line ("Skipping step 1 loses
+   everything Friday did on the laptop since cutover.") — verbatim into
    `docs/operations.md`, under the existing Hermes deploy-target
    paragraph, as a `### Rollback: move Hermes back to the server`
    subsection. No wording changes — the steps are still valid against
    the merged #343 work.
 3. Delete `docs/plans/move-runtime-to-laptop.md` (`git rm`).
-4. Update the four referencing spots to the new home:
-   - `.github/workflows/migrate-hermes.yml` header comment: point at the
-     rollback subsection in `docs/operations.md`.
+4. Update the five referencing spots the pushed commit can touch:
    - `DEPLOY.md:60`: point at `docs/operations.md`.
    - `README.md:200`: point at `docs/operations.md`.
    - `docs/operations.md:26` and `:35`: point at the new subsection in
      the same file.
-   Workflow files are prose-comment edits only; the workflow itself is
-   untouched (the App cannot push workflow files, and this change does
-   not need to).
+   - `modules/tests/test_deploy_hermes_runner.py:1`: repoint the
+     docstring to the rollback subsection in `docs/operations.md`.
+   - `modules/tests/test_hermes_sync.py:1`: drop the "(move-runtime-to-
+     laptop.md, change 4)" parenthetical — it is a provenance pointer to
+     a plan step, not needed by the test.
+   The docstring edits are prose only; no test logic changes.
 5. Commit as one commit: `chore(plans): delete 2 stale plan files older
-   than 7 days (fixes #444)`. PR body references #444; the PR is opened
-   with Darren (darrencjh8) as requested reviewer.
+   than 7 days (fixes #444)`. The commit touches no file under
+   `.github/workflows/` — the App cannot push workflow files, so the
+   workflow edit is deliberately out of this commit (step 6). PR body
+   references #444; the PR is opened with Darren (darrencjh8) as
+   requested reviewer.
+6. Hand-apply handover for the workflow header comment (not pushed, not
+   in the commit): the PR body carries a one-line patch for
+   `.github/workflows/migrate-hermes.yml:4` — reword to "cutover (see
+   Rollback in docs/operations.md) (to-laptop) and its rollback" — for
+   Darren to apply by hand after the PR merges, the same route the
+   stale-plan-scan workflow itself was applied by. Until he applies it,
+   that one comment still names the deleted path; the PR body says so
+   plainly.
 
 ## Verification (build phase)
 
 - `git status --porcelain` shows only the two deletions, the
-  operations.md addition, and the four reference edits — no other files.
-- `grep -rn 'docs/plans/move-runtime-to-laptop.md' .` (excluding `.git`)
-  returns nothing; same for `docs/plans/220-persona-restore.md`.
+  operations.md addition, the DEPLOY.md / README.md edits, and the two
+  test-docstring edits — no other files, and nothing under
+  `.github/workflows/`.
+- `grep -rn 'move-runtime-to-laptop' --exclude-dir=.git
+  --exclude-dir=.agents .` returns exactly one line: the
+  `.github/workflows/migrate-hermes.yml:4` header comment, which step 6
+  hands to Darren to apply by hand. `grep -rn
+  'docs/plans/220-persona-restore.md' --exclude-dir=.git
+  --exclude-dir=.agents .` returns nothing.
 - The moved rollback text in `docs/operations.md` matches the plan
-  file's `## Rollback` section verbatim (diff the two blocks).
+  file's `## Rollback` section lines 83-89 verbatim (diff the two
+  blocks, warning line included).
+- Run the two touched test files (`modules/tests/
+  test_deploy_hermes_runner.py`, `modules/tests/test_hermes_sync.py`);
+  both must pass unchanged — the docstring edits change no test logic.
 - Docs-only change: no production behaviour changes, so no RED control
   is owed (prose-only exception in the dev-loop skill) — the gate is a
   green check on the PR head, and the PR is presented only once all CI
