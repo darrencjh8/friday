@@ -14,7 +14,7 @@ metadata:
 
 `opencode serve` runs on the machine that runs Hermes (the laptop) as the systemd user service `opencode-serve`. The `opencode-host` CLI drives it over its API; the `opencode` binary is not in this container, so use this instead of `opencode run`.
 
-- Start a task: `opencode-host start <repo> "<task>"`. `<repo>` is a checkout under `/home/darren/workspace` on the host (`friday`, `codex-router`, `hermes-dots`) or an absolute host path. Write the task like a GitHub issue: goal, acceptance criteria, constraints. It prints the session id.
+- Start a task: `opencode-host start <repo> "<task>"`. `<repo>` is a checkout under `/home/darren/workspace` on the host (`friday`, `codex-router`, `hermes-dots`) or an absolute host path. Write the task like a GitHub issue: goal, acceptance criteria, constraints. The task prompt already tells opencode to read the llm-wiki first; say so explicitly for hand-written tasks too. It prints the session id.
 - Check on it: `opencode-host read <session-id>` prints `done` or `still working`, then the latest reply. Tasks take minutes; check back rather than polling in a tight loop.
 - Follow up: `opencode-host send <session-id> "<message>"`.
 - Recent sessions: `opencode-host list`.

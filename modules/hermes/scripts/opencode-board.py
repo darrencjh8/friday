@@ -100,7 +100,11 @@ def mint_bot_token():
 MONEY = re.compile(r"(?i)(?:S\$|\$|SGD|MYR|\bRM)\s?[0-9]")
 FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
           "context is attached as JSON under 'prod-data' (already sanitized; "
-          "do not paste secrets or credentials anywhere). When finished, end "
+          "do not paste secrets or credentials anywhere). Before any work, "
+          "read the shared llm-wiki at "
+          "/home/darren/workspace/claude/hermes-wiki — start at index.md, "
+          "then the pages your task touches — and build on what it records; "
+          "cite the pages you used. When finished, end "
           "with a line starting \"REPLY:\" followed by the short result "
           "summary for the board. Keep personal details out of the REPLY "
           "lines: no names, amounts, account numbers or addresses.\n"
