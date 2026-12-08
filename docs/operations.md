@@ -23,7 +23,15 @@ Production deploys are performed by `.github/workflows/deploy.yml` on a **self-h
 5. Runs `modules/deploy.sh --component ... --non-interactive --skip-build` with secrets and variables injected as environment.
 6. Records the deployed codex-router revision as a workflow artifact.
 
-The runner is the one labelled by the repository variable `DEPLOY_RUNNER_LABEL` (default `self-hosted`). When `HERMES_TARGET` (the `hermes_target` dropdown on a manual run, default `friday-laptop`; on a push to main, the default written in `deploy.yml`, `friday-laptop` since the cutover) is `friday-laptop`, `hermes` deploys alone in a separate `deploy-hermes` job on the `friday-laptop` runner and the main job leaves it out; with `server`, everything deploys together as above. To move hermes back to the server, follow Rollback in `docs/plans/move-runtime-to-laptop.md`.
+The runner is the one labelled by the repository variable `DEPLOY_RUNNER_LABEL` (default `self-hosted`). When `HERMES_TARGET` (the `hermes_target` dropdown on a manual run, default `friday-laptop`; on a push to main, the default written in `deploy.yml`, `friday-laptop` since the cutover) is `friday-laptop`, `hermes` deploys alone in a separate `deploy-hermes` job on the `friday-laptop` runner and the main job leaves it out; with `server`, everything deploys together as above. To move hermes back to the server, see the Rollback subsection below.
+
+### Rollback: move Hermes back to the server
+
+1. Stop Hermes on the laptop, then run `migrate-hermes.yml` with `dry_run=false`, `direction=to-server`. The server pulls the laptop's data and moves its own stale copy to `hermes.bak-<timestamp>` before renaming the stage into place. A dry run with `direction=to-server` beforehand (while Hermes still runs on the laptop) shortens the downtime.
+2. Run `deploy.yml` with `force_all=true` and `hermes_target=server`, and revert the push default to `server`; `hermes` returns to the server.
+3. Re-point the `tailscale serve` entries to `127.0.0.1`. The deploy in step 2 (target `server`) already recreated the sync idle.
+
+Skipping step 1 loses everything Friday did on the laptop since cutover.
 
 **Do not deploy or restart production by hand.** Merge to `main` and let CI do it. Manual `workflow_dispatch` runs are the intended escape hatch for component-specific or forced deployments.
 
@@ -32,7 +40,7 @@ Other workflows:
 - `.github/workflows/test.yml` — unit tests on pull requests: expense-tracker, actual-api, portfolio-tracker, the Java `pp-cli`, Python compose/host tests, Hermes script lint/tests, and image-gen. `deploy.yml` also calls it for non-push events before deploying.
 - `.github/workflows/sync-codex-router.yml` — every five minutes, compares `codex-router` `main` against the last deployed revision and triggers a deploy when they differ.
 - `.github/workflows/recover-codex-router-auth.yml` — manual recovery for a codex-router account slot.
-- `.github/workflows/migrate-hermes.yml` — manual, one-off copy of `/home/runner/data/hermes` between the server and the laptop for the Hermes cutover (`to-laptop`) or its rollback (`to-server`); `dry_run` (default) only fills the receiving side's stage while hermes runs, so the real run's downtime covers just the final changes. See `docs/plans/move-runtime-to-laptop.md`.
+- `.github/workflows/migrate-hermes.yml` — manual, one-off copy of `/home/runner/data/hermes` between the server and the laptop for the Hermes cutover (`to-laptop`) or its rollback (`to-server`); `dry_run` (default) only fills the receiving side's stage while hermes runs, so the real run's downtime covers just the final changes. See the Rollback subsection above.
 - `.github/workflows/codex-router-ci.yml` — runs the separate `darrencjh8/codex-router` unit suite against a named, reviewed commit SHA. It fires on `workflow_dispatch` with a `router_ref` input, or on a `codex-router-ci` `repository_dispatch` from that repository.
 - `.github/workflows/secrets-scan.yml` and `.gitleaks.toml` — secret scanning.
 

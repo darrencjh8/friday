@@ -1,4 +1,4 @@
-"""hermes-sync: the server <-> laptop folder sync (move-runtime-to-laptop.md, change 4).
+"""hermes-sync: the server <-> laptop folder sync.
 
 The script runs against stub rsync/ssh/sqlite3/curl/openssl/sleep/ping on PATH, so
 these tests check what it would run, never touching a network or a real host.
