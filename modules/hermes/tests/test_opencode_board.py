@@ -9,10 +9,12 @@ pointers and PII-gated replies, never raw values.
 import importlib.util
 import io
 import json
+import os
 import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/opencode-board.py"
 spec = importlib.util.spec_from_file_location("opencode_board", SCRIPT)
@@ -27,14 +29,22 @@ def issue(number, labels=("agent:opencode", "status:ready"), author="app/friday-
 
 
 class FakeGh:
-    def __init__(self, issues, fail_on=None):
+    def __init__(self, issues, fail_on=None, api=None):
         self.issues = issues
         self.fail_on = fail_on
+        self.api = api or {}
         self.calls = []
+        self.envs = []
 
-    def __call__(self, argv, **_kwargs):
+    def __call__(self, argv, **kwargs):
         self.calls.append(argv)
+        self.envs.append(kwargs.get("env"))
         failed = self.fail_on is not None and argv[2] == self.fail_on
+        if argv[1] == "api" and not failed:
+            for needle, payload in sorted(self.api.items(), key=lambda kv: -len(kv[0])):
+                if needle in argv[2]:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+            return types.SimpleNamespace(returncode=0, stdout="null", stderr="")
         stdout = json.dumps(self.issues) if argv[1:3] == ["issue", "list"] else ""
         return types.SimpleNamespace(returncode=1 if failed else 0, stdout=stdout, stderr="boom")
 
@@ -61,11 +71,11 @@ class FakeSessions:
         return self.states.get(session_id, ("", False))
 
 
-def run(gh, sessions, files=None, fetch=None):
+def run(gh, sessions, files=None, fetch=None, mint=lambda: None):
     out = io.StringIO()
     with redirect_stdout(out):
         board.main(run=gh, sessions=sessions,
-                   state=dict(files) if files is not None else {}, fetch=fetch)
+                   state=dict(files) if files is not None else {}, fetch=fetch, mint=mint)
     return out.getvalue()
 
 
@@ -147,6 +157,93 @@ class OpencodeBoardTest(unittest.TestCase):
 
     def test_quiet_run_prints_nothing(self):
         self.assertEqual(run(FakeGh([]), FakeSessions()), "")
+
+    def test_bot_token_reaches_gh_calls(self):
+        gh = FakeGh([issue(7)])
+        run(gh, FakeSessions(), mint=lambda: "ghs_fake")
+        self.assertTrue(gh.envs)
+        self.assertTrue(all(env and env.get("GH_TOKEN") == "ghs_fake" for env in gh.envs))
+
+    def test_no_token_means_ambient_auth(self):
+        gh = FakeGh([issue(7)])
+        run(gh, FakeSessions(), mint=lambda: None)
+        self.assertTrue(all(env is None for env in gh.envs))
+
+    def test_configured_but_failing_mint_aborts_loudly(self):
+        def mint():
+            raise RuntimeError("opencode-bot-token.sh failed: boom")
+        with self.assertRaises(RuntimeError):
+            board.main(run=FakeGh([]), sessions=FakeSessions(),
+                       state={}, mint=mint)
+
+    @patch.dict(os.environ, {"OPENCODE_BOT_APP_ID": "",
+                             "OPENCODE_BOT_INSTALLATION_ID": "",
+                             "OPENCODE_BOT_PRIVATE_KEY": "",
+                             "OPENCODE_BOT_KEY_FILE": "",
+                             "OPENCODE_BOT_ENV_FILE": "/nonexistent-bot-env"},
+                clear=False)
+    def test_mint_returns_none_when_nothing_configured(self):
+        self.assertIsNone(board.mint_bot_token())
+
+    @patch.dict(os.environ, {"OPENCODE_BOT_APP_ID": "1000001",
+                             "OPENCODE_BOT_INSTALLATION_ID": "2000002",
+                             "OPENCODE_BOT_PRIVATE_KEY": "not-a-key",
+                             "OPENCODE_BOT_KEY_FILE": "",
+                             "OPENCODE_BOT_ENV_FILE": "/nonexistent-bot-env"},
+                clear=False)
+    def test_mint_raises_when_configured_but_broken(self):
+        with self.assertRaises(RuntimeError):
+            board.mint_bot_token()
+
+    def test_review_issue_stands_down_when_head_already_reviewed(self):
+        body = "Review please.\nhttps://github.com/darrencjh8/friday/pull/450"
+        gh = FakeGh([issue(9, body=body)],
+                    api={"pulls/450": "abc123",
+                         "pulls/450/reviews": [{"state": "APPROVED", "commit_id": "abc123"}]})
+        sessions = FakeSessions()
+        self.assertEqual(run(gh, sessions), "")
+        self.assertEqual(sessions.started, [])
+        comment = gh.made("comment")[0][-1]
+        self.assertIn("stood down", comment)
+        self.assertIn("abc123", comment)
+        self.assertIn("status:done", gh.made("edit")[0])
+        self.assertEqual(len(gh.made("close")), 1)
+
+    def test_review_issue_starts_when_head_has_no_review(self):
+        body = "Review please.\nhttps://github.com/darrencjh8/friday/pull/450"
+        gh = FakeGh([issue(9, body=body)],
+                    api={"pulls/450/reviews": [{"state": "COMMENTED", "commit_id": "abc123"}]})
+        sessions = FakeSessions()
+        run(gh, sessions)
+        self.assertEqual(len(sessions.started), 1)
+
+    def test_stale_review_on_old_head_does_not_block(self):
+        body = "Review please.\nhttps://github.com/darrencjh8/friday/pull/450"
+        gh = FakeGh([issue(9, body=body)],
+                    api={"pulls/450": "newhead",
+                         "pulls/450/reviews": [{"state": "APPROVED", "commit_id": "oldhead"}]})
+        sessions = FakeSessions()
+        run(gh, sessions)
+        self.assertEqual(len(sessions.started), 1)
+
+    def test_approval_line_passes_through_verbatim_with_linked_pr(self):
+        body = "Review please.\nhttps://github.com/darrencjh8/friday/pull/450"
+        gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"), body=body)])
+        sessions = FakeSessions({"ses_1": ("looks good, tests green\nOpencode approved at " + "a" * 40, True)})
+        run(gh, sessions, files={"9": "ses_1"})
+        comment = gh.made("comment")[0][-1]
+        self.assertIn("Opencode approved at " + "a" * 40, comment)
+        self.assertIn("status:done", gh.made("edit")[0])
+
+    def test_approval_line_dropped_without_linked_pr(self):
+        gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("fine\nOpencode approved at " + "b" * 40, True)})
+        run(gh, sessions, files={"9": "ses_1"})
+        comment = gh.made("comment")[0][-1]
+        self.assertNotIn("Opencode approved at", comment)
+        self.assertIn("dropped", comment)
+        self.assertIn("status:done", gh.made("edit")[0])
+        self.assertEqual(len(gh.made("close")), 1)
 
 
 if __name__ == "__main__":

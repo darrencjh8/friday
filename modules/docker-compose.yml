@@ -439,6 +439,11 @@ services:
             # (statement passwords, issue #783). Optional.
             - BWS_ACCESS_TOKEN=${BWS_ACCESS_TOKEN:-}
             - BWS_PROJECT=${BWS_PROJECT:-}
+            # Opencode bot GitHub App (board review approvals posted as the
+            # bot). Optional: unset falls back to ambient gh auth.
+            - OPENCODE_BOT_APP_ID=${OPENCODE_BOT_APP_ID:-}
+            - OPENCODE_BOT_INSTALLATION_ID=${OPENCODE_BOT_INSTALLATION_ID:-}
+            - OPENCODE_BOT_PRIVATE_KEY=${OPENCODE_BOT_PRIVATE_KEY:-}
             # Email intake (#783): read-only mailbox scan + Jev classification.
             # shadow records decisions only; set the Actions variable to "off"
             # to disable.

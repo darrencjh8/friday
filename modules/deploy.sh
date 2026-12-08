@@ -612,6 +612,9 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   check_var_optional "OPENCODE_SERVER_PASSWORD" "$HERMES_ENV"
   check_var_optional "BWS_ACCESS_TOKEN" "$HERMES_ENV"
   check_var_optional "BWS_PROJECT" "$HERMES_ENV"
+  check_var_optional "OPENCODE_BOT_APP_ID" "$HERMES_ENV"
+  check_var_optional "OPENCODE_BOT_INSTALLATION_ID" "$HERMES_ENV"
+  check_var_optional "OPENCODE_BOT_PRIVATE_KEY" "$HERMES_ENV"
   check_var_optional "JEV_API_KEY" "$HERMES_ENV"
 fi
 fi

@@ -275,6 +275,10 @@ jobs:
               run: python -m unittest modules/hermes/tests/test_gemini_board.py -v
             - name: Test Hermes board listener gate
               run: python -m unittest modules.hermes.tests.test_hermes_board_gate -v
+            - name: Test Hermes opencode board bridge
+              run: python -m unittest modules/hermes/tests/test_opencode_board.py -v
+            - name: Test opencode bot token mint
+              run: bash modules/hermes/tests/test-opencode-bot-token.sh
             - name: Test Hermes email-intake core (#783)
               run: python -m unittest modules/hermes/tests/test_email_intake.py -v
             - name: Test Hermes email-intake parity replay (#796)

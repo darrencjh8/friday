@@ -303,6 +303,9 @@ jobs:
                   NOTION_API_KEY: ${{ secrets.NOTION_API_TOKEN }}
                   OPENCODE_SERVER_PASSWORD: ${{ secrets.OPENCODE_SERVER_PASSWORD }}
                   BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+                  OPENCODE_BOT_APP_ID: ${{ secrets.OPENCODE_BOT_APP_ID }}
+                  OPENCODE_BOT_INSTALLATION_ID: ${{ secrets.OPENCODE_BOT_INSTALLATION_ID }}
+                  OPENCODE_BOT_PRIVATE_KEY: ${{ secrets.OPENCODE_BOT_PRIVATE_KEY }}
                   BWS_PROJECT: ${{ vars.BWS_PROJECT }}
                   EMAIL_INTAKE_MODE: ${{ vars.EMAIL_INTAKE_MODE }}
                   POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
