@@ -755,6 +755,9 @@ mirrored_exact = (
     "NOTION_API_KEY",
     "OPENCODE_SERVER_PASSWORD",
     "BWS_ACCESS_TOKEN",
+    "OPENCODE_BOT_APP_ID",
+    "OPENCODE_BOT_INSTALLATION_ID",
+    "OPENCODE_BOT_PRIVATE_KEY",
     # Email intake (#783) reads its settings through the profile scope too.
     "IMAP_HOST",
     "IMAP_USERNAME",

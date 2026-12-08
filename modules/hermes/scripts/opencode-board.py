@@ -64,6 +64,40 @@ SOURCES = ("router", "cron", "actual-balances")
 REPO_TRAILER = re.compile(r"(?im)^repo:\s*([A-Za-z0-9_./-]+)\s*$")
 DATA_TRAILER = re.compile(r"(?im)^prod-data:\s*([A-Za-z0-9_,\s-]+)\s*$")
 REPLY = re.compile(r"^\s*REPLY\s*:", re.IGNORECASE | re.MULTILINE)
+PR_URL_RE = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)", re.IGNORECASE)
+APPROVAL_RE = re.compile(r"(?im)^Opencode approved at ([0-9a-f]{40})\s*$")
+REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
+
+# Subprocess env for gh calls. None means ambient auth; a minted bot token
+# means the bridge posts as the opencode bot App. Set once in main().
+_GH_ENV = None
+
+
+def mint_bot_token():
+    """Mint the opencode bot installation token, or None when unconfigured.
+
+    Runs the sibling opencode-bot-token.sh, which exits non-zero when the App
+    configuration is incomplete (then ambient gh auth applies) and when the
+    mint itself fails. A configured-but-failing mint raises, so the cron
+    reports it instead of silently posting under the wrong identity.
+    """
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "opencode-bot-token.sh")
+    try:
+        result = subprocess.run([script], capture_output=True, text=True, timeout=60)
+    except OSError as error:
+        raise RuntimeError(f"opencode-bot-token.sh not runnable: {error}")
+    if result.returncode != 0:
+        if any(os.environ.get(key) for key in
+               ("OPENCODE_BOT_APP_ID", "OPENCODE_BOT_INSTALLATION_ID",
+                "OPENCODE_BOT_PRIVATE_KEY", "OPENCODE_BOT_KEY_FILE")):
+            raise RuntimeError(
+                f"opencode-bot-token.sh failed: {result.stderr.strip()[:200]}")
+        return None
+    token = result.stdout.strip()
+    if not token:
+        raise RuntimeError("opencode-bot-token.sh printed no token")
+    return token
 MONEY = re.compile(r"(?i)(?:S\$|\$|SGD|MYR|\bRM)\s?[0-9]")
 FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
           "context is attached as JSON under 'prod-data' (already sanitized; "
@@ -114,7 +148,8 @@ class Sessions:
 
 
 def gh(run, *args):
-    result = run(["gh", *args], capture_output=True, text=True, timeout=60)
+    result = run(["gh", *args], capture_output=True, text=True, timeout=60,
+                 env=_GH_ENV)
     if result.returncode != 0:
         raise RuntimeError(f"gh {args[0]} {args[1]} failed: {result.stderr.strip()[:300]}")
     return result.stdout
@@ -227,7 +262,39 @@ def session_task(issue, bundle):
     body = str(issue.get("body") or "").strip()
     task = f"friday-persona#{issue['number']}: {title}\n\n{body}"
     task += f"\n\nprod-data: {json.dumps(bundle, ensure_ascii=False)}"
+    if linked_pr(body):
+        task += ("\n\nThis is a code-review task: verify the diff against the PR goal, "
+                 "report findings with file, line and trigger, and finish with findings. "
+                 "Add exactly one line `Opencode approved at <head-SHA>` only when the "
+                 "review is clean AND you did not implement the work under review. "
+                 "Never approve when the PR already has a submitted review.")
     return task + FOOTER
+
+
+def linked_pr(body):
+    """(owner, repo, number) when the issue links a GitHub PR, else None."""
+    match = PR_URL_RE.search(str(body or ""))
+    return match.groups() if match else None
+
+
+def pr_head_and_reviews(run, owner, repo, number):
+    out = gh(run, "api", f"repos/{owner}/{repo}/pulls/{number}", "--jq", ".head.sha")
+    head = json.loads(out or "null")
+    out = gh(run, "api", f"repos/{owner}/{repo}/pulls/{number}/reviews", "--jq",
+             "[.[] | {state, commit_id}]")
+    reviews = json.loads(out or "[]")
+    return head, reviews if isinstance(reviews, list) else []
+
+
+def already_reviewed(head, reviews):
+    """Submitted reviews (approve or request-changes) on this exact head.
+
+    A stale review on an older commit does not count: the board rule needs a
+    fresh verdict per head commit. Only real GitHub reviews are checked;
+    board-comment approvals from a parallel handoff are Muse's call.
+    """
+    return [r for r in reviews if isinstance(r, dict)
+            and r.get("state") in REVIEW_STATES and r.get("commit_id") == head]
 
 
 def relabel(run, number, add=(), remove=()):
@@ -248,6 +315,17 @@ def parse_reply(text):
 
 def deliver_reply(run, issue, reply):
     number = issue["number"]
+    match = APPROVAL_RE.search(reply or "")
+    approval = match.group(1) if (match and linked_pr(str(issue.get("body")))) else None
+    if match and not approval:
+        # An approval nobody can count: strip it so no merger mistakes it
+        # for a verdict, and say why.
+        reply = APPROVAL_RE.sub("", reply).strip()
+        dropped = " (approval line dropped: the issue links no PR)"
+    else:
+        dropped = ""
+    if approval:
+        reply = APPROVAL_RE.sub("", reply).strip()
     hits = pattern_hits(reply)
     if hits:
         gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
@@ -255,8 +333,10 @@ def deliver_reply(run, issue, reply):
            f"Rephrase without personal details and end with a REPLY: line.\n{MARKER}")
         return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
     text = reply or "(The opencode session finished without a REPLY: line.)"
+    if approval:
+        text += f"\n\nOpencode approved at {approval}"
     gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
-       f"Opencode reply: {text}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
+       f"Opencode reply: {text}{dropped}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
     if "open-by-design" in issue["labels"]:
         return None
     relabel(run, number, add=["status:done"],
@@ -274,8 +354,11 @@ def save_bundle(number, bundle):
         pass
 
 
-def main(run=subprocess.run, sessions=None, state=None, fetch=None):
+def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bot_token):
+    global _GH_ENV
     sessions = sessions or Sessions()
+    token = mint()
+    _GH_ENV = {**os.environ, "GH_TOKEN": token} if token else None
     persist = state is None
     state = load_state() if persist else state
     issues = {issue["number"]: issue for issue in open_issues(run)}
@@ -296,6 +379,20 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None):
         if (issue.get("author") or {}).get("login") not in AGENTS:
             continue
         if str(number) not in state:
+            pr = linked_pr(issue.get("body"))
+            if pr:
+                # Review handoff: first reviewer wins. A submitted review on
+                # this exact head means another agent got there first, so no
+                # session starts and no model tokens are spent.
+                head, reviews = pr_head_and_reviews(run, *pr)
+                if already_reviewed(head, reviews):
+                    gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+                       f"Opencode stood down (PR already has a submitted review on {head}).\n{MARKER}")
+                    relabel(run, number, add=["status:done"],
+                            remove=[name for name in ("status:in-progress", "status:ready")
+                                    if name in issue["labels"]])
+                    gh(run, "issue", "close", str(number), "--repo", REPO)
+                    continue
             bundle = build_bundle(pick_sources(issue.get("body")), fetch=fetch)
             save_bundle(number, bundle)
             state[str(number)] = sessions.start(pick_repo(issue.get("body")),
