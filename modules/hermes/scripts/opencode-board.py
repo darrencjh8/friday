@@ -39,6 +39,9 @@ next run posts that reply again. Rare enough to accept; dedupe on the comment
 text if it ever happens.
 """
 
+import datetime
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
@@ -68,6 +71,14 @@ BLOCKED_RE = re.compile(r"(?im)^BLOCKED\s*:", re.MULTILINE)
 PR_URL_RE = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/pull/(\d+)", re.IGNORECASE)
 APPROVAL_RE = re.compile(r"(?im)^Opencode approved at ([0-9a-f]{40})\s*$")
 REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
+
+# A session with no reply this long is stuck, not slow: opencode sessions
+# answer in minutes. Override per cron with OPENCODE_BOARD_STUCK_MINUTES.
+STUCK_AFTER_MINUTES = int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", "90"))
+
+# Webhook the bridge alerts through when a session sticks: the Hermes notify
+# route (same shape as expense-tracker's notify_user). Cron scrubs secrets
+# from the script env, so the HMAC secret falls back to the profile .env.
 
 # Subprocess env for gh calls. None means ambient auth; a minted bot token
 # means the bridge posts as the opencode bot App. Set once in main().
@@ -304,6 +315,70 @@ def already_reviewed(head, reviews):
             and r.get("state") in REVIEW_STATES and r.get("commit_id") == head]
 
 
+def _profile_env_value(key):
+    if os.environ.get(key):
+        return os.environ[key]
+    try:
+        home = os.environ.get("HERMES_HOME", "/opt/data")
+        with open(os.path.join(home, ".env"), encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith(key + "="):
+                    return line[len(key) + 1:].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def webhook_notify(text):
+    """Report to Hermes through the webhook notify route (no new secrets).
+
+    Same shape as expense-tracker's notify_user: POST {message} with an
+    HMAC-SHA256 over the raw body. Never fatal: the stdout Dots line is the
+    fallback delivery, so a webhook failure only leaves a stderr note.
+    """
+    url = os.environ.get("NOTIFY_URL", "http://127.0.0.1:8644/notify")
+    body = json.dumps({"message": text}).encode()
+    headers = {"Content-Type": "application/json"}
+    secret = _profile_env_value("HERMES_WEBHOOK_SECRET")
+    if secret:
+        headers["X-Webhook-Signature"] = hmac.new(
+            secret.encode(), body, hashlib.sha256).hexdigest()
+    try:
+        request = urllib.request.Request(url, data=body, headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if response.status != 200:
+                raise RuntimeError(f"webhook answered {response.status}")
+    except Exception as error:
+        print(f"opencode-board: webhook notify failed: {error}", file=sys.stderr)
+
+
+def entry_of(value, now):
+    """Normalize a sessions.json mapping value to the dict form.
+
+    Plain session ids are the pre-watch format: adopt them with a fresh
+    start time (never alert on upgrade) rather than guessing an age.
+    """
+    if isinstance(value, dict) and "session" in value:
+        entry = dict(value)
+        entry.setdefault("started", now)
+        entry.setdefault("alerted", False)
+        return entry
+    return {"session": value, "started": now, "alerted": False}
+
+
+def entry_age_minutes(entry, now):
+    try:
+        started = datetime.datetime.fromisoformat(entry.get("started", ""))
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=datetime.timezone.utc)
+        base = datetime.datetime.fromisoformat(now)
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=datetime.timezone.utc)
+        return (base - started).total_seconds() / 60
+    except (ValueError, TypeError):
+        return None
+
+
 def relabel(run, number, add=(), remove=()):
     args = ["issue", "edit", str(number), "--repo", REPO]
     for name in add:
@@ -373,13 +448,17 @@ def save_bundle(number, bundle):
         pass
 
 
-def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bot_token):
+def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bot_token,
+         notify=webhook_notify):
     global _GH_ENV
     sessions = sessions or Sessions()
     token = mint()
     _GH_ENV = {**os.environ, "GH_TOKEN": token} if token else None
     persist = state is None
     state = load_state() if persist else state
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    for number in list(state):
+        state[number] = entry_of(state[number], now)
     issues = {issue["number"]: issue for issue in open_issues(run)}
     lines = []
 
@@ -387,14 +466,14 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     # A ready issue with a mapping is stale (sends finish by moving off
     # ready): drop the mapping without reposting and let the sends loop
     # start a fresh session with the current body in this same run.
-    for number, session_id in sorted(state.items(), key=lambda kv: int(kv[0])):
+    for number, entry in sorted(state.items(), key=lambda kv: int(kv[0])):
         if number.isdigit() and int(number) in issues:
             if "status:ready" in issues[int(number)]["labels"]:
                 del state[number]
                 if persist:
                     save_state(state)
                 continue
-            reply, done = sessions.read(session_id)
+            reply, done = sessions.read(entry["session"])
             if done:
                 line = deliver_reply(run, issues[int(number)], parse_reply(reply))
                 del state[number]
@@ -402,6 +481,22 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                     save_state(state)
                 if line:
                     lines.append(line)
+            else:
+                # Not done: watch for a stuck session. One alert per session
+                # (metadata only, never values), then stay quiet — the next
+                # deliberate re-ready starts fresh.
+                age = entry_age_minutes(entry, now)
+                if (age is not None and age > STUCK_AFTER_MINUTES
+                        and not entry.get("alerted")):
+                    text = (f"Opencode session stuck on friday-persona#{number}: "
+                            f"session {entry['session']} started "
+                            f"{int(age)} min ago with no reply.")
+                    notify(text)
+                    lines.append(text)
+                    entry["alerted"] = True
+                    state[number] = entry
+                    if persist:
+                        save_state(state)
 
     for number, issue in sorted(issues.items()):
         if "status:ready" not in issue["labels"]:
@@ -425,8 +520,12 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                     continue
             bundle = build_bundle(pick_sources(issue.get("body")), fetch=fetch)
             save_bundle(number, bundle)
-            state[str(number)] = sessions.start(pick_repo(issue.get("body")),
-                                                session_task(issue, bundle))
+            state[str(number)] = {
+                "session": sessions.start(pick_repo(issue.get("body")),
+                                          session_task(issue, bundle)),
+                "started": now,
+                "alerted": False,
+            }
             if persist:
                 save_state(state)
             gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",

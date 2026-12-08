@@ -168,7 +168,7 @@ class OpencodeBoardTest(unittest.TestCase):
         state = {"7": "ses_0"}
         with redirect_stdout(io.StringIO()):
             board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
-        self.assertEqual(state, {"7": "ses_1"})
+        self.assertEqual(state, {"7": {"session": "ses_1", "started": state["7"]["started"], "alerted": False}})
         self.assertEqual(len(sessions.started), 1)
         for argv in gh.made("comment"):
             self.assertNotIn("old reply", argv[-1])
@@ -196,7 +196,7 @@ class OpencodeBoardTest(unittest.TestCase):
         state = {"7": "ses_1"}
         with self.assertRaises(RuntimeError):
             board.main(run=gh, sessions=sessions, state=state)
-        self.assertEqual(state.get("7"), "ses_1")
+        self.assertEqual(state.get("7", {}).get("session"), "ses_1")
 
     def test_quiet_run_prints_nothing(self):
         self.assertEqual(run(FakeGh([]), FakeSessions()), "")
@@ -287,6 +287,80 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("dropped", comment)
         self.assertIn("status:done", gh.made("edit")[0])
         self.assertEqual(len(gh.made("close")), 1)
+
+    def test_stuck_session_alerts_once_with_metadata_only(self):
+        import datetime
+        old = (datetime.datetime.now(datetime.timezone.utc)
+               - datetime.timedelta(minutes=200)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(len(notified), 1)
+        self.assertIn("friday-persona#7", notified[0])
+        self.assertIn("ses_1", notified[0])
+        self.assertNotIn("prod-data", notified[0])
+        self.assertTrue(state["7"]["alerted"])
+        self.assertIn("friday-persona#7", out.getvalue())
+        self.assertEqual(gh.made("comment"), [])
+        self.assertEqual(gh.made("close"), [])
+
+    def test_stuck_alert_does_not_repeat(self):
+        import datetime
+        old = (datetime.datetime.now(datetime.timezone.utc)
+               - datetime.timedelta(minutes=200)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": old, "alerted": True}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+
+    def test_fresh_session_is_quiet(self):
+        import datetime
+        recent = (datetime.datetime.now(datetime.timezone.utc)
+                  - datetime.timedelta(minutes=5)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": recent, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(out.getvalue(), "")
+        self.assertFalse(state["7"]["alerted"])
+
+    def test_legacy_string_mapping_migrates_without_alert(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": "ses_1"}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(state["7"]["session"], "ses_1")
+        self.assertFalse(state["7"]["alerted"])
+
+    def test_done_session_needs_no_watch_alert(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("all good", True)})
+        import datetime
+        old = (datetime.datetime.now(datetime.timezone.utc)
+               - datetime.timedelta(minutes=200)).isoformat()
+        state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(state, {})
 
 
 if __name__ == "__main__":
