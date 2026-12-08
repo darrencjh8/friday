@@ -132,6 +132,47 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertEqual(gh.made("close"), [])
         self.assertIn("friday-persona#7", out)
 
+    def test_done_reply_clears_mapping(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("fixed it, tests green", True)})
+        state = {"7": "ses_1"}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
+        self.assertEqual(state, {})
+        self.assertIn("status:done", gh.made("edit")[0])
+        self.assertEqual(len(gh.made("close")), 1)
+
+    def test_blocked_reply_stays_open_escalates_and_clears(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("BLOCKED: no route to host", True)})
+        state = {"7": "ses_1"}
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
+        self.assertEqual(state, {})
+        body = gh.made("comment")[0][-1]
+        self.assertIn("Opencode blocked", body)
+        self.assertIn("no route to host", body)
+        self.assertEqual(gh.made("close"), [])
+        edit = gh.made("edit")[0]
+        self.assertIn("needs-darren", edit)
+        self.assertIn("status:in-review", edit)
+        self.assertIn("friday-persona#7", out.getvalue())
+
+    def test_stale_done_mapping_discards_and_starts_fresh(self):
+        # The #151 loop: mapping points at a long-done session while the
+        # issue was reopened to ready. The stale reply must not be reposted;
+        # the mapping is dropped and a fresh session starts with the current
+        # body in the same run.
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:ready"))])
+        sessions = FakeSessions({"ses_0": ("old reply", True)})
+        state = {"7": "ses_0"}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
+        self.assertEqual(state, {"7": "ses_1"})
+        self.assertEqual(len(sessions.started), 1)
+        for argv in gh.made("comment"):
+            self.assertNotIn("old reply", argv[-1])
+
     def test_bundle_goes_to_session_prompt_not_the_issue(self):
         gh = FakeGh([issue(7, body="Check balances.\nprod-data: actual-balances")])
         sessions = FakeSessions()
