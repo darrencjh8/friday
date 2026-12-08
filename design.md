@@ -381,6 +381,7 @@ graph TB
 | muse-requests | every 10m | Muse purchase requests from friday-persona as Buy/Refuse cards in Dots (no_agent) |
 | hermes-board-listener | every 10m | Poll friday-persona for agent:hermes issues and reply in the issue (gated: agent runs only when an issue needs a reply) |
 | gemini-board | every 10m | Relay agent:gemini issues from friday-persona to the Gemini Google Tasks list and Gemini's replies back (no_agent) |
+| opencode-board | every 10m | Relay agent:opencode issues from friday-persona to laptop opencode sessions with a sanitized prod bundle, replies back PII-gated (no_agent) |
 
 Jobs are seeded by `modules/hermes/50-seed-defaults`. Schedules are container time (`Asia/Singapore`).
 

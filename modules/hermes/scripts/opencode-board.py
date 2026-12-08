@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Relay the agent board's opencode issues to laptop opencode sessions.
+
+Muse (agent:friday) hands production-data or coding follow-ups to opencode
+(the laptop `opencode serve`, driven here the same way the opencode-host skill
+drives it) through issues in the private darrencjh8/friday-persona repo. This
+no_agent cron (every 10 minutes) is the pipe:
+
+- Each open issue labelled agent:opencode + status:ready, opened by a board
+  agent or the owner, starts an opencode session. The session prompt is the
+  issue title + body plus a small production bundle (see below). The issue
+  moves to status:in-progress and the session id is recorded in
+  /opt/data/opencode-board/sessions.json.
+- When the session is done, the text after its last "REPLY:" line is posted on
+  the issue as "Opencode reply: ..." and the issue is closed as status:done.
+  An open-by-design issue only gets the comment.
+
+Production values travel only in the opencode session prompt (the owner's
+laptop, over authenticated tailnet-local HTTP) and in the local bundle audit
+file. Issue comments carry pointers (which sources, row counts) and gated
+replies, never raw values: BOARD.md bans personal details in issues. A reply
+that trips the personal-information patterns (persona-pii-gate.py pattern set
+plus a money-amount guard for the board's no-amounts rule) is withheld from
+the issue — the comment names only the matched labels, never the text — and
+the issue stays in progress while one Dots line asks for a rephrase.
+
+The bundle is opt-in per issue through a `prod-data:` trailer naming sources
+from {"router", "cron", "actual-balances"} (default: router + cron, which hold
+no financial data). Unknown names are ignored. actual-balances reuses
+wiki-source-snapshot.py's fetch (accounts + window counts only; no
+transaction notes) and is skipped when the budget env is unset.
+
+This script never decides anything: it copies text both ways and sets labels.
+Prints nothing on a quiet run. Any gh, opencode or fetch failure exits
+non-zero, so the cron reports it; a mapping is saved only after its session
+started, and a reply is posted before its issue is closed.
+ponytail: if the run dies between posting a reply and closing its issue, the
+next run posts that reply again. Rare enough to accept; dedupe on the comment
+text if it ever happens.
+"""
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+REPO = "darrencjh8/friday-persona"
+LABEL = "agent:opencode"
+AGENTS = {"darrencjh8", "app/friday-museai", "app/friday-claude",
+          "app/friday-hermes-agent", "app/github-actions"}
+MARKER = "<!-- agent:opencode -->"
+STATE_PATH = os.environ.get("OPENCODE_BOARD_STATE",
+                            "/opt/data/opencode-board/sessions.json")
+BUNDLE_DIR = os.environ.get("OPENCODE_BOARD_BUNDLES",
+                           "/opt/data/opencode-board/bundles")
+BUNDLE_MAX = 6000
+REPOS = ("friday", "codex-router", "hermes-dots")
+SOURCES = ("router", "cron", "actual-balances")
+REPO_TRAILER = re.compile(r"(?im)^repo:\s*([A-Za-z0-9_./-]+)\s*$")
+DATA_TRAILER = re.compile(r"(?im)^prod-data:\s*([A-Za-z0-9_,\s-]+)\s*$")
+REPLY = re.compile(r"^\s*REPLY\s*:", re.IGNORECASE | re.MULTILINE)
+MONEY = re.compile(r"(?i)(?:S\$|\$|SGD|MYR|\bRM)\s?[0-9]")
+FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
+          "context is attached as JSON under 'prod-data' (already sanitized; "
+          "do not paste secrets or credentials anywhere). When finished, end "
+          "with a line starting \"REPLY:\" followed by the short result "
+          "summary for the board. Keep personal details out of the REPLY "
+          "lines: no names, amounts, account numbers or addresses.\n"
+          "<!-- agent:opencode -->")
+
+
+def _load_module(name, filename):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def pattern_hits(text):
+    gate = _load_module("persona_pii_gate", "persona-pii-gate.py")
+    hits = list(gate.pattern_hits(text))
+    if MONEY.search(text):
+        hits.append("money amount")
+    return hits
+
+
+class Sessions:
+    """The few opencode-server calls the bridge makes, via opencode_host."""
+
+    def __init__(self):
+        self.host = _load_module("opencode_host", "opencode_host.py")
+
+    def _call(self, *args):
+        try:
+            return self.host.call(*args)
+        except SystemExit as error:
+            raise RuntimeError(f"opencode-host: {error}")
+
+    def start(self, repo, task):
+        session = self._call("POST", "/session",
+                             {"title": task.splitlines()[0][:80] if task else "board task",
+                              "location": {"directory": self.host.directory(repo)}})
+        self._call("POST", f"/session/{session['id']}/prompt", {"text": task})
+        return session["id"]
+
+    def read(self, session_id):
+        return self.host.latest(self._call("GET", f"/session/{session_id}/message"))
+
+
+def gh(run, *args):
+    result = run(["gh", *args], capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh {args[0]} {args[1]} failed: {result.stderr.strip()[:300]}")
+    return result.stdout
+
+
+def open_issues(run):
+    out = gh(run, "issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
+             "--json", "number,title,body,labels,author", "--limit", "50")
+    issues = []
+    for issue in json.loads(out or "[]"):
+        if isinstance(issue.get("number"), int):
+            issue["labels"] = {label.get("name") for label in issue.get("labels") or []}
+            issues.append(issue)
+    return issues
+
+
+def load_state():
+    try:
+        with open(STATE_PATH, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return {str(k): v for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    tmp = STATE_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2)
+    os.replace(tmp, STATE_PATH)
+
+
+def pick_repo(body):
+    match = REPO_TRAILER.search(str(body or ""))
+    repo = match.group(1).strip() if match else "friday"
+    return repo if repo in REPOS else "friday"
+
+
+def pick_sources(body):
+    match = DATA_TRAILER.search(str(body or ""))
+    if not match:
+        return ["router", "cron"]
+    wanted = {part.strip() for part in match.group(1).split(",")}
+    return [name for name in SOURCES if name in wanted] or ["router", "cron"]
+
+
+def fetch_router():
+    try:
+        with urllib.request.urlopen("http://codex-router:4100/health/liveliness",
+                                    timeout=10) as response:
+            ok = response.status == 200
+        return {"router": "ok" if ok else f"down: http {response.status}"}
+    except Exception as error:
+        return {"router": f"down: {str(error)[:120]}"}
+
+
+def fetch_cron():
+    try:
+        with open("/opt/data/cron/jobs.json", encoding="utf-8") as handle:
+            jobs = (json.load(handle) or {}).get("jobs", [])
+    except (OSError, ValueError) as error:
+        return {"cron": f"unavailable: {error}"}
+    return {"cron": [{key: job.get(key) for key in
+                      ("name", "enabled", "schedule_display", "last_status",
+                       "last_delivery_error")} for job in jobs if isinstance(job, dict)]}
+
+
+def fetch_actual_balances():
+    budget = os.environ.get("ACTUAL_PRIMARY_BUDGET_FILE", "")
+    if not budget:
+        return {"actual-balances": "skipped: ACTUAL_PRIMARY_BUDGET_FILE is unset"}
+    try:
+        snapshot = _load_module("wiki_source_snapshot", "wiki-source-snapshot.py")
+        data, meta = snapshot.actual(budget)
+        return {"actual-balances": {"accounts": data.get("accounts", []),
+                                    "transactions_in_window": meta.get("transactions"),
+                                    "window": meta.get("window")}}
+    except Exception as error:
+        return {"actual-balances": f"unavailable: {str(error)[:160]}"}
+
+
+FETCHERS = {"router": fetch_router, "cron": fetch_cron,
+            "actual-balances": fetch_actual_balances}
+
+
+def build_bundle(names, fetch=None):
+    bundle = {}
+    for name in names:
+        if name in SOURCES:
+            bundle.update((fetch or FETCHERS[name])())
+    text = json.dumps(bundle, ensure_ascii=False)[:BUNDLE_MAX]
+    return json.loads(text) if text.startswith("{") else {}
+
+
+def session_task(issue, bundle):
+    title = re.sub(r"\s+", " ", str(issue.get("title") or "")).strip()[:200]
+    body = str(issue.get("body") or "").strip()
+    task = f"friday-persona#{issue['number']}: {title}\n\n{body}"
+    task += f"\n\nprod-data: {json.dumps(bundle, ensure_ascii=False)}"
+    return task + FOOTER
+
+
+def relabel(run, number, add=(), remove=()):
+    args = ["issue", "edit", str(number), "--repo", REPO]
+    for name in add:
+        args += ["--add-label", name]
+    for name in remove:
+        args += ["--remove-label", name]
+    gh(run, *args)
+
+
+def parse_reply(text):
+    matches = list(REPLY.finditer(str(text or "")))
+    if not matches:
+        return str(text or "").strip()
+    return text[matches[-1].end():].strip()
+
+
+def deliver_reply(run, issue, reply):
+    number = issue["number"]
+    hits = pattern_hits(reply)
+    if hits:
+        gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+           f"Opencode reply withheld (personal-information gate: {', '.join(hits)}). "
+           f"Rephrase without personal details and end with a REPLY: line.\n{MARKER}")
+        return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
+    text = reply or "(The opencode session finished without a REPLY: line.)"
+    gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+       f"Opencode reply: {text}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
+    if "open-by-design" in issue["labels"]:
+        return None
+    relabel(run, number, add=["status:done"],
+            remove=[name for name in ("status:in-progress", "status:ready") if name in issue["labels"]])
+    gh(run, "issue", "close", str(number), "--repo", REPO)
+    return None
+
+
+def save_bundle(number, bundle):
+    try:
+        os.makedirs(BUNDLE_DIR, exist_ok=True)
+        with open(os.path.join(BUNDLE_DIR, f"{number}.json"), "w", encoding="utf-8") as handle:
+            json.dump(bundle, handle, indent=2, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def main(run=subprocess.run, sessions=None, state=None, fetch=None):
+    sessions = sessions or Sessions()
+    persist = state is None
+    state = load_state() if persist else state
+    issues = {issue["number"]: issue for issue in open_issues(run)}
+    lines = []
+
+    # Replies first, so an issue answered and reopened in one run is not re-sent.
+    for number, session_id in sorted(state.items(), key=lambda kv: int(kv[0])):
+        if number.isdigit() and int(number) in issues:
+            reply, done = sessions.read(session_id)
+            if done:
+                line = deliver_reply(run, issues[int(number)], parse_reply(reply))
+                if line:
+                    lines.append(line)
+
+    for number, issue in sorted(issues.items()):
+        if "status:ready" not in issue["labels"]:
+            continue
+        if (issue.get("author") or {}).get("login") not in AGENTS:
+            continue
+        if str(number) not in state:
+            bundle = build_bundle(pick_sources(issue.get("body")), fetch=fetch)
+            save_bundle(number, bundle)
+            state[str(number)] = sessions.start(pick_repo(issue.get("body")),
+                                                session_task(issue, bundle))
+            if persist:
+                save_state(state)
+            gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+               f"Opencode picked this up (session started on the laptop opencode server).\n{MARKER}")
+        relabel(run, number, add=["status:in-progress"], remove=["status:ready"])
+
+    for line in lines:
+        print(line)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:  # the cron reports a failed run
+        print(f"opencode-board: {error}", file=sys.stderr)
+        sys.exit(1)
