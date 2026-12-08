@@ -1,0 +1,59 @@
+# Builds the spare-phone battery reporter APK. The app source lives in the
+# hermes-dots repo (spare-phone/, branch feat/sparephone-app until merged);
+# this job only builds it, so the APK install on the spare phone is one
+# Actions run away. Needs the FRIDAY_PAT secret (read access to hermes-dots).
+name: Spare Phone APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "hermes-dots ref to build (branch, tag, or SHA)"
+        required: false
+        default: "main"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/spare-phone-apk.yml"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out hermes-dots
+        uses: actions/checkout@v4
+        with:
+          repository: darrencjh8/hermes-dots
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.FRIDAY_PAT }}
+          path: hermes-dots
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # spare-phone/ has no Gradle wrapper; use the same Gradle hermes-dots builds with.
+      - name: Gradle 9.2.1
+        run: |
+          curl -sSL https://services.gradle.org/distributions/gradle-9.2.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.2.1/bin" >> "$GITHUB_PATH"
+
+      - name: Debug APK
+        working-directory: hermes-dots/spare-phone
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: spare-phone-debug
+          path: hermes-dots/spare-phone/app/build/outputs/apk/debug/app-debug.apk
