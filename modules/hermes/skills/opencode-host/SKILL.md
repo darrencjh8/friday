@@ -28,5 +28,5 @@ If it is unreachable, the service may be down on the host: `systemctl --user sta
 A review handoff links the PR in the issue body. Verify the diff against the PR goal, report findings with file, line and trigger, then finish with a `REPLY:` summary.
 
 - End the summary with exactly one line `Opencode approved at <head-SHA>` only when the review is clean **and** you did not implement the work under review.
-- Never approve when the PR already has a submitted review — the bridge stands down in that case, so a second review never starts.
+- Never approve when the current head already has a submitted review — the bridge stands down in that case, so a second review never starts.
 - Review handoffs must link the PR; an approval on an issue with no linked PR is dropped by the bridge.

@@ -9,10 +9,12 @@ pointers and PII-gated replies, never raw values.
 import importlib.util
 import io
 import json
+import os
 import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/opencode-board.py"
 spec = importlib.util.spec_from_file_location("opencode_board", SCRIPT)
@@ -173,6 +175,25 @@ class OpencodeBoardTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             board.main(run=FakeGh([]), sessions=FakeSessions(),
                        state={}, mint=mint)
+
+    @patch.dict(os.environ, {"OPENCODE_BOT_APP_ID": "",
+                             "OPENCODE_BOT_INSTALLATION_ID": "",
+                             "OPENCODE_BOT_PRIVATE_KEY": "",
+                             "OPENCODE_BOT_KEY_FILE": "",
+                             "OPENCODE_BOT_ENV_FILE": "/nonexistent-bot-env"},
+                clear=False)
+    def test_mint_returns_none_when_nothing_configured(self):
+        self.assertIsNone(board.mint_bot_token())
+
+    @patch.dict(os.environ, {"OPENCODE_BOT_APP_ID": "1000001",
+                             "OPENCODE_BOT_INSTALLATION_ID": "2000002",
+                             "OPENCODE_BOT_PRIVATE_KEY": "not-a-key",
+                             "OPENCODE_BOT_KEY_FILE": "",
+                             "OPENCODE_BOT_ENV_FILE": "/nonexistent-bot-env"},
+                clear=False)
+    def test_mint_raises_when_configured_but_broken(self):
+        with self.assertRaises(RuntimeError):
+            board.mint_bot_token()
 
     def test_review_issue_stands_down_when_head_already_reviewed(self):
         body = "Review please.\nhttps://github.com/darrencjh8/friday/pull/450"

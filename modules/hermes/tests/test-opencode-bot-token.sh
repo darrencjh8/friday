@@ -19,6 +19,7 @@ trap 'rm -rf "$sandbox"' EXIT
 run_token() {
     env -u OPENCODE_BOT_APP_ID -u OPENCODE_BOT_INSTALLATION_ID \
         -u OPENCODE_BOT_PRIVATE_KEY -u OPENCODE_BOT_KEY_FILE \
+        -u OPENCODE_BOT_ENV_FILE \
         "$@" bash "$TOKEN_SCRIPT"
 }
 
@@ -30,27 +31,37 @@ else
     ok "empty env exits non-zero"
 fi
 
-if OPENCODE_BOT_APP_ID=abc OPENCODE_BOT_INSTALLATION_ID=2000002 \
-    OPENCODE_BOT_PRIVATE_KEY=x run_token >/dev/null 2>&1; then
+if run_token OPENCODE_BOT_APP_ID=abc OPENCODE_BOT_INSTALLATION_ID=2000002 \
+    OPENCODE_BOT_PRIVATE_KEY=x >/dev/null 2>&1; then
     nope "non-numeric app id refuses" "exit 0"
 else
     ok "non-numeric app id refuses"
 fi
 
-if OPENCODE_BOT_APP_ID=1000001 OPENCODE_BOT_INSTALLATION_ID=2000002 \
-    OPENCODE_BOT_PRIVATE_KEY="not-a-key" run_token >/dev/null 2>&1; then
+rc=0; run_token >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 3 ] && ok "empty env exits 3 (ambient fallback)" || nope "empty-env exit code" "$rc"
+
+rc=0; run_token OPENCODE_BOT_APP_ID=1000001 OPENCODE_BOT_INSTALLATION_ID=2000002 \
+    OPENCODE_BOT_PRIVATE_KEY="not-a-key" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 6 ] && ok "present-but-bad key exits 6 (fail loud)" || nope "bad-key exit code" "$rc"
+
+rc=0; run_token OPENCODE_BOT_KEY_FILE="$sandbox/no-such-key.pem" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 6 ] && ok "missing key file exits 6 (fail loud)" || nope "missing-file exit code" "$rc"
+
+if run_token OPENCODE_BOT_APP_ID=1000001 OPENCODE_BOT_INSTALLATION_ID=2000002 \
+    OPENCODE_BOT_PRIVATE_KEY="not-a-key" >/dev/null 2>&1; then
     nope "unparsable key refuses" "exit 0"
 else
     ok "unparsable key refuses"
 fi
 
-out=$(OPENCODE_BOT_APP_ID=1000001 OPENCODE_BOT_INSTALLATION_ID=2000002 \
-    OPENCODE_BOT_PRIVATE_KEY="not-a-key" run_token 2>/dev/null || true)
+out=$(run_token OPENCODE_BOT_APP_ID=1000001 OPENCODE_BOT_INSTALLATION_ID=2000002 \
+    OPENCODE_BOT_PRIVATE_KEY="not-a-key" 2>/dev/null || true)
 [ -z "$out" ] && ok "refusal prints no token-shaped stdout" || nope "refusal stdout" "$out"
 
 printf '%s\n' 'OPENCODE_BOT_APP_ID=1000001' 'OPENCODE_BOT_INSTALLATION_ID=2000002' \
     'OPENCODE_BOT_PRIVATE_KEY=not-a-real-key' > "$sandbox/bot.env"
-if OPENCODE_BOT_ENV_FILE="$sandbox/bot.env" run_token >/dev/null 2>&1; then
+if run_token OPENCODE_BOT_ENV_FILE="$sandbox/bot.env" >/dev/null 2>&1; then
     nope "unparsable file key refuses" "exit 0"
 else
     ok "unparsable file key refuses"

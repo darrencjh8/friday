@@ -76,10 +76,10 @@ _GH_ENV = None
 def mint_bot_token():
     """Mint the opencode bot installation token, or None when unconfigured.
 
-    Runs the sibling opencode-bot-token.sh, which exits non-zero when the App
-    configuration is incomplete (then ambient gh auth applies) and when the
-    mint itself fails. A configured-but-failing mint raises, so the cron
-    reports it instead of silently posting under the wrong identity.
+    Runs the sibling opencode-bot-token.sh. Exit 3 means no configuration was
+    found anywhere (ambient gh auth applies); any other non-zero exit means
+    configured-but-broken or a mint failure, which raises so the cron reports
+    it instead of silently posting under the wrong identity.
     """
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "opencode-bot-token.sh")
@@ -87,13 +87,12 @@ def mint_bot_token():
         result = subprocess.run([script], capture_output=True, text=True, timeout=60)
     except OSError as error:
         raise RuntimeError(f"opencode-bot-token.sh not runnable: {error}")
-    if result.returncode != 0:
-        if any(os.environ.get(key) for key in
-               ("OPENCODE_BOT_APP_ID", "OPENCODE_BOT_INSTALLATION_ID",
-                "OPENCODE_BOT_PRIVATE_KEY", "OPENCODE_BOT_KEY_FILE")):
-            raise RuntimeError(
-                f"opencode-bot-token.sh failed: {result.stderr.strip()[:200]}")
+    if result.returncode == 3:
         return None
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"opencode-bot-token.sh failed (rc={result.returncode}): "
+            f"{result.stderr.strip()[:200]}")
     token = result.stdout.strip()
     if not token:
         raise RuntimeError("opencode-bot-token.sh printed no token")
@@ -267,7 +266,7 @@ def session_task(issue, bundle):
                  "report findings with file, line and trigger, and finish with findings. "
                  "Add exactly one line `Opencode approved at <head-SHA>` only when the "
                  "review is clean AND you did not implement the work under review. "
-                 "Never approve when the PR already has a submitted review.")
+                 "Never approve when the current head already has a submitted review.")
     return task + FOOTER
 
 
@@ -330,7 +329,7 @@ def deliver_reply(run, issue, reply):
     if hits:
         gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
            f"Opencode reply withheld (personal-information gate: {', '.join(hits)}). "
-           f"Rephrase without personal details and end with a REPLY: line.\n{MARKER}")
+           f"Rephrase without personal details and end with a REPLY: line.{dropped}\n{MARKER}")
         return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
     text = reply or "(The opencode session finished without a REPLY: line.)"
     if approval:
