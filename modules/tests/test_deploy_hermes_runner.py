@@ -1,4 +1,4 @@
-"""deploy.yml can deploy hermes to its own runner (docs/plans/move-runtime-to-laptop.md).
+"""deploy.yml can deploy hermes to its own runner (rollback: docs/operations.md).
 
 A manual run picks the target from the hermes_target dropdown (default
 friday-laptop). A push to main uses the default in the workflow, `friday-laptop`
