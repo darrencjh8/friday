@@ -10,12 +10,9 @@ on:
       ref:
         description: "hermes-dots ref to build (branch, tag, or SHA)"
         required: false
-        default: "main"
+        # TODO: flip default to "main" once the spare-phone source merges there.
+        default: "feat/sparephone-app"
         type: string
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/spare-phone-apk.yml"
 
 jobs:
   apk:
