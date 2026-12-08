@@ -206,8 +206,20 @@ def build_bundle(names, fetch=None):
     for name in names:
         if name in SOURCES:
             bundle.update((fetch or FETCHERS[name])())
-    text = json.dumps(bundle, ensure_ascii=False)[:BUNDLE_MAX]
-    return json.loads(text) if text.startswith("{") else {}
+    if len(json.dumps(bundle, ensure_ascii=False)) <= BUNDLE_MAX:
+        return bundle
+    # Over the cap: never slice raw JSON (a cut mid-token raises
+    # JSONDecodeError and kills the whole run). Trim per source instead:
+    # cap lists, keep scalars, and note what was cut.
+    trimmed = {}
+    for key, value in bundle.items():
+        if isinstance(value, list) and len(value) > 5:
+            trimmed[key] = value[:5] + [f"... trimmed to 5 of {len(value)}"]
+        else:
+            trimmed[key] = value
+    if len(json.dumps(trimmed, ensure_ascii=False)) <= BUNDLE_MAX:
+        return trimmed
+    return {"bundle": "withheld: over size cap"}
 
 
 def session_task(issue, bundle):

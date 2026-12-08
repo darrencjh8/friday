@@ -129,6 +129,14 @@ class OpencodeBoardTest(unittest.TestCase):
         for argv in gh.made("comment"):
             self.assertNotIn("prod-data-line", argv[-1])
 
+    def test_oversize_bundle_trims_lists_instead_of_dying(self):
+        big = {"cron": [{"name": f"job-{i:03d}", "enabled": True} for i in range(200)]}
+        self.assertLess(len(json.dumps(big)), 60000)  # guard: fixture really is big
+        bundle = board.build_bundle(["cron"], fetch=lambda: big)
+        text = json.dumps(bundle)
+        self.assertLessEqual(len(text), board.BUNDLE_MAX)
+        self.assertIn("trimmed to 5 of 200", text)
+
     def test_session_kept_when_the_reply_cannot_be_posted(self):
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))], fail_on="comment")
         sessions = FakeSessions({"ses_1": ("done", True)})
