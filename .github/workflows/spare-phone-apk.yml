@@ -1,7 +1,7 @@
 # Builds the spare-phone battery reporter APK. The app source lives in the
 # hermes-dots repo (spare-phone/, branch feat/sparephone-app until merged);
 # this job only builds it, so the APK install on the spare phone is one
-# Actions run away. Needs the FRIDAY_PAT secret (read access to hermes-dots).
+# Actions run away. Uses the SUBMODULE_PAT secret (read access to hermes-dots).
 name: Spare Phone APK
 
 on:
@@ -24,7 +24,7 @@ jobs:
         with:
           repository: darrencjh8/hermes-dots
           ref: ${{ inputs.ref || 'main' }}
-          token: ${{ secrets.FRIDAY_PAT }}
+          token: ${{ secrets.SUBMODULE_PAT }}
           path: hermes-dots
 
       - uses: actions/setup-java@v4
