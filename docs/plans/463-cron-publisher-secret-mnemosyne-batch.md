@@ -28,12 +28,16 @@ share this change:
 ## Changes
 
 1. `modules/hermes/plugins/log-issue-triage/__init__.py` — segment 4 of
-   `_SECRET_RE`: after the keyword group require `(?![A-Za-z])` (keyword is a
-   whole word, not a prefix), and before the value require a lookahead of
-   `(?:[:=#-]\s*)?[A-Z0-9_-]*\d` (digit-bearing value) or `[:=#]\s*[A-Z0-9]`
-   (explicit separator). Nothing else in the regex changes. All callers
-   (`_run` redaction, `_cron_finding`, `_publish`, `_publish_cron_failure`,
-   reproducer guard) share the one compiled pattern, so one fix covers all.
+   `_SECRET_RE`: after the keyword group and its optional `number|no|id`
+   suffix require `(?![A-Za-z])` (the whole label phrase is a word, not a
+   prefix of one — placing the guard after the suffix keeps glued labels
+   `accountNumber=`, `refId:`, `memberNo=` blocked while `refresh`,
+   `accountant`, `membership` fail it), and before the value require a
+   lookahead of `(?:[:=#-]\s*)?[A-Z0-9_-]*\d` (digit-bearing value) or
+   `[:=#]\s*[A-Z0-9]` (explicit separator). Nothing else in the regex
+   changes. All callers (`_run` redaction, `_cron_finding`, `_publish`,
+   `_publish_cron_failure`, reproducer guard) share the one compiled
+   pattern, so one fix covers all.
 2. `modules/hermes/scripts/mnemosyne_forget.py` — `cmd_candidates`: sort
    unreviewed candidates by hint priority (rejected_proposal, noise, expired,
    superseded) then id, and write at most `CANDIDATE_LIMIT = 40`. The stdout
@@ -50,7 +54,13 @@ share this change:
   Base: `blocked`.
 - `test_secret_filter_ignores_ordinary_words_starting_with_keywords` — the
   five ordinary-word shapes pass; account/member/acct_id/ref blocked shapes
-  still match. Base: matches `refresh`.
+  still match, including glued labels `accountNumber=ABCDEF`, `refId: ABCDEF`,
+  `memberNo=ABCDEF` (blocked at base too — preservation cases pinning the
+  guard placement). Base: matches `refresh`.
+- `test_candidate_hints_ordered_mechanical_first` — two rows per hint
+  (rejected_proposal, noise, expired past one-off, superseded correction pair)
+  written in id order that differs from hint order; assert the file lists
+  rejected, noise, expired, superseded. Base: id order.
 - `test_candidates_capped_mechanical_first_and_only_shown_marked_reviewed` —
   50 candidates yield a 40-row file, mechanical hints first; keeping all rows
   marks only those 40 reviewed, leaving 10 for the next run. Base: 50 rows.
