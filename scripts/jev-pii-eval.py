@@ -118,9 +118,10 @@ def build_candidates(repo, allowlist_path):
                "no_weak_candidate": 0, "unlabelled_discarded": 0, "type_mismatch": 0}
     labelled = []
     try:
-        entries = json.load(open(allowlist_path))["entries"]
-    except Exception:
-        entries = []
+        with open(allowlist_path) as fh:
+            entries = json.load(fh)["entries"]
+    except Exception as e:
+        raise EvalRefused(f"cannot read allowlist: {type(e).__name__}") from None
     cache, seen = {}, set()
     for entry in entries:
         value, commit, file = entry.get("value", ""), entry.get("commit", ""), entry.get("file", "")
@@ -140,7 +141,7 @@ def build_candidates(repo, allowlist_path):
                 continue
             occ = _occurrences(line, value)
             for span in weak:
-                key = (value, line, span[0], span[1], span[2])
+                key = (file, lineno, line, span[0], span[1], span[2])
                 if key in seen:
                     continue
                 seen.add(key)
@@ -308,11 +309,26 @@ def main(argv=None):
     opts = {}
     i = 0
     while i < len(argv):
-        if argv[i].startswith("--") and i + 1 < len(argv):
-            opts[argv[i]] = argv[i + 1]
+        a = argv[i]
+        if "=" in a and a.startswith("--"):
+            k, v = a.split("=", 1)
+            if not v:
+                print("usage: jev-pii-eval.py [--expect-sha SHA] [--allowlist PATH] [--max-calls N]")
+                return 2
+            opts[k] = v
+            i += 1
+        elif a.startswith("--"):
+            if i + 1 >= len(argv):
+                print("usage: jev-pii-eval.py [--expect-sha SHA] [--allowlist PATH] [--max-calls N]")
+                return 2
+            opts[a] = argv[i + 1]
             i += 2
         else:
-            i += 1
+            print("usage: jev-pii-eval.py [--expect-sha SHA] [--allowlist PATH] [--max-calls N]")
+            return 2
+    if set(opts) - {"--expect-sha", "--allowlist", "--max-calls"}:
+        print("usage: jev-pii-eval.py [--expect-sha SHA] [--allowlist PATH] [--max-calls N]")
+        return 2
     key = os.environ.get("JEV_API_KEY", "")
     if not key:
         print("JEV_API_KEY not set")
