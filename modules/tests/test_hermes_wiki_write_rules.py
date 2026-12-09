@@ -11,19 +11,26 @@ HERMES = Path(__file__).resolve().parents[1] / "hermes"
 SEED = HERMES / "50-seed-defaults"
 
 
-def board_listener_prompt() -> str:
+def seed_block(marker: str) -> str:
     text = SEED.read_text(encoding="utf-8")
-    start = text.index("python3 <<'PYEOF' || true\n", text.index("# Seed hermes-board-listener"))
+    start = text.index("python3 <<'PYEOF' || true\n", text.index(marker))
     start += len("python3 <<'PYEOF' || true\n")
-    block = text[start:text.index("\nPYEOF", start)]
+    return text[start:text.index("\nPYEOF", start)]
+
+
+def seeded_job(marker: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         jobs = Path(tmp) / "jobs.json"
         subprocess.run(
-            [sys.executable, "-c", block.replace("/opt/data/cron/jobs.json", str(jobs))],
+            [sys.executable, "-c", seed_block(marker).replace("/opt/data/cron/jobs.json", str(jobs))],
             check=True,
             capture_output=True,
         )
-        return json.loads(jobs.read_text(encoding="utf-8"))["jobs"][0]["prompt"]
+        return json.loads(jobs.read_text(encoding="utf-8"))["jobs"][0]
+
+
+def board_listener_prompt() -> str:
+    return seeded_job("# Seed hermes-board-listener")["prompt"]
 
 
 class WikiWriteRulesTest(unittest.TestCase):
@@ -41,6 +48,55 @@ class WikiWriteRulesTest(unittest.TestCase):
             "host path + verbatim lines for the llm-wiki",
         ):
             self.assertIn(fragment, prompt)
+
+    def test_global_rule_is_seeded_into_live_soul_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            soul = Path(tmp) / "SOUL.md"
+            soul.write_text("existing Hermes rules\n", encoding="utf-8")
+            block = seed_block("# Seed the global wiki-write rule").replace("/opt/data/SOUL.md", str(soul))
+            for _ in range(2):
+                subprocess.run([sys.executable, "-c", block], check=True, capture_output=True)
+            text = soul.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("existing Hermes rules\n"))
+            self.assertEqual(text.count("Wiki writes (llm-wiki and experience wiki)"), 1)
+            for fragment in (
+                "only for a current `agent:hermes` board issue",
+                "never from chat, DM, another channel, a cron, or self-initiated",
+                "source, what was checked live, and when",
+                "No proof means no write",
+                "host path + verbatim lines for the llm-wiki",
+            ):
+                self.assertIn(fragment, text)
+            template = (HERMES / "SOUL.md.template").read_text(encoding="utf-8")
+            seeded_rule = text.split("<!-- hermes-wiki-write-rules:start -->", 1)[1].split(
+                "<!-- hermes-wiki-write-rules:end -->", 1
+            )[0]
+            self.assertIn(seeded_rule, template)
+
+    def test_wiki_crons_raise_proven_board_requests_instead_of_writing(self):
+        for marker in ("# Seed wiki-finance-refresh", "# Seed wiki-repo-docs", "# Seed wiki-due-reminders"):
+            with self.subTest(marker=marker):
+                job = seeded_job(marker)
+                self.assertIsNone(job.get("script"))
+                self.assertIn("Do not write to either wiki", job["prompt"])
+                self.assertIn("agent:hermes", job["prompt"])
+                self.assertIn("source, what was checked live, and when", job["prompt"])
+                self.assertIn("No proof means no write", job["prompt"])
+
+    def test_chat_skills_raise_board_requests_instead_of_writing(self):
+        for name in ("gtasks-cli", "goals", "networth-mirrors"):
+            with self.subTest(skill=name):
+                skill = (HERMES / f"skills/{name}/SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("Do not write to the wiki from chat", skill)
+                self.assertIn("agent:hermes", skill)
+                self.assertIn("source, what was checked live, and when", skill)
+                self.assertNotIn("write what you learn", skill)
+                self.assertNotIn("list in the session", skill)
+
+    def test_networth_ui_prompt_does_not_authorize_chat_wiki_writes(self):
+        app = (HERMES / "webui/networth/app.js").read_text(encoding="utf-8")
+        self.assertNotIn("Record what you learn in the wiki", app)
+        self.assertIn("raise an agent:hermes board issue", app)
 
     def test_experience_skill_does_not_allow_self_initiated_writes(self):
         skill = (HERMES / "skills/experience-wiki/SKILL.md").read_text(encoding="utf-8")

@@ -31,12 +31,12 @@ budget in that currency for balances (cash, loans, pension balances).
   it (see "What to ask for"). Ask for everything in one message, one line per
   account, so the owner can reply in one go.
 - **Learn through the wiki.** Read the wiki before asking, so you do not ask
-  for something already recorded; write what you learn after the owner
-  answers (see "The wiki").
-- **Propose, then write after approval.** Once the evidence is in, show every
-  fix in one table and write nothing until the owner approves in the
-  conversation. "Go" or "all" approves the whole table; otherwise do only the
-  rows they name.
+  for something already recorded; propose what you learn through the board
+  after the owner answers (see "The wiki").
+- **Propose, then apply source fixes after approval.** Once the evidence is in,
+  show every fix in one table and change nothing until the owner approves in
+  the conversation. "Go" or "all" approves the whole table; otherwise do only
+  the rows they name. Wiki changes still require the board route below.
 
 ## Reading the data
 
@@ -99,10 +99,11 @@ unchanged.
   per-bill clause (for each amount-less bill, what is the amount, or is it
   variable?). Never edit a bill, never remove a row, never infer which row
   is right from the figures alone.
-- When the owner confirms a pair is separate in the session, record it in
-  the `## Confirmed separate` list in the session after approval, never in
-  the run. Format (bullets, never a table — table rows are parsed as bills;
-  Plan names, parser-stripped, as shown in `plan.duplicates`):
+- When the owner confirms a pair is separate in the session, raise an
+  `agent:hermes` board issue for the `## Confirmed separate` list after
+  approval, never in the run; include the source, what was checked live, and
+  when. Proposed format (bullets, never a table — table rows are parsed as
+  bills; Plan names, parser-stripped, as shown in `plan.duplicates`):
   `- <bill A> / <bill B> — confirmed separate <date>: <one line why>`
 
 ## The wiki
@@ -110,8 +111,8 @@ unchanged.
 Use the `llm-wiki` skill and follow its workflow and the wiki's `SCHEMA.md`.
 The account pages live under `entities/accounts/` (start from its
 `index.md`; investments, loans and portfolio sync targets have their own
-pages). Keep what this skill learns on one page, `entities/accounts/networth-mirrors.md`,
-linked from the accounts hub; create it the first time, following the schema.
+pages). Propose what this skill learns for `entities/accounts/networth-mirrors.md`,
+linked from the accounts hub. Do not write to the wiki from chat, including `raw/`; raise a `darrencjh8/friday-persona` issue labelled `agent:hermes` and `status:ready` instead.
 
 **Before asking**, read that page and the related account pages for each
 mismatched account: how the owner keeps it, which statement is the real
@@ -119,9 +120,10 @@ source, past causes of gaps, and decisions already made. Only ask for what
 the wiki does not settle, and say what you already know ("Last time the
 gap was unrecorded dividends; is that the case again?").
 
-**After the owner answers**, record per account, with the date and the
-owner's answer as the source (save their statement or screenshot under
-`raw/` as the schema says; facts given only in chat are marked as such):
+**After the owner answers**, raise the board request per account with the
+source, what was checked live, and when. Mark facts given only in chat as
+such, cite an existing statement or screenshot without copying private values
+into the issue, and propose:
 
 - which document or app holds the real figure, and how often it changes;
 - the confirmed figure and its date;
@@ -194,4 +196,4 @@ Rows still waiting for evidence say so and have no fix. Then wait.
 
 Re-read `api/networth?refresh=1` and report what was booked (account, date,
 amount), which mismatches are cleared, and which remain and what is still
-needed. Then update the wiki page as above and log it.
+needed. Then raise the wiki board request as above; do not write the page or log from chat.
