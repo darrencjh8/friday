@@ -172,6 +172,31 @@ class JevPiiEvalTest(unittest.TestCase):
         self.assertNotIn("8123", out)
         self.assertIn("block_promotion_ok=", out)
 
+    def test_uncertain_fp_not_double_counted(self):
+        def fake(request, timeout=None):
+            body = {"answers": {"verdict": {"choice": "uncertain", "confidence": 0.5,
+                    "probabilities": {"real_pii": 0.34, "false_positive": 0.33, "uncertain": 0.33}}}}
+            return FakeResponse(json.dumps(body).encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _sha, allow = self._repo(tmp)
+            candidates, _b = ev.build_candidates(tmp, allow)
+            expected = sum(1 for c in candidates if not c["labelled_real"])
+            urllib.request.urlopen = fake
+            try:
+                rep = ev.run_eval("k", allowlist_path=allow, repo=tmp)
+            finally:
+                urllib.request.urlopen = FakeJevEval()
+        self.assertEqual(rep["metrics"]["aggregate"]["valid_negatives"], expected)
+
+    def test_missing_type_blocks_promotion(self):
+        perfect = {"tp": 10, "fp": 0, "tn": 10, "fn": 0, "uncertain_real": 0,
+                   "uncertain_fp": 0, "scored": 20}
+        per_type = {t: dict(perfect) for t in ev.TYPES if t != "card-luhn"}
+        m = ev.compute_metrics(per_type)
+        self.assertIn("card-luhn", m["unrated_types"])
+        self.assertFalse(m["block_promotion_ok"])
+
     def test_main_missing_key_returns_2(self):
         saved = os.environ.pop("JEV_API_KEY", None)
         out = io.StringIO()
