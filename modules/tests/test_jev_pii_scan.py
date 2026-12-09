@@ -607,6 +607,15 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertTrue(hits, records)
         self.assertEqual(hits[0]["SourceMetadata"]["Data"]["Git"]["file"], 'a"b.txt')
 
+    def test_diff_git_re_backslash_run(self):
+        good = 'diff --git "a/a\\"b.txt" "b/a\\"b.txt"'
+        self.assertIsNotNone(scan.DIFF_GIT_RE.match(good))
+        valid_escapes = 'diff --git "a/' + "\\\\" * 30 + '" "b/x"'
+        self.assertIsNotNone(scan.DIFF_GIT_RE.match(valid_escapes))
+        invalid_escapes = 'diff --git "a/' + "\\!" * 40 + '" "b/x"'
+        self.assertIsNone(scan.DIFF_GIT_RE.match(invalid_escapes))
+        self.assertIsNone(scan.DIFF_GIT_RE.match("diff --git not a header"))
+
     def test_stdout_never_contains_canary(self):
         import contextlib
         out = io.StringIO()

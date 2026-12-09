@@ -28,7 +28,7 @@ CANDIDATE = re.compile(r"\b(?:[A-Z][a-z]+ [A-Z][a-z]+|[A-Z]{2,} [A-Z]{2,})\b")
 # GitHub squash merges write "Co-authored-by:" (lower-case a, b); both forms carry git identities.
 TRAILER = re.compile(r"(?i)(?:co-authored-by|signed-off-by): ")
 MAX_LINE = 2000  # ponytail: a longer line is minified or data, and is skipped.
-DIFF_GIT_RE = re.compile(r'^diff --git (?:a/\S+|"a/(?:\\.|[^"])*") (?:b/\S+|"b/(?:\\.|[^"])*")$')
+DIFF_GIT_RE = re.compile(r'^diff --git (?:a/\S+|"a/(?:\\["\\]|[^"\\])*") (?:b/\S+|"b/(?:\\["\\]|[^"\\])*")$')
 
 
 def _unquote_path(p):
