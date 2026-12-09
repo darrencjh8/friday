@@ -40,14 +40,13 @@ share this change:
    pattern, so one fix covers all.
 2. `modules/hermes/scripts/mnemosyne_forget.py` — `cmd_candidates`: sort
    unreviewed candidates by hint priority (rejected_proposal, noise, expired,
-   superseded) then id, and write at most `CANDIDATE_LIMIT = 40`. The stdout
-   JSON gains `total_candidates`; `candidates` stays the count written.
+   superseded) then id, and write at most `CANDIDATE_LIMIT = 40`.
    `mark_reviewed` needs no change: it already records only the file's rows.
 3. `modules/hermes/50-seed-defaults` — mnemosyne-forget prompt: state the file
    holds at most 40 candidates, mechanical kinds first, more may wait for the
    next run, and a remaining backlog is not a failed/partial run.
 
-## Tests (RED recorded before plan)
+## Tests (first three RED-recorded before plan; ordering test added at implementation, RED by the tests-gate mutation control)
 
 - `test_cron_publication_not_blocked_for_refresh_job_name` — end-to-end
   `_publish_cron_failure` for a wiki-finance-refresh finding verifies.
