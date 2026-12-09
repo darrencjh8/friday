@@ -312,13 +312,84 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertEqual(result["action"], "comment")
 
     def test_github_comment_deduped_by_marker(self):
-        marker = "<!-- jev-pii-scan -->"
-        fake, calls = self._fake_gh("t", f"mail {GMAIL}",
-                                     comments=[{"body": marker + " previous warning"}])
-        scan._gh = fake
+        # First run posts the bot warning; a rescan with that exact bot
+        # comment already present must not repost.
+        fake1, calls1 = self._fake_gh("t", f"mail {GMAIL}")
+        scan._gh = fake1
+        first = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
+        self.assertEqual(first["action"], "comment")
+        posted = [c[1]["body"] for c in calls1 if "POST" in c[0]][0]
+        fake2, calls2 = self._fake_gh(
+            "t", f"mail {GMAIL}",
+            comments=[{"body": posted, "user": {"login": "github-actions[bot]"}, "id": 55}])
+        scan._gh = fake2
         result = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
         self.assertEqual(result["action"], "none")
-        self.assertFalse(any("POST" in c[0] for c in calls))
+        self.assertFalse(any("POST" in c[0] for c in calls2))
+
+    def test_github_marker_from_other_author_does_not_suppress(self):
+        fake, calls = self._fake_gh(
+            "t", f"mail {GMAIL}",
+            comments=[{"body": "<!-- jev-pii-scan --> fp=deadbeef",
+                       "user": {"login": "someone-else"}, "id": 56}])
+        scan._gh = fake
+        result = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
+        self.assertEqual(result["action"], "comment")
+        self.assertTrue(any("POST" in c[0] for c in calls))
+
+    def test_github_clean_scan_deletes_stale_bot_marker(self):
+        fake1, calls1 = self._fake_gh("t", f"mail {GMAIL}")
+        scan._gh = fake1
+        scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
+        posted = [c[1]["body"] for c in calls1 if "POST" in c[0]][0]
+        fake2, calls2 = self._fake_gh(
+            "t", "now clean",
+            comments=[{"body": posted, "user": {"login": "github-actions[bot]"}, "id": 57}])
+        scan._gh = fake2
+        result = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
+        self.assertEqual(result["action"], "none")
+        self.assertTrue(any("DELETE" in c[0] for c in calls2))
+
+    def test_github_enforce_comment_kind_body_only_patch(self):
+        def fake(args, payload=None):
+            if "PATCH" in args:
+                fake.patch = payload
+                return "{}"
+            if "POST" in args:
+                return "{}"
+            if "comments?" in " ".join(args):
+                return "[]"
+            return json.dumps({"body": f"mail {GMAIL}",
+                               "issue_url": "https://api.github.com/repos/x/y/issues/7"})
+
+        fake.patch = None
+        scan._gh = fake
+        result = scan.run_github(kind="issue-comment", oid=99, pr=None, key="k", enforce=True, token=True)
+        self.assertEqual(result["action"], "patch")
+        self.assertEqual(set(fake.patch.keys()), {"body"})
+        self.assertNotIn(GMAIL, json.dumps(fake.patch))
+
+    def test_history_main_stdout_feeds_alert_collect(self):
+        import contextlib as _ctx
+        spec = importlib.util.spec_from_file_location(
+            "pii_scan_alert", os.path.join(ROOT, "scripts", "pii-scan-alert.py"))
+        alert = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(alert)
+        saved = os.environ.pop("JEV_API_KEY", None)
+        os.environ["FULL_HISTORY"] = "false"
+        out = io.StringIO()
+        try:
+            with _ctx.redirect_stdout(out):
+                scan.main(["history"])
+        finally:
+            os.environ["FULL_HISTORY"] = "false"
+            if saved is not None:
+                os.environ["JEV_API_KEY"] = saved
+        lines = [ln for ln in out.getvalue().splitlines() if ln.strip()]
+        for ln in lines:
+            self.assertTrue(ln.startswith("{"), ln[:80])
+        found = alert.collect(lines, None, set())  # must not raise
+        self.assertIsInstance(found, dict)
 
     # ---- history mode -----------------------------------------------------
     def test_history_records_feed_alert_collect(self):
