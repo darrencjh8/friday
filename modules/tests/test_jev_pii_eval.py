@@ -195,6 +195,38 @@ class JevPiiEvalTest(unittest.TestCase):
         self.assertIn("card-luhn", m["unrated_types"])
         self.assertFalse(m["block_promotion_ok"])
 
+    def test_no_duplicate_scoring_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via laptop.tailnet.ts.net\n"})
+            fd, allow = tempfile.mkstemp(suffix=".json")
+            os.write(fd, json.dumps({"entries": [
+                {"detector": "CustomRegex", "name": "PII account suffix", "value": "4242",
+                 "commit": sha, "file": "lines.txt"},
+                {"detector": "CustomRegex", "name": "PII account suffix", "value": "424",
+                 "commit": sha, "file": "lines.txt"},
+            ]}).encode())
+            os.close(fd)
+            candidates, _b = ev.build_candidates(tmp, allow)
+        labelled = [c for c in candidates if not c["labelled_real"] and c["file"] == "lines.txt"]
+        self.assertEqual([c["type"] for c in labelled], ["account-suffix"])
+
+    def test_main_strict_args_and_allowlist_failure(self):
+        saved = os.environ.get("JEV_API_KEY")
+        os.environ["JEV_API_KEY"] = "k"
+        try:
+            self.assertEqual(ev.main(["--bogus", "x"]), 2)
+            self.assertEqual(ev.main(["--expect-sha"]), 2)
+            self.assertEqual(ev.main(["--expect-sha="]), 2)
+        finally:
+            if saved is None:
+                os.environ.pop("JEV_API_KEY", None)
+            else:
+                os.environ["JEV_API_KEY"] = saved
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_repo(tmp, {"lines.txt": "clean\n"})
+            with self.assertRaises(ev.EvalRefused):
+                ev.run_eval("k", allowlist_path=os.path.join(tmp, "missing.json"), repo=tmp)
+
     def test_main_missing_key_returns_2(self):
         saved = os.environ.pop("JEV_API_KEY", None)
         out = io.StringIO()
