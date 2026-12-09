@@ -90,10 +90,13 @@ def _run(args, *, timeout=120, input_text=None, input_bytes=None, cwd=None):
     if input_text is not None and input_bytes is not None:
         raise ValueError("only one input type may be provided")
     # A stale GH_TOKEN/GITHUB_TOKEN in the gateway env overrides the App login
-    # github-auth.sh maintains and cannot see repos the App can (friday-persona#44).
+    # github-auth.sh maintains and cannot see repos the App can (friday-persona#44);
+    # a drifted GH_CONFIG_DIR would point gh at an empty config instead. Pin both,
+    # as the dots release proxy does.
     env = None
     if args[:1] == ["gh"]:
         env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        env["GH_CONFIG_DIR"] = "/opt/data/home/.config/gh"
     try:
         result = subprocess.run(
             args,
