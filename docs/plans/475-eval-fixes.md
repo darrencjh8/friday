@@ -1,9 +1,9 @@
 QUESTIONS
-q: Eval denominators if reconstructed WEAK subset is small? | assumption: eval reports actual denominators; promotion needs at least 100 WEAK negatives, canary negatives included. Shortfall is reported, not inflated.
-q: When does the live eval run? | a: after this PR merges, operator-run once, with prompt and gates frozen beforehand.
-q: Choice-relative margin recall cost? | assumption: correct by construction; the eval measures post-fix recall.
-q: Anchored diff-header vs space filenames? | assumption: space-filename headers degrade to message-scanned lines; candidates are still found, location degraded.
-q: Bootstrap guard for pii-text-scan? | a: cut; script and workflow landed together, so the checkout always has the script after merge.
+q: Eval denominators if reconstructed WEAK subset is small? | a: the eval reports actual denominators per bucket and never inflates them; promotion needs at least 100 valid WEAK negatives in total, counting paired synthetic-context canaries as labelled negatives; if the frozen run cannot reach that, PR-2 does not promote and the shortfall is reported.
+q: When does the live eval run? | a: the harness ships in this PR with offline fake-JEV tests; the single frozen live run happens after merge, operator-run with the key from the environment, before any PR-2 promotion decision; prompt and gates are the production scanner's and are frozen before the run, and tuning after seeing results invalidates the run.
+q: Choice-relative margin change in pii-scan-alert: recall cost? | a: choice-relative margin is correct by construction, because a choice whose own probability trails another label is not confident; the possible cost is lower recall, and the eval measures WEAK recall after the fix before any promotion.
+q: Anchored diff-header regex vs quoted/space filenames? | a: headers with spaces in filenames degrade to message-scanned lines, so candidates are still found through the commit-message branch with location degraded; this residual is accepted for a Low finding and the buffered state machine is cut as over-complex.
+q: Bootstrap guard for pii-text-scan? | a: no guard will be added, because the script and workflow landed together in 418f0a4 so the default-branch checkout always has the script after merge, and a skip-if-missing guard would convert a loud failure into a silent green; removal of the existing secrets-scan guard rides the PR-2a promotion.
 
 # Plan: #475 PR-1 — mask/margin/parser fixes + labelled JEV eval harness
 
