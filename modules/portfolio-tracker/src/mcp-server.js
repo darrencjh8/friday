@@ -181,7 +181,26 @@ export function formatSyncResult(raw) {
     return [...pre, ...lines].join("\n");
 }
 
-function createTools(server, registry) {
+export function createTools(server, registry) {
+    // Route pull/push through the bridge when configured so its dirty
+    // guard (never clobber unpushed local PP writes) applies; normalize
+    // both paths to {status, detail}.
+    const pullPP = async () => {
+        if (registry._ppBridge) return registry._ppBridge.pull();
+        const r = await pullFromOneDrive();
+        return {
+            status: r.success ? "ok" : "error",
+            detail: r.success ? "downloaded" : r.error,
+        };
+    };
+    const pushPP = async () => {
+        if (registry._ppBridge) return registry._ppBridge.push();
+        const r = await pushToOneDrive();
+        return {
+            status: r.success ? "ok" : "error",
+            detail: r.success ? "uploaded" : r.error,
+        };
+    };
     server.tool(
         "portfolio_sync",
         "Full portfolio sync — OneDrive pull → IBKR flex → import → AB sync → push → taxonomy. Returns the complete portfolio report (sync status + formatted holdings, sectors, news). Relay this output directly without re-narrating or adding commentary.",
@@ -298,13 +317,13 @@ function createTools(server, registry) {
         "portfolio_onedrive_pull",
         "Download Portfolio.portfolio from OneDrive.",
         {},
-        async () => tx(await pullFromOneDrive()),
+        async () => tx(await pullPP()),
     );
     server.tool(
         "portfolio_onedrive_push",
         "Upload Portfolio.portfolio to OneDrive.",
         {},
-        async () => tx(await pushToOneDrive()),
+        async () => tx(await pushPP()),
     );
     server.tool(
         "portfolio_insert_transaction",
@@ -358,7 +377,7 @@ function createTools(server, registry) {
 
             // 1. Pull from OneDrive
             try {
-                result.pull = await pullFromOneDrive();
+                result.pull = await pullPP();
             } catch (e) {
                 return tx({ error: "OneDrive pull failed", detail: e.message });
             }
@@ -394,7 +413,7 @@ function createTools(server, registry) {
 
             // 3. Push back to OneDrive
             try {
-                result.push = await pushToOneDrive();
+                result.push = await pushPP();
             } catch (e) {
                 result.push = { status: "error", detail: e.message };
             }
@@ -429,7 +448,7 @@ function createTools(server, registry) {
 
             // 1. Pull from OneDrive
             try {
-                result.pull = await pullFromOneDrive();
+                result.pull = await pullPP();
             } catch (e) {
                 return tx({ error: "OneDrive pull failed", detail: e.message });
             }
@@ -459,7 +478,7 @@ function createTools(server, registry) {
 
             // 3. Push back to OneDrive
             try {
-                result.push = await pushToOneDrive();
+                result.push = await pushPP();
             } catch (e) {
                 result.push = { status: "error", detail: e.message };
             }

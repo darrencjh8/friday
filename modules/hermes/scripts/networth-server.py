@@ -112,6 +112,9 @@ ACTUAL_URL = os.environ.get("NETWORTH_ACTUAL_URL", "http://actual-api:3000")
 PP_STATUS_URL = os.environ.get(
     "NETWORTH_PP_STATUS_URL",
     "http://portfolio-tracker:8081/tools/pp-status")
+PP_PULL_URL = os.environ.get(
+    "NETWORTH_PP_PULL_URL",
+    "http://portfolio-tracker:8081/tools/pp-pull")
 CONFIG = os.environ.get("NETWORTH_CONFIG", "/opt/data/networth/config.json")
 HISTORY = os.environ.get("NETWORTH_HISTORY",
                          "/opt/data/networth/history.json")
@@ -2309,6 +2312,32 @@ def apply_forecast_update(config, payload):
     return new
 
 
+def pp_pull_fresh():
+    """Ask portfolio-tracker to download the latest PP file from OneDrive.
+
+    Returns None when the local copy is fresh (``ok``) or newer than
+    OneDrive (``skipped`` — tracker has unpushed local writes). Any other
+    outcome returns an error string; callers fail open on the local copy.
+    Never raises.
+    """
+    try:
+        resp = _get_json(PP_PULL_URL, b"{}")
+    except Exception as exc:  # noqa: BLE001 - pull is best-effort on refresh
+        return ("Portfolio Performance pull failed (%s); showing local copy"
+                % type(exc).__name__)
+    if not isinstance(resp, dict):
+        return ("Portfolio Performance pull failed (bad response); "
+                "showing local copy")
+    if resp.get("error"):
+        return ("Portfolio Performance pull failed (%s); showing local copy"
+                % str(resp.get("error"))[:120])
+    if resp.get("status") in ("ok", "skipped"):
+        return None
+    detail = resp.get("detail") or resp.get("status") or "unknown status"
+    return ("Portfolio Performance pull failed (%s); showing local copy"
+            % str(detail)[:120])
+
+
 def fetch_sources(config):
     errors = []
     actual_data = []
@@ -2505,15 +2534,37 @@ def warm_start():
     return True
 
 
-def _do_rebuild(now, raw=None):
+def _do_rebuild(now, raw=None, pull_pp=False, reuse_cached=False):
     """Fetch both sources (or reuse `raw`), build and store the model.
 
     Returns the JSON body. `raw` is the previous fetch, used after a
     settings change so the page updates without reading the sources again.
+    `pull_pp` (manual refresh only) downloads the latest PP file first;
+    its error merges into the fetch errors before the last-fetch gate and
+    the model build, so a pull-failed build is incomplete and unsaved.
+    `reuse_cached` (cold path only) returns the cached body when another
+    thread built it while this one waited for `_fetch_lock`.
     """
+    with _fetch_lock:
+        if reuse_cached:
+            with _lock:
+                if _cache["body"] is not None:
+                    return _cache["body"]
+        if raw is not None:
+            with _lock:
+                cached_raw = _cache.get("raw")
+            if cached_raw is not None and cached_raw is not raw:
+                raw = cached_raw
+        return _rebuild_locked(now, raw, pull_pp)
+
+
+def _rebuild_locked(now, raw, pull_pp):
     config = load_config()
     if raw is None:
+        pull_error = pp_pull_fresh() if pull_pp else None
         actual_data, pp, errors = fetch_sources(config)
+        if pull_error:
+            errors = [pull_error] + list(errors)
         raw = (actual_data, pp, list(errors))
         if not errors:
             _save_last_fetch(raw)
@@ -2573,12 +2624,8 @@ def current_model(refresh=False, clock=time.time):
                                  daemon=True).start()
             return body
     if refresh:
-        return _do_rebuild(now)
-    with _fetch_lock:
-        with _lock:
-            if _cache["body"] is not None:
-                return _cache["body"]
-        return _do_rebuild(now)
+        return _do_rebuild(now, pull_pp=True)
+    return _do_rebuild(now, reuse_cached=True)
 
 
 def account_detail(key):

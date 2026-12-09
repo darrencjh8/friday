@@ -865,25 +865,39 @@ export class ToolRegistry {
                     notes: args.notes || "",
                 });
 
-            // OneDrive — uses Microsoft Graph API directly, no Java bridge needed
+            // OneDrive — bridge when configured (dirty guard), else direct
             case "pp-pull":
                 try {
-                    const result = await pullFromOneDrive();
-                    return {
-                        status: result.success ? "ok" : "error",
-                        detail: result.success ? "downloaded" : result.error,
-                    };
+                    let result;
+                    if (this._ppBridge) {
+                        result = await this._ppBridge.pull();
+                    } else {
+                        const r = await pullFromOneDrive();
+                        result = {
+                            status: r.success ? "ok" : "error",
+                            detail: r.success ? "downloaded" : r.error,
+                        };
+                    }
+                    console.log(JSON.stringify({ event: "pp-pull", result }));
+                    return result;
                 } catch (e) {
                     return { status: "error", detail: e.message };
                 }
 
             case "pp-push":
                 try {
-                    const result = await pushToOneDrive();
-                    return {
-                        status: result.success ? "ok" : "error",
-                        detail: result.success ? "uploaded" : result.error,
-                    };
+                    let result;
+                    if (this._ppBridge) {
+                        result = await this._ppBridge.push();
+                    } else {
+                        const r = await pushToOneDrive();
+                        result = {
+                            status: r.success ? "ok" : "error",
+                            detail: r.success ? "uploaded" : r.error,
+                        };
+                    }
+                    console.log(JSON.stringify({ event: "pp-push", result }));
+                    return result;
                 } catch (e) {
                     return { status: "error", detail: e.message };
                 }
@@ -1054,6 +1068,33 @@ export class ToolRegistry {
                     `pp-pull failed (continuing with local): ${e.message}`,
                 );
                 pullResult = { status: "error", detail: e.message };
+            }
+            // Fail closed: never import/update/push on top of a PP file that
+            // is locally dirty (pull skipped) or of unknown freshness (pull
+            // error) — pushing either could overwrite a newer OneDrive copy.
+            if (
+                pullResult &&
+                (pullResult.status === "skipped" ||
+                    pullResult.status === "error")
+            ) {
+                const detail =
+                    pullResult.status === "skipped"
+                        ? "pull skipped: local PP file has unpushed Friday writes (dirty); sync aborted, nothing pushed"
+                        : `pull failed (${pullResult.detail || "error"}); sync aborted, nothing pushed`;
+                pullResult = { status: "error", detail };
+                console.log(
+                    JSON.stringify({ event: "pp-pull", result: pullResult }),
+                );
+                return {
+                    error: detail,
+                    sync_targets: results,
+                    pull: pullResult,
+                    flex_pull: null,
+                    flex_import: null,
+                    deposit_matches: [],
+                    push: null,
+                    taxonomy_export: null,
+                };
             }
         }
 

@@ -378,6 +378,151 @@ describe("PpJavaBridge", () => {
             const result = await bridge.pull();
             expect(result).toEqual({ status: "error", detail: "crash" });
         });
+
+        const balanceArgs = {
+            accountId: "acct-1",
+            amount: 100,
+            currencyCode: "SGD",
+            date: "2026-12-09",
+        };
+        const okBalance = () =>
+            mockSpawn.mockReturnValue(
+                createMockProcess({ stdoutData: { status: "updated" } }),
+            );
+        const pendingProc = () => {
+            const proc = new EventEmitter();
+            proc.stdout = new EventEmitter();
+            proc.stderr = new EventEmitter();
+            return proc;
+        };
+
+        it("skips pull while local writes are unpushed", async () => {
+            okBalance();
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.updateBalance(balanceArgs);
+            mockPullFromOneDrive.mockClear();
+            const result = await bridge.pull();
+            expect(result).toEqual({
+                status: "skipped",
+                detail: "local-dirty",
+            });
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("in-flight mutation blocks pull until write completes", async () => {
+            const proc = pendingProc();
+            mockSpawn.mockReturnValue(proc);
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            const write = bridge.updateBalance(balanceArgs);
+            await new Promise((r) => setImmediate(r));
+            const pullPromise = bridge.pull();
+            await new Promise((r) => setTimeout(r, 30));
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+            proc.stdout.emit("data", JSON.stringify({ status: "updated" }));
+            proc.emit("close", 0);
+            await write;
+            const result = await pullPromise;
+            expect(result.status).toBe("skipped");
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("getStatus waits for in-flight mutation", async () => {
+            const proc = pendingProc();
+            mockSpawn
+                .mockReturnValueOnce(proc)
+                .mockImplementation(() =>
+                    createMockProcess({
+                        stdoutData: { summary: { total_value_native: "1" } },
+                    }),
+                );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            const write = bridge.updateBalance(balanceArgs);
+            await new Promise((r) => setImmediate(r));
+            const statusPromise = bridge.getStatus();
+            await new Promise((r) => setTimeout(r, 30));
+            expect(mockSpawn).toHaveBeenCalledTimes(1);
+            proc.stdout.emit("data", JSON.stringify({ status: "updated" }));
+            proc.emit("close", 0);
+            await write;
+            await statusPromise;
+            expect(mockSpawn).toHaveBeenCalledTimes(2);
+        });
+
+        it("pulls again after push clears dirty", async () => {
+            okBalance();
+            mockPushToOneDrive.mockResolvedValue({ success: true });
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.updateBalance(balanceArgs);
+            await bridge.push();
+            mockPullFromOneDrive.mockClear();
+            const result = await bridge.pull();
+            expect(result).toEqual({ status: "ok", detail: "downloaded" });
+            expect(mockPullFromOneDrive).toHaveBeenCalledTimes(1);
+        });
+
+        it("skipped pull does not clear dirty", async () => {
+            okBalance();
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.updateBalance(balanceArgs);
+            expect((await bridge.pull()).status).toBe("skipped");
+            expect((await bridge.pull()).status).toBe("skipped");
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("failed push keeps dirty", async () => {
+            okBalance();
+            mockPushToOneDrive.mockResolvedValue({
+                success: false,
+                error: "Upload rejected",
+            });
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.updateBalance(balanceArgs);
+            expect((await bridge.push()).status).toBe("error");
+            mockPullFromOneDrive.mockClear();
+            expect((await bridge.pull()).status).toBe("skipped");
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("rejected mutation still marks dirty", async () => {
+            mockSpawn.mockReturnValue(
+                createMockProcess({ exitCode: 1, stderrData: "boom" }),
+            );
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await expect(
+                bridge.updateBalance(balanceArgs),
+            ).rejects.toThrow();
+            mockPullFromOneDrive.mockClear();
+            expect((await bridge.pull()).status).toBe("skipped");
+            expect(mockPullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("corruption-retry mutation marks dirty", async () => {
+            mockSpawn
+                .mockReturnValueOnce(
+                    createMockProcess({
+                        exitCode: 1,
+                        stderrData: "IllegalBlockSizeException corrupt",
+                    }),
+                )
+                .mockImplementation(() =>
+                    createMockProcess({
+                        stdoutData: { status: "inserted" },
+                    }),
+                );
+            mockPullFromOneDrive.mockResolvedValue({ success: true });
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            await bridge.insertTransaction({
+                accountId: "acct-1",
+                txnType: "Buy",
+                date: "2026-12-09",
+                shares: 1,
+                price: 10,
+                currencyCode: "USD",
+            });
+            expect(mockPullFromOneDrive).toHaveBeenCalledTimes(1);
+            expect((await bridge.pull()).status).toBe("skipped");
+            expect(mockPullFromOneDrive).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe("push", () => {

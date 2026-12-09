@@ -28,6 +28,8 @@ vi.mock("fs", async () => {
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { createTools } from "../src/mcp-server.js";
+import { pullFromOneDrive, pushToOneDrive } from "../src/onedrive.js";
 
 describe("MCP Server — portfolio_sync pre-check", () => {
     it("returns actionable error when _ppBridge is null and no token file", async () => {
@@ -702,5 +704,152 @@ describe("MCP Server — portfolio_taxonomy and portfolio_query_security tools",
             .default(["Regions (Liquid)"]);
         expect(namesSchema.parse(undefined)).toEqual(["Regions (Liquid)"]);
         expect(namesSchema.parse(["Sector"])).toEqual(["Sector"]);
+    });
+});
+
+describe("MCP handlers — bridge pull/push routing (handler capture)", () => {
+    const parse = (r) => JSON.parse(r.content[0].text);
+
+    function capture(registry) {
+        const handlers = {};
+        const server = {
+            tool: (name, _desc, _schema, cb) => {
+                handlers[name] = cb;
+            },
+        };
+        createTools(server, registry);
+        return handlers;
+    }
+
+    function stubRegistry({ bridge = {}, executeTool } = {}) {
+        const defaultPush = { status: "ok", detail: "uploaded" };
+        return {
+            _ppBridge: {
+                pull: vi
+                    .fn()
+                    .mockResolvedValue(
+                        bridge.pull || { status: "ok", detail: "downloaded" },
+                    ),
+                push: vi.fn().mockResolvedValue(bridge.push || defaultPush),
+            },
+            executeTool: vi.fn(
+                executeTool ||
+                    (async (name) =>
+                        name === "correct_pp_delivery"
+                            ? { status: "updated" }
+                            : { status: "inserted" }),
+            ),
+            _computeSyncAll: vi.fn(),
+        };
+    }
+
+    const insertArgs = {
+        account_id: "acct-1",
+        type: "Buy",
+        date: "2026-12-09",
+        shares: 1,
+        price: 10,
+        currency_code: "USD",
+        fees: 0,
+        taxes: 0,
+        notes: "",
+    };
+    const correctArgs = {
+        action: "update",
+        transaction_id: "txn-1",
+        expected_security_id: "sec-1",
+        shares: 2,
+        price: 3,
+        fees: 0,
+        taxes: 0,
+        notes: "",
+    };
+
+    it("portfolio_onedrive_pull routes through bridge when present", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry();
+        const out = parse(await capture(registry).portfolio_onedrive_pull({}));
+        expect(out).toEqual({ status: "ok", detail: "downloaded" });
+        expect(registry._ppBridge.pull).toHaveBeenCalled();
+        expect(pullFromOneDrive).not.toHaveBeenCalled();
+    });
+
+    it("portfolio_onedrive_pull falls back to direct when no bridge", async () => {
+        vi.clearAllMocks();
+        pullFromOneDrive.mockResolvedValue({ success: true, path: "/x" });
+        const registry = stubRegistry();
+        registry._ppBridge = null;
+        const out = parse(await capture(registry).portfolio_onedrive_pull({}));
+        expect(out).toEqual({ status: "ok", detail: "downloaded" });
+        expect(pullFromOneDrive).toHaveBeenCalled();
+    });
+
+    it("portfolio_onedrive_push routes through bridge when present", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry();
+        const out = parse(await capture(registry).portfolio_onedrive_push({}));
+        expect(out).toEqual({ status: "ok", detail: "uploaded" });
+        expect(registry._ppBridge.push).toHaveBeenCalled();
+        expect(pushToOneDrive).not.toHaveBeenCalled();
+    });
+
+    it("insert proceeds on local dirty file when pull skipped, then bridge push", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry({
+            bridge: { pull: { status: "skipped", detail: "local-dirty" } },
+        });
+        const out = parse(
+            await capture(registry).portfolio_insert_transaction(insertArgs),
+        );
+        expect(registry.executeTool).toHaveBeenCalledWith(
+            "insert_pp_transaction",
+            expect.anything(),
+        );
+        expect(registry._ppBridge.push).toHaveBeenCalled();
+        expect(out.pull.status).toBe("skipped");
+        expect(out.push.status).toBe("ok");
+        expect(pushToOneDrive).not.toHaveBeenCalled();
+    });
+
+    it("insert aborts on pull error without insert or push", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry({
+            bridge: { pull: { status: "error", detail: "Token expired" } },
+        });
+        const out = parse(
+            await capture(registry).portfolio_insert_transaction(insertArgs),
+        );
+        expect(out.error).toMatch(/pull failed/);
+        expect(registry.executeTool).not.toHaveBeenCalled();
+        expect(registry._ppBridge.push).not.toHaveBeenCalled();
+    });
+
+    it("correct_delivery proceeds on local dirty file when pull skipped", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry({
+            bridge: { pull: { status: "skipped", detail: "local-dirty" } },
+        });
+        const out = parse(
+            await capture(registry).portfolio_correct_delivery(correctArgs),
+        );
+        expect(registry.executeTool).toHaveBeenCalledWith(
+            "correct_pp_delivery",
+            expect.anything(),
+        );
+        expect(registry._ppBridge.push).toHaveBeenCalled();
+        expect(out.pull.status).toBe("skipped");
+    });
+
+    it("correct_delivery aborts on pull error without correct or push", async () => {
+        vi.clearAllMocks();
+        const registry = stubRegistry({
+            bridge: { pull: { status: "error", detail: "Token expired" } },
+        });
+        const out = parse(
+            await capture(registry).portfolio_correct_delivery(correctArgs),
+        );
+        expect(out.error).toMatch(/pull failed/);
+        expect(registry.executeTool).not.toHaveBeenCalled();
+        expect(registry._ppBridge.push).not.toHaveBeenCalled();
     });
 });

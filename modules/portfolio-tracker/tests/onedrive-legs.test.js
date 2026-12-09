@@ -413,8 +413,8 @@ describe("M2 — the real _computeSyncAll early return carries the legs", () => 
     it("reports every target and the leg results when the budget fetch fails", async () => {
         const bridge = {
             pull: vi.fn().mockResolvedValue({
-                status: "error",
-                detail: "Token HTTP 400",
+                status: "ok",
+                detail: "downloaded",
             }),
             push: vi.fn().mockResolvedValue({ status: "ok", detail: "uploaded" }),
             updateBalance: vi.fn().mockResolvedValue({ status: "updated" }),
@@ -448,16 +448,16 @@ describe("M2 — the real _computeSyncAll early return carries the legs", () => 
             expect(
                 result.sync_targets.filter((t) => t.error === "Budget data unavailable"),
             ).toHaveLength(3);
-            // The leg that already ran must survive.
+            // The leg that already ran must survive. (A failed pull now
+            // aborts sync-all before targets; covered in loan-sync-147.)
             expect(result.pull).toEqual({
-                status: "error",
-                detail: "Token HTTP 400",
+                status: "ok",
+                detail: "downloaded",
             });
             expect(result).toHaveProperty("flex_pull");
             expect(result).toHaveProperty("flex_import");
-            // And the renderer must say so, for the leg and for each target.
+            // And the renderer must say so for each affected target.
             const out = formatSyncResult(result);
-            expect(out).toContain("OneDrive pull: Token HTTP 400");
             expect(out).toContain("Budget data unavailable");
         } finally {
             globalThis.fetch = originalFetch;

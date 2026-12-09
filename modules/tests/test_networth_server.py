@@ -1209,12 +1209,185 @@ class NewRoutesTests(unittest.TestCase):
         conn.close()
 
 
+class PpPullOnRefreshTests(unittest.TestCase):
+    """Manual refresh pulls the PP file first; background rebuilds do not."""
+
+    def setUp(self):
+        self.m = load_module()
+        self.dir = tempfile.TemporaryDirectory()
+        self.m.HISTORY = os.path.join(self.dir.name, "history.json")
+        self.m.LAST_FETCH = os.path.join(self.dir.name, "last.json")
+        self.m.PP_PULL_URL = "http://pp.test/tools/pp-pull"
+        self.m.load_config = lambda: rich_config()
+        self.order = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def _stub_fetch(self, pp=PP_STATUS):
+        def fetch(config):
+            self.order.append("status")
+            return actual_data(), pp, []
+        self.m.fetch_sources = fetch
+
+    # -- helper layer: stub _get_json only -------------------------------
+
+    def test_pull_fresh_ok_and_skipped(self):
+        for status in ("ok", "skipped"):
+            seen = []
+            self.m._get_json = lambda url, data=None: (
+                seen.append((url, data)), {"status": status})[1]
+            self.assertIsNone(self.m.pp_pull_fresh())
+            self.assertEqual(seen[0][0], "http://pp.test/tools/pp-pull")
+
+    def test_pull_fresh_error_status(self):
+        self.m._get_json = lambda url, data=None: {
+            "status": "error", "detail": "Token expired"}
+        err = self.m.pp_pull_fresh()
+        self.assertIsNotNone(err)
+        self.assertIn("Token expired", err)
+
+    def test_pull_fresh_error_payload(self):
+        self.m._get_json = lambda url, data=None: {"error": "boom"}
+        err = self.m.pp_pull_fresh()
+        self.assertIsNotNone(err)
+        self.assertIn("boom", err)
+
+    def test_pull_fresh_exception_fails_open(self):
+        def boom(url, data=None):
+            raise urllib.error.URLError("down")
+        self.m._get_json = boom
+        err = self.m.pp_pull_fresh()
+        self.assertIsNotNone(err)
+        self.assertIn("URLError", err)
+
+    def test_pull_fresh_malformed_payloads(self):
+        for payload in (["x"], "ok", {}, {"status": "weird"},
+                        {"status": None}):
+            self.m._get_json = lambda url, data=None, p=payload: p
+            self.assertIsNotNone(self.m.pp_pull_fresh(), repr(payload))
+
+    # -- wiring layer: stub pp_pull_fresh + fetch_sources ----------------
+
+    def test_refresh_pulls_pp_before_status(self):
+        self._stub_fetch()
+        self.m.pp_pull_fresh = lambda: (self.order.append("pull"), None)[1]
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=False)
+        self.m.current_model(refresh=True)
+        self.assertEqual(self.order, ["pull", "status"])
+
+    def test_background_rebuild_does_not_pull(self):
+        self._stub_fetch()
+        self.m.pp_pull_fresh = lambda: (self.order.append("pull"), None)[1]
+        old = json.dumps({"stale": True})
+        self.m._cache.update(at=time.time() - 10000, body=old, details={},
+                             raw=None, rebuilding=False)
+        self.m.current_model()
+        deadline = time.time() + 5
+        while time.time() < deadline and self.m._cache["body"] == old:
+            time.sleep(0.05)
+        self.assertNotEqual(self.m._cache["body"], old)
+        self.assertEqual(self.order, ["status"])
+
+    def test_pull_failure_marks_build_incomplete(self):
+        self._stub_fetch()
+        self.m.pp_pull_fresh = (
+            lambda: "Portfolio Performance pull failed: boom")
+        hist_bytes = b'{"history": "before"}'
+        last_bytes = b'{"last": "before"}'
+        with open(self.m.HISTORY, "wb") as f:
+            f.write(hist_bytes)
+        with open(self.m.LAST_FETCH, "wb") as f:
+            f.write(last_bytes)
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=False)
+        self.m.current_model(refresh=True)
+        body = json.loads(self.m._cache["body"])
+        self.assertFalse(body["complete"])
+        self.assertTrue(any("pull failed" in e for e in body["errors"]))
+        self.assertTrue(any(r["source"] == "Portfolio Performance"
+                            for r in body["rows"]))
+        with open(self.m.HISTORY, "rb") as f:
+            self.assertEqual(f.read(), hist_bytes)
+        with open(self.m.LAST_FETCH, "rb") as f:
+            self.assertEqual(f.read(), last_bytes)
+
+    def test_pull_skipped_dirty_is_not_an_error(self):
+        self._stub_fetch()
+        self.m.pp_pull_fresh = lambda: None
+        self.m._cache.update(at=0.0, body=None, details={}, raw=None,
+                             rebuilding=False)
+        self.m.current_model(refresh=True)
+        body = json.loads(self.m._cache["body"])
+        self.assertTrue(body["complete"])
+        self.assertEqual(body["errors"], [])
+
+    def test_refresh_not_overwritten_by_background(self):
+        pp2 = dict(PP_STATUS)
+        pp2["accounts"] = [dict(a) for a in PP_STATUS["accounts"]]
+        for a in pp2["accounts"]:
+            if a["name"] == "Pension":
+                a["balance"] = 15000.0
+        entered = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def fetch(config):
+            calls.append(1)
+            if len(calls) == 1:
+                entered.set()
+                release.wait(10)
+                return actual_data(), PP_STATUS, []
+            return actual_data(), pp2, []
+
+        self.m.fetch_sources = fetch
+        pulls = []
+        self.m.pp_pull_fresh = lambda: (pulls.append(1), None)[1]
+        old = json.dumps({"stale": True})
+        self.m._cache.update(at=time.time() - 10000, body=old, details={},
+                             raw=None, rebuilding=False)
+        bg = threading.Thread(target=self.m._rebuild_background)
+        bg.start()
+        self.assertTrue(entered.wait(5))
+        refresh_done = []
+        rt = threading.Thread(
+            target=lambda: refresh_done.append(
+                self.m.current_model(refresh=True)))
+        rt.start()
+        time.sleep(0.3)
+        self.assertTrue(rt.is_alive())  # serialized behind the background
+        release.set()
+        bg.join(10)
+        rt.join(10)
+        self.assertFalse(rt.is_alive())
+        self.assertEqual(len(pulls), 1)
+        self.assertEqual(len(calls), 2)
+        body = json.loads(self.m._cache["body"])
+        self.assertIs(self.m._cache["raw"][1], pp2)
+        self.assertGreater(body["total"], 40000.0)
+
+    def test_settings_rebuild_uses_latest_raw(self):
+        pp2 = dict(PP_STATUS)
+        pp2["accounts"] = [dict(a) for a in PP_STATUS["accounts"]]
+        for a in pp2["accounts"]:
+            if a["name"] == "Pension":
+                a["balance"] = 15000.0
+        raw_a = (actual_data(), PP_STATUS, [])
+        raw_b = (actual_data(), pp2, [])
+        self.m._cache.update(at=0.0, body=None, details={}, raw=raw_b,
+                             rebuilding=False)
+        self.m._do_rebuild(time.time(), raw_a)
+        self.assertIs(self.m._cache["raw"][1], pp2)
+
+
 class SWRTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
         self.dir = tempfile.TemporaryDirectory()
         self.m.HISTORY = os.path.join(self.dir.name, "history.json")
         self.m.load_config = lambda: rich_config()
+        self.m.pp_pull_fresh = lambda: None
         self.calls = []
         orig_fetch = self.m.fetch_sources
 
