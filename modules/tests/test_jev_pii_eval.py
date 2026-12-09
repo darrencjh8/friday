@@ -227,6 +227,38 @@ class JevPiiEvalTest(unittest.TestCase):
             with self.assertRaises(ev.EvalRefused):
                 ev.run_eval("k", allowlist_path=os.path.join(tmp, "missing.json"), repo=tmp)
 
+    def test_overlap_after_discard_still_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via laptop.tailnet.ts.net\n"})
+            fd, allow = tempfile.mkstemp(suffix=".json")
+            os.write(fd, json.dumps({"entries": [
+                {"detector": "CustomRegex", "name": "PII tailnet", "value": "laptop.tailnet.ts.net",
+                 "commit": sha, "file": "lines.txt"},
+                {"detector": "CustomRegex", "name": "PII account suffix", "value": "4242",
+                 "commit": sha, "file": "lines.txt"},
+            ]}).encode())
+            os.close(fd)
+            candidates, _b = ev.build_candidates(tmp, allow)
+        labelled = [c for c in candidates if not c["labelled_real"] and c["file"] == "lines.txt"]
+        self.assertEqual(sorted(c["type"] for c in labelled), ["account-suffix", "tailnet-host"])
+
+    def test_max_calls_validated(self):
+        saved = os.environ.get("JEV_API_KEY")
+        os.environ["JEV_API_KEY"] = "k"
+        try:
+            self.assertEqual(ev.main(["--max-calls", "abc"]), 2)
+            self.assertEqual(ev.main(["--max-calls=-5"]), 2)
+            self.assertEqual(ev.main(["--max-calls=301"]), 2)
+        finally:
+            if saved is None:
+                os.environ.pop("JEV_API_KEY", None)
+            else:
+                os.environ["JEV_API_KEY"] = saved
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_repo(tmp, {"lines.txt": "clean\n"})
+            with self.assertRaises(ev.EvalRefused):
+                ev.run_eval("k", max_calls=301, repo=tmp)
+
     def test_main_missing_key_returns_2(self):
         saved = os.environ.pop("JEV_API_KEY", None)
         out = io.StringIO()
