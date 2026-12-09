@@ -200,7 +200,7 @@ def open_issues(run):
     out = gh(run, "issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
              "--json", "number,title,body,labels,author,updatedAt", "--limit", "50")
     issues = []
-    for issue in json.loads(out or "[]"):
+    for issue in json.loads(out.strip() or "[]"):
         if isinstance(issue.get("number"), int):
             issue["labels"] = {label.get("name") for label in issue.get("labels") or []}
             issues.append(issue)
@@ -327,10 +327,12 @@ def linked_pr(body):
 
 def pr_head_and_reviews(run, owner, repo, number):
     out = gh(run, "api", f"repos/{owner}/{repo}/pulls/{number}", "--jq", ".head.sha")
-    head = json.loads(out or "null")
+    # gh --jq prints string results raw (unquoted), null as "null".
+    head = out.strip().strip('"')
+    head = head if head and head != "null" else None
     out = gh(run, "api", f"repos/{owner}/{repo}/pulls/{number}/reviews", "--jq",
              "[.[] | {state, commit_id}]")
-    reviews = json.loads(out or "[]")
+    reviews = json.loads(out.strip() or "[]")
     return head, reviews if isinstance(reviews, list) else []
 
 

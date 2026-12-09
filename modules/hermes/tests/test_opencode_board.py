@@ -62,7 +62,9 @@ class FakeGh:
         if argv[1] == "api" and not failed:
             for needle, payload in sorted(self.api.items(), key=lambda kv: -len(kv[0])):
                 if needle in argv[2]:
-                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+                    # Real gh --jq prints string results raw, not JSON-quoted.
+                    stdout = payload + "\n" if isinstance(payload, str) else json.dumps(payload)
+                    return types.SimpleNamespace(returncode=0, stdout=stdout, stderr="")
             return types.SimpleNamespace(returncode=0, stdout="null", stderr="")
         stdout = json.dumps(self.issues) if argv[1:3] == ["issue", "list"] else ""
         return types.SimpleNamespace(returncode=1 if failed else 0, stdout=stdout, stderr="boom")
