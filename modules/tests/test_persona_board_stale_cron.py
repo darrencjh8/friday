@@ -82,6 +82,8 @@ class PersonaBoardStaleCronTest(unittest.TestCase):
         prompt = match.group(1)
         for required in (
             "Never close or reopen an issue",
+            "pending test on ...",
+            "done except the pending test",
             "open-by-design",
             "pull_request",
             "merged_at",

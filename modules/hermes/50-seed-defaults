@@ -1000,7 +1000,7 @@ Reads, REST API only (never gh issue view; it can fail with HTTP 403 under the G
 - gh api repos/darrencjh8/friday-persona/issues?state=open --paginate. Skip any item with a pull_request key (the issues endpoint also returns PRs).
 - Per issue: gh api repos/darrencjh8/friday-persona/issues/<n> and gh api repos/darrencjh8/friday-persona/issues/<n>/comments --paginate.
 - To verify a linked PR merged, read gh api repos/<owner>/<repo>/pulls/<n> and require a non-null merged_at. A PR link alone is never completion evidence.
-Skip open-by-design issues entirely.
+Skip open-by-design issues entirely. Never touch an issue carrying a "pending test on ..." label: its open status:done means done except the pending test — leave its labels alone and post no comment on it.
 
 Your own stale-check comments start exactly "Friday stale-check:"; flag comments add "flag:". When a rule says latest agent comment, latest comment, or since the last comment, always use the latest non-stale-check comment, excluding your own stale-check comments.
 
