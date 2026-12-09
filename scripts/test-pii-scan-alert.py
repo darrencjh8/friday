@@ -213,6 +213,57 @@ def test_scans_leave_out_the_allowlist_file_itself():
     assert r"^scripts/pii-synthetic-numbers\.txt$" in patterns.split()  # lists the numbers it excuses
 
 
+class _FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _alert_verdict(choice, probs, conf=0.97):
+    def fake(request, timeout=None):
+        body = {"answers": {"verdict": {"choice": choice, "confidence": conf, "probabilities": probs}}}
+        return _FakeResp(json.dumps(body).encode())
+
+    real = alert.urllib.request.urlopen
+    alert.urllib.request.urlopen = fake
+    try:
+        return alert._jev_is_false_positive("PII email", VALUE, ["loc"], "k")
+    finally:
+        alert.urllib.request.urlopen = real
+
+
+def test_alert_margin_is_choice_relative():
+    # choice trails the other label: not a confident false_positive
+    assert _alert_verdict("false_positive", {"false_positive": 0.05, "real": 0.9, "uncertain": 0.05}) is False
+    # choice probability missing entirely: not confident
+    assert _alert_verdict("false_positive", {"real": 0.9}) is False
+    # single-label probabilities: confident suppression
+    assert _alert_verdict("false_positive", {"false_positive": 0.9}) is True
+
+
+def test_history_parser_message_diff_git_line_scanned():
+    log = ["\0ddd444", "diff --git not a header", "Payment for Wei Ling Tan"]
+    parsed = list(names.added_lines(log))
+    assert ("ddd444", None, 0, "Payment for Wei Ling Tan") in parsed
+
+
+def test_history_parser_quoted_path_lines():
+    log = ["\0eee555", "Subject",
+           'diff --git "a/a\\"b.txt" "b/a\\"b.txt"',
+           '--- "a/a\\"b.txt"',
+           '+++ "b/a\\"b.txt"',
+           "@@ -0,0 +1,2 @@",
+           "+First Line",
+           "-Removed Line",
+           "+Second Line"]
+    parsed = list(names.added_lines(log))
+    assert ("eee555", 'a"b.txt', 1, "First Line") in parsed
+    assert ("eee555", 'a"b.txt', 2, "Second Line") in parsed
+    assert not any("Removed" in e[3] for e in parsed)
+
+
 def test_name_shape_accepts_names_and_rejects_code():
     for good in ("Wei Ling Tan", "TAN WEI LING", "Mary O'Neil"):
         assert names.NAME.fullmatch(good), good

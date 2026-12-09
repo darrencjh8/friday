@@ -217,9 +217,12 @@ def _jev_is_false_positive(name: str, value: str, locations: list[str], key: str
             verdict = json.load(response)["answers"]["verdict"]
         if verdict.get("choice") != "false_positive":
             return False
-        confidence = verdict.get("confidence") or 0
-        probs = sorted((verdict.get("probabilities") or {}).values(), reverse=True)
-        margin = (probs[0] - probs[1]) if len(probs) > 1 else 0.0
+        confidence = float(verdict.get("confidence") or 0)
+        pmap = {k: float(x) for k, x in (verdict.get("probabilities") or {}).items()}
+        choice_p = pmap.get("false_positive")
+        if choice_p is None:
+            return False
+        margin = choice_p - max((p for k, p in pmap.items() if k != "false_positive"), default=0.0)
         return confidence >= JEV_MIN_CONFIDENCE and margin >= JEV_MIN_MARGIN
     except Exception:
         return False

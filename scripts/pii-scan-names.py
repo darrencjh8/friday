@@ -28,6 +28,20 @@ CANDIDATE = re.compile(r"\b(?:[A-Z][a-z]+ [A-Z][a-z]+|[A-Z]{2,} [A-Z]{2,})\b")
 # GitHub squash merges write "Co-authored-by:" (lower-case a, b); both forms carry git identities.
 TRAILER = re.compile(r"(?i)(?:co-authored-by|signed-off-by): ")
 MAX_LINE = 2000  # ponytail: a longer line is minified or data, and is skipped.
+DIFF_GIT_RE = re.compile(r'^diff --git (?:a/\S+|"a/(?:\\["\\]|[^"\\])*") (?:b/\S+|"b/(?:\\["\\]|[^"\\])*")$')
+
+
+def _unquote_path(p):
+    """Decode a git diff header path, quoted or not (core.quotepath)."""
+    import codecs
+    p = p.strip()
+    if p.startswith('"'):
+        inner = p[1:-1] if len(p) > 1 and p.endswith('"') else p[1:]
+        try:
+            p = codecs.escape_decode(inner.encode())[0].decode("utf-8", "replace")
+        except Exception:
+            pass
+    return p[2:] if p.startswith("b/") else p
 
 
 def added_lines(log):
@@ -38,13 +52,14 @@ def added_lines(log):
     for text in log:
         if text.startswith("\0"):
             commit, path, number, in_diff = text[1:], None, 0, False
-        elif text.startswith("diff --git "):
+        elif DIFF_GIT_RE.match(text):
             path, in_diff = None, True
         elif not in_diff:
             if text.strip() and not TRAILER.match(text):
                 yield commit, None, 0, text
         elif text.startswith("+++ "):
-            path = text[6:] if text.startswith("+++ b/") else None
+            _p = _unquote_path(text[4:])
+            path = _p if _p != "/dev/null" else None
         elif text.startswith("@@ "):
             number = int(text.split("+", 1)[1].split(",")[0].split(" ")[0])
         elif text.startswith("+") and path:

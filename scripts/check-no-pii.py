@@ -11,6 +11,10 @@ PII on sight, and no test count looks like one.
 
 High-entropy values are matched from the committed hashed file (no secret needed);
 short values only when the git-ignored plaintext file exists. See scripts/pii_patterns.py.
+
+Status 2026-12-10: the plaintext file does not exist on any reachable
+machine (owner-confirmed), so name/short-suffix verification is NOT
+VERIFIED by a PASS here — PASS covers hashed + generic detectors only.
 """
 from __future__ import annotations
 
@@ -247,8 +251,8 @@ def main() -> int:
     local = pii_patterns.try_load_local()
     if local is None:
         print("check-no-pii: NOTE — local plaintext pattern file absent; short "
-              "values (<7 digits) and names are NOT checked "
-              "(hashed high-entropy set only)")
+              "values (<7 digits) and names are NOT VERIFIED "
+              "(hashed high-entropy set only)", file=sys.stderr)
     line_hits = make_matcher(hashed, local, allow=load_allowlist())
     hits = scan(root, line_hits)
     if hits:
