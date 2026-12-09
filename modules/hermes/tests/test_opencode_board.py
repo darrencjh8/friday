@@ -124,6 +124,20 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("status:done", gh.made("edit")[0])
         self.assertEqual(len(gh.made("close")), 1)
 
+    def test_reply_keeps_evidence_above_the_reply_marker(self):
+        # Opencode writes the evidence first and the short REPLY: summary last.
+        # Relaying only the text after the marker dropped the evidence the
+        # board (and Muse) then demanded again, which cost a whole fresh
+        # session per reopen on #151.
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        text = "| Mirror | drift |\n| SRS | true |\n\nREPLY: all mirrors reported"
+        sessions = FakeSessions({"ses_1": (text, True)})
+        run(gh, sessions, files={"7": "ses_1"})
+        body = gh.made("comment")[0][-1]
+        self.assertIn("| SRS | true |", body)
+        self.assertIn("all mirrors reported", body)
+        self.assertNotIn("REPLY:", body)
+
     def test_reply_with_personal_details_is_withheld(self):
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("called +65 8123 4567 about the bill", True)})

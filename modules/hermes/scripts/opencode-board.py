@@ -11,9 +11,10 @@ no_agent cron (every 10 minutes) is the pipe:
   issue title + body plus a small production bundle (see below). The issue
   moves to status:in-progress and the session id is recorded in
   /opt/data/opencode-board/sessions.json.
-- When the session is done, the text after its last "REPLY:" line is posted on
-  the issue as "Opencode reply: ..." and the issue is closed as status:done.
-  An open-by-design issue only gets the comment.
+- When the session is done, its text is posted on the issue as
+  "Opencode reply: ..." (the "REPLY:" marker is dropped, the evidence above it
+  is kept) and the issue is closed as status:done. An open-by-design issue
+  only gets the comment.
 
 Production values travel only in the opencode session prompt (the owner's
 laptop, over authenticated tailnet-local HTTP) and in the local bundle audit
@@ -419,10 +420,16 @@ def relabel(run, number, add=(), remove=()):
 
 
 def parse_reply(text):
-    matches = list(REPLY.finditer(str(text or "")))
+    text = str(text or "").strip()
+    matches = list(REPLY.finditer(text))
     if not matches:
-        return str(text or "").strip()
-    return text[matches[-1].end():].strip()
+        return text
+    # Opencode puts the evidence above the marker and the short summary after
+    # it. Keeping only the summary dropped the evidence the board then asked
+    # for again on the next reopen, so relay both and drop just the marker.
+    head = text[:matches[-1].start()].rstrip()
+    tail = text[matches[-1].end():].strip()
+    return f"{head}\n\n{tail}".strip() if head else tail
 
 
 def deliver_reply(run, issue, reply):
