@@ -439,6 +439,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("fetch-depth: 0", job)
         self.assertIn("python3 .tools/scripts/jev-pii-scan.py diff", job)
         self.assertIn("git -C .pr diff", job)
+        self.assertIn("set -o pipefail", job)
 
     def test_text_scan_workflow_wiring(self):
         path = os.path.join(ROOT, ".github/workflows/pii-text-scan.yml")
@@ -461,6 +462,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("git-common-dir", text)
         self.assertIn("check-no-pii.py", text)
         self.assertIn("jev-pii-scan.py diff", text)
+        self.assertIn("mktemp", text)
         subprocess.run(["sh", "-n", path], check=True)
 
     def test_malformed_jev_verdict_is_fail_open(self):
@@ -485,6 +487,35 @@ class JevPiiScanTest(unittest.TestCase):
         _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="")
         lines = [r["line"] for r in records if r["tier"] == "strong"]
         self.assertEqual(lines, [3, 5])
+
+    def test_diff_plusplus_content_line_scanned(self):
+        diff = ("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n"
+                "@@ -0,0 +1,2 @@\n+++ account ending 4242 JEVREAL\n+" + f"mail {GMAIL}\n")
+        _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="k")
+        lines = sorted(r["line"] for r in records)
+        self.assertEqual(lines, [1, 1, 2])  # suffix+balance weak on 1, strong on 2
+
+    def test_github_pagination_finds_marker_page2(self):
+        calls = []
+
+        def fake(args, payload=None):
+            calls.append((args, payload))
+            joined = " ".join(args)
+            if "DELETE" in args:
+                return "{}"
+            if "POST" in args:
+                return "{}"
+            if "page=2" in joined:
+                return json.dumps([{"body": "<!-- jev-pii-scan --> fp=abc",
+                                     "user": {"login": "github-actions[bot]"}, "id": 57}])
+            if "comments?" in joined:
+                return json.dumps([{"body": "filler", "id": i} for i in range(100)])
+            return json.dumps({"title": "t", "body": "now clean"})
+
+        scan._gh = fake
+        result = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
+        self.assertEqual(result["action"], "none")
+        self.assertTrue(any("DELETE" in c[0] for c in calls))
 
     def test_stdout_never_contains_canary(self):
         import contextlib
