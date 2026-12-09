@@ -71,14 +71,29 @@ jobs:
                   "$RUNNER_TEMP/presidio/bin/pip" install -q --require-hashes -r scripts/pii-scan-requirements.txt
                   "$RUNNER_TEMP/presidio/bin/python" scripts/pii-scan-names.py "$RUNNER_TEMP/names.jsonl" 2> /dev/null
 
+            # Semantic sweep (#475): weak-context candidates JEV judges
+            # confident-real become JevSemantic records for the same
+            # private email. Same hygiene as the names step: stderr
+            # discarded, output only to RUNNER_TEMP (public logs).
+            - name: Scan for semantic PII
+              id: jev
+              continue-on-error: true
+              run: |
+                  touch "$RUNNER_TEMP/jev.jsonl"
+                  python3 scripts/jev-pii-scan.py history > "$RUNNER_TEMP/jev.jsonl" 2> /dev/null
+
             - name: Email findings
               env:
                   SMTP_USERNAME: ${{ secrets.IMAP_USERNAME }}
                   SMTP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
                   PII_SCAN_EMAIL_TO: ${{ secrets.PII_SCAN_EMAIL_TO }}
                   JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
-              run: python3 scripts/pii-scan-alert.py "$RUNNER_TEMP/findings.jsonl" "$RUNNER_TEMP/names.jsonl"
+              run: python3 scripts/pii-scan-alert.py "$RUNNER_TEMP/findings.jsonl" "$RUNNER_TEMP/names.jsonl" "$RUNNER_TEMP/jev.jsonl"
 
             - name: Fail if the name scan failed
               if: steps.names.outcome == 'failure'
+              run: exit 1
+
+            - name: Fail if the JEV scan failed
+              if: steps.jev.outcome == 'failure'
               run: exit 1

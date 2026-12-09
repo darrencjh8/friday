@@ -1,0 +1,62 @@
+name: PII text scan (JEV)
+
+# Scans issue/PR/comment/review text for PII-shaped leaks with
+# scripts/jev-pii-scan.py. Default mode comments a deduped warning naming
+# types/locations only (never values: these logs are public). In-place
+# redaction waits for JEV_PII_ENFORCE=1 after a labelled eval (#475).
+# pull_request_target uses the default-branch checkout only, so the
+# executed script is always the trusted base version; PR code never runs.
+on:
+    issues:
+        types: [opened, edited]
+    issue_comment:
+        types: [created, edited]
+    pull_request_target:
+        types: [opened, edited]
+    pull_request_review:
+        types: [submitted, edited]
+    pull_request_review_comment:
+        types: [created, edited]
+
+permissions:
+    contents: read
+    issues: write
+    pull-requests: write
+
+concurrency:
+    group: jev-pii-text-${{ github.event.issue.number || github.event.pull_request.number || github.event.comment.id || github.event.review.id }}
+    cancel-in-progress: false
+
+jobs:
+    scan:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.repository.default_branch }}
+                  persist-credentials: false
+
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.13"
+
+            - name: Scan event text
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+                  EVENT_NAME: ${{ github.event_name }}
+                  ISSUE_NUMBER: ${{ github.event.issue.number }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  COMMENT_ID: ${{ github.event.comment.id }}
+                  REVIEW_ID: ${{ github.event.review.id }}
+              run: |
+                  case "$EVENT_NAME" in
+                    issues) KIND=issue; OID="$ISSUE_NUMBER" ;;
+                    issue_comment) KIND=issue-comment; OID="$COMMENT_ID" ;;
+                    pull_request_target) KIND=pr; OID="$PR_NUMBER" ;;
+                    pull_request_review) KIND=pr-review; OID="$REVIEW_ID"; PR="$PR_NUMBER" ;;
+                    pull_request_review_comment) KIND=pr-review-comment; OID="$COMMENT_ID"; PR="$PR_NUMBER" ;;
+                  esac
+                  python3 scripts/jev-pii-scan.py github --kind "$KIND" --id "$OID" --pr "${PR:-}"
