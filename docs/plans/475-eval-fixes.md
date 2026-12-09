@@ -1,9 +1,9 @@
 QUESTIONS
-q: Eval denominators if reconstructed allowlist lines yield few WEAK candidates? | assumption: eval reports actual denominators per bucket and never inflates them; promotion gates (below) need >=100 valid WEAK negatives total, counting paired synthetic-context canaries as labelled negatives. If the frozen run cannot reach that, PR-2 does not promote — the shortfall is reported, not papered over.
-q: When does the live eval run? | a: harness ships in this PR with offline fake-JEV tests; the single frozen live run happens after merge (operator-run, key from env), before any PR-2 promotion decision. Prompt and gates are the production scanner's, frozen before the run; tuning after seeing results invalidates it.
-q: Choice-relative margin change in pii-scan-alert: recall cost? | assumption: correct by construction (a choice whose own probability trails another label is not confident); eval measures WEAK recall post-fix. Drift audit keeps top-two margin by explicit deferral (advisory-only, never blocks).
-q: Anchored diff-header regex vs quoted/space filenames? | assumption: headers with spaces in filenames degrade to message-scanned lines (candidates still found in history mode via commit-message branch, location degraded) — accepted residual for a Low finding; buffered state machine cut as over-complex.
-q: Bootstrap guard for pii-text-scan? | a: cut per adversarial review — script and workflow landed together in 418f0a4, so the default-branch checkout always has the script post-merge; a skip-if-missing guard would convert loud failure into silent green. Existing secrets-scan bootstrap guard removal rides PR-2a promotion.
+q: Eval denominators if reconstructed WEAK subset is small? | assumption: eval reports actual denominators; promotion needs at least 100 WEAK negatives, canary negatives included. Shortfall is reported, not inflated.
+q: When does the live eval run? | a: after this PR merges, operator-run once, with prompt and gates frozen beforehand.
+q: Choice-relative margin recall cost? | assumption: correct by construction; the eval measures post-fix recall.
+q: Anchored diff-header vs space filenames? | assumption: space-filename headers degrade to message-scanned lines; candidates are still found, location degraded.
+q: Bootstrap guard for pii-text-scan? | a: cut; script and workflow landed together, so the checkout always has the script after merge.
 
 # Plan: #475 PR-1 — mask/margin/parser fixes + labelled JEV eval harness
 
