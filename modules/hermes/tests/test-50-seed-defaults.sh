@@ -890,6 +890,10 @@ checks = {
     "digest_actionable_only": "leave out passing checks" in prompt and "ending with the lint result" not in prompt,
     # Repos and GitHub issues moved to wiki-repo-docs.
     "repos_split": "wiki-repo-docs" in prompt and "git fetch" not in prompt and "Fetch (do not checkout" not in prompt,
+    # Repo baselines come from the repo entity pages, not the frozen raw file.
+    "repo_baseline_pages": "repo entity pages" in prompt,
+    "completed_baseline_rule": "completed baseline" in prompt,
+    "no_frozen_baseline": "read its newest raw" not in prompt and "frozen history" in prompt,
 }
 bad = [k for k, v in checks.items() if not v]
 print("pass" if not bad else "fail " + repr(bad))
@@ -993,6 +997,10 @@ checks = {
     "repos": all(r in prompt for r in ("friday", "codex-router", "friday-memory")),
     "issue_dedupe": "Do not file duplicates" in prompt,
     "silent": "reply exactly [SILENT]" in prompt,
+    # Repo baselines come from the repo entity pages, not the frozen raw file.
+    "repo_baseline_pages": "repo entity pages" in prompt,
+    "completed_baseline_rule": "completed baseline" in prompt,
+    "no_frozen_baseline": "baselines recorded in the newest" not in prompt and "frozen history" in prompt,
 }
 bad = [k for k, v in checks.items() if not v]
 print("pass" if not bad else "fail " + repr(bad))
