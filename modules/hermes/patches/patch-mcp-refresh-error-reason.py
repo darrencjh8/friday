@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build-time patch for upstream tools/mcp/oauth_provider.py: log why an MCP token refresh failed.
+"""Build-time patch for upstream tools/mcp/auth/coordinator.py: log why an MCP token refresh failed.
 
 Upstream logs a failed refresh as ``Token refresh failed: 400`` and drops the response body, so an
 ``invalid_grant`` (grant revoked or expired at the provider) looks the same as a WAF block or a bad
@@ -9,7 +9,7 @@ A non-2xx refresh response carries no tokens, so this logs the same short, tag-s
 excerpt that upstream's ``_handle_token_response`` already attaches to a failed code exchange. A 2xx
 body (which holds the tokens) is still never logged.
 
-Usage: patch-mcp-refresh-error-reason.py [path]   (default /opt/hermes/tools/mcp/oauth_provider.py)
+Usage: patch-mcp-refresh-error-reason.py [path]   (default /opt/hermes/tools/mcp/auth/coordinator.py)
 Idempotent; exits non-zero if the upstream text has drifted, so an image bump that changes this
 code fails the build instead of silently dropping the fix.
 """
@@ -17,14 +17,14 @@ code fails the build instead of silently dropping the fix.
 import sys
 from pathlib import Path
 
-DEFAULT_PATH = "/opt/hermes/tools/mcp/oauth_provider.py"
+DEFAULT_PATH = "/opt/hermes/tools/mcp/auth/coordinator.py"
 MARKER = "# openclaw-patch: log the refresh error reason"
 
 OLD_LINE = '''            self._hermes_logger.warning("Token refresh failed: %s", response.status_code)
 '''
 
 NEW_LINES = '''            ''' + MARKER + '''
-            from tools.mcp.common import _sanitize_error
+            from tools.mcp.models import _sanitize_error
             excerpt = " ".join(re.sub(r"<[^>]+>", " ", response.text).split())[:200]
             self._hermes_logger.warning("Token refresh failed: %s %s", response.status_code,
                                         _sanitize_error(excerpt))
