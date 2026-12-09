@@ -247,13 +247,14 @@ def jev_verdict(state, key):
             "Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             v = json.load(resp)["answers"]["verdict"]
+        if not isinstance(v, dict):
+            return None
+        probs = sorted((float(p) for p in (v.get("probabilities") or {}).values()), reverse=True)
+        conf = float(v.get("confidence") or 0)
     except Exception:
         return None
-    if not isinstance(v, dict):
-        return None
-    probs = sorted((v.get("probabilities") or {}).values(), reverse=True)
     margin = (probs[0] - probs[1]) if len(probs) > 1 else 0.0
-    return {"choice": v.get("choice"), "confidence": v.get("confidence") or 0, "margin": margin}
+    return {"choice": v.get("choice"), "confidence": conf, "margin": margin}
 
 
 def is_confident_real(v):
@@ -329,16 +330,19 @@ def _loc(r):
 
 # ---- diff mode ----------------------------------------------------------------
 def _diff_items(text):
-    items, path, lineno = [], None, 0
+    items, path, lineno, in_hunk = [], None, 0, False
     for line in text.splitlines():
         if line.startswith("+++ b/"):
             path = line[6:]
         elif line.startswith("@@ "):
             m = re.search(r"\+(\d+)", line)
             lineno = int(m.group(1)) if m else 0
+            in_hunk = True
         elif line.startswith("+") and not line.startswith("+++") and path:
             items.append((None, path, lineno, line[1:]))
             lineno += 1
+        elif in_hunk and not line.startswith(("-", "\\")):
+            lineno += 1  # context line (incl. blank): exists in the new file
     return items
 
 
@@ -390,6 +394,8 @@ def history_records(key="", full=False, cwd=None):
         elif line.startswith("+") and path:
             items.append((commit, path, lineno, line[1:]))
             lineno += 1
+        elif line.startswith(" ") or line == "":
+            lineno += 1  # context line (history uses -U0; harmless there)
     records, overflow, counts = scan_items(items, mode="raw", key=key)
     alert_recs = []
     for r in records:
