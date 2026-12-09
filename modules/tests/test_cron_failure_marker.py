@@ -19,6 +19,7 @@ AGENT_PROMPTS = {
     "wiki-finance-refresh": 'PROMPT = """Audit the private wiki using its SCHEMA.md',
     "wiki-repo-docs": 'PROMPT = """Audit the repository side of the private wiki',
     "wiki-due-reminders": 'PROMPT = """Check the private wiki for payment, action, and habit dates',
+    "persona-board-stale-check": 'BOARD_STALE_PROMPT = """Daily stale-board check',
 }
 
 
