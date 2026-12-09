@@ -35,11 +35,13 @@ pre-registered promotion thresholds. No enforcement changes.
 
 1. `_mask_plain` for diff-mode plain segments in build_snippet,
    regexes pinned: whole @-containing token `\S+@\S+` -> "<at:len>",
-   then caps token `\b[A-Z]{2,}[A-Z0-9]*\b` not in TECH_WORDS ->
-   "<caps:len>", then existing digit masking. Span placeholders are
-   separate segments, unaffected. Tests: probed @-email, URI token
-   and ABC123-style caps canaries absent from diff snippet; TECH
-   caps words (DBS/SGD) preserved.
+   then caps run `(?<![A-Z])[A-Z]{2,}[A-Z0-9]*` (no word-boundary
+   requirement, so underscore-adjacent runs match) not in
+   TECH_WORDS -> "<caps:len>", then existing digit masking. Span
+   placeholders are separate segments, unaffected. Tests: probed
+   @-email, URI token, ABC123-style caps, holder_JOHN_SMITH and
+   ABC_DEF456 canaries absent from diff snippet; TECH caps words
+   (DBS/SGD) preserved.
 2. Choice-relative margin in jev-pii-scan.py jev_verdict AND
    pii-scan-alert.py _jev_is_false_positive:
    margin = P(choice) - max(P(others), default 0.0), so a
@@ -48,23 +50,32 @@ pre-registered promotion thresholds. No enforcement changes.
    return False). Computation stays inside the existing try blocks
    (fail-open on any malformed shape). Tests: crafted probabilities
    (choice 0.05 vs top-two 0.75; missing choice key; single-label
-   {"real_pii": 0.9}) in both harnesses. jev_drift_audit.py
-   unchanged (deferred).
+   case per harness direction — {"real_pii": 0.9} confident-real in
+   the scanner harness, {"false_positive": 0.9} confident-FP
+   suppression in the alert harness). jev_drift_audit.py unchanged
+   (deferred).
 3. Anchored diff-header recognition in both history parsers:
-   DIFF_GIT_RE = ^diff --git a/(?:"(?:\\.|[^"])*"|\S+) b/(?:"(?:\\.|[^"])*"|\S+)$
-   replaces startswith in jev-pii-scan.py history_records and
-   pii-scan-names.py added_lines (quoted paths covered; unquoted
+   DIFF_GIT_RE = ^diff --git (?:a/\S+|"a/(?:\\.|[^"])*") (?:b/\S+|"b/(?:\\.|[^"])*")$
+   (whole-path quoted alternatives, matching git's quoting and
+   _unquote_path) replaces startswith in jev-pii-scan.py
+   history_records and pii-scan-names.py added_lines (unquoted
    space-path headers degrade to message-scanned lines incl.
    removed/metadata lines — accepted residual, see QUESTIONS).
    Tests: message line "diff --git not a header" followed by prose
-   PII line is scanned in both harnesses.
+   PII line is scanned in both harnesses; quoted-path header is
+   recognised and removed lines are skipped in both.
 4. scripts/jev-pii-eval.py (new, stdlib-only, env key only):
    - Reconstructs each allowlist entry's source line(s) via
      `git show <commit>:<file>` (cached per commit/file); failures
      bucketed unreconstructable. A reconstructed candidate is
      labelled FP only if its span overlaps an occurrence of the
-     adjudicated value in that line; dedupe key (value, line text);
-     lines with zero WEAK candidates bucketed no_weak_candidate.
+     adjudicated value in that line; non-overlapping WEAK
+     candidates on the same line are bucketed unlabelled_discarded
+     (reported, unscored); dedupe key (value, line text, span,
+     type); lines with zero WEAK candidates bucketed
+     no_weak_candidate. Offline fixture line containing both an
+     overlapping and a non-overlapping candidate asserts only the
+     overlapping candidate is scored.
    - Eval-local only: resets scanner synthetic caches and rebuilds
      the strong matcher with an empty allowlist, so WEAK candidacy
      is measured without upstream exclusion. Production code paths
@@ -72,34 +83,51 @@ pre-registered promotion thresholds. No enforcement changes.
    - Scores WEAK tier only; STRONG matches bucketed separately.
      Each candidate judged once through the production
      jev_verdict/is_confident_real gates (frozen), with the exact
-     production judge() state template and
+     production judge() state template (Detector/Finding/Location/
+     Context lines as in scan_items judge) and
      build_snippet(mode="diff") — the shipped diff-mode surface.
-     Offline test asserts the captured FakeJev state contains the
-     placeholder snippet and Finding type.
+     Canary Location is pinned: file "eval-canary", line = canary
+     index starting at 1. Offline test asserts the captured FakeJev
+     state byte-exactly for one reconstructed fixture and one
+     canary fixture. Offline assertions also cover: a synthetic
+     candidate excluded pre-reset yields its intended WEAK type
+     post-reset, and every canary yields exactly its intended
+     WEAK type before any live spend.
    - Fresh paired canaries per WEAK type: realistic alert prose
      (known-real) and synthetic-context prose (known-FP), no marker
      words, values built by concatenation, fabricated numbers not
      in pii-synthetic-numbers.txt.
-   - Hard cap 300 live calls; overflow bucketed. Buckets per type:
-     tp/fp/tn/fn/error/uncertain/unreconstructable/strong_excluded/
-     no_weak_candidate. Latency per call recorded; p50/p95/max
+   - Hard cap 300 live calls with pinned scoring order: canaries
+     first (guaranteed slots), then reconstructed candidates in
+     deterministic stratified order (round-robin by type, sorted by
+     value then line text). Overflow bucketed; overflow
+     labelled-real candidates count as FN in recall (never
+     excluded); offline cap test asserts a canary is scored under
+     overflow. Buckets per type: tp/fp/tn/fn/error/uncertain/
+     unreconstructable/strong_excluded/no_weak_candidate/
+     unlabelled_discarded. Latency per call recorded; p50/p95/max
      printed. Output counts, per-type table, model id, date, git
      HEAD SHA and sha256 of scripts/jev-pii-scan.py only — never
      values or lines. Refuses a dirty tree or HEAD != --expect-sha.
    - Metric formulas (pre-registered): precision_t = TP/(TP+FP)
      over confident verdicts; recall_t = TP/(all labelled-real
-     candidates of the type except overflow/unreconstructable,
-     uncertain/error on real candidates count as FN); a valid WEAK
+     candidates of the type except unreconstructable, uncertain/
+     error/overflow on real candidates count as FN); a valid WEAK
      negative is a labelled-FP candidate receiving any verdict
      (confident-FP or uncertain; error/overflow excluded from the
-     valid count but reported). Thresholds apply aggregate AND
-     per-type (types with <10 scored candidates reported unrated):
-     block promotion needs precision >= 0.95 and recall >= 0.80;
-     auto-redact needs zero FP on >= 100 valid WEAK negatives.
+     valid count but reported); scored = candidates receiving any
+     verdict (confident-real, confident-FP, or uncertain).
+     Thresholds apply aggregate AND per-type: block promotion
+     needs precision >= 0.95 and recall >= 0.80; auto-redact needs
+     zero FP on >= 100 valid WEAK negatives. A type with <10
+     scored candidates is unrated and BLOCKS promotion (no
+     promotion for unrated types).
 5. Truth-up (from the Truth-up section below, now numbered):
-   check-no-pii.py NOTE/docstring state names/short suffixes are
-   NOT VERIFIED when the local file is absent. Test asserts stderr
-   contains NOT VERIFIED (scripts/test-check-no-pii.py).
+   check-no-pii.py NOTE moves to stderr (stated behaviour change)
+   and NOTE/docstring state names/short suffixes are NOT VERIFIED
+   when the local file is absent. Test asserts stderr contains
+   NOT VERIFIED and stdout is not the NOTE stream
+   (scripts/test-check-no-pii.py, split-stream capture).
 
 ## Tests
 
@@ -126,8 +154,8 @@ test-pii-scan-alert).
   everywhere; check-no-pii PASS must never be reported as full
   verification. Sharpen the NOTE wording in check-no-pii.py main()
   to say names/short suffixes are NOT VERIFIED (absent local file),
-  not merely "not checked", and add the same status line to the
-  module docstring. No behaviour change beyond wording.
+  not merely "not checked", move that NOTE to stderr, and add the
+  same status line to the module docstring (Change 5).
 
 ## Exclusions
 
