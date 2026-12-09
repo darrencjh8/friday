@@ -49,14 +49,22 @@ core, one chunker, stdin/file inputs only (no --base/--head, no
 standalone text CLI — text scanning is an internal function exercised
 by github mode and tests).
 
-Candidates per line, two tiers:
+Candidates per line, two tiers, STRONG precedence (M3): STRONG spans
+computed first; any WEAK span overlapping a STRONG span is dropped
+(mirrors check-no-pii.py:175-180 span subtraction). A 16-digit
+Luhn-valid card is STRONG only, never sent to JEV.
 - STRONG: check-no-pii matcher spans (hashed set + generic: long
   numbers, alnum refs, LAN IPs incl. 192.168, telegram ids, personal
   emails) minus synthetic allowlist. Never sent to JEV, any mode.
 - WEAK: account-suffix contexts, balance+amount same-line, SG phone
   shape, NRIC shape, card Luhn-valid, tailnet hostnames, CAPS
-  name-shape. Sent to JEV per candidate (value + detector label +
-  file:line location; digit-shape-masked variant in pre-push mode).
+  name-shape. Sent to JEV per candidate with a bounded context
+  snippet (M2): the candidate's full line, <=300 chars, with STRONG
+  spans in that line replaced by "«strong-redacted»"; the local span
+  text stays local for redaction. In pre-push/diff mode the context
+  snippet additionally digit-masks every digit run to "<N>d" and the
+  candidate value is sent as type+length shape only. Locations
+  (file:line or object label) always included.
 
 JEV semantic question (new): choice real_pii / false_positive /
 uncertain per candidate, instructions: real_pii when the candidate
@@ -79,18 +87,24 @@ Subcommands:
 
 1. `history` (Phase 0): git log --all -p -U0 added lines + commit
    messages (condensed from pii-scan-names.py added_lines, incl. its
-   pathspec exclusions). Per-candidate records: DetectorName
-   JevSemantic (weak) / CheckNoPii (strong), ExtraData name, Raw =
-   matched span text only, own commit/file/line (M6). Weak candidates
-   emitted only on confident-real; overflow emitted as
-   DetectorName JevSemanticOverflow records. Output JSONL consumed by
-   pii-scan-alert.py (name not adjudicable there -> always reported,
-   no double JEV spend). FULL_HISTORY env mirrors pii-scan-names.py.
+   pathspec exclusions). Per-candidate records with PINNED
+   non-adjudicable names (H1 — pii-scan-alert.py:45 adjudicates on
+   ExtraData.name, so these must never collide with PII email/phone/
+   NRIC/card/address/name or URI):
+   DetectorName JevSemantic + name "PII semantic (JEV)" (weak,
+   confident-real only); DetectorName CheckNoPii + name
+   "PII strong (check-no-pii)" (strong, always);
+   DetectorName JevSemanticOverflow + name "PII unscanned overflow"
+   (cap overflow). Raw = matched span text only, own commit/file/
+   line (M6). Output JSONL consumed by pii-scan-alert.py: names above
+   are never adjudicable there -> always reported, no double spend
+   (tested through adjudicate() with exploding urlopen).
+   FULL_HISTORY env mirrors pii-scan-names.py.
 2. `github --kind K --id N [--pr N]` (Phase 1): scan title AND body
    (M1). Endpoint table (M2), repo from GITHUB_REPOSITORY:
    | kind | GET | PATCH | comment target |
-   | issue | /issues/{n} | /issues/{n} body | /issues/{n}/comments |
-   | pr | /issues/{n} | /issues/{n} body | /issues/{n}/comments |
+   | issue | /issues/{n} | /issues/{n} title+body | /issues/{n}/comments |
+   | pr | /issues/{n} | /issues/{n} title+body | /issues/{n}/comments |
    | issue-comment | /issues/comments/{id} | /issues/comments/{id} body | /issues/{n}/comments (n from issue_url) |
    | pr-review | /pulls/{pr}/reviews/{id} | none (comments endpoint) | /issues/{pr}/comments |
    | pr-review-comment | /pulls/comments/{id} | /pulls/comments/{id} body | /issues/{pr}/comments |
@@ -100,9 +114,12 @@ Subcommands:
    only when JEV_PII_ENFORCE=1; default is comment-only warning
    (types/locations, marker `<!-- jev-pii-scan -->`, deduped by
    listing existing comments for marker). Enforce path: replace ALL
-   occurrences of each span, re-GET body and hash-compare against
-   scanned text immediately before PATCH, abort write if changed.
-   Workflow concurrency group per object prevents self-overlap.
+   occurrences of each span per field; re-GET and hash-compare title
+   and body SEPARATELY against scanned values immediately before
+   PATCH, abort write if either changed (M1); kinds without an
+   editable title are comment-only for title findings (title exists
+   only on issue/pr). Workflow concurrency group per object prevents
+   self-overlap.
 3. `diff [--mode report|block]` (Phase 2 + hook): unified diff on
    stdin, added lines only. STRONG -> per matrix. WEAK -> JEV;
    confident-real blocks only in block mode AND JEV_PII_ENFORCE=1
@@ -127,8 +144,13 @@ private email step.
   event context (numeric). GH_TOKEN + JEV_API_KEY on scan step only;
   JEV_PII_ENFORCE unset (comment-only) until eval promotes.
   timeout-minutes 10.
-- secrets-scan.yml: new jev-pii-diff job, PRs only, report mode:
-  git diff base...HEAD | jev-pii-scan.py diff. timeout-minutes 15.
+- secrets-scan.yml: new jev-pii-diff job, PRs only, report mode.
+  Trusted-script boundary (M5): step 1 checks out the BASE sha into
+  .tools (persist-credentials: false); step 2 checks out the PR tree
+  (for diff generation only); the executed script is always
+  .tools/scripts/jev-pii-scan.py reading the PR diff on stdin.
+  JEV_API_KEY on the run step only. timeout-minutes 15. Wiring
+  asserted by a workflow-text test.
 - pii-scan.yml: new step after name scan (continue-on-error, id jev):
   jev-pii-scan.py history > jev-findings.jsonl; email step gains the
   file as extra input when present; failed jev step fails run at end
@@ -146,13 +168,18 @@ linked worktrees). Header comment documents this.
 
 ## Tests (modules/tests/test_jev_pii_scan.py, discovered by test.yml)
 
-Primary RED control: tests.jev_pii_scan.JevPiiScanTest
-.test_strong_hit_blocks_diff_without_key
+Primary RED control (M4):
+tests.test_jev_pii_scan.JevPiiScanTest.test_strong_hit_blocks_diff_without_key
 Command: .venv/bin/python -m unittest discover -s modules/tests
 -p test_jev_pii_scan.py
 FakeJev urlopen stub (test_issue_205 pattern), no network:
 - candidates: strong email flagged; suffix/balance flagged; bare
-  parenthesised ports NOT candidates; synthetic allowlist excluded.
+  parenthesised ports NOT candidates; synthetic allowlist excluded;
+  16-digit Luhn card is STRONG-only and absent from JEV state (M3);
+  JEV state contains context words and no strong canary (M2).
+- record names: history records parse through
+  pii-scan-alert.adjudicate() with exploding urlopen -> still
+  reported, zero second JEV calls (H1).
 - JEV verdicts: confident-real reported, false_positive suppressed,
   uncertain/error fail-open; JEV-error + STRONG still emitted/
   blocked per mode (history/github/diff).
@@ -161,7 +188,10 @@ FakeJev urlopen stub (test_issue_205 pattern), no network:
   blocks in block mode.
 - github: mocked gh per kind (endpoint table), title+body scanned,
   no-token no-write, enforce replaces all occurrences, re-GET
-  changed-body aborts PATCH, comment deduped by marker.
+  changed title or body aborts PATCH, title-span enforce patches
+  title (M1), comment deduped by marker.
+- workflow wiring: secrets-scan jev job executes .tools base-sha
+  script with JEV_API_KEY only on run step (M5, text assertions).
 - history on temp git repo: per-candidate Raw/line attribution,
   package-lock + allowlist exclusions honoured, records parse
   through pii-scan-alert.collect().
