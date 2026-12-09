@@ -160,6 +160,11 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("status:in-review", edit)
         self.assertIn("friday-persona#7", out.getvalue())
 
+    def test_session_task_routes_code_changes_to_dev_loop(self):
+        task = board.session_task({"number": 7, "title": "Fix it", "body": "Do it."}, {})
+        self.assertIn("dev-loop", task)
+        self.assertIn("self-review", task)
+
     def test_stale_done_mapping_discards_and_starts_fresh(self):
         # The #151 loop: mapping points at a long-done session while the
         # issue was reopened to ready. The stale reply must not be reposted;
