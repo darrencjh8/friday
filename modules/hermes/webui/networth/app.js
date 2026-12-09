@@ -302,7 +302,7 @@ function mismatchPrompt(only) {
     other.forEach((c) => lines.push(`- ${c.label}: ${plainAmt(c.a, "SGD")} [${c.a_keys.join(", ")}] vs ${plainAmt(c.b, "SGD")} [${c.b_keys.join(", ")}]`));
     lines.push("");
   }
-  lines.push("Don't guess which side is right or why. Check the wiki for what you already know about these accounts, then ask me for the statements or figures you need, all in one message. Once I've answered, propose the fixes as one table and wait for my OK before writing anything. Record what you learn in the wiki, then refresh the app and tell me what is still off.");
+  lines.push("Don't guess which side is right or why. Check the wiki for what you already know about these accounts, then ask me for the statements or figures you need, all in one message. Once I've answered, propose the fixes as one table and wait for my OK before writing anything. For wiki changes, raise an agent:hermes board issue with the source, what was checked live, and when; never write the wiki from this chat. Then refresh the app and tell me what is still off.");
   return lines.join("\n");
 }
 function askFriday(r) {

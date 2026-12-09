@@ -16,8 +16,8 @@ AGENT_PROMPTS = {
     "memory-compact": 'PROMPT = """Compact the always-loaded Hermes memory',
     "memory-mnemosyne-forget": 'PROMPT = """Forget stale Mnemosyne memories',
     "memory-approve-queue": 'PROMPT = """Triage the Hermes memory write-approval queue',
-    "wiki-finance-refresh": 'PROMPT = """Maintain the private wiki using its SCHEMA.md',
-    "wiki-repo-docs": 'PROMPT = """Refresh the repository side of the private wiki',
+    "wiki-finance-refresh": 'PROMPT = """Audit the private wiki using its SCHEMA.md',
+    "wiki-repo-docs": 'PROMPT = """Audit the repository side of the private wiki',
     "wiki-due-reminders": 'PROMPT = """Check the private wiki for payment, action, and habit dates',
 }
 

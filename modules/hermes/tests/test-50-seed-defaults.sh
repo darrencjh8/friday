@@ -882,9 +882,9 @@ checks = {
     "completeness": "has_more" in prompt,
     "field_authority": "user correction" in prompt.lower(),
     "audit_artifact": "audit" in prompt.lower(),
-    # Sources are captured by the pre-run script, not one tool call per turn.
-    "snapshot_script": j.get("script") == "wiki-source-snapshot.py",
-    "only_changed": "Read only the files marked changed" in prompt,
+    # A pre-run snapshot would bypass the board-only wiki-write rule.
+    "snapshot_script": j.get("script") is None,
+    "board_only": "Do not write to either wiki" in prompt and "agent:hermes" in prompt,
     "digest_table": "| Area | Change | Since |" in prompt,
     # Weekly digest carries only actionable lines, never "all good" reassurances.
     "digest_actionable_only": "leave out passing checks" in prompt and "ending with the lint result" not in prompt,
@@ -916,6 +916,7 @@ json.dump({"jobs": [{
     "id": "wikilegacy1",
     "name": "wiki-finance-refresh",
     "prompt": "legacy wiki prompt",
+    "script": "wiki-source-snapshot.py",
     "skills": ["llm-wiki"],
     "skill": "llm-wiki",
     "schedule": {"kind": "cron", "expr": "0 10 * * 2", "display": "custom"},
@@ -940,6 +941,7 @@ checks = {
     "id_preserved": j.get("id") == "wikilegacy1",
     "user_field_preserved": j.get("user_note") == "keep me",
     "prompt_updated": "dated raw file" in prompt,
+    "snapshot_script_removed": "script" not in j,
     "skills_updated": j.get("skills") == ["llm-wiki", "hermes-operations"],
     "schedule_not_reverted": j.get("schedule_display") == "custom",
     "disabled_stays_disabled": j.get("enabled") is False,
@@ -1056,8 +1058,8 @@ checks = {
     "silent_rule": "[SILENT]" in prompt,
     "skills": "gtasks-cli" in (j.get("skills") or []),
     # Notion Accounts action dates are refreshed every morning, not only by the weekly wiki job.
-    "notion_daily_script": j.get("script") == "notion-accounts-snapshot.py",
-    "notion_daily_prompt": "Notion Accounts snapshot" in prompt and "action date" in prompt.lower(),
+    "notion_daily_script": j.get("script") is None,
+    "notion_daily_prompt": "Notion Accounts" in prompt and "read-only" in prompt and "action date" in prompt.lower(),
 }
 bad = [k for k, v in checks.items() if not v]
 print("pass" if not bad else "fail " + repr(bad))
@@ -1082,6 +1084,7 @@ json.dump({"jobs": [{
     "id": "wikidailylegacy1",
     "name": "wiki-due-reminders",
     "prompt": "legacy daily prompt",
+    "script": "notion-accounts-snapshot.py",
     "skills": ["llm-wiki"],
     "schedule": {"kind": "cron", "expr": "0 12 * * *", "display": "custom"},
     "schedule_display": "custom",
@@ -1105,6 +1108,7 @@ checks = {
     "id_preserved": j.get("id") == "wikidailylegacy1",
     "user_field_preserved": j.get("user_note") == "keep me too",
     "prompt_updated": "lead_days" in prompt,
+    "snapshot_script_removed": "script" not in j,
     "schedule_not_reverted": j.get("schedule_display") == "custom",
     "disabled_stays_disabled": j.get("enabled") is False,
     "deliver_not_reverted": j.get("deliver") == "local",
@@ -2358,7 +2362,7 @@ checks = {
     "reminders_no_digest": "Never send the routine digest" in reminders,
     "idle_runs_silent": all("reply exactly [SILENT]" in b for b in (triage, compact, reminders, repos, wiki)),
     "compact_quiet_when_not_needed": "change nothing and reply exactly [SILENT]" in compact and "saying no compaction needed" not in compact,
-    "wiki_weekly_quiet_when_nothing": "change table would have no rows" in wiki and "nothing is due" in wiki,
+    "wiki_weekly_quiet_when_nothing": "no proposed diffs, actions" in wiki and "reply exactly [SILENT]" in wiki,
     "repos_table": "| Repo | Issue | Link |" in repos and "Repo docs" in repos,
     "proposals_job": '"script": "curator-proposals.py"' in proposals and '"no_agent": True' in proposals and '"deliver": "telegram"' in proposals,
     "mnemosyne_ignores_alerts": "System push alert" in cfg and "Replying to: \"Cronjob" in cfg,

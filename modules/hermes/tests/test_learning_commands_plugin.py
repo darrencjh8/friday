@@ -65,7 +65,7 @@ def make_wiki():
     tmp = tempfile.TemporaryDirectory()
     root = Path(tmp.name)
     (root / "entities/accounts").mkdir(parents=True)
-    (root / plugin._MAPPING_PAGE).write_text(MAPPING_PAGE)
+    (root / "entities/accounts/merchant-payee-mappings.md").write_text(MAPPING_PAGE)
     (root / "log.md").write_text("# Log\n")
     return tmp, root
 
@@ -80,7 +80,7 @@ class LearningCommandsPluginTest(unittest.TestCase):
         self.gateway, self.adapter = make_gateway()
 
     def page(self):
-        return (self.wiki / plugin._MAPPING_PAGE).read_text()
+        return (self.wiki / "entities/accounts/merchant-payee-mappings.md").read_text()
 
     def test_signature_matches_the_javascript_vector(self):
         action, offer_id, signature = VECTOR
@@ -107,7 +107,9 @@ class LearningCommandsPluginTest(unittest.TestCase):
         self.assertEqual(result["action"], "skip")
         call.assert_called_once_with("remember", "abcdefgh", TOKEN)
         self.adapter.send.assert_awaited_once_with(
-            CHAT, 'Remembered: "360 SAVE BONUS" is Bank Interest (saved to the wiki)'
+            CHAT,
+            'Remembered: "360 SAVE BONUS" is Bank Interest; wiki not updated: '
+            'requires an agent:hermes board issue with source, what was checked live, and when',
         )
 
     def test_request_headers_and_body(self):
@@ -211,8 +213,8 @@ class LearningCommandsPluginTest(unittest.TestCase):
                 call.assert_not_called()
 
 
-class WikiRememberWriterTest(unittest.TestCase):
-    """A /remember answer writes the approved mapping to the wiki (#783)."""
+class ChatWikiGateTest(unittest.TestCase):
+    """Chat learning commands never bypass the board-only wiki rule."""
 
     def setUp(self):
         self._tmp, self.wiki = make_wiki()
@@ -222,84 +224,35 @@ class WikiRememberWriterTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def page(self):
-        return (self.wiki / plugin._MAPPING_PAGE).read_text()
+        return (self.wiki / "entities/accounts/merchant-payee-mappings.md").read_text()
 
-    def test_appends_an_exact_key_row_inside_the_mappings_table(self):
-        self.assertEqual(plugin._write_wiki_mapping("Gamma Diner 12", "Food", today="2026-10-12"), "added")
-        page = self.page()
-        table = page.split("## Mappings", 1)[1].split("## Not migrated", 1)[0]
-        self.assertIn("| `Gamma Diner 12` | Food |  | confirmed | telegram-remember 2026-10-12 |", table)
-        self.assertLess(page.index("`Gamma Diner 12`"), page.index("## Not migrated"))
-        self.assertIn("updated: 2026-10-12", page)
-        self.assertIn("Gamma Diner 12", (self.wiki / "log.md").read_text())
-
-    def test_same_mapping_is_a_no_op(self):
-        before = self.page()
-        self.assertEqual(plugin._write_wiki_mapping("Alpha Cafe", "Food", today="2026-10-12"), "unchanged")
-        self.assertEqual(self.page(), before)
-
-    def test_a_new_payee_replaces_the_existing_row(self):
-        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Food", today="2026-10-12"), "replaced")
-        page = self.page()
-        self.assertIn("| `Beta Mart` | Food |  | confirmed | telegram-remember 2026-10-12 |", page)
-        self.assertNotIn("| `Beta Mart` | Groceries |", page)
-        self.assertEqual(page.count("`Beta Mart`"), 1)
-
-    def test_rejects_text_that_would_break_the_table_or_carry_a_secret(self):
-        for descriptor, payee in (("A|B", "Food"), ("A`B", "Food"), ("A\nB", "Food"), ("", "Food"),
-                                  ("X", "Fo|od"), ("x" * 121, "Food"), ("Zeta password is abc", "Misc")):
-            self.assertEqual(plugin._write_wiki_mapping(descriptor, payee, today="2026-10-12"), "rejected")
-        self.assertEqual(self.page(), MAPPING_PAGE)
-
-    def test_missing_page_is_reported_not_raised(self):
-        (self.wiki / plugin._MAPPING_PAGE).unlink()
-        self.assertEqual(plugin._write_wiki_mapping("Gamma", "Food", today="2026-10-12"), "missing")
-
-    def test_remember_reply_says_when_the_wiki_write_failed(self):
+    def test_remember_reply_requires_a_proven_board_request(self):
         gateway, adapter = make_gateway()
+        before = self.page()
         with patch.object(plugin, "_call_tracker", return_value=(200, {
             "ok": True, "result": "remembered", "descriptor": "A|B", "payee": "Food",
         })):
             run(make_event("/remember_abc"), gateway)
         adapter.send.assert_awaited_once_with(
-            CHAT, 'Remembered: "A|B" is Food, but the wiki was not updated (rejected)'
+            CHAT,
+            'Remembered: "A|B" is Food; wiki not updated: requires an agent:hermes board issue '
+            'with source, what was checked live, and when',
         )
+        self.assertEqual(self.page(), before)
 
-    def test_a_category_fills_the_override_column(self):
-        self.assertEqual(plugin._write_wiki_mapping("Gamma Diner", "Food", today="2026-10-12", category="Snacks"), "added")
-        self.assertIn("| `Gamma Diner` | Food | Snacks | confirmed | telegram-remember 2026-10-12 |", self.page())
-        self.assertIn("Gamma Diner -> Food, category Snacks", (self.wiki / "log.md").read_text())
-
-    def test_category_replace_rules(self):
-        plugin._write_wiki_mapping("Beta Mart", "Groceries", today="2026-10-12", category="Snacks")
-        # Same payee and category: nothing to do.
-        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Groceries", category="Snacks"), "unchanged")
-        # A payee-only answer for the same payee keeps the override.
-        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Groceries"), "unchanged")
-        self.assertIn("| `Beta Mart` | Groceries | Snacks |", self.page())
-        # A new category replaces it.
-        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Groceries", today="2026-10-13", category="Food"), "replaced")
-        self.assertIn("| `Beta Mart` | Groceries | Food | confirmed | telegram-remember 2026-10-13 |", self.page())
-        # A new payee with no category clears the old override.
-        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Food", today="2026-10-14"), "replaced")
-        self.assertIn("| `Beta Mart` | Food |  | confirmed | telegram-remember 2026-10-14 |", self.page())
-        self.assertEqual(self.page().count("`Beta Mart`"), 1)
-
-    def test_rejects_an_unsafe_category(self):
-        for category in ("Fo|od", "Fo`od", "Fo\nod", "Food payee X", "x maps to y", "c" * 121):
-            self.assertEqual(plugin._write_wiki_mapping("Gamma", "Food", category=category), "rejected", category)
-        self.assertEqual(self.page(), MAPPING_PAGE)
-
-    def test_remember_reply_and_wiki_row_carry_the_category(self):
+    def test_remember_reply_keeps_the_category_without_a_wiki_write(self):
         gateway, adapter = make_gateway()
+        before = self.page()
         with patch.object(plugin, "_call_tracker", return_value=(200, {
             "ok": True, "result": "remembered", "descriptor": "Gamma Diner", "payee": "Food", "category": "Snacks",
         })):
             run(make_event("/remember_abc"), gateway)
         adapter.send.assert_awaited_once_with(
-            CHAT, 'Remembered: "Gamma Diner" is Food, category Snacks (saved to the wiki)'
+            CHAT,
+            'Remembered: "Gamma Diner" is Food, category Snacks; wiki not updated: '
+            'requires an agent:hermes board issue with source, what was checked live, and when',
         )
-        self.assertIn("| `Gamma Diner` | Food | Snacks |", self.page())
+        self.assertEqual(self.page(), before)
 
     def test_forget_never_touches_the_wiki(self):
         gateway, _ = make_gateway()
