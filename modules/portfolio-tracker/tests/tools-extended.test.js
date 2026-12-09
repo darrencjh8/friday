@@ -259,10 +259,24 @@ describe("ToolRegistry — PP bridge tools", () => {
     });
 
     describe("pp-pull", () => {
-        it("calls pullFromOneDrive and returns result", async () => {
+        it("calls bridge.pull and returns result, direct OneDrive untouched", async () => {
             const result = await registry.executeTool("pp-pull", {});
             expect(result).toEqual({ status: "ok", detail: "downloaded" });
-            expect(pullFromOneDrive).toHaveBeenCalled();
+            expect(mockBridge.pull).toHaveBeenCalled();
+            expect(pullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("returns bridge skipped verdict verbatim", async () => {
+            mockBridge.pull.mockResolvedValue({
+                status: "skipped",
+                detail: "local-dirty",
+            });
+            const result = await registry.executeTool("pp-pull", {});
+            expect(result).toEqual({
+                status: "skipped",
+                detail: "local-dirty",
+            });
+            expect(pullFromOneDrive).not.toHaveBeenCalled();
         });
 
         it("works without bridge configured (uses OneDrive API directly)", async () => {
@@ -272,12 +286,26 @@ describe("ToolRegistry — PP bridge tools", () => {
             expect(result).toEqual({ status: "ok", detail: "downloaded" });
         });
 
-        it("returns error detail when pull fails", async () => {
+        it("returns error detail when bridge pull fails", async () => {
+            mockBridge.pull.mockResolvedValue({
+                status: "error",
+                detail: "Token expired",
+            });
+            const result = await registry.executeTool("pp-pull", {});
+            expect(result).toEqual({
+                status: "error",
+                detail: "Token expired",
+            });
+            expect(pullFromOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("maps direct pull failure when no bridge configured", async () => {
+            const reg = new ToolRegistry(cfg, dedup, memory, null);
             pullFromOneDrive.mockResolvedValue({
                 success: false,
                 error: "Token expired",
             });
-            const result = await registry.executeTool("pp-pull", {});
+            const result = await reg.executeTool("pp-pull", {});
             expect(result).toEqual({
                 status: "error",
                 detail: "Token expired",
@@ -286,10 +314,11 @@ describe("ToolRegistry — PP bridge tools", () => {
     });
 
     describe("pp-push", () => {
-        it("calls pushToOneDrive and returns result", async () => {
+        it("calls bridge.push and returns result, direct OneDrive untouched", async () => {
             const result = await registry.executeTool("pp-push", {});
             expect(result).toEqual({ status: "ok", detail: "uploaded" });
-            expect(pushToOneDrive).toHaveBeenCalled();
+            expect(mockBridge.push).toHaveBeenCalled();
+            expect(pushToOneDrive).not.toHaveBeenCalled();
         });
 
         it("works without bridge configured (uses OneDrive API directly)", async () => {
@@ -299,12 +328,26 @@ describe("ToolRegistry — PP bridge tools", () => {
             expect(result).toEqual({ status: "ok", detail: "uploaded" });
         });
 
-        it("returns error detail when push fails", async () => {
+        it("returns error detail when bridge push fails", async () => {
+            mockBridge.push.mockResolvedValue({
+                status: "error",
+                detail: "Upload rejected",
+            });
+            const result = await registry.executeTool("pp-push", {});
+            expect(result).toEqual({
+                status: "error",
+                detail: "Upload rejected",
+            });
+            expect(pushToOneDrive).not.toHaveBeenCalled();
+        });
+
+        it("maps direct push failure when no bridge configured", async () => {
+            const reg = new ToolRegistry(cfg, dedup, memory, null);
             pushToOneDrive.mockResolvedValue({
                 success: false,
                 error: "Upload rejected",
             });
-            const result = await registry.executeTool("pp-push", {});
+            const result = await reg.executeTool("pp-push", {});
             expect(result).toEqual({
                 status: "error",
                 detail: "Upload rejected",

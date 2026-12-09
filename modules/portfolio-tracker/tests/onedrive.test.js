@@ -122,7 +122,14 @@ describe("onedrive", () => {
 
             expect(result.success).toBe(true);
             expect(result.path).toBe(DEFAULT_PP_PATH);
-            expect(mockWriteFileSync).toHaveBeenCalled();
+            expect(mockWriteFileSync).toHaveBeenCalledWith(
+                `${DEFAULT_PP_PATH}.tmp`,
+                expect.anything(),
+            );
+            expect(mockRenameSync).toHaveBeenCalledWith(
+                `${DEFAULT_PP_PATH}.tmp`,
+                DEFAULT_PP_PATH,
+            );
         });
 
         it("downloads from a shared folder (remoteItem)", async () => {
@@ -387,7 +394,16 @@ describe("onedrive", () => {
                 .mockResolvedValueOnce(mockDownload());
 
             await pullFromOneDrive();
-            expect(mockRenameSync).not.toHaveBeenCalled();
+            // Token file untouched (no rename onto it); the download's own
+            // atomic rename is the only rename expected.
+            expect(mockRenameSync).not.toHaveBeenCalledWith(
+                expect.anything(),
+                REFRESH_TOKEN_PATH,
+            );
+            expect(mockRenameSync).toHaveBeenCalledWith(
+                `${DEFAULT_PP_PATH}.tmp`,
+                DEFAULT_PP_PATH,
+            );
         });
 
         it("reports the OAuth error code, never the description", async () => {

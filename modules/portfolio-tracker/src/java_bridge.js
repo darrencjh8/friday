@@ -15,6 +15,20 @@ import { pullFromOneDrive } from "./onedrive.js";
 // race on OneDrive download → save → upload, corrupting the file.
 let writeLock = Promise.resolve();
 
+// Module-level like writeLock (not per-instance): true while the local PP
+// file has Friday writes that are not yet pushed/pulled, so a pull must
+// never overwrite them. ponytail: in-memory only — a tracker restart
+// between a write and its push resets the guard; workflows push seconds
+// after writing, and sync-all previously pulled blindly on the same window.
+let ppDirty = false;
+const MUTATING_COMMANDS = new Set([
+    "insert",
+    "balance",
+    "update-delivery",
+    "reverse-delivery",
+    "import",
+]);
+
 function acquireWriteLock() {
     let release;
     const next = new Promise((resolve) => {
@@ -51,6 +65,7 @@ export class PpJavaBridge {
      * @returns {Promise<object>}
      */
     async _runCommand(...args) {
+        const mutating = MUTATING_COMMANDS.has(args[0]);
         this._validateJar();
         const cmdArgs = ["-jar", this._jarPath];
         cmdArgs.push(args[0]); // command name
@@ -76,6 +91,8 @@ export class PpJavaBridge {
             });
 
             proc.on("error", (err) => {
+                // Unknown file state after a mutating command: stay dirty.
+                if (mutating) ppDirty = true;
                 reject(
                     new Error(
                         `Java not found. Install Java 17+ to use the PP CLI: ${err.message}`,
@@ -84,6 +101,9 @@ export class PpJavaBridge {
             });
 
             proc.on("close", async (code) => {
+                // Every mutating close may have written the file, whatever
+                // the exit code; cleared only by successful pull/push/recovery.
+                if (mutating) ppDirty = true;
                 if (code !== 0) {
                     const errMsg = stderr.trim();
 
@@ -111,6 +131,7 @@ export class PpJavaBridge {
 
                             await new Promise((res2, rej2) => {
                                 retryProc.on("close", (c2) => {
+                                    if (mutating) ppDirty = true;
                                     if (c2 !== 0) {
                                         rej2(
                                             new Error(
@@ -122,7 +143,10 @@ export class PpJavaBridge {
                                         res2();
                                     }
                                 });
-                                retryProc.on("error", rej2);
+                                retryProc.on("error", (e2) => {
+                                    if (mutating) ppDirty = true;
+                                    rej2(e2);
+                                });
                             });
 
                             try {
@@ -168,10 +192,14 @@ export class PpJavaBridge {
      * Re-download PP file from OneDrive after corruption.
      */
     async _syncFromOneDrive() {
+        // Deliberate dirty-guard exemption: only reached after the local
+        // file failed to parse/decrypt, so it is already unusable. No lock
+        // (callers may hold it; the lock is non-reentrant).
         const result = await pullFromOneDrive();
         if (!result.success) {
             throw new Error(`OneDrive recovery pull failed: ${result.error}`);
         }
+        ppDirty = false;
     }
 
     /** List all accounts with UUIDs, names, currencies */
@@ -255,7 +283,7 @@ export class PpJavaBridge {
             if (provisional) {
                 args.push("--provisional");
             }
-            return this._runCommand(...args);
+            return await this._runCommand(...args);
         } finally {
             release();
         }
@@ -303,7 +331,7 @@ export class PpJavaBridge {
             if (confirm) {
                 args.push("--confirm");
             }
-            return this._runCommand(...args);
+            return await this._runCommand(...args);
         } finally {
             release();
         }
@@ -335,7 +363,7 @@ export class PpJavaBridge {
             if (notes) {
                 args.push("--notes", notes);
             }
-            return this._runCommand(...args);
+            return await this._runCommand(...args);
         } finally {
             release();
         }
@@ -363,7 +391,7 @@ export class PpJavaBridge {
             if (notes) {
                 args.push("--notes", notes);
             }
-            return this._runCommand(...args);
+            return await this._runCommand(...args);
         } finally {
             release();
         }
@@ -399,12 +427,17 @@ export class PpJavaBridge {
      * per-currency breakdown.
      */
     async getStatus(historyMonths = 0) {
-        const args = ["status", "--file", this._xmlPath];
-        // Opt-in month-end values for the net worth app's history chart.
-        if (historyMonths > 0) {
-            args.push("--history-months", String(historyMonths));
+        const release = await acquireWriteLock();
+        try {
+            const args = ["status", "--file", this._xmlPath];
+            // Opt-in month-end values for the net worth app's history chart.
+            if (historyMonths > 0) {
+                args.push("--history-months", String(historyMonths));
+            }
+            return await this._runCommand(...args);
+        } finally {
+            release();
         }
-        return this._runCommand(...args);
     }
 
     /**
@@ -430,14 +463,21 @@ export class PpJavaBridge {
      * Call before viewing/editing PP data to ensure fresh copy.
      */
     async pull() {
+        const release = await acquireWriteLock();
         try {
+            if (ppDirty) {
+                return { status: "skipped", detail: "local-dirty" };
+            }
             const result = await pullFromOneDrive();
+            if (result.success) ppDirty = false;
             return {
                 status: result.success ? "ok" : "error",
                 detail: result.success ? "downloaded" : result.error,
             };
         } catch (e) {
             return { status: "error", detail: e.message };
+        } finally {
+            release();
         }
     }
 
@@ -510,15 +550,19 @@ export class PpJavaBridge {
      * Call after making changes.
      */
     async push() {
+        const release = await acquireWriteLock();
         try {
             const { pushToOneDrive } = await import("./onedrive.js");
             const result = await pushToOneDrive(this._xmlPath);
+            if (result.success) ppDirty = false;
             return {
                 status: result.success ? "ok" : "error",
                 detail: result.success ? "uploaded" : result.error,
             };
         } catch (e) {
             return { status: "error", detail: e.message };
+        } finally {
+            release();
         }
     }
 }

@@ -114,6 +114,30 @@ it("syncs every mapped target and reconciles the signed loan sum", async () => {
     expect(registry._config.actualLoanAccountIds).toBeUndefined();
 }, 20000);
 
+it("aborts sync-all without flex, updates, or push when pull is skipped (dirty)", async () => {
+    const { registry, bridge } = setup();
+    bridge.pull.mockResolvedValue({ status: "skipped", detail: "local-dirty" });
+    pullFlexXml.mockClear();
+    const result = await registry._computeSyncAll();
+    expect(result.error).toMatch(/pull skipped/);
+    expect(result.pull).toMatchObject({ status: "error" });
+    expect(pullFlexXml).not.toHaveBeenCalled();
+    expect(bridge.updateBalance).not.toHaveBeenCalled();
+    expect(bridge.push).not.toHaveBeenCalled();
+}, 20000);
+
+it("aborts sync-all without flex, updates, or push when pull fails", async () => {
+    const { registry, bridge } = setup();
+    bridge.pull.mockResolvedValue({ status: "error", detail: "Token expired" });
+    pullFlexXml.mockClear();
+    const result = await registry._computeSyncAll();
+    expect(result.error).toMatch(/Token expired/);
+    expect(result.pull).toMatchObject({ status: "error" });
+    expect(pullFlexXml).not.toHaveBeenCalled();
+    expect(bridge.updateBalance).not.toHaveBeenCalled();
+    expect(bridge.push).not.toHaveBeenCalled();
+}, 20000);
+
 it("sanitizes bridge errors before returning target results", async () => {
     const { registry } = setup({ failUpdateAccount: "pp-emergency" });
     const result = await registry._computeSyncAll();

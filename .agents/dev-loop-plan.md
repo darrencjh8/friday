@@ -1,146 +1,254 @@
 QUESTIONS
-q: What currency does a zero-cost delivery carry, when its amount is 0? | assumption: the security's currency code. The caller still passes --currency / currency_code (interface stays uniform) and PpClient rejects it when it does not equal the security's currency, so a miscategorised call fails loudly instead of silently labelling the transaction.
-q: Is account-id still required for a delivery, when there is no cash leg? | assumption: yes, but it is NOT a routing key for DeliveryInbound. It stays a required parameter (interface uniformity, dedup key component) and no AccountTransaction is created. Routing for DeliveryInbound is the explicit `portfolio_id` only (see H2 below); PP_OFFSET_MAP / reference-account match / first-portfolio fallback must NOT supply it.
-q: Does the MCP/REST layer need a portfolio_id, or is account_id enough? | assumption: portfolio_id is required. `insert_pp_transaction` and MCP `portfolio_insert_transaction` gain an optional `portfolio_id` schema field that is REQUIRED when type is DeliveryInbound; the CLI already accepts `--portfolio-id` (Main.java:51) and PpClient already has `findPortfolio` (PpClient.java:1140, throws `Portfolio not found`). No new plumbing, only a required-when-DeliveryInbound validation in each layer.
-q: Can the save/reload proof run under `mvn test`? | assumption: no — see H1. The vendored PP model jar is signed (META-INF/0XA196CA.SF) while pp-cli's own `HeadlessSave` (same package `name.abuchen.portfolio.model`) is unsigned, so a real `save()` under Surefire throws a signer-mismatch SecurityException. pom.xml already excludes real-save tests from Surefire (PpClientUpdateBalanceTest, PpClientUpdateBalanceEdgeTest, PpClientImportIbkrTest) with a comment documenting the shaded-jar JUnitCore route. The persist test therefore lives in a Surefire-excluded class and runs as a gating CI step against the shaded jar (see Tests).
-q: Should DELIVERY_OUTBOUND be added in the same change? | assumption: no. The issue asks for inbound only; outbound is a separate change if ever needed. YAGNI.
-q: What about a nonzero-cost inbound delivery (a real purchase price on a delivery)? | assumption: out of scope for #111. price, fees and taxes must be 0 for DeliveryInbound and are rejected otherwise; a nonzero-cost delivery plus a provisional/estimated marker and a correction/reversal workflow is a follow-up issue (see Out of scope). #111 stays zero-cost only.
-q: Does PP accept a zero-amount DELIVERY_INBOUND through save/reload (amount 0, no cross-entry, no account leg)? | assumption: yes. Verified from the vendored 0.84.1 model jar: PortfolioTransaction(Type.DELIVERY_INBOUND) constructor exists, setters setDateTime/setSecurity/setShares/setMonetaryAmount/setCurrencyCode/setNote exist, Portfolio.addTransaction(PortfolioTransaction) exists, and the read paths already count DELIVERY_INBOUND (DumpWarchest.java:53, PpClient.java:362,697,859,912,1017). The post-approval spike plus the save/reload test prove it before implementation lands; if the spike fails the plan is revised, not the spike worked around. The proof runs against the shaded jar (see H1), never under `mvn test`.
-q: Staking rewards often carry more than 8 decimals — what precision survives? | assumption: PP shares are 8-decimal fixed point (Values.Share.factorize, already used by the Buy path at PpClient.java:167). Quantities round to 8 decimals via that existing path; a quantity that factorizes to 0 shares is rejected, not saved (see M1); documented as a limitation, no custom precision handling.
-q: Does the MCP tool keep the pull → insert → push flow for a delivery? | a: yes, unchanged. Insert failure returns without push (mcp-server.js:373-375), so a failed delivery never pushes a half-written file.
-q: Where does duplicate protection live — JS journal, Java, or both? | a: both, each ~10 lines, because each layer is a supported entry point. The JS DedupJournal guards MCP/REST inserts; the Java isPotentialDuplicate check guards direct CLI inserts. Neither alone covers both callers.
+q: Can a manual-refresh pull clobber Friday writes not yet pushed to OneDrive? | a: No, provided all four guards land together: (1) mutating bridge wrappers await their Java command so the write lock is held until the write finishes, and dirty is set on every mutating command outcome (success, non-zero exit, timeout, spawn error — unknown file state means dirty); (2) bridge pull/push/getStatus take the same lock, dirty is module-level beside the lock, and pull skips while dirty; (3) every pull/push caller (REST tools, MCP server, sync-all) routes through the bridge when one is configured; (4) sync-all aborts on a skipped or errored pull instead of pushing the local file over OneDrive. Corruption-recovery pull inside _runCommand is the one deliberate exemption (local file already judged corrupt; see Approach 2).
+q: Should background/stale rebuilds also pull from OneDrive? | assumption: No — manual refresh only. The daily 14:30 sync-all remains the safety net. Background rebuilds do gain serialization: _do_rebuild takes _fetch_lock for the whole fetch+build+swap, so a background rebuild can no longer overwrite a newer manual-refresh model (or regress last-fetch).
+q: Does a pp-pull REST route already exist? | a: Yes — POST /tools/pp-pull (alias for pp-pull in portfolio-tracker index.js), already used by Friday chat workflows.
 
-## Intent
+# Plan: net worth manual refresh pulls PP file before reading
 
-Record staking rewards as genuine Portfolio Performance `DELIVERY_INBOUND` transactions at zero cost — explicit security, portfolio, date, precise fractional quantity, zero acquisition cost, optional notes — through the same insert interfaces Buy uses today. No buy substitution, no fabricated acquisition cost, no cash movement, existing transaction behaviour preserved. Tracked by friday-persona #111.
+## Problem (verified in production, 2026-12-09)
 
-## Current behaviour (measured at `1fccbb2`)
+After updating quotes in Portfolio Performance desktop and saving (file syncs
+via OneDrive), the net worth app still showed old prices:
 
-- `PpClient.insertTransaction` (`modules/portfolio-tracker/pp-cli/src/main/java/name/abuchen/portfolio/cli/PpClient.java:146`) handles `Buy|Sell|Dividend|Deposit|Withdrawal|Fee|Tax|Interest` and throws `Unknown transaction type` for anything else. There is no delivery branch.
-- The Buy path (`:158-221`) builds a `BuySellEntry`, which creates a cash-account leg via cross-entry. A delivery must not use it: a delivery has no account leg and no cash movement.
-- `Main.java:39-57` (`insert` command) requires `--price` and `--currency`; `--shares` defaults to 0. Its help (`:176-180`) lists the 8 types. It already forwards `--portfolio-id` (`:51`) to `insertTransaction`; no arg-parsing change is needed for DeliveryInbound.
-- Real save cannot run under Surefire (H1): the vendored model jar `lib/name.abuchen.portfolio-0.84.1.jar` is signed (`META-INF/0XA196CA.SF`), while pp-cli's own `HeadlessSave` (`src/main/java/name/abuchen/portfolio/model/HeadlessSave.java`, same package) is unsigned, so a real `save()` in a Surefire test throws a signer-mismatch SecurityException. `pom.xml:84-92` already excludes real-save tests from Surefire (PpClientUpdateBalanceTest, PpClientUpdateBalanceEdgeTest, PpClientImportIbkrTest) and documents the shaded-jar route (`mvn package` + `java -cp pp-cli.jar:test-classes:... org.junit.runner.JUnitCore ...`); the shade plugin strips `META-INF/*.SF/.DSA/.RSA` (`pom.xml:109-113`). Existing insert tests override `save(Client)` as a no-op, so they never prove persistence.
-- Portfolio resolution (H2): the Buy path (`:177-201`) selects portfolioId → reference-account match → `getPortfolios().get(0)`; an unknown portfolioId falls through to the first portfolio. A separate `findPortfolio(client, portfolioId)` already exists (`PpClient.java:1140`, throws `Portfolio not found: <id>`) and is used by `importIbkr` (`:1285`). Neither `insert_pp_transaction` nor MCP `portfolio_insert_transaction` exposes a `portfolio_id` today; the only route is `PP_OFFSET_MAP[account_id]` (tools.js:633, mcp-server.js:339-343).
-- Save format: `PpClient.save` calls `HeadlessSave.save(client, clientFile, password)` (`:105-106`); the password comes from `--password` / `PP_PASSWORD` (config.js:76, `PP_PASSWORD (encrypted PP files)` in the README). The production file may therefore be encrypted; the gating round-trip must use the same format production uses (see Tests).
-- `querySecurity` cost basis is BUY-only: `PpClient.java:1028-1031` accumulates `acctCostCents`/`acctBoughtShares` only for `Type.BUY`, so a zero-cost delivery raises `shares_held` (DELIVERY_INBOUND is counted at `:362`, `:695`, `:1015`) but does not lower reported `avg_cost_per_share`.
-- `src/java_bridge.js:205-260` `insertTransaction` is type-agnostic — it forwards `txnType` to the CLI unchanged. No change needed there except a pass-through test.
-- `src/tools.js:165-214` `insert_pp_transaction` schema enums the 8 types; the handler (`:628-684`) computes `amountCents` per type for dedup and calls the bridge, then records the dedup entry. The `default` arm computes `price * 100` — for a zero-cost delivery that is 0, but the type needs an explicit arm, not a silent default.
-- `src/dedup.js:13-17` `computeHash(date, amountCents, accountId, securityId, txnType)` has **no shares component**. Two different-quantity zero-cost deliveries for the same security on the same day hash identically, so the second would be wrongly rejected as a duplicate. This is the one latent defect the change must fix, not work around.
-- `src/mcp-server.js:310-386` `portfolio_insert_transaction` z.enums the 8 types and runs pull → insert → push.
-- Java-side duplicate logic exists but is not wired to insert: `isDuplicate` (`PpClient.java:1154`) is only used by `importIbkr` (`:1336`); `isPotentialDuplicate` (`:1170`) is the PP `DetectDuplicatesAction` comparison (same date, currency, amount, shares, security) and already fits a delivery, which is a bare `PortfolioTransaction`.
-- Read paths already handle the type: `dumpTransactions` (`:1089-1132`) lists portfolio transactions with `type` = `DELIVERY_INBOUND`, amount 0, security, date, notes — but it exposes **no `shares` field**, so exact fractional read-back is asserted in the Java test post-reload, not via the `transactions` CLI dump.
-- No open issue already covers this: friday-persona open-issue search for delivery/inbound/staking returns only #111 (#87 is an unrelated "delivers to Telegram" title).
-- CI (`.github/workflows/test.yml`): `pp-cli` job runs `mvn test` (gating); `portfolio-tracker-unit` runs a pinned vitest subset (gating) — `tests/onedrive-legs.test.js tests/mcp-server.test.js tests/java_bridge.test.js tests/leg-coverage.test.js tests/shell-leg-coverage.test.js tests/ci-gating.test.js tests/taxonomy-export.test.js tests/loan-sync-147.test.js` — and `tests/ci-gating.test.js` pins that list in `RENDERER_TESTS`. `tests/tools-extended.test.js` and `tests/dedup.test.js` are NOT in the gating list; the full `portfolio-tracker` job is `continue-on-error: true`.
+- `pp-status` reads Friday's local PP XML copy and never pulls OneDrive first.
+  Pull happens only in `pp-sync-all` (daily 14:30 cron, manual sync).
+- A forced sync pulled the updated file at 20:38, but the net worth model
+  built at 20:37 was still served from the 600s stale-while-revalidate cache.
+- The frontend reload button already sends `?refresh=1`, but refresh only
+  re-reads the same local file — it never pulls.
 
-## Target design
+Result: after a desktop quote update, data can stay stale up to ~24h
+(next daily pull) plus up to 10 min of cache.
 
-One new type, `DeliveryInbound`, threaded through the existing insert path. No new tool, no new command, no new endpoint, no new storage.
+## Goal
 
-### 1. Java CLI — `PpClient.insertTransaction`, new `"DeliveryInbound"` branch
+One tap on the existing net worth reload button = pull latest PP file from
+OneDrive, then rebuild. No Friday chat sync needed after desktop updates.
+Background rebuilds, Actual reads, and PP desktop are unchanged. The daily
+sync-all is unchanged when the local file is clean, and fails closed (abort,
+surfaced error, no push) when it is dirty — see H3 guard in Approach 3.
 
-```java
-} else if ("DeliveryInbound".equals(type)) {
-    if (security == null) throw new IOException("Security required for DeliveryInbound");
-    if (portfolioId == null || portfolioId.isEmpty())
-        throw new IOException("portfolio_id is required for DeliveryInbound");
-    if (Values.Share.factorize(shares) <= 0)
-        throw new IOException("Shares must factorize to a positive share count for DeliveryInbound");
-    if (price != 0 || fees != 0 || taxes != 0)
-        throw new IOException("DeliveryInbound must be zero-cost: price, fees and taxes must be 0");
-    if (!currencyCode.equals(security.getCurrencyCode()))
-        throw new IOException("Currency must match security currency for DeliveryInbound");
-    PortfolioTransaction pt = new PortfolioTransaction(PortfolioTransaction.Type.DELIVERY_INBOUND);
-    pt.setDateTime(dateTime);
-    pt.setSecurity(security);
-    pt.setShares(Values.Share.factorize(shares));
-    pt.setMonetaryAmount(Money.of(security.getCurrencyCode(), 0));
-    pt.setCurrencyCode(security.getCurrencyCode());
-    if (notes != null && !notes.isEmpty()) pt.setNote(notes);
-    Portfolio selected = findPortfolio(client, portfolioId); // existing PpClient.java:1140, throws "Portfolio not found"
-    if (isPotentialDuplicateAgainst(pt, selected)) throw new IOException("Duplicate delivery already recorded");
-    selected.addTransaction(pt);
-    transactionId = pt.getUUID();
-}
-```
+## Approach
 
-- Portfolio selection (H2): explicit `portfolio_id` only. Missing/empty → error before anything is written; unknown id → `findPortfolio` throws `Portfolio not found`. No PP_OFFSET_MAP lookup, no reference-account match, no first-portfolio fallback for this type — a delivery can never silently land in the wrong portfolio. The Buy branch keeps its existing selection untouched (no `selectPortfolio` extraction; YAGNI now that DeliveryInbound does not share it).
-- Share validation (M1): `Values.Share.factorize(shares) > 0` replaces the old `shares > 0` check — a quantity such as 4e-9 passes `> 0` but factorizes to 0 shares, and must be rejected, not saved as a zero-share delivery.
-- Duplicate check: build the `PortfolioTransaction` first, then run the existing `isPotentialDuplicate` against the selected portfolio's transactions (same date, currency, amount 0, shares, security). Identical repeat → error; different quantity same day → allowed. No new comparison logic.
-- No `BuySellEntry`, no `AccountTransaction`, no `offsetAccountId` use — the cash account is untouched. `save(client)` at the end of `insertTransaction` persists, unchanged.
-- `Main.java`: add `DeliveryInbound` to the `insert` help type list. No arg-parsing change: `--price` stays required (caller passes `0`, explicit zero cost), `--shares` required > 0 is enforced in `PpClient`, `--currency` stays required and is validated against the security, `--portfolio-id` is already forwarded (`:51`) and is required for this type.
+### 1. Net worth server (`modules/hermes/scripts/networth-server.py`)
 
-### 2. Node bridge — no production change
+- New `PP_PULL_URL` from env `NETWORTH_PP_PULL_URL`, default
+  `http://portfolio-tracker:8081/tools/pp-pull` (mirrors `PP_STATUS_URL`).
+- New `pp_pull_fresh()` — the single containment layer for the pull call.
+  It calls `_get_json(PP_PULL_URL, b"{}")` inside try/except and returns
+  `None` (proceed fresh) or an error string:
+  - dict with `status` in (`ok`, `skipped`) and no `error` key → `None`.
+    `skipped` means the tracker skipped download because its local file has
+    unpushed writes; the local file is the newer copy, so it is not an error.
+  - exception, non-dict payload, missing/unknown `status`, `status: error`,
+    or any `error` payload → error string (exception type / status / detail,
+    truncated). Never raises.
+- `_do_rebuild(now, raw=None, pull_pp=False)`: when `pull_pp` and `raw is
+  None`, call `pp_pull_fresh()` BEFORE `fetch_sources`. Merge its error as
+  `[pull_error] + fetch_errors` before BOTH gates: the merged list is what
+  `_save_last_fetch` checks, what is stored as `raw[2]` in cache, and what
+  `build_model` receives (so `complete` is False and no snapshot is recorded
+  for a pull-failed build). Fail-open: the model still builds from the local
+  file and the page shows the warning.
+- Serialization (M3): `_do_rebuild` acquires `_fetch_lock` for the whole
+  fetch+build+cache-swap whenever it runs (raw given or not, lock is cheap).
+  Remove the outer `with _fetch_lock` in `current_model`'s cold path (it
+  would deadlock against the inner lock). To preserve the cold-path
+  single-flight contract (`test_cold_requests_share_one_fetch`, unmodified):
+  `_do_rebuild` gains `reuse_cached=False`; the cold path calls
+  `_do_rebuild(now, reuse_cached=True)`, and after acquiring `_fetch_lock`
+  `_do_rebuild` rechecks `_cache["body"]` under `_lock` and returns it
+  without fetching when set. Refresh/background pass False. Raw-reuse
+  callers (settings POST, warm start): after acquiring the lock,
+  `_do_rebuild` re-reads `_cache["raw"]`; when the caller-supplied raw is
+  not the current cached raw object, it uses the current one, so a settings
+  build captured before an in-flight refresh cannot regress the cache.
+  Background thread and manual refresh serialize: whichever runs second
+  re-fetches after the first finishes, so a pre-pull background model can
+  never overwrite a post-pull refresh model, and `last-fetch` cannot regress.
+- `current_model(refresh=True)` passes `pull_pp=True`. Background rebuild,
+  warm start, and settings-change raw reuse pass False (unchanged).
 
-`src/java_bridge.js:205-260` forwards `txnType` verbatim; a delivery flows through with `--type DeliveryInbound --shares <n> --price 0`. Test-only change (pass-through assertion).
+### 2. Bridge (`modules/portfolio-tracker/src/java_bridge.js`, `src/onedrive.js`)
 
-### 3. Tool layer — `src/tools.js`, `insert_pp_transaction`
+- Dirty flag is module-level (`let ppDirty = false`) beside the module-level
+  `writeLock`, not per-instance, so any bridge instance in the process
+  shares the guard with the lock that serializes file access.
+- Lock lifetime fix (H2): the four mutating wrappers (`insertTransaction`,
+  `updateDelivery`, `reverseDelivery`, `updateBalance`) change
+  `return this._runCommand(...)` to `return await this._runCommand(...)` so
+  the existing write lock is actually held until the Java process finishes.
+  `importIbkr` already awaits.
+- Dirty marking inside `_runCommand`: command names `insert`, `balance`,
+  `update-delivery`, `reverse-delivery`, `import` are mutating. For a
+  mutating command set `ppDirty = true` on EVERY close outcome (success,
+  non-zero exit, timeout kill — the file may already have been written) and
+  on spawn `error`; only a successful pull, push, or recovery download
+  clears it. Because wrappers now await, dirty is set before lock release
+  on the success path and before the rejection propagates on failure paths.
+- Corruption recovery (`_syncFromOneDrive`, called from inside `_runCommand`
+  retry): deliberate exemption from the dirty guard — it only runs after the
+  local file failed to parse/decrypt, so the local copy is already unusable.
+  It does not take the write lock (callers may already hold it; the lock is
+  non-reentrant). On successful recovery download it clears `ppDirty`; a
+  mutating retry then sets it again on its close outcome.
+- `pull()`: acquire the write lock; if `ppDirty`, return
+  `{status: "skipped", detail: "local-dirty"}` without downloading;
+  on successful download clear `ppDirty`. Release in finally.
+- `push()`: acquire the write lock; clear `ppDirty` only on successful
+  upload — a failed push leaves dirty set so a later pull still skips.
+- `getStatus()`: acquire the write lock for the status run, so a status read
+  cannot race a pull/write/push on the same bridge instance.
+- `onedrive.js` `pullFromOneDrive`: write to `${ppXmlPath}.tmp` in the same
+  directory then `renameSync` over the destination (renameSync already
+  imported), so even a reader outside the bridge lock never sees a partial
+  file.
+- ponytail: dirty is in-memory; a tracker restart between a Friday write and
+  its push resets the guard. Writes are pushed by the same workflow seconds
+  later. Ceiling accepted and commented in code.
 
-- Add `"DeliveryInbound"` to the schema enum (`:180-191`) and an optional `portfolio_id: { type: "string" }` schema field. For DeliveryInbound, `portfolio_id` is REQUIRED: reject with `{ error: ... }` before the dedup check when it is missing/empty, and never fall back to `PP_OFFSET_MAP[account_id]` for this type (the existing `PP_OFFSET_MAP` resolution at `:633` is skipped when `args.type === "DeliveryInbound"`). Pass it through as `args._portfolio_id` (already plumbed at `:675`); other types keep today's behaviour.
-- Dedup amount: explicit arm in the switch — `case "DeliveryInbound": amountCents = 0;` — never the `default` arm.
-- Validation before the dedup check (trust boundary): reject with `{ error: ... }` when `shares` is not a finite positive number, or `price`/`fees`/`taxes` is nonzero. Java re-validates authoritatively; the JS check gives the MCP caller a clear error without spawning the JVM. Share rounding check (M1): reject when `Math.round(shares * 1e8) <= 0` — the JS mirror of `Values.Share.factorize(shares) > 0` — so a quantity that rounds to zero shares never reaches the CLI.
-- Dedup key fix (`src/dedup.js`): add an optional 6th `shares` parameter to `computeHash` (default `''`). Build the 5-field payload exactly as today and append `|${shares}` ONLY when shares is a non-empty string, so the payload — and therefore the sha256 — is byte-identical for every pre-upgrade entry. Thread shares through `DedupJournal.check(date, amountCents, accountId, securityId, txnType, shares='')` and `record(..., shares='')`; `bulkSeed` is unchanged (it calls `computeHash` without shares, so its hashes stay 5-field). In `tools.js`, pass the NORMALIZED shares component only for `DeliveryInbound`, in both `check` and `record`: the factorized integer (`String(Math.round(args.shares * 1e8))`, i.e. the exact value PP stores) — never raw `String(args.shares)`, so `0.123456789` and `0.12345679` hash identically, matching what Java stores. Two different-quantity same-day deliveries then hash differently; an identical repeat still collides and returns `{ status: "duplicate" }`.
+### 3. Tracker callers (`src/tools.js`, `src/mcp-server.js`)
 
-### 4. MCP — `src/mcp-server.js`
-
-- Add `"DeliveryInbound"` to the `portfolio_insert_transaction` z.enum (`:316-325`) and an optional `portfolio_id: z.string().optional()` field, required when `type` is `"DeliveryInbound"` (validate in the handler before the pull; `superRefine` or an explicit check — whichever is shorter). For DeliveryInbound, do NOT resolve `portfolio_id` from `PP_OFFSET_MAP` (`:339-343` skipped for this type); an explicit id is the only route. Nothing else changes: pull → insert → push and the no-push-on-insert-failure behaviour are unchanged.
-- Duplicate skips the push (Nit, addressed not accepted-risk): when the insert result is `{ status: "duplicate" }` the file was never modified, so return `tx(result)` before step 3 instead of pushing the unchanged file to OneDrive. One-line guard in the handler plus a test; no behaviour change for successful inserts or errors.
-
-### 5. Docs — `modules/portfolio-tracker/README.md`
-
-Short section under the existing tool docs: MCP tool + CLI examples for a zero-cost delivery (including the required `--portfolio-id` / `portfolio_id`), the zero-cost rule (nonzero price/fees/taxes rejected), the 8-decimal share ceiling, the duplicate rule (same security/date/quantity = duplicate; different quantity = separate delivery), and limitations:
-- `DELIVERY_OUTBOUND` not added; nonzero-cost deliveries out of scope — a nonzero acquisition value, provisional/estimated marker and correction/reversal workflow belong to a follow-up issue (see Out of scope), not #111.
-- Currency must match the security.
-- Two genuine same-day rewards with identical security and quantity are hard-rejected as duplicates with no override — re-record with a distinguishing note/date if they are genuinely distinct, or wait for the follow-up's correction workflow.
-- `querySecurity` `avg_cost_per_share` is computed from BUY transactions only, so zero-cost deliveries raise `shares_held` but do not lower the reported average cost.
-- Retry-loss case (M2, pre-existing, documented now, fix in a follow-up): the JS dedup entry is recorded after a successful insert but before the OneDrive push; if the push fails and a later pull overwrites the local file, a retry returns `{ status: "duplicate" }` and the delivery is lost. Do not retry blindly after a failed push — verify with `querySecurity` / the transactions dump first.
-
-## Tests (RED first, per the approved plan; names are the test ids)
-
-Java — `pp-cli/src/test/java/name/abuchen/portfolio/cli/PpClientTest.java`, following the existing in-memory `Client` + overridden no-op `load()`/`save()` pattern (`:1377-1530`):
-
-- `testInsertDeliveryInboundZeroCost` — 0.12345678 shares, price 0: portfolio gains one `DELIVERY_INBOUND`, `getShares()` is exactly `12345678` (8-decimal factor), amount 0, currency = security currency, note stored, `transaction_id` returned; both accounts have zero new `AccountTransaction`s (no cash movement).
-- `testInsertDeliveryInboundGoesToSelectedPortfolio` — explicit `portfolioId` routes to the named portfolio, the other stays empty (same shape as `testInsertTransactionUsesPortfolioIdForPortfolioSelection`).
-- `testInsertDeliveryInboundRejectsMissingPortfolio` — null/empty `portfolioId` throws and nothing is saved; `testInsertDeliveryInboundRejectsUnknownPortfolio` — a UUID no portfolio carries throws `Portfolio not found` and nothing is saved.
-- `testInsertDeliveryInboundRejectsNonzeroPrice` — price 0.01 throws; `testInsertDeliveryInboundRejectsFees` — fees 0.01 throws; `testInsertDeliveryInboundRequiresShares` — shares 0 throws; `testInsertDeliveryInboundRejectsTinyShares` (M1) — shares 4e-9 throws (`Values.Share.factorize` is 0), nothing saved; `testInsertDeliveryInboundRequiresSecurity` — null security throws.
-- `testInsertDeliveryInboundDuplicateRejected` — same delivery twice: second call throws; same day/security with different shares inserts.
-- `testInsertDeliveryInboundPersistsAndReadsBack` (H1) — real save/reload, NOT under `mvn test` and NOT the no-op override. New test class `PpClientDeliveryInboundPersistTest`, added to the Surefire `<excludes>` in `pom.xml` alongside the other real-save tests, and run as a gating CI step against the shaded jar: `mvn package` then `java -cp pp-cli.jar:test-classes:junit.jar:hamcrest-core.jar org.junit.runner.JUnitCore PpClientDeliveryInboundPersistTest` (the exact route the pom comment documents). The test builds a disposable fixture `Client` in a temp file, inserts via a real `PpClient(file)`, reloads with a fresh `PpClient(file)`, and asserts the reloaded portfolio holds one `DELIVERY_INBOUND` with exact shares and amount 0, and `dumpTransactions()` lists a row with type `DELIVERY_INBOUND`, amount 0, correct security/date. The round-trip runs in the SAME save format production uses: the test is parameterised by password — when the build-time check (see CI evidence) finds production uses a password (`PP_PASSWORD` set in the live config), the fixture is saved/loaded with a synthetic password (encrypted format); otherwise it runs unencrypted (default XML). It must never run only in default XML while production uses encryption. Disposable fixture only; no production file touched.
-
-JS — `tests/java_bridge.test.js` (`describe("insertTransaction")`, `:430`): one case asserting a DeliveryInbound call forwards `--type DeliveryInbound --shares 0.12345678 --price 0 --portfolio-id <uuid>` to the CLI (mocked `_runCommand`).
-
-JS — `tests/tools-extended.test.js` (`describe("insert_pp_transaction")`, `:376`): DeliveryInbound inserts with `amountCents` 0; an identical repeat returns `{ status: "duplicate" }`; a different-quantity same-day delivery inserts (dedup key includes the normalized shares component); nonzero price returns an error and the bridge is never called; missing `portfolio_id` returns an error and the bridge is never called; `portfolio_id` is passed through as `_portfolio_id` and `PP_OFFSET_MAP` is NOT consulted for DeliveryInbound; shares 4e-9 returns an error (M1, JS mirror). Backward-compat pin — `tests/dedup.test.js`: `computeHash('2026-06-01', 10000, 'acct', 'sec', 'Buy')` equals the sha256 of the literal 5-field payload `'2026-06-01|10000|acct|sec|Buy'` (pinned vector proving no trailing separator is appended), and `computeHash(..., '12345678')` differs and equals the 6-field hash; plus a tools-level case that `0.123456789` and `0.12345679` produce the same dedup hash (normalized to the factorized integer). These tests must run in CI: add `tests/tools-extended.test.js` and `tests/dedup.test.js` to the `portfolio-tracker-unit` vitest command in `.github/workflows/test.yml` and to `RENDERER_TESTS` in `tests/ci-gating.test.js` (the guard pins the list; update it in the same change). Before adding them, confirm both files are green on base (run the two files against the base commit first; if either is red on base, fix the base failure as its own issue and do NOT add a red file to the gating list).
-
-JS — `tests/mcp-server.test.js` (`describe("MCP Server — portfolio_insert_transaction ...")`, `:86`): the enum accepts `DeliveryInbound`; pull → insert → push order preserved; insert failure returns without push; a `{ status: "duplicate" }` insert returns WITHOUT pushing to OneDrive; DeliveryInbound without `portfolio_id` is rejected before the pull.
-
-Existing behaviour pins: the Buy/Sell insert tests in `PpClientTest.java` (`:1377-1530`), the `tools-extended.test.js` insert cases (`:376-527`), and the `mcp-server.test.js` pull/insert/push order test (`:179-194`) are re-run, not assumed. No existing test is edited except by addition.
-
-## Spike (post-approval, pre-RED, scratch only, never committed)
-
-Prove the one load-bearing model assumption outside the repo: build a disposable PP fixture (one account, one security, one portfolio), insert a zero-amount `DELIVERY_INBOUND` via the new branch shape, `save`, reload with a fresh `PpClient`, and read it back — using the shaded-jar route (`mvn package` + JUnitCore), never `mvn test`, and in the same save format production uses (synthetic password when production is encrypted). If save/reload rejects a zero amount or drops the cross-entry-less transaction, the plan is revised and re-reviewed — the spike never becomes justification for a claim the plan did not make.
-
-## Review routing
-
-This touches finance records (PP transaction writes). Per BOARD.md and the issue, the review-clean plan goes to Claude for independent review before build; the build PR then follows the normal flow (Muse first review via subagent, Claude review via board issue when ready, CI green on the head).
-
-## Revision history
-
-- Rev 1 (hash b0f33db4d55e15ebae276620b64a790712e1d7b8f59abd10facc728c7d9b00f5, head 5319874): first review-clean plan. Claude reviewed 2026-12-06 and returned REQUEST CHANGES (2 High, 2 Medium).
-- Rev 2 (this revision): addresses all of Claude's must-change items — H1 gating shaded-jar save/reload round-trip in production's save format; H2 explicit `portfolio_id` required in all three layers with `findPortfolio`, no fallback; M1 factorized-share validation in Java and JS; Low items (normalized dedup key, no-override hard-reject note, BUY-only avg cost, base-green check before gating the JS test files) into the README limitations; Nit (duplicate still pushes unchanged file) addressed by skipping the push on duplicate; Hermes non-zero-basis/provisional-marker work split to a follow-up issue, #111 stays zero-cost only; M2 retry-loss case documented now, fix in a follow-up. Goes back to Claude for a short re-review; do not build until re-reviewed.
-
-## Risks
-
-- PP desktop may display a zero-cost delivery with a 0 purchase value and no cost basis — expected, that is what zero cost means; the README states it.
-- `Values.Share.factorize` rounds quantities past 8 decimals; a staking reward of 0.123456789 becomes 0.12345679. Documented limitation, not silently fixed. A quantity that rounds to 0 shares is rejected (M1).
-- The JS dedup journal is append-only by hash: the shares component is appended only when non-empty, so the payload — and the hash — of every pre-upgrade entry is byte-identical and keeps matching; no re-insert risk for existing transactions. The backward-compat test pins this.
-- Retry-loss (M2, pre-existing): dedup `record` runs after insert but before the OneDrive push; if the push fails and a later pull overwrites the local file, a retry returns `{ status: "duplicate" }` and the delivery is lost. Documented in the README now; the fix (record only after a successful push, or re-check the file before returning duplicate) is a follow-up, not this change.
+- REST `pp-pull` / `pp-push` cases: when `this._ppBridge` exists, call
+  `bridge.pull()` / `bridge.push()` and return their `{status, detail}`
+  verbatim (including `skipped`). Direct `pullFromOneDrive()` /
+  `pushToOneDrive()` only as the no-bridge fallback, mapping
+  `{success, error}` to `{status, detail}` as today.
+- MCP server (H1): add local `pullPP()` / `pushPP()` helpers —
+  `registry._ppBridge ? bridge.pull()/push() : direct OneDrive call`,
+  normalizing both to `{status, detail}`. Route through them:
+  `portfolio_onedrive_pull`, `portfolio_onedrive_push`,
+  `portfolio_insert_transaction` (pull leg + push leg), and
+  `portfolio_correct_delivery` (pull leg + push leg).
+  Skipped handling in the workflows: a `skipped` pull proceeds — insert/
+  correct runs on the local dirty file, then the bridge push clears dirty.
+  The duplicate-insert early return still skips push (file unmodified by
+  that insert; any earlier dirty write remains pending and visible via the
+  `pull: skipped` record in the result).
+- Sync-all dirty abort (H3): in `_computeSyncAll`, if the pull leg returns
+  `status: "skipped"` (dirty) OR `status: "error"` (download failed —
+  replacing the old continue-on-local behavior, which could push a stale
+  local file over a newer OneDrive save), abort immediately — before IBKR
+  flex pull/import, balance updates, taxonomy export, and push. Return the
+  same early-error shape as the sync-targets failure: top-level `error`
+  naming the cause, `pull: {status: "error", detail: ...}` (skipped:
+  "pull skipped: local PP file has unpushed Friday writes (dirty); sync
+  aborted, nothing pushed"; error: the pull error detail with "; sync
+  aborted, nothing pushed"), remaining legs null/empty. Existing surfaces
+  then fail loud with no script change: `portfolio-sync.sh` FAILED grep
+  matches `pull: error (`, MCP `formatSyncResult` warns on
+  `status: error`. The local file is left untouched for an
+  operator/Friday to push or inspect. Clean-path daily sync (pull ok) is
+  unchanged.
+- REST `pp-pull`/`pp-push` cases log `{event: "pp-pull"|"pp-push", result}`
+  mirroring sync-all, so the rollout verification log line exists.
 
 ## Out of scope
 
-- `DELIVERY_OUTBOUND`; nonzero-cost deliveries; any change to Buy/Sell/Dividend/Deposit/Withdrawal/Fee/Tax/Interest handling; any change to `importIbkr`, balance sync, OneDrive pull/push, or read paths (`dumpTransactions`, `getStatus`, holdings) — they already handle the type.
-- Hermes extension (non-zero acquisition value, provisional/estimated marker, correction/reversal by UUID): split into a follow-up issue. #111 stays zero-cost only. The non-zero-value part alone is small (DELIVERY_INBOUND with amount > 0, still no cash leg), but the provisional marker plus update/reverse needs a new capability (no update/delete command exists today) with its own design, validation, tests and finance review — it is not folded into this change.
-- M2 retry-loss fix (record dedup only after a successful push, or re-check before returning duplicate): follow-up; #111 documents the case only.
-- No production portfolio mutation, no live transaction, no deployment or restart. Production changes follow PR and CI/CD only.
-- No personal holdings or account identifiers anywhere in the plan, tests, fixtures, or PR. Fixtures use synthetic securities/accounts only.
+- No change to `CACHE_SECONDS`, cron schedule (daily sync stays; it aborts
+  only on skipped/errored pull), Actual reads, FX sources, or the frontend. The reload
+  button already sends `?refresh=1`.
+- No pull on background rebuilds or plain `pp-status` calls.
+- No live quote fetching. Prices are still the stored prices in the PP file;
+  desktop Update quotes + save remains the price source.
+- Bridge read methods other than `getStatus` (`getAccounts`, `querySecurity`,
+  etc.) do not take the lock; the atomic download rename covers partial-file
+  reads for them.
 
-## CI evidence required at build time
+## Tests (RED first, named ids)
 
-`pp-cli` job (`mvn test`, gating) green on the PR head; `portfolio-tracker-unit` job (gating vitest subset, now including `tests/tools-extended.test.js` and `tests/dedup.test.js`, confirmed green on base first) green on the PR head. NEW gating step in the `pp-cli` job: `mvn package` + JUnitCore run of `PpClientDeliveryInboundPersistTest` against the shaded jar (the H1 round-trip proof); the step fails the job when the round-trip fails. Before the build, the implementer checks the live production config for the save format (is `PP_PASSWORD` set — encrypted file or not) and the persist test runs in that same format. The non-gating full `portfolio-tracker` job is reported, not relied on.
+Exact CI commands (`.github/workflows/test.yml`): line 71 vitest list
+(includes `java_bridge.test.js`, `tools-extended.test.js`, `mcp-server.test.js`,
+`onedrive.test.js`) and line 163 `python -m unittest discover -s modules/tests`.
+Locally, the throwaway-worktree mutation command needs a `node_modules`
+symlink into `modules/portfolio-tracker/` before vitest (dev-loop rule);
+the Python suite is stdlib-only.
+
+Python, `modules/tests/test_networth_server.py`, new class
+`PpPullOnRefreshTests` (temp HISTORY/LAST_FETCH like existing SWR tests):
+
+- Helper layer, stubbing `_get_json` only: `test_pull_fresh_ok_and_skipped`
+  (both return None), `test_pull_fresh_error_status` /
+  `test_pull_fresh_error_payload`, `test_pull_fresh_exception_fails_open`,
+  `test_pull_fresh_malformed_payloads` (non-dict, `{}`, unknown status →
+  error string, never raises).
+- Wiring layer, stubbing `pp_pull_fresh`: `test_refresh_pulls_pp_before_status`
+  (call order pull→status via shared recorder; pull ok adds no error),
+  `test_pull_failure_marks_build_incomplete` (pull error → model
+  `complete is False`, HISTORY bytes unchanged, LAST_FETCH unchanged, local
+  PP status still in model), `test_pull_skipped_dirty_is_not_an_error`,
+  `test_background_rebuild_does_not_pull`.
+- Interleaving (M3): `test_refresh_not_overwritten_by_background` — first
+  `fetch_sources` call blocks on an event; start background rebuild, then
+  refresh in a thread, release; final cache body/raw is the refresh build
+  (pull called once, total from the second fetch).
+- Existing `SWRTests.setUp` stubs `pp_pull_fresh` to a no-op recorder so
+  refresh tests stay hermetic (no network).
+  `test_cold_requests_share_one_fetch` must pass unmodified (the
+  `reuse_cached` recheck preserves single-flight).
+
+JS, `modules/portfolio-tracker/tests/java_bridge.test.js`:
+
+- `skips pull while local writes are unpushed` — successful `updateBalance`
+  (mock spawn resolves) → `pull()` returns skipped,
+  `pullFromOneDrive` not called.
+- `in-flight mutation blocks pull until write completes` — delayed-spawn
+  mutation pending → `pull()` does not call `pullFromOneDrive` until the
+  mutation resolves, then returns skipped.
+- `pulls again after push clears dirty` — mutation → `push()` ok →
+  `pull()` downloads.
+- `skipped pull does not clear dirty` — two consecutive pulls while dirty
+  both skip (replaces the previous vacuous pull-clears-dirty case).
+- `rejected mutation still marks dirty` — mutating command spawn exits
+  non-zero (or times out) → `pull()` returns skipped, direct download not
+  called.
+- `getStatus waits for in-flight mutation` — delayed-spawn mutation
+  pending → `getStatus()` does not spawn its Java process until the
+  mutation resolves.
+- `failed push keeps dirty` — mutation → `push()` reports error → `pull()`
+  still skipped.
+
+JS, `modules/portfolio-tracker/tests/tools-extended.test.js` (update existing
+`pp-pull`/`pp-push` describes at :261-313 for bridge routing):
+
+- bridge present: `pp-pull` returns bridge result verbatim incl. `skipped`,
+  direct `pullFromOneDrive` not called; bridge error maps to
+  `{status: "error", detail}`.
+- bridge present: `pp-push` calls `bridge.push`, direct not called.
+- no bridge: existing direct fallback tests retained unchanged.
+- sync-all dirty abort: mock bridge `pull()` → `{status: "skipped"}` →
+  `pp-sync-all` result has top-level `error`, `pull.status === "error"`,
+  and flex import / balance update / push mocks were never called.
+- sync-all pull-error abort: mock bridge `pull()` → `{status: "error"}` →
+  same abort shape, flex/balance/push mocks never called.
+
+JS, `modules/portfolio-tracker/tests/mcp-server.test.js`: new
+handler-capture harness — wrap `server.tool` to capture callbacks by name,
+invoke the real handlers from `createMcpServer` against a stub registry
+(mock `executeTool` + mock `_ppBridge`). Existing inline-simulation tests
+stay as-is; the new tests must reach production handlers so they fail at
+base:
+
+- `portfolio_onedrive_pull` with bridge present calls `bridge.pull`
+  (direct mock not called), result shape `{status: "ok", detail}` pinned;
+  without bridge falls back to direct with the same normalized shape.
+- `portfolio_onedrive_push` routing: bridge `push` called when present,
+  direct fallback otherwise, normalized shape pinned.
+- `portfolio_insert_transaction` with bridge pull `skipped` still inserts
+  and pushes via bridge (result records pull skipped, push ok).
+- `portfolio_insert_transaction` pull-error abort: bridge pull
+  `{status: "error"}` → handler returns error, `executeTool` insert never
+  called.
+- `portfolio_correct_delivery` with bridge pull `skipped` still corrects
+  and pushes via bridge.
+
+JS, `modules/portfolio-tracker/tests/onedrive.test.js`: update/add assertion
+for atomic write (tmp path written, `renameSync` tmp→destination).
+
+## Rollout / verification
+
+- Ship via PR + CI only; CI/CD deploys. No manual production commands.
+- After deploy, verify read-only (approved production check): tap reload in
+  the app, confirm a `pp-pull` log line in portfolio-tracker, new
+  `generated_at`, and PP price dates matching a fresh `pp-status`.
+- Rollback: revert the PR (behavior returns to read-local-file-on-refresh).

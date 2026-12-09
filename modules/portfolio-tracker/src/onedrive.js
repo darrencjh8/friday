@@ -194,7 +194,10 @@ export async function pullFromOneDrive(
         const dir = dirname(ppXmlPath);
         if (!fsExists(dir)) mkdirSync(dir, { recursive: true });
 
-        writeFileSync(ppXmlPath, content);
+        // Atomic replace: readers never see a partial file.
+        const tmpPath = `${ppXmlPath}.tmp`;
+        writeFileSync(tmpPath, content);
+        renameSync(tmpPath, ppXmlPath);
         return { success: true, path: ppXmlPath };
     } catch (e) {
         return { success: false, error: describeError(e) };
