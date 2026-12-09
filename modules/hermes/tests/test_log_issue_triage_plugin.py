@@ -286,6 +286,49 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertNotIn("collection_id", result)
         self.assertNotIn("hermes", triage._SNAPSHOTS)
 
+    def test_cron_publication_not_blocked_for_refresh_job_name(self):
+        # Regression (issue #463): the secret filter matched `ref` inside
+        # `refresh`, so every wiki-finance-refresh finding was blocked.
+        finding = {
+            "finding_id": "f" * 32, "job_id": "0123abcd4567", "job_name": "wiki-finance-refresh",
+            "kind": "execution_failed", "detail": "job metadata reports status error",
+            "observed_at": "2026-12-08T18:30:00+08:00",
+            "schedule": {"kind": "cron", "expr": "0 4 * * 1", "display": "every monday 4am"},
+        }
+        triage._CRON_FINDINGS[finding["finding_id"]] = finding
+        url = "https://github.com/darrencjh8/friday-persona/issues/914"
+        captured = {}
+
+        def fake_run(args, **kwargs):
+            if args[:3] == ["gh", "issue", "list"]:
+                return {"ok": True, "returncode": 0, "stdout": "[]", "stderr": ""}
+            if args[:3] == ["gh", "issue", "create"]:
+                captured["body"] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
+                return {"ok": True, "returncode": 0, "stdout": url + "\n", "stderr": ""}
+            if args[:3] == ["gh", "issue", "view"]:
+                return {"ok": True, "returncode": 0, "stdout": json.dumps({
+                    "number": 914, "title": "[cron] wiki-finance-refresh: execution_failed",
+                    "body": captured["body"], "url": url,
+                }), "stderr": ""}
+            raise AssertionError(args)
+
+        with patch.object(triage, "_run", side_effect=fake_run):
+            result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
+        self.assertEqual(result["status"], "verified")
+
+    def test_secret_filter_ignores_ordinary_words_starting_with_keywords(self):
+        for text in (
+            "wiki-finance-refresh failed",
+            "ask the accountant to retry",
+            "membership renewal due",
+            "customer-facing page",
+            "see reference the lemons",
+        ):
+            self.assertIsNone(triage._SECRET_RE.search(text), text)
+        for text in ("account 4605", "member number 12345678", "acct_id=SG-4821", "ref: ABCDEF",
+                     "accountNumber=ABCDEF", "refId: ABCDEF", "memberNo=ABCDEF"):
+            self.assertIsNotNone(triage._SECRET_RE.search(text), text)
+
     def test_clean_collection_is_persisted_for_a_later_plugin_process(self):
         snapshot = {
             "component": "hermes",

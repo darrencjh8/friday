@@ -57,6 +57,12 @@ AUDIT = os.path.join(HOME, "logs", "mnemosyne-forget-audit.jsonl")
 # recorded after a successful apply. They are not shown again until a new
 # correction names them; a run that failed before applying records nothing.
 REVIEWED = os.path.join(HOME, "cron", "mnemosyne-forget-reviewed.json")
+# One weekly agent turn can judge about 40 candidates; mechanical hints
+# (re-verified by check() at apply) drain before semantic superseded ones.
+# ponytail: fixed 40 mirrors memory-approve-queue; raise only if the
+# backlog persistently outlives a week.
+CANDIDATE_LIMIT = 40
+HINT_ORDER = {"rejected_proposal": 0, "noise": 1, "expired": 2, "superseded": 3}
 ARCHIVE_DAYS = int(os.environ.get("MNEMOSYNE_FORGET_ARCHIVE_DAYS", "30"))
 AUDIT_DAYS = int(os.environ.get("MNEMOSYNE_FORGET_AUDIT_DAYS", "365"))
 
@@ -275,6 +281,8 @@ def cmd_candidates(_args):
     else:
         with contextlib.closing(connect(readonly=True)) as conn:
             found = unreviewed(find_candidates(conn))
+    found.sort(key=lambda c: (HINT_ORDER.get(c["hint"], 99), c["id"]))
+    found = found[:CANDIDATE_LIMIT]
     write_candidates(found)
     print(json.dumps({"candidates": len(found), "file": CANDIDATES}))
     return 0

@@ -55,7 +55,7 @@ _SECRET_RE = re.compile(
     r"(?i)(?:authorization\s*:\s*(?:basic|bearer)\s+\S+|"
     r"(?:cloud[_-]?secret[_-]?access[_-]?key|password|passwd|pin|otp|secret(?:[_-]?access[_-]?key)?|client[_-]?secret|private[_-]?key|token|api[_-]?key|authorization|cookie|session)\s*[:=]\s*[^\s,;}]+|"
     r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|"
-    r"(?i:\b(?:account|acct|account[_ -]?id|acct[_ -]?id|customer|customer[_ -]?id|member|member[_ -]?id|reference|ref)\s*(?:number|no\.?|id)?\s*(?:is\s*)?(?:[:=#-]\s*)?[A-Z0-9][A-Z0-9_-]{0,31}\b)|"
+    r"(?i:\b(?:account|acct|account[_ -]?id|acct[_ -]?id|customer|customer[_ -]?id|member|member[_ -]?id|reference|ref)\s*(?:number|no\.?|id)?(?![A-Za-z])\s*(?:is\s*)?(?=(?:[:=#-]\s*)?[A-Z0-9_-]*\d|[:=#]\s*[A-Z0-9])(?:[:=#-]\s*)?[A-Z0-9][A-Z0-9_-]{0,31}\b)|"
     r"(?<!\d)(?!\d{4}[\s./-]\d{1,2}[\s./-]\d{1,2}(?:T|\b))(?:\+\d{1,3}[\s./-]?)?(?:\(\d{2,4}\)[\s./-]?)?(?:\d{3,4}(?:[\s./-]\d{2,4}){1,3}|\d{7,12})(?!\d)|(?<!\d)\d{10,15}(?!\d)|\b(?:\d[ -]?){13,19}\b|"
     r"gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
     r"\b\d{6,12}:[A-Za-z0-9_-]{30,}|https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+|"
