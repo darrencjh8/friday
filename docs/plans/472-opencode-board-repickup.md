@@ -1,6 +1,6 @@
 QUESTIONS
 q: How is the "at most 2 automatic re-pickups" budget counted? | assumption: per withholding cycle, a re-pickup is a session started only because of follow-up activity — first withholding re-picks once, second re-picks a second time, third withholding posts the stop comment and starts nothing until a human (non-bridge AGENTS) comment resets the cycle
-q: Which comment authors count as follow-up triggers? | a: withheld notices qualify only with prefix + bridge marker + trusted author (AGENTS login or an `app/*` GitHub App login, which covers the minted bot and the tokenless ambient owner account) — a stranger-forged withheld prefix never qualifies; marker-free AGENTS comments (owner, Muse, other board agents) qualify as human follow-up; other marker-bearing bridge comments never trigger
+q: Which comment authors count as follow-up triggers? | a: REST logins are canonicalised `<slug>[bot]` → `app/<slug>` (the AGENTS GraphQL form; seed defaults already note `friday-hermes-agent[bot]`); withheld notices qualify only with prefix + bridge marker + canonical author exactly in AGENTS — no `app/*` glob — which covers both observed bridge posters (friday-hermes-agent[bot] on friday-persona#149, ambient owner). A stranger- or other-bot-forged withheld prefix never qualifies; marker-free AGENTS comments qualify as human follow-up; other marker-bearing bridge comments never trigger
 q: Issues already stranded before deploy (no tracking entry, e.g. friday-persona#149)? | assumption: with no seen-id baseline, any qualifying comment in the fetched history triggers one fresh session with the latest follow-ups in the prompt; seen-id tracking starts from that session
 q: How are comments fetched, and how are very long threads handled? | assumption: REST `GET issues/<n>/comments?per_page=100` via gh api (gh issue view can 403 under the bot token); first page only — a thread past 100 comments needs pagination, noted as a ponytail ceiling in code
 q: What anchors the 24h orphan clock after this change? | assumption: per-issue tracking `last` (last delivery/session activity recorded by the bridge) when present, else the existing updatedAt fallback for pre-tracking issues; a fetched comment never moves the anchor
@@ -22,8 +22,14 @@ Revision note: plan round 1 was aborted unrecorded for a served-model
 mismatch (reviewer served muse-ember, round reserved auto-thinking); its two
 High findings — stop-state persistence not pinned, forged withheld prefix
 bypassing the author gate — are folded into steps 2/3/5 and the test list
-above. The driver issue tracking the overlay defect behind the repro
-workaround is codex-router#568, tracked on the persona board as
+above. The re-review (recorded, auto-thinking) raised one more High: REST
+bot logins (`<slug>[bot]`) never match the AGENTS `app/<slug>` form, so the
+trusted-author gate as first written would dead-end the minted-token path
+while GraphQL-shaped test fakes passed. Step 2 now canonicalises the login
+and pins trust to exact AGENTS membership; verified against live REST
+authors on friday-persona#149 (`friday-hermes-agent[bot]` posted the
+withheld notice). The driver issue tracking the overlay defect behind the
+repro workaround is codex-router#568, tracked on the persona board as
 friday-persona#187.
 
 ## Current behaviour (grounded in the code)
@@ -61,15 +67,19 @@ friday-persona#187.
    updated at session start, and dropped on a successful done delivery.
 2. Comment fetch + selection (pure helpers, unit-testable):
    - `issue_comments(run, number)`: `gh api repos/<REPO>/issues/<n>/comments?per_page=100`,
-     normalised to `{id, body, author}` (REST `user.login`, `author.login`
-     tolerated).
+     normalised to `{id, body, author}` from REST `user.login` only, with
+     the author canonicalised: a trailing `[bot]` becomes the `app/` prefix
+     (`friday-hermes-agent[bot]` → `app/friday-hermes-agent`), matching the
+     AGENTS login form. Without this the minted-token path never qualifies.
    - `followup_comments(comments, seen)`: comments after `seen` (all of them
      when `seen` is null) that are either (a) a withheld notice — prefix
-     match, bridge marker present, and author trusted (AGENTS login or
-     `app/*`), since the withheld body format is public in this code and a
-     prefix alone is forgeable by any commenter — or (b) a marker-free
-     comment by an AGENTS login. Other bridge comments (marker, no withheld
-     prefix) and all stranger comments never qualify, forged or not.
+     match, bridge marker present, and canonical author exactly in AGENTS,
+     since the withheld body format is public in this code and a prefix
+     alone is forgeable by any commenter — or (b) a marker-free comment by
+     an AGENTS login. Other bridge comments (marker, no withheld prefix)
+     and all stranger/other-bot comments never qualify, forged or not.
+     ponytail: if a separately-slugged opencode bot token is ever configured
+     for this bridge, add its canonical `app/<slug>` login to AGENTS then.
 3. Re-pickup phase in `main()`, after replies and before the reaper, only
    when state was readable: for each open in-progress issue with AGENTS
    author, no skip label, no live mapping, and not handled this run, fetch
@@ -147,9 +157,11 @@ tail when a board issue actually passes 100 comments.
   enough to reap if the guard were missing.
 - `test_orphan_numbers_skips_stopped_tracking`;
   `test_followup_prompt_is_capped_to_last_comments` (last 5, section cap).
-- `test_forged_withheld_prefix_by_stranger_does_not_start_session` and a
-  marker-bearing AGENTS comment does not trigger (subTest) — the legitimate
-  bridge withheld (app author + marker) still starts, per the first test.
+- `test_forged_withheld_prefix_by_stranger_does_not_start_session` — stranger
+  and other-bot (`friday-evil[bot]`) forged withheld notices, plus a
+  marker-bearing AGENTS comment, never start a session. All legit rows use
+  REST-shaped authors (`friday-hermes-agent[bot]`, `friday-museai[bot]`),
+  so the canonicalisation is exercised, not bypassed by GraphQL-shaped fakes.
 - `test_stop_state_persists_across_runs` — persist path with a temp
   `STATE_PATH`: an exhausted issue posts the stop comment once, the reloaded
   file shows `stopped`/`seen` persisted, and a second run from disk posts
