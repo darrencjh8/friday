@@ -64,7 +64,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 REPO = "darrencjh8/friday-persona"
 LABEL = "agent:opencode"
 AGENTS = {"darrencjh8", "app/friday-museai", "app/friday-claude",
-          "app/friday-hermes-agent", "app/github-actions"}
+          "app/friday-hermes-agent", "app/friday-opencode",
+          "app/github-actions"}
 MARKER = "<!-- agent:opencode -->"
 STATE_PATH = os.environ.get("OPENCODE_BOARD_STATE",
                             "/opt/data/opencode-board/sessions.json")

@@ -664,6 +664,20 @@ class RepickupTest(unittest.TestCase):
         self.assertIn("Please re-report the mirror without amounts.", task)
         self.assertFalse(any("recovered orphaned" in argv[-1] for argv in gh.made("comment")))
 
+    def test_withheld_by_friday_opencode_bot_starts_followup_session(self):
+        # Live posting identity: the bridge now posts withheld notices as
+        # friday-opencode[bot] (REST), canonicalised to app/friday-opencode,
+        # which must be in AGENTS or the re-pickup trigger never fires.
+        gh = FakeGh([self.in_progress(updated_at=hours_ago(1))], comments={7: [
+            comment(10, "friday-opencode[bot]", WITHHELD_BODY),
+        ]})
+        sessions = FakeSessions()
+        state = {}
+        main_run(gh, sessions, state)
+        self.assertEqual(len(sessions.started), 1)
+        _, task = sessions.started[0]
+        self.assertIn("Rephrase without personal details", task)
+
     def test_nudge_comment_starts_session_and_does_not_delay_orphan_clock(self):
         gh = FakeGh([self.in_progress(updated_at=hours_ago(1))], comments={7: [
             comment(5, "friday-hermes-agent[bot]", WITHHELD_BODY),
