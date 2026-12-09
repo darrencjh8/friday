@@ -79,7 +79,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         # friday-persona#44: a stale GITHUB_TOKEN in the gateway env made gh
         # resolve the private issue repo under the wrong credential.
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-        env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "TRIAGE_KEEP": "1"}
+        env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "GH_CONFIG_DIR": "/drifted", "TRIAGE_KEEP": "1"}
         with patch.dict(os.environ, env), patch.object(triage.subprocess, "run", return_value=completed) as run:
             result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-persona"])
             triage._run(["docker", "ps"])
@@ -88,6 +88,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", gh_env)
         self.assertNotIn("GITHUB_TOKEN", gh_env)
         self.assertEqual(gh_env["TRIAGE_KEEP"], "1")
+        self.assertEqual(gh_env["GH_CONFIG_DIR"], "/opt/data/home/.config/gh")
         self.assertIsNone(run.call_args_list[1].kwargs["env"])
 
     def test_cron_health_reports_scheduled_failure_and_persists_no_untrusted_finding(self):
