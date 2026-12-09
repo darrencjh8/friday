@@ -23,6 +23,10 @@ The user can watch and steer the same sessions in the OpenCode web UI. OpenCode 
 
 If it is unreachable, the service may be down on the host: `systemctl --user status opencode-serve` there (the user's laptop), not in this container.
 
+## Wiki write tasks
+
+Hermes accepts a wiki write only from an `agent:hermes` board issue, never from chat, DM, or any other channel, and never self-initiated. The issue must provide the source, what was checked live, and when, or Hermes must check the claim against a live source herself before writing. No proof means no write; she replies saying exactly what proof is missing. After a write, her reply cites the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
+
 ## Code review tasks (board `agent:opencode` handoffs)
 
 A review handoff links the PR in the issue body. Verify the diff against the PR goal, report findings with file, line and trigger, then finish with a `REPLY:` summary.
