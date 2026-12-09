@@ -1065,7 +1065,7 @@ SAFETY: never write to the Mnemosyne database yourself; all changes go through `
 
 STEPS
 1. Start clean: rm -f /opt/data/tmp/mnemosyne-forget-plan.json
-2. Read /opt/data/tmp/mnemosyne-forget-candidates.json. If it has no candidates, reply exactly [SILENT] so no message is sent.
+2. Read /opt/data/tmp/mnemosyne-forget-candidates.json. If it has no candidates, reply exactly [SILENT] so no message is sent. The file holds at most 40 candidates, mechanical kinds first; more may wait for the next weekly run. A backlog beyond this batch is not a failed or partial run.
 3. Judge each candidate on its content:
    - superseded: forget only when an evidence message clearly corrects this row's fact (a different date, amount or status for the same thing). Use that message's id as evidence_id. Keep the row if the correction is about something else, or only partly overlaps.
    - expired: forget only a one-off (a reminder, deadline or appointment) whose date has passed. Keep anything recurring or still useful.

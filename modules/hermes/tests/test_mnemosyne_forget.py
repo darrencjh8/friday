@@ -371,5 +371,39 @@ class GateTest(ForgetTest):
         self.assertEqual(self.gate(), "")
 
 
+class CandidateBatchTest(ForgetTest):
+    """Issue #463: one run must be able to judge its whole candidate file."""
+
+    def test_candidates_capped_mechanical_first_and_only_shown_marked_reviewed(self):
+        for n in range(45):
+            self.add_wm(f"noise{n:02d}", "[USER] memory probe, ignore", 9)
+        for n in range(5):
+            self.add_wm(f"prop{n}", "[MODEL_REFRESH_PROPOSAL] stale plan", 6,
+                        source="sleep_model_refresh_proposal", metadata={"status": "rejected"})
+        self.run_script("candidates")
+        first = json.loads((self.home / "tmp" / "mnemosyne-forget-candidates.json").read_text())["candidates"]
+        self.assertEqual(len(first), 40)
+        self.assertEqual([c["hint"] for c in first[:5]], ["rejected_proposal"] * 5)
+        self.assertEqual({c["hint"] for c in first[5:]}, {"noise"})
+        # Judging the shown batch (keeping everything) marks only those 40.
+        self.apply()
+        self.run_script("candidates")
+        rest = json.loads((self.home / "tmp" / "mnemosyne-forget-candidates.json").read_text())["candidates"]
+        self.assertEqual(len(rest), 10)
+        self.assertEqual({c["hint"] for c in rest}, {"noise"})
+
+    def test_candidate_hints_ordered_mechanical_first(self):
+        self.add_wm("s1", "[USER] Example Fibre bill is due on the 4th", 20, source="fact")
+        self.add_wm("a1", "[USER] actually Example Fibre is due on the first weekend of the month", 10)
+        self.add_wm("e1", "[USER] remind me to book the hotel by Friday", 20, event_date=day(17))
+        self.add_wm("n1", "[USER] memory probe, ignore", 9)
+        self.add_wm("p1", "[MODEL_REFRESH_PROPOSAL] Example Fibre bill due on the 4th.", 6,
+                    source="sleep_model_refresh_proposal", metadata={"status": "rejected"})
+        self.run_script("candidates")
+        found = json.loads((self.home / "tmp" / "mnemosyne-forget-candidates.json").read_text())["candidates"]
+        self.assertEqual([(c["id"], c["hint"]) for c in found],
+                         [("p1", "rejected_proposal"), ("n1", "noise"), ("e1", "expired"), ("s1", "superseded")])
+
+
 if __name__ == "__main__":
     unittest.main()
