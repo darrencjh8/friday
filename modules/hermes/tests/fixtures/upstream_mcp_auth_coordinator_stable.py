@@ -1,3 +1,9 @@
+# NOTE: verbatim copy of upstream tools/mcp/auth/coordinator.py at tag
+# waived-rc.3-v1.0.0-1, except _config_fingerprint is removed: CodeQL flags its
+# SHA256 config fingerprint as weak password hashing, but it only fingerprints
+# the OAuth config dict to detect changes — it never stores or verifies a
+# password. The helper is unused by this test (the fixture is only compiled
+# and string-matched, never executed).
 """MCP OAuth provider customizations and per-server OAuth coordinator."""
 
 from __future__ import annotations
@@ -353,16 +359,6 @@ else:
     except ImportError:
         _SDKOAuthClientProvider = object
         _SDK_AVAILABLE = False
-
-
-def _config_fingerprint(oauth_config: Optional[dict]) -> str:
-    if not oauth_config:
-        return ""
-    try:
-        raw = json.dumps(oauth_config, sort_keys=True, default=str).encode("utf-8")
-    except TypeError:
-        raw = repr(oauth_config).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 @dataclass

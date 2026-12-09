@@ -1,7 +1,10 @@
 """A failed MCP OAuth token refresh must log the provider's error reason, not just the status.
 
 Applies patches/patch-mcp-refresh-error-reason.py to a verbatim copy of the stable image's
-tools/mcp/auth/coordinator.py and checks the patched warning line.
+tools/mcp/auth/coordinator.py and checks the patched warning line. The fixture omits
+upstream's _config_fingerprint helper (see the note at the top of the fixture): CodeQL
+flags its SHA256 config fingerprint as weak password hashing, but it only fingerprints
+the OAuth config dict to detect changes.
 """
 
 import importlib.util
