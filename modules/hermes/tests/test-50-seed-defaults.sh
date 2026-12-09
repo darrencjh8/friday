@@ -892,6 +892,7 @@ checks = {
     "repos_split": "wiki-repo-docs" in prompt and "git fetch" not in prompt and "Fetch (do not checkout" not in prompt,
     # Repo baselines come from the repo entity pages, not the frozen raw file.
     "repo_baseline_pages": "repo entity pages" in prompt,
+    "completed_baseline_rule": "completed baseline" in prompt,
     "no_frozen_baseline": "read its newest raw" not in prompt and "frozen history" in prompt,
 }
 bad = [k for k, v in checks.items() if not v]
@@ -998,6 +999,7 @@ checks = {
     "silent": "reply exactly [SILENT]" in prompt,
     # Repo baselines come from the repo entity pages, not the frozen raw file.
     "repo_baseline_pages": "repo entity pages" in prompt,
+    "completed_baseline_rule": "completed baseline" in prompt,
     "no_frozen_baseline": "baselines recorded in the newest" not in prompt and "frozen history" in prompt,
 }
 bad = [k for k, v in checks.items() if not v]
