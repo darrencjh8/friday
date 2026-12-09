@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""JEV semantic PII detection (#475): find what regex alone cannot judge.
+
+Modes:
+  history  git history weak-context candidates -> TruffleHog-shaped JSONL
+           on stdout for scripts/pii-scan-alert.py (email step only).
+  diff     unified diff on stdin, added lines only. Report mode (default)
+           exits 0; block mode exits 1 on STRONG hits, on cap overflow,
+           and (only with JEV_PII_ENFORCE=1) on confident-real WEAK hits.
+  github   fetch one issue/PR/comment/review body via gh, scan title+body.
+           Default: deduped warning comment (types/locations, no values).
+           JEV_PII_ENFORCE=1: redact local spans in place after re-GET
+           hash-compare. No GH_TOKEN -> no writes.
+
+STRONG spans (check-no-pii matcher) are never sent to JEV and are never
+gated by it. WEAK candidates go to JEV per candidate; in diff mode the
+snippet placeholder-masks every WEAK/STRONG span and digit-masks plain
+segments, so unpublished values never reach the vendor verbatim.
+Stdout/stderr never carry candidate values. JEV fail-open throughout:
+no key, error, uncertain, or low gate = not confident-real.
+
+Env: JEV_API_KEY, JEV_PII_ENFORCE=1, JEV_PII_MAX_CHUNKS (default 200,
+ponytail: cap prevents Sunday full-history call floods; overflow is
+emitted/counted loudly, never silent), FULL_HISTORY (history mode).
+"""
+from __future__ import annotations
+
+import codecs
+import concurrent.futures
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+MODEL = "jev-latest"
+MIN_CONF = 0.65
+MIN_MARGIN = 0.3
+TIMEOUT = 30
+MARKER = "<!-- jev-pii-scan -->"
+BOT_LOGIN = "github-actions[bot]"
+STRONG_NAME = "PII strong (check-no-pii)"
+WEAK_NAME = "PII semantic (JEV)"
+OVERFLOW_NAME = "PII unscanned overflow"
+SNIPPET_MAX = 300
+SNIPPET_PAD = 120
+
+VERDICT_Q = {
+    "verdict": {
+        "type": "choice",
+        "instructions": (
+            "You judge one PII-scan candidate from a git repository. "
+            "Answer real_pii when the candidate in context is a real "
+            "person's financial identifier or quoted bank/alert excerpt "
+            "(bank, account/card suffix, amount or reference together), "
+            "contact data, government ID, named account, or home-network "
+            "addressing. Answer false_positive when it is synthetic test "
+            "fixture data, an example, a placeholder, a product name, a "
+            "port, a count, or a timestamp. Answer uncertain when the "
+            "evidence does not decide."
+        ),
+        "criteria": {
+            "real_pii": "real person's data or quoted real financial excerpt",
+            "false_positive": "synthetic fixture, example, placeholder, or product name",
+            "uncertain": "not enough evidence",
+        },
+    }
+}
+
+# ---- strong matcher (reuse check-no-pii) ----------------------------------
+_strong_hits = None
+_synthetic = None
+_allowlist_values = None
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "scripts", filename))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def strong_matcher():
+    global _strong_hits, _synthetic
+    if _strong_hits is None:
+        mod = _load("check_no_pii", "check-no-pii.py")
+        allow = mod.load_allowlist()
+        _synthetic = allow
+        _strong_hits = mod.make_matcher(mod.pii_patterns.load_hashed(), None, allow)
+    return _strong_hits
+
+
+def synthetic_values():
+    global _allowlist_values
+    if _allowlist_values is None:
+        vals = set()
+        try:
+            with open(os.path.join(ROOT, "scripts", "pii-scan-allowlist.json")) as fh:
+                data = json.load(fh)
+            vals = {e.get("value", "") for e in data.get("entries", [])}
+        except Exception:
+            pass
+        _allowlist_values = vals
+    strong_matcher()
+    return _synthetic | _allowlist_values
+
+
+# ---- weak candidate regexes ------------------------------------------------
+ACCT_RE = re.compile(
+    r"(?i)(?:ending(?:\s+in)?|suffix|a/c|account|card)\s*(?:number|no\.?|#)?\s*[:=#\"'`]?\s*\**\s*(?<![0-9])([0-9]{3,6})(?![0-9])")
+AMOUNT = r"((?:SGD|S\$|\$)\s*[0-9][0-9,]*(?:\.[0-9]{2})?)"
+BALANCE_RES = [
+    re.compile(r"(?i)\b(?:balance|available|ledger)[^\n]{0,60}?" + AMOUNT),
+    re.compile(r"(?i)\b(?:ending|suffix|account|card)\b[^\n]{0,60}?" + AMOUNT),
+    re.compile(AMOUNT + r"[^\n]{0,40}?\b(?:ending|suffix|balance)\b"),
+]
+PHONE_RE = re.compile(r"\+65[ -]?[3689]\d{3}[ -]?\d{4}\b")
+NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
+CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
+TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
+CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
+TECH_WORDS = set(
+    "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
+    "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
+    "SECRET TOKEN PROD DEV SERVER CLIENT DATABASE CACHE QUEUE WORKER PRIMARY SECONDARY "
+    "DEFAULT CUSTOM SYSTEM GLOBAL PUBLIC PRIVATE INTERNAL EXTERNAL ACTIVE PENDING FAILED "
+    "SUCCESS ERROR WARNING DEBUG INFO NULL TRUE FALSE SELECT INSERT UPDATE DELETE FROM "
+    "WHERE ORDER LIMIT JOIN CASE WHEN THEN ELSE EOF SQL IP UTF MVP".split())
+
+
+def _luhn(text):
+    digits = [int(c) for c in text if c.isdigit()]
+    if not 13 <= len(digits) <= 19:
+        return False
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        if i % 2:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        total += d
+    return total % 10 == 0
+
+
+def weak_spans(line):
+    out = []
+    for m in ACCT_RE.finditer(line):
+        out.append((m.start(1), m.end(1), "account-suffix"))
+    for rx in BALANCE_RES:
+        for m in rx.finditer(line):
+            out.append((m.start(1), m.end(1), "balance-amount"))
+    for m in PHONE_RE.finditer(line):
+        out.append((m.start(), m.end(), "sg-phone"))
+    for m in NRIC_RE.finditer(line):
+        out.append((m.start(), m.end(), "nric-shape"))
+    for m in CARD_RE.finditer(line):
+        if _luhn(m.group()):
+            out.append((m.start(), m.end(), "card-luhn"))
+    for m in TAILNET_RE.finditer(line):
+        out.append((m.start(), m.end(), "tailnet-host"))
+    for m in CAPS_RE.finditer(line):
+        if not any(w in TECH_WORDS for w in m.group(1).split()):
+            out.append((m.start(1), m.end(1), "caps-name"))
+    synth = synthetic_values()
+    seen, uniq = set(), []
+    for span in out:
+        text = line[span[0]:span[1]]
+        if text in synth or span in seen:
+            continue
+        seen.add(span)
+        uniq.append(span)
+    return uniq
+
+
+def _overlaps(a, b):
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def candidates_for_line(line):
+    """Return (strong_spans, weak_spans); STRONG precedence drops overlaps."""
+    strong = [(s, e, label) for s, e, label in strong_matcher()(line)]
+    weak = [w for w in weak_spans(line) if not any(_overlaps(w, s) for s in strong)]
+    return strong, weak
+
+
+# ---- snippet assembly (index-based; union redaction intervals) -------------
+def _mask_digits(text):
+    return re.sub(r"[0-9]+", lambda m: f"<{len(m.group())}d>", text)
+
+
+def build_snippet(line, own, strong, weak_all, mode="raw"):
+    s, e, own_type = own
+    if e - s > SNIPPET_MAX:
+        w_s, w_e = s, s + SNIPPET_MAX
+    else:
+        w_s, w_e = max(0, s - SNIPPET_PAD), min(len(line), e + SNIPPET_PAD)
+        excess = (w_e - w_s) - SNIPPET_MAX
+        if excess > 0:  # trim context, candidate first
+            cut = min(excess, s - w_s)
+            w_s += cut
+            excess -= cut
+            w_e -= excess
+    # redaction intervals: union of STRONG + all WEAK, clipped, merged
+    raw_ivals = []
+    for cs, ce, _label in strong:
+        a, b = max(cs, w_s), min(ce, w_e)
+        if a < b:
+            raw_ivals.append([a, b, "«strong-redacted»", False])
+    if mode == "diff":
+        for cs, ce, typ in weak_all:
+            a, b = max(cs, w_s), min(ce, w_e)
+            if a >= b:
+                continue
+            is_own = (cs, ce) == (s, e)
+            plen = (ce - cs) if is_own else (b - a)
+            raw_ivals.append([a, b, f"<{typ}:{plen}>", is_own])
+    raw_ivals.sort()
+    merged = []
+    for iv in raw_ivals:
+        if merged and iv[0] < merged[-1][1]:
+            m = merged[-1]
+            m[1] = max(m[1], iv[1])
+            if iv[2] == "«strong-redacted»":
+                m[2] = "«strong-redacted»"
+            elif iv[3] and m[2] != "«strong-redacted»":
+                m[2] = iv[2]
+        else:
+            merged.append(list(iv))
+    parts, cursor = [], w_s
+    for a, b, repl, _own in merged:
+        plain = line[cursor:a]
+        parts.append(_mask_digits(plain) if mode == "diff" else plain)
+        parts.append(repl)
+        cursor = b
+    tail = line[cursor:w_e]
+    parts.append(_mask_digits(tail) if mode == "diff" else tail)
+    return "".join(parts)
+
+
+# ---- JEV client -------------------------------------------------------------
+def jev_verdict(state, key):
+    try:
+        body = json.dumps({"model": MODEL, "state": state, "questions": VERDICT_Q}).encode()
+        req = urllib.request.Request(ENDPOINT, data=body, headers={
+            "Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            v = json.load(resp)["answers"]["verdict"]
+        if not isinstance(v, dict):
+            return None
+        probs = sorted((float(p) for p in (v.get("probabilities") or {}).values()), reverse=True)
+        conf = float(v.get("confidence") or 0)
+    except Exception:
+        return None
+    margin = (probs[0] - probs[1]) if len(probs) > 1 else 0.0
+    return {"choice": v.get("choice"), "confidence": conf, "margin": margin}
+
+
+def is_confident_real(v):
+    return bool(v) and v["choice"] == "real_pii" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+
+
+def max_weak_env():
+    try:
+        return int(os.environ.get("JEV_PII_MAX_CHUNKS", "200"))
+    except ValueError:
+        return 200
+
+
+# ---- core scan ---------------------------------------------------------------
+def scan_items(items, mode="raw", key="", max_weak=None):
+    """items: (commit, file, lineno, line). Returns (records, overflow, counts)."""
+    if max_weak is None:
+        max_weak = max_weak_env()
+    records, weak_cands, counts = [], [], {}
+    for commit, file, lineno, line, *_ in items:
+        strong, weak = candidates_for_line(line)
+        for s, e, label in strong:
+            records.append({"tier": "strong", "type": label, "span": line[s:e],
+                            "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
+        for w in weak:
+            weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": line,
+                               "span": w, "strong": strong, "weak_all": weak_spans(line)})
+    counts["strong"] = len(records)
+    overflow = []
+    if not key:
+        counts["weak_no_key"] = len(weak_cands)
+        return records, overflow, counts
+    todo, extra = weak_cands[:max_weak], weak_cands[max_weak:]
+    for c in extra:
+        s, e, typ = c["span"]
+        overflow.append({"tier": "overflow", "type": typ, "span": c["text"][s:e],
+                         "commit": c["commit"], "file": c["file"], "line": c["line"],
+                         "verdict": "overflow"})
+    counts["jev_overflow"] = len(overflow)
+
+    def judge(c):
+        s, e, typ = c["span"]
+        snippet = build_snippet(c["text"], c["span"], c["strong"], c["weak_all"], mode=mode)
+        state = "\n".join([f"Detector: JevSemantic", f"Finding: {typ}",
+                           f"Location: {c['file']}:{c['line']}", "Context:", snippet])
+        return c, jev_verdict(state, key)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        for c, v in ex.map(judge, todo):
+            if is_confident_real(v):
+                s, e, typ = c["span"]
+                records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
+                                "commit": c["commit"], "file": c["file"], "line": c["line"],
+                                "verdict": "real_pii"})
+                counts["weak_real"] = counts.get("weak_real", 0) + 1
+            elif v and v["choice"] == "false_positive":
+                counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
+            else:
+                counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
+    return records, overflow, counts
+
+
+def _print_counts(tag, counts, file=None):
+    parts = " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+    print(f"jev-pii-scan {tag}: {parts}".rstrip(), file=file)
+
+
+def _loc(r):
+    return f"{r['file'] or '(commit message)'}:{r['line']}"
+
+
+# ---- diff mode ----------------------------------------------------------------
+def _unquote_path(p):
+    """Decode a git diff header path, quoted or not (core.quotepath)."""
+    p = p.strip()
+    if p.startswith('"'):
+        inner = p[1:-1] if len(p) > 1 and p.endswith('"') else p[1:]
+        try:
+            p = codecs.escape_decode(inner.encode())[0].decode("utf-8", "replace")
+        except Exception:
+            pass
+    return p[2:] if p.startswith("b/") else p
+
+
+def _diff_items(text):
+    items, path, lineno, in_hunk = [], None, 0, False
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            path, in_hunk = None, False
+        elif line.startswith("+++ ") and not in_hunk:
+            path = _unquote_path(line[4:])
+        elif line.startswith("@@ "):
+            m = re.search(r"\+(\d+)", line)
+            lineno = int(m.group(1)) if m else 0
+            in_hunk = True
+        elif line.startswith("+") and path:
+            items.append((None, path, lineno, line[1:]))
+            lineno += 1
+        elif in_hunk and not line.startswith(("-", "\\")):
+            lineno += 1  # context line (incl. blank): exists in the new file
+    return items
+
+
+def scan_diff(diff_text, mode="report", enforce=True, key="", max_weak=None):
+    records, overflow, counts = scan_items(_diff_items(diff_text), mode="diff", key=key, max_weak=max_weak)
+    strong_any = any(r["tier"] == "strong" for r in records)
+    weak_real = any(r["tier"] == "weak" for r in records)
+    for r in records:
+        print(f"  {r['tier']} {_loc(r)} {r['type'] if r['tier'] == 'weak' else 'strong'}")
+    _print_counts("diff", counts)
+    if mode != "block":
+        return 0, records, counts
+    blocked = strong_any or bool(overflow) or (enforce and weak_real)
+    return (1 if blocked else 0), records, counts
+
+
+# ---- history mode -------------------------------------------------------------
+def _alert_record(detector, name, raw, commit, file, lineno):
+    git = {"commit": commit, "line": lineno}
+    if file:
+        git["file"] = file
+    return {"DetectorName": detector, "ExtraData": {"name": name}, "Raw": raw,
+            "SourceMetadata": {"Data": {"Git": git}}}
+
+
+def history_records(key="", full=False, cwd=None):
+    cmd = ["git", "-c", "core.quotepath=off", "log", "--all", "-p", "-U0",
+           "--format=%x00%H%n%B"]
+    if not full:
+        cmd.append("--since=2.days")
+    cmd += ["--", ".", ":!*package-lock.json", ":!scripts/pii-scan-allowlist.json"]
+    out = subprocess.run(cmd, cwd=cwd or ROOT, capture_output=True, text=True,
+                         errors="replace", check=True).stdout
+    items, commit, path, lineno, in_diff, in_hunk = [], None, None, 0, False, False
+    for line in out.split("\n"):
+        if line.startswith("\x00"):
+            commit, path, in_diff, in_hunk = line[1:].strip(), None, False, False
+        elif line.startswith("diff --git "):
+            in_diff = True
+            path, in_hunk = None, False
+        elif not in_diff:
+            if line.strip() and commit:
+                items.append((commit, None, 0, line))
+        elif line.startswith("+++ ") and not in_hunk:
+            path = _unquote_path(line[4:])
+        elif line.startswith("@@ "):
+            in_hunk = True
+            m = re.search(r"\+(\d+)", line)
+            lineno = int(m.group(1)) if m else 0
+        elif line.startswith("+") and path:
+            items.append((commit, path, lineno, line[1:]))
+            lineno += 1
+        elif line.startswith(" ") or line == "":
+            lineno += 1  # context line (history uses -U0; harmless there)
+    records, overflow, counts = scan_items(items, mode="raw", key=key)
+    alert_recs = []
+    for r in records:
+        if r["tier"] == "strong":
+            alert_recs.append(_alert_record("CheckNoPii", STRONG_NAME, r["span"], r["commit"], r["file"], r["line"]))
+        else:
+            alert_recs.append(_alert_record("JevSemantic", WEAK_NAME, r["span"], r["commit"], r["file"], r["line"]))
+    overflow_recs = [_alert_record("JevSemanticOverflow", OVERFLOW_NAME, r["span"], r["commit"], r["file"], r["line"])
+                     for r in overflow]
+    return alert_recs, overflow_recs, counts
+
+
+# ---- github mode ----------------------------------------------------------------
+def _gh(args, payload=None):
+    cmd = ["gh", "api"] + args
+    inp = json.dumps(payload) if payload is not None else None
+    if payload is not None:
+        cmd += ["--input", "-"]
+    p = subprocess.run(cmd, input=inp, capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError(f"gh api failed: {p.stderr[:200]}")
+    return p.stdout
+
+
+def _gh_paths(kind, oid, pr):
+    repo = os.environ.get("GITHUB_REPOSITORY", "darrencjh8/friday")
+    b = f"repos/{repo}"
+    if kind in ("issue", "pr"):
+        p = f"{b}/issues/{oid}"
+        return p, p, f"{b}/issues/{oid}/comments", True
+    if kind == "issue-comment":
+        p = f"{b}/issues/comments/{oid}"
+        return p, p, None, False  # comment target from issue_url
+    if kind == "pr-review":
+        return f"{b}/pulls/{pr}/reviews/{oid}", None, f"{b}/issues/{pr}/comments", False
+    if kind == "pr-review-comment":
+        p = f"{b}/pulls/comments/{oid}"
+        return p, p, f"{b}/issues/{pr}/comments", False
+    raise ValueError(f"unknown kind {kind}")
+
+
+def redact_fields(title, body, spans_by_field):
+    for span in spans_by_field.get("title", []):
+        title = title.replace(span, "«redacted»")
+    for span in spans_by_field.get("body", []):
+        body = body.replace(span, "«redacted»")
+    return title, body
+
+
+def scan_text_fields(title, body, key=""):
+    items = []
+    for field, text in (("title", title), ("body", body or "")):
+        for i, line in enumerate((text or "").splitlines(), 1):
+            items.append((None, field, i, line))
+    records, overflow, counts = scan_items(items, mode="raw", key=key)
+    return records, overflow, counts
+
+
+def run_github(kind, oid, pr=None, key="", enforce=False, token=False):
+    get_path, patch_path, comment_path, has_title = _gh_paths(kind, oid, pr)
+    obj = json.loads(_gh([get_path]) or "{}")
+    title, body = obj.get("title", "") or "", obj.get("body") or ""
+    records, overflow, counts = scan_text_fields(title, body, key=key)
+    findings = [r for r in records if r["tier"] in ("strong", "weak")]
+    _print_counts("github", counts)
+    if not token:
+        return {"action": "report-only" if findings else "none", "counts": counts}
+    if comment_path is None:
+        issue_no = (obj.get("issue_url") or "").rsplit("/", 1)[-1]
+        repo = os.environ.get("GITHUB_REPOSITORY", "darrencjh8/friday")
+        comment_path = f"repos/{repo}/issues/{issue_no}/comments"
+    if enforce and patch_path and findings:
+        spans = {"title": [], "body": []}
+        for r in findings:
+            spans[r["file"]].append(r["span"])
+        new_title, new_body = redact_fields(title, body, spans)
+        if (new_title, new_body) != (title, body):
+            obj2 = json.loads(_gh([get_path]) or "{}")
+            if (obj2.get("title", "") or "") == title and (obj2.get("body") or "") == body:
+                payload = {"title": new_title, "body": new_body} if has_title else {"body": new_body}
+                _gh(["-X", "PATCH", patch_path], payload)
+                return {"action": "patch", "counts": counts}
+    existing, page = [], 1
+    while page <= 20:  # ponytail: 2000-comment ceiling; raise if threads grow
+        batch = json.loads(_gh([f"{comment_path}?per_page=100&page={page}"]) or "[]")
+        existing.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    bot_markers = [c for c in existing if isinstance(c, dict)
+                   and ((c.get("user") or {}).get("login") == BOT_LOGIN)
+                   and MARKER in (c.get("body") or "")]
+    if not findings and not overflow:
+        repo = os.environ.get("GITHUB_REPOSITORY", "darrencjh8/friday")
+        for c in bot_markers:
+            try:
+                _gh(["-X", "DELETE", f"repos/{repo}/issues/comments/{c.get('id')}"])
+            except Exception:
+                pass
+        return {"action": "none", "counts": counts}
+    sig = sorted((r["tier"], r["type"] if r["tier"] == "weak" else "strong", r["file"]) for r in findings)
+    fp = hashlib.sha256(json.dumps(sig).encode()).hexdigest()[:12]
+    if any(f"fp={fp}" in (c.get("body") or "") for c in bot_markers):
+        return {"action": "none", "counts": counts}
+    lines = [f"{MARKER} fp={fp}", "Possible PII detected by jev-pii-scan; please redact:"]
+    for r in findings:
+        lines.append(f"- {r['type'] if r['tier'] == 'weak' else 'strong'} in {r['file']} line {r['line']}")
+    if overflow:
+        lines.append(f"- {len(overflow)} candidate(s) unscanned (cap reached)")
+    _gh(["-X", "POST", comment_path], {"body": "\n".join(lines)})
+    return {"action": "comment", "counts": counts}
+
+
+# ---- main -----------------------------------------------------------------------
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        print("usage: jev-pii-scan.py history|diff|github ...", file=sys.stderr)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    key = os.environ.get("JEV_API_KEY", "")
+    enforce = os.environ.get("JEV_PII_ENFORCE") == "1"
+    if cmd == "diff":
+        mode = "report"
+        if "--mode" in rest:
+            i = rest.index("--mode")
+            if i + 1 >= len(rest) or rest[i + 1] not in ("report", "block"):
+                print("usage: jev-pii-scan.py diff [--mode report|block]", file=sys.stderr)
+                return 2
+            mode = rest[i + 1]
+        code, _r, _c = scan_diff(sys.stdin.read(), mode=mode, enforce=enforce, key=key)
+        return code
+    if cmd == "history":
+        full = os.environ.get("FULL_HISTORY") == "true"
+        records, overflow, counts = history_records(key=key, full=full)
+        for rec in records + overflow:
+            print(json.dumps(rec))
+        _print_counts("history", counts, file=sys.stderr)  # stdout is pure JSONL for pii-scan-alert
+        return 0
+    if cmd == "github":
+        opts = dict(zip(rest[0::2], rest[1::2])) if rest and rest[0].startswith("--") else {}
+        kind = opts.get("--kind", "")
+        oid = opts.get("--id", "")
+        pr = opts.get("--pr") or None
+        token = bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+        run_github(kind=kind, oid=oid, pr=pr, key=key, enforce=enforce, token=token)
+        return 0
+    print(f"unknown subcommand {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
