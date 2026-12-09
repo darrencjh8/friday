@@ -1,6 +1,6 @@
 QUESTIONS
 q: JEV endpoint, model, and gates to reuse? | a: https://api.typesafe.ai/v1/systemone, jev-latest, conf >= 0.65 and margin >= 0.3, exactly as scripts/pii-scan-alert.py:40-44 and the ask() pattern in scripts/jev_drift_audit.py:78-94. No noul evidence round anywhere: noul returns a numeric score (jev_drift_audit.py:97-99), not quote text, so redaction spans come from local candidate extraction only (H1).
-q: Is sending unpublished pre-push candidates to the vendor acceptable? | assumption: issue #205 accepted sending scan-finding values to TypeSafe with residual risk stated in its plan thread (scripts/pii-scan-alert.py:36-39 records the decision in code). This plan narrows that precedent: strong hits are NEVER sent to JEV in any mode; only weak/contextual candidates go, digit-shape-masked in pre-push mode where the type allows. Human approver to confirm.
+q: Is sending unpublished pre-push candidates to the vendor acceptable? | assumption: issue #205 accepted sending scan-finding values to TypeSafe with residual risk stated in its plan thread (scripts/pii-scan-alert.py:36-39 records the decision in code). This plan narrows that precedent: strong hits are NEVER sent to JEV in any mode; only weak/contextual candidates go, and in pre-push/diff mode the candidate span is placeholder-masked and all digit runs masked. Human approver to confirm.
 q: What blocks, day one? | a: deterministic strong hits block in pre-push (local list + generic matcher). JEV-driven enforcement (github PATCH, pre-push block on weak-confident) ships behind JEV_PII_ENFORCE, default off; CI diff job is report-mode. Promotion after a labelled eval (allowlist FP + planted canaries), follow-up issue. (M3)
 q: SystemOne state size limits and run caps? | assumption: states <= 3000 chars (drift audit uses <=900-char fills); candidate-first ordering; JEV_PII_MAX_CHUNKS default 200 with LOUD overflow: overflow candidates are counted on stdout, emitted as unscanned-overflow records in history mode, block in diff block-mode, and warn in github mode. Silent bypass via cap is a bug. ponytail: cap is the ceiling; raise only with measured latency/cost.
 q: Does PATCH redaction purge prior GitHub body versions from public view? | assumption: not relied upon; PATCH (enforce mode only) replaces current body after re-GET/hash-compare, owner notified, quote-unmatched replaced-all-occurrences fallback is comment-only warning naming types/locations, never values.
@@ -59,12 +59,19 @@ Luhn-valid card is STRONG only, never sent to JEV.
 - WEAK: account-suffix contexts, balance+amount same-line, SG phone
   shape, NRIC shape, card Luhn-valid, tailnet hostnames, CAPS
   name-shape. Sent to JEV per candidate with a bounded context
-  snippet (M2): the candidate's full line, <=300 chars, with STRONG
-  spans in that line replaced by "«strong-redacted»"; the local span
-  text stays local for redaction. In pre-push/diff mode the context
-  snippet additionally digit-masks every digit run to "<N>d" and the
-  candidate value is sent as type+length shape only. Locations
-  (file:line or object label) always included.
+  snippet (M2/M8/M9): a span-anchored window of the candidate's line,
+  <=300 chars, ALWAYS fully containing the candidate span (window
+  start/end extend up to 120 chars each side of the span, tails
+  trimmed to fit; a span longer than 300 chars is sent as its first
+  300 chars). STRONG spans inside the window are replaced by
+  "«strong-redacted»"; the local span text stays local for
+  redaction. In pre-push/diff mode (unpublished content) the
+  candidate span ITSELF is additionally replaced in the snippet by a
+  "<type:len>" placeholder and every remaining digit run is masked
+  to "<N>d", so non-digit candidates (CAPS names, tailnet hostnames,
+  NRIC letters) never reach the vendor verbatim. In history/github
+  modes (content already public) the span is sent raw by design.
+  Locations (file:line or object label) always included.
 
 JEV semantic question (new): choice real_pii / false_positive /
 uncertain per candidate, instructions: real_pii when the candidate
@@ -145,12 +152,18 @@ private email step.
   JEV_PII_ENFORCE unset (comment-only) until eval promotes.
   timeout-minutes 10.
 - secrets-scan.yml: new jev-pii-diff job, PRs only, report mode.
-  Trusted-script boundary (M5): step 1 checks out the BASE sha into
-  .tools (persist-credentials: false); step 2 checks out the PR tree
-  (for diff generation only); the executed script is always
-  .tools/scripts/jev-pii-scan.py reading the PR diff on stdin.
-  JEV_API_KEY on the run step only. timeout-minutes 15. Wiring
-  asserted by a workflow-text test.
+  Trusted-script boundary (M5/M7): both checkouts live OUTSIDE the
+  workspace under $RUNNER_TEMP so actions/checkout clean can never
+  delete the other: step 1 checks out the BASE sha to
+  $RUNNER_TEMP/tools, step 2 checks out the PR tree to
+  $RUNNER_TEMP/pr with fetch-depth: 0; both persist-credentials:
+  false. Diff source is explicit:
+  `git -C $RUNNER_TEMP/pr diff <base>...<head>` piped on stdin to
+  $RUNNER_TEMP/tools/scripts/jev-pii-scan.py diff (executed script
+  is always the base-sha one). JEV_API_KEY on the run step only.
+  timeout-minutes 15. Workflow-text test asserts: RUNNER_TEMP paths,
+  persist-credentials: false x2, fetch-depth: 0, base-sha script
+  path, explicit git diff command.
 - pii-scan.yml: new step after name scan (continue-on-error, id jev):
   jev-pii-scan.py history > jev-findings.jsonl; email step gains the
   file as extra input when present; failed jev step fails run at end
@@ -176,7 +189,13 @@ FakeJev urlopen stub (test_issue_205 pattern), no network:
 - candidates: strong email flagged; suffix/balance flagged; bare
   parenthesised ports NOT candidates; synthetic allowlist excluded;
   16-digit Luhn card is STRONG-only and absent from JEV state (M3);
-  JEV state contains context words and no strong canary (M2).
+  JEV state contains context words and no strong canary (M2);
+  one flagged-candidate assertion per listed WEAK type (SG phone,
+  NRIC shape, tailnet hostname, CAPS name-shape) (L1).
+- snippet window: WEAK candidate at offset ~500 of a >300-char line
+  is fully present in JEV state (M8); diff-mode state contains
+  "<type:len>" placeholder and NO verbatim digit or non-digit
+  candidate canary, github-mode state contains it by design (M9).
 - record names: history records parse through
   pii-scan-alert.adjudicate() with exploding urlopen -> still
   reported, zero second JEV calls (H1).
