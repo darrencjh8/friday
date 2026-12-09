@@ -4,6 +4,7 @@ import datetime as dt
 import importlib.util
 import io
 import json
+import os
 import sqlite3
 import tarfile
 import tempfile
@@ -73,6 +74,21 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             triage.register(context)
         result = context.tools["triage_check_cron_health"]({}, task_id="t1", session_id="s1")
         self.assertEqual(json.loads(result), {"status": "healthy"})
+
+    def test_gh_commands_strip_ambient_token_overrides(self):
+        # friday-persona#44: a stale GITHUB_TOKEN in the gateway env made gh
+        # resolve the private issue repo under the wrong credential.
+        completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "TRIAGE_KEEP": "1"}
+        with patch.dict(os.environ, env), patch.object(triage.subprocess, "run", return_value=completed) as run:
+            result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-persona"])
+            triage._run(["docker", "ps"])
+        self.assertTrue(result["ok"])
+        gh_env = run.call_args_list[0].kwargs["env"]
+        self.assertNotIn("GH_TOKEN", gh_env)
+        self.assertNotIn("GITHUB_TOKEN", gh_env)
+        self.assertEqual(gh_env["TRIAGE_KEEP"], "1")
+        self.assertIsNone(run.call_args_list[1].kwargs["env"])
 
     def test_cron_health_reports_scheduled_failure_and_persists_no_untrusted_finding(self):
         now = dt.datetime(2026, 10, 9, 0, 0, tzinfo=dt.timezone.utc)
