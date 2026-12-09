@@ -42,6 +42,7 @@ MIN_CONF = 0.65
 MIN_MARGIN = 0.3
 TIMEOUT = 30
 MARKER = "<!-- jev-pii-scan -->"
+BOT_LOGIN = "github-actions[bot]"
 STRONG_NAME = "PII strong (check-no-pii)"
 WEAK_NAME = "PII semantic (JEV)"
 OVERFLOW_NAME = "PII unscanned overflow"
@@ -317,9 +318,9 @@ def scan_items(items, mode="raw", key="", max_weak=None):
     return records, overflow, counts
 
 
-def _print_counts(tag, counts):
+def _print_counts(tag, counts, file=None):
     parts = " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
-    print(f"jev-pii-scan {tag}: {parts}".rstrip())
+    print(f"jev-pii-scan {tag}: {parts}".rstrip(), file=file)
 
 
 def _loc(r):
@@ -468,15 +469,26 @@ def run_github(kind, oid, pr=None, key="", enforce=False, token=False):
         if (new_title, new_body) != (title, body):
             obj2 = json.loads(_gh([get_path]) or "{}")
             if (obj2.get("title", "") or "") == title and (obj2.get("body") or "") == body:
-                _gh(["-X", "PATCH", patch_path],
-                    {"title": new_title, "body": new_body})
+                payload = {"title": new_title, "body": new_body} if has_title else {"body": new_body}
+                _gh(["-X", "PATCH", patch_path], payload)
                 return {"action": "patch", "counts": counts}
-    if not findings and not overflow:
-        return {"action": "none", "counts": counts}
     existing = json.loads(_gh([comment_path + "?per_page=100"]) or "[]")
-    if any(MARKER in (c.get("body") or "") for c in existing if isinstance(c, dict)):
+    bot_markers = [c for c in existing if isinstance(c, dict)
+                   and ((c.get("user") or {}).get("login") == BOT_LOGIN)
+                   and MARKER in (c.get("body") or "")]
+    if not findings and not overflow:
+        repo = os.environ.get("GITHUB_REPOSITORY", "darrencjh8/friday")
+        for c in bot_markers:
+            try:
+                _gh(["-X", "DELETE", f"repos/{repo}/issues/comments/{c.get('id')}"])
+            except Exception:
+                pass
         return {"action": "none", "counts": counts}
-    lines = [MARKER, "Possible PII detected by jev-pii-scan; please redact:"]
+    sig = sorted((r["tier"], r["type"] if r["tier"] == "weak" else "strong", r["file"]) for r in findings)
+    fp = hashlib.sha256(json.dumps(sig).encode()).hexdigest()[:12]
+    if any(f"fp={fp}" in (c.get("body") or "") for c in bot_markers):
+        return {"action": "none", "counts": counts}
+    lines = [f"{MARKER} fp={fp}", "Possible PII detected by jev-pii-scan; please redact:"]
     for r in findings:
         lines.append(f"- {r['type'] if r['tier'] == 'weak' else 'strong'} in {r['file']} line {r['line']}")
     if overflow:
@@ -503,7 +515,7 @@ def main(argv=None):
         records, overflow, counts = history_records(key=key, full=full)
         for rec in records + overflow:
             print(json.dumps(rec))
-        _print_counts("history", counts)
+        _print_counts("history", counts, file=sys.stderr)  # stdout is pure JSONL for pii-scan-alert
         return 0
     if cmd == "github":
         opts = dict(zip(rest[0::2], rest[1::2])) if rest and rest[0].startswith("--") else {}
