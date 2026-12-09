@@ -1,4 +1,4 @@
-name: Hermes-dots stale plan scan
+name: Hermes-Dots stale plan scan
 
 # Weekly scan for dev-loop plan files older than 7 days in hermes-dots.
 # It only OPENS AN ISSUE listing the candidates in hermes-dots — it never
@@ -10,11 +10,17 @@ name: Hermes-dots stale plan scan
 # GitHub Actions billing blocked (friday-persona#31), so the scan runs
 # here on friday's free public minutes instead. Same schedule, same
 # behaviour; the issue is opened in hermes-dots, not friday. Merge this
-# before removing .github/workflows/stale-plan-scan.yml from hermes-dots.
+# before removing .github/workflows/stale-plan-scan.yml from hermes-dots,
+# and only after a live run here has actually opened an issue there
+# (friday-persona#32 condition C6).
 #
-# hermes-dots is private, so both the checkout and every gh call use
-# SUBMODULE_PAT (the friday GITHUB_TOKEN cannot reach hermes-dots) —
-# the same pattern hermes-dots-ci.yml uses.
+# hermes-dots is private and the issue must open there, so both the
+# checkout and every gh call use a minted friday-maintainer App token
+# scoped to hermes-dots (contents: read, issues: write) — friday's
+# GITHUB_TOKEN cannot reach hermes-dots, and SUBMODULE_PAT's issue-write
+# rights are unchecked (friday-persona#32 condition C4). The App
+# credentials live in the darren-prod environment, as in
+# hermes-stable-update.yml.
 
 on:
   schedule:
@@ -28,17 +34,28 @@ on:
         default: 'false'
         type: boolean
 
-permissions:
-  contents: read
-
 jobs:
-  scan:
+  scan-hermes-dots:
     runs-on: ubuntu-latest
+    environment: darren-prod
+    permissions:
+      contents: read
     steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: hermes-dots
+          permission-contents: read
+          permission-issues: write
+
       - uses: actions/checkout@v4
         with:
           repository: darrencjh8/hermes-dots
-          token: ${{ secrets.SUBMODULE_PAT }}
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
           path: hermes-dots
 
@@ -46,7 +63,7 @@ jobs:
         id: scan
         working-directory: hermes-dots
         env:
-          GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET_REPO: darrencjh8/hermes-dots
         run: |
           set -euo pipefail
@@ -92,7 +109,7 @@ jobs:
         if: steps.scan.outputs.count != '0' && inputs.dry-run != true
         working-directory: hermes-dots
         env:
-          GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET_REPO: darrencjh8/hermes-dots
         run: |
           set -euo pipefail
