@@ -49,7 +49,7 @@ function validate(doc) {
             const ids = item.actual_account_ids;
             if (
                 !Array.isArray(ids) ||
-                ids.length !== 3 ||
+                ids.length === 0 ||
                 new Set(ids).size !== ids.length ||
                 ids.some((id) => typeof id !== "string" || !id)
             ) {
