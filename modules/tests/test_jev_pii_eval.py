@@ -7,7 +7,6 @@ values are built by concatenation / read from the committed files).
 
 Run: python3 -m unittest discover -s modules/tests -p test_jev_pii_eval.py
 """
-import hashlib
 import importlib.util
 import io
 import json
@@ -105,8 +104,7 @@ class JevPiiEvalTest(unittest.TestCase):
             _sha, allow = self._repo(tmp)
             candidates, buckets = ev.build_candidates(tmp, allow)
         labelled = [c for c in candidates if not c["labelled_real"] and c["file"] == "lines.txt"]
-        self.assertEqual([(c["type"], c["span"][2] if False else c["type"]) for c in labelled],
-                         [("account-suffix", "account-suffix")])
+        self.assertEqual([c["span"][2] for c in labelled], ["account-suffix"])
         self.assertEqual(buckets["unlabelled_discarded"], 1)
         self.assertGreaterEqual(buckets["no_weak_candidate"], 1)
 

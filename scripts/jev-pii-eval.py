@@ -25,7 +25,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import statistics
 import subprocess
 import sys
 import time
@@ -205,6 +204,10 @@ def _metrics(rows):
 
 
 def compute_metrics(per_type):
+    per_type = dict(per_type)
+    for typ in TYPES:
+        per_type.setdefault(typ, {"tp": 0, "fp": 0, "tn": 0, "fn": 0,
+                                  "uncertain_real": 0, "uncertain_fp": 0, "scored": 0})
     out = {}
     agg = {"tp": 0, "fp": 0, "tn": 0, "fn": 0, "uncertain_fp": 0, "scored": 0}
     unrated = []
@@ -265,7 +268,6 @@ def run_eval(key, expect_sha=None, max_calls=300, allowlist_path=None, repo=None
             elif outcome == "fp":
                 r["tn"] += 1
             elif outcome == "uncertain":
-                r["tn"] += 1
                 r["uncertain_fp"] += 1
     overflow_real = 0
     for cand in overflow:
