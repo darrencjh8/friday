@@ -22,5 +22,5 @@ else
 fi
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT INT TERM
-git diff --unified=0 "$RANGE" > "$TMP"
+git -c core.quotepath=off diff --unified=0 "$RANGE" > "$TMP"
 "$PY" scripts/jev-pii-scan.py diff --mode block < "$TMP"

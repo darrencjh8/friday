@@ -438,7 +438,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertGreaterEqual(job.count("persist-credentials: false"), 2)
         self.assertIn("fetch-depth: 0", job)
         self.assertIn("python3 .tools/scripts/jev-pii-scan.py diff", job)
-        self.assertIn("git -C .pr diff", job)
+        self.assertIn("git -C .pr -c core.quotepath=off diff", job)
         self.assertIn("set -o pipefail", job)
         self.assertIn("quotepath=off", job)
 

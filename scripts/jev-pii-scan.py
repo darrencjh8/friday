@@ -25,6 +25,7 @@ emitted/counted loudly, never silent), FULL_HISTORY (history mode).
 """
 from __future__ import annotations
 
+import codecs
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -275,8 +276,6 @@ def scan_items(items, mode="raw", key="", max_weak=None):
         max_weak = max_weak_env()
     records, weak_cands, counts = [], [], {}
     for commit, file, lineno, line, *_ in items:
-        if len(line) > 20000:
-            line = line[:20000]
         strong, weak = candidates_for_line(line)
         for s, e, label in strong:
             records.append({"tier": "strong", "type": label, "span": line[s:e],
@@ -329,13 +328,25 @@ def _loc(r):
 
 
 # ---- diff mode ----------------------------------------------------------------
+def _unquote_path(p):
+    """Decode a git diff header path, quoted or not (core.quotepath)."""
+    p = p.strip()
+    if p.startswith('"'):
+        inner = p[1:-1] if len(p) > 1 and p.endswith('"') else p[1:]
+        try:
+            p = codecs.escape_decode(inner.encode())[0].decode("utf-8", "replace")
+        except Exception:
+            pass
+    return p[2:] if p.startswith("b/") else p
+
+
 def _diff_items(text):
     items, path, lineno, in_hunk = [], None, 0, False
     for line in text.splitlines():
         if line.startswith("diff --git "):
             path, in_hunk = None, False
-        elif line.startswith("+++ b/") and not in_hunk:
-            path = line[6:]
+        elif line.startswith("+++ ") and not in_hunk:
+            path = _unquote_path(line[4:])
         elif line.startswith("@@ "):
             m = re.search(r"\+(\d+)", line)
             lineno = int(m.group(1)) if m else 0
@@ -389,7 +400,7 @@ def history_records(key="", full=False, cwd=None):
             if line.strip() and commit:
                 items.append((commit, None, 0, line))
         elif line.startswith("+++ ") and not in_hunk:
-            path = line[6:] if line.startswith("+++ b/") else None
+            path = _unquote_path(line[4:])
         elif line.startswith("@@ "):
             in_hunk = True
             m = re.search(r"\+(\d+)", line)
@@ -522,7 +533,13 @@ def main(argv=None):
     key = os.environ.get("JEV_API_KEY", "")
     enforce = os.environ.get("JEV_PII_ENFORCE") == "1"
     if cmd == "diff":
-        mode = "block" if "--mode" in rest and rest[rest.index("--mode") + 1] == "block" else "report"
+        mode = "report"
+        if "--mode" in rest:
+            i = rest.index("--mode")
+            if i + 1 >= len(rest):
+                print("usage: jev-pii-scan.py diff [--mode report|block]", file=sys.stderr)
+                return 2
+            mode = "block" if rest[i + 1] == "block" else "report"
         code, _r, _c = scan_diff(sys.stdin.read(), mode=mode, enforce=enforce, key=key)
         return code
     if cmd == "history":
