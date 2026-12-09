@@ -1,0 +1,101 @@
+QUESTIONS
+q: Eval denominators if reconstructed allowlist lines yield few WEAK candidates? | assumption: eval reports actual denominators per bucket and never inflates them; promotion gates (below) need >=100 valid WEAK negatives total, counting paired synthetic-context canaries as labelled negatives. If the frozen run cannot reach that, PR-2 does not promote — the shortfall is reported, not papered over.
+q: When does the live eval run? | a: harness ships in this PR with offline fake-JEV tests; the single frozen live run happens after merge (operator-run, key from env), before any PR-2 promotion decision. Prompt and gates are the production scanner's, frozen before the run; tuning after seeing results invalidates it.
+q: Choice-relative margin change in pii-scan-alert: recall cost? | assumption: correct by construction (a choice whose own probability trails another label is not confident); eval measures WEAK recall post-fix. Drift audit keeps top-two margin by explicit deferral (advisory-only, never blocks).
+q: Anchored diff-header regex vs quoted/space filenames? | assumption: headers with spaces in filenames degrade to message-scanned lines (candidates still found in history mode via commit-message branch, location degraded) — accepted residual for a Low finding; buffered state machine cut as over-complex.
+q: Bootstrap guard for pii-text-scan? | a: cut per adversarial review — script and workflow landed together in 418f0a4, so the default-branch checkout always has the script post-merge; a skip-if-missing guard would convert loud failure into silent green. Existing secrets-scan bootstrap guard removal rides PR-2a promotion.
+
+# Plan: #475 PR-1 — mask/margin/parser fixes + labelled JEV eval harness
+
+## Goal
+
+Report-only PR. Fix the three Low findings from code round 7 on the
+merged JEV scanner, and ship scripts/jev-pii-eval.py: a frozen,
+labelled eval of WEAK-tier precision/recall against live JEV, with
+pre-registered promotion thresholds. No enforcement changes.
+
+## Fact checks (verified on origin/main 418f0a4 during adversarial review)
+
+- jev-pii-scan.py build_snippet masks detected spans + digit runs in
+  diff mode only; undetected-shape identifiers (@-tokens, lone caps)
+  reach the vendor verbatim (R7L1 probe).
+- jev_verdict margin is top-two spread regardless of the chosen
+  label's probability; same pattern in pii-scan-alert.py
+  _jev_is_false_positive (suppression direction) and
+  jev_drift_audit.py gate_choice (advisory) (R7L2 probe).
+- History parsers in jev-pii-scan.py and pii-scan-names.py enter diff
+  state on any line starting "diff --git ", dropping later prose
+  message lines (R7L3, inherited pattern).
+- Allowlist entries are human-adjudicated (value, commit, file)
+  tuples; as bare values most never become WEAK candidates
+  (synthetic exclusion + STRONG precedence + TitleCase vs caps-only
+  regex) — eval must reconstruct source lines and score WEAK only.
+
+## Changes
+
+1. `_mask_plain` for diff-mode plain segments in build_snippet:
+   whole @-containing token -> "<at:len>", lone [A-Z]{2,} token not
+   in TECH_WORDS -> "<caps:len>", then existing digit masking.
+   Span placeholders are separate segments, unaffected. Tests:
+   probed @-email and lone-caps canaries absent from diff snippet;
+   TECH caps words (DBS/SGD) preserved.
+2. Choice-relative margin in jev-pii-scan.py jev_verdict AND
+   pii-scan-alert.py _jev_is_false_positive:
+   margin = P(choice) - max(P(others)); missing choice probability
+   -> not confident (margin -1 / return False). Tests: crafted
+   probabilities (choice 0.05 vs top-two 0.75; missing choice key)
+   in both harnesses. jev_drift_audit.py unchanged (deferred).
+3. Anchored diff-header recognition in both history parsers:
+   DIFF_GIT_RE = ^diff --git a/\S+ b/\S+$ replaces startswith in
+   jev-pii-scan.py history_records and pii-scan-names.py
+   added_lines. Tests: message line "diff --git not a header"
+   followed by prose PII line is scanned in both harnesses.
+4. scripts/jev-pii-eval.py (new, stdlib-only, env key only):
+   - Reconstructs each allowlist entry's source line(s) via
+     `git show <commit>:<file>` (cached per commit/file); failures
+     bucketed unreconstructable.
+   - Eval-local only: resets scanner synthetic caches and rebuilds
+     the strong matcher with an empty allowlist, so WEAK candidacy
+     is measured without upstream exclusion. Production code paths
+     unchanged.
+   - Scores WEAK tier only; STRONG matches bucketed separately.
+     Each candidate judged once through the production
+     jev_verdict/is_confident_real gates (frozen).
+   - Fresh paired canaries per WEAK type: realistic alert prose
+     (known-real) and synthetic-context prose (known-FP), no marker
+     words, values built by concatenation, fabricated numbers not
+     in pii-synthetic-numbers.txt.
+   - Hard cap 300 live calls; overflow bucketed. Buckets per type:
+     tp/fp/tn/fn/error/uncertain/unreconstructable/strong_excluded.
+     Latency per call recorded; p50/p95/max printed. Output counts
+     and the model id + date only — never values or lines.
+   - Pre-registered promotion thresholds (reported, not enforced by
+     the script): block-mode promotion needs WEAK precision >= 0.95
+     and recall >= 0.80; auto-redact needs zero FP on >= 100 valid
+     WEAK negatives. Uncertain/error count in denominators.
+
+## Tests
+
+Primary RED control:
+tests.test_jev_pii_scan.JevPiiScanTest.test_choice_relative_margin_rejects_inconsistent_verdict
+Command: .venv/bin/python -m unittest discover -s modules/tests
+-p test_jev_pii_scan.py
+Plus: _mask_plain canary absence (test_jev_pii_scan), crafted-probability
+margin cases in scripts/test-pii-scan-alert.py, anchored-header message
+tests in both harnesses, eval harness offline test (temp git repo +
+fake allowlist + FakeJev: reconstruction, buckets, cap, no values in
+stdout). Neighbouring suites stay green (test_issue_205,
+test-check-no-pii, test_pii_allowlist, test-pii-scan-alert).
+
+## Exclusions
+
+No JEV_PII_ENFORCE promotion, no --mode changes, no ruleset changes,
+no bootstrap guards (cut), no drift-audit margin change, no live JEV
+calls in CI or in the recorded test commands.
+
+## Risks
+
+Eval denominators may be small (reported honestly; promotion waits).
+Margin fix may lower WEAK recall — measured by the eval itself.
+Masking @-tokens could remove context JEV needs for some FP calls —
+eval's FP canaries are paired in the same prose shapes.
