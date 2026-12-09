@@ -1,0 +1,59 @@
+"""Cron health reporting when executions.db pruning removed a job's row."""
+
+import datetime as dt
+import importlib.util
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+PLUGIN_PATH = Path(__file__).resolve().parents[1] / "plugins/log-issue-triage/__init__.py"
+spec = importlib.util.spec_from_file_location("log_issue_triage_plugin", PLUGIN_PATH)
+triage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(triage)
+
+
+class PrunedRowCronHealthTest(unittest.TestCase):
+    def _health(self, last_run_at):
+        now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-weekly", "name": "weekly-job", "enabled": True,
+                "schedule": {"kind": "cron", "expr": "30 2 * * 0"},
+                "last_status": "error", "last_run_at": last_run_at,
+                "next_run_at": "2026-10-11T18:30:00+00:00",
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                "job-other", "completed", "2026-10-07T00:53:00+00:00", "2026-10-07T00:54:00+00:00",
+                None, "delivered", "2026-10-07T00:53:00+00:00",
+            ))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now):
+                return triage._cron_health({})
+
+    def test_pruned_row_reports_metadata_not_missing_record(self):
+        # Upstream prunes executions.db to the newest 1000 terminal rows across
+        # all jobs, so a weekly job's row is gone within days. Absence then
+        # proves pruning, not a missing record: report the metadata status.
+        result = self._health("2026-10-04T18:31:00+00:00")
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "metadata_failed")
+        self.assertIn("error", result["findings"][0]["detail"])
+
+    def test_missing_row_within_ledger_horizon_is_execution_failed(self):
+        result = self._health("2026-10-08T18:31:00+00:00")
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "execution_failed")
+
+
+if __name__ == "__main__":
+    unittest.main()
