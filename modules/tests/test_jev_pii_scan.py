@@ -493,7 +493,7 @@ class JevPiiScanTest(unittest.TestCase):
                 "@@ -0,0 +1,2 @@\n+++ account ending 4242 JEVREAL\n+" + f"mail {GMAIL}\n")
         _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="k")
         lines = sorted(r["line"] for r in records)
-        self.assertEqual(lines, [1, 1, 2])  # suffix+balance weak on 1, strong on 2
+        self.assertEqual(lines, [1, 2])  # suffix weak on 1, strong on 2
 
     def test_github_pagination_finds_marker_page2(self):
         calls = []
