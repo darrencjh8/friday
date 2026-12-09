@@ -59,19 +59,22 @@ Luhn-valid card is STRONG only, never sent to JEV.
 - WEAK: account-suffix contexts, balance+amount same-line, SG phone
   shape, NRIC shape, card Luhn-valid, tailnet hostnames, CAPS
   name-shape. Sent to JEV per candidate with a bounded context
-  snippet (M2/M8/M9): a span-anchored window of the candidate's line,
-  <=300 chars, ALWAYS fully containing the candidate span (window
-  start/end extend up to 120 chars each side of the span, tails
-  trimmed to fit; a span longer than 300 chars is sent as its first
-  300 chars). STRONG spans inside the window are replaced by
-  "«strong-redacted»"; the local span text stays local for
-  redaction. In pre-push/diff mode (unpublished content) the
-  candidate span ITSELF is additionally replaced in the snippet by a
-  "<type:len>" placeholder and every remaining digit run is masked
-  to "<N>d", so non-digit candidates (CAPS names, tailnet hostnames,
-  NRIC letters) never reach the vendor verbatim. In history/github
-  modes (content already public) the span is sent raw by design.
-  Locations (file:line or object label) always included.
+  snippet (M2/M8/M9), constructed INDEX-BASED in this order:
+  (1) compute STRONG and WEAK spans (start,end,type) on the full
+  line; (2) clip a window to [span_start-120, span_end+120] trimmed
+  to <=300 chars total, always fully containing the candidate span
+  EXCEPT a span longer than 300 chars: raw modes send its first 300
+  chars, diff mode replaces it whole with "<type:full_len>";
+  (3) assemble the snippet segment by segment over the window:
+  STRONG spans -> "«strong-redacted»"; in pre-push/diff mode EVERY
+  WEAK span intersecting the window (not only the chunk's own
+  candidate) -> "<type:len>" placeholder; plain text segments are
+  digit-masked to "<N>d" in diff mode only; placeholders are
+  inserted as segments and never digit-masked (their len digit
+  stays intact). In history/github modes (content already public)
+  WEAK spans are sent raw by design. The local span text stays
+  local for redaction. Locations (file:line or object label) always
+  included.
 
 JEV semantic question (new): choice real_pii / false_positive /
 uncertain per candidate, instructions: real_pii when the candidate
@@ -152,18 +155,21 @@ private email step.
   JEV_PII_ENFORCE unset (comment-only) until eval promotes.
   timeout-minutes 10.
 - secrets-scan.yml: new jev-pii-diff job, PRs only, report mode.
-  Trusted-script boundary (M5/M7): both checkouts live OUTSIDE the
-  workspace under $RUNNER_TEMP so actions/checkout clean can never
-  delete the other: step 1 checks out the BASE sha to
-  $RUNNER_TEMP/tools, step 2 checks out the PR tree to
-  $RUNNER_TEMP/pr with fetch-depth: 0; both persist-credentials:
-  false. Diff source is explicit:
-  `git -C $RUNNER_TEMP/pr diff <base>...<head>` piped on stdin to
-  $RUNNER_TEMP/tools/scripts/jev-pii-scan.py diff (executed script
-  is always the base-sha one). JEV_API_KEY on the run step only.
-  timeout-minutes 15. Workflow-text test asserts: RUNNER_TEMP paths,
-  persist-credentials: false x2, fetch-depth: 0, base-sha script
-  path, explicit git diff command.
+  Trusted-script boundary (M5/M7/H1): actions/checkout `path:` must
+  be a RELATIVE path under $GITHUB_WORKSPACE (verified against
+  actions/checkout action.yml/input-helper: absolute paths outside
+  the workspace throw). Two sibling checkouts: step 1
+  `path: .tools`, `ref: <base.sha>`, persist-credentials: false;
+  step 2 `path: .pr`, `ref: <head.sha>`, fetch-depth: 0,
+  persist-credentials: false. Checkout clean is scoped to its own
+  path, so step 2 cannot delete sibling .tools. Diff source is
+  explicit: `git -C .pr diff <base>...<head>` piped on stdin to
+  `python3 .tools/scripts/jev-pii-scan.py diff` (executed script is
+  always the base-sha one). JEV_API_KEY on the run step only.
+  timeout-minutes 15. Workflow-text test asserts: path .tools and
+  .pr, both ref bindings (base.sha/head.sha), persist-credentials:
+  false x2, fetch-depth: 0, python3 .tools invocation, git -C .pr
+  diff command.
 - pii-scan.yml: new step after name scan (continue-on-error, id jev):
   jev-pii-scan.py history > jev-findings.jsonl; email step gains the
   file as extra input when present; failed jev step fails run at end
@@ -193,9 +199,13 @@ FakeJev urlopen stub (test_issue_205 pattern), no network:
   one flagged-candidate assertion per listed WEAK type (SG phone,
   NRIC shape, tailnet hostname, CAPS name-shape) (L1).
 - snippet window: WEAK candidate at offset ~500 of a >300-char line
-  is fully present in JEV state (M8); diff-mode state contains
-  "<type:len>" placeholder and NO verbatim digit or non-digit
-  candidate canary, github-mode state contains it by design (M9).
+  is fully present in JEV state in RAW modes (history/github) (M8);
+  diff-mode state contains "<type:len>" placeholder (len digit
+  intact) and NO verbatim candidate canary — including a SECOND
+  weak canary (CAPS name + tailnet hostname on one line, neither
+  verbatim in any diff-mode JEV state) (M9/H2); a >300-char WEAK
+  span in diff mode appears only as "<type:full_len>", no raw
+  prefix (M1).
 - record names: history records parse through
   pii-scan-alert.adjudicate() with exploding urlopen -> still
   reported, zero second JEV calls (H1).
