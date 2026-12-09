@@ -122,7 +122,7 @@ BALANCE_RES = [
 PHONE_RE = re.compile(r"\+65[ -]?[3689]\d{3}[ -]?\d{4}\b")
 NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
-TAILNET_RE = re.compile(r"\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
+TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
@@ -536,10 +536,10 @@ def main(argv=None):
         mode = "report"
         if "--mode" in rest:
             i = rest.index("--mode")
-            if i + 1 >= len(rest):
+            if i + 1 >= len(rest) or rest[i + 1] not in ("report", "block"):
                 print("usage: jev-pii-scan.py diff [--mode report|block]", file=sys.stderr)
                 return 2
-            mode = "block" if rest[i + 1] == "block" else "report"
+            mode = rest[i + 1]
         code, _r, _c = scan_diff(sys.stdin.read(), mode=mode, enforce=enforce, key=key)
         return code
     if cmd == "history":
