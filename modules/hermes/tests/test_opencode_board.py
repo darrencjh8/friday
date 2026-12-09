@@ -6,10 +6,12 @@ opencode session prompt (owner's laptop, authenticated); issue comments carry
 pointers and PII-gated replies, never raw values.
 """
 
+import datetime
 import importlib.util
 import io
 import json
 import os
+import re
 import types
 import unittest
 from contextlib import redirect_stdout
@@ -173,7 +175,7 @@ class OpencodeBoardTest(unittest.TestCase):
         state = {"7": "ses_0"}
         with redirect_stdout(io.StringIO()):
             board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
-        self.assertEqual(state, {"7": "ses_1"})
+        self.assertEqual(state, {"7": {"session": "ses_1", "started": state["7"]["started"], "alerted": False}})
         self.assertEqual(len(sessions.started), 1)
         for argv in gh.made("comment"):
             self.assertNotIn("old reply", argv[-1])
@@ -201,7 +203,7 @@ class OpencodeBoardTest(unittest.TestCase):
         state = {"7": "ses_1"}
         with self.assertRaises(RuntimeError):
             board.main(run=gh, sessions=sessions, state=state)
-        self.assertEqual(state.get("7"), "ses_1")
+        self.assertEqual(state.get("7", {}).get("session"), "ses_1")
 
     def test_quiet_run_prints_nothing(self):
         self.assertEqual(run(FakeGh([]), FakeSessions()), "")
@@ -283,6 +285,30 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("Opencode approved at " + "a" * 40, comment)
         self.assertIn("status:done", gh.made("edit")[0])
 
+    def test_empty_reply_stays_open(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", True)})
+        state = {"7": {"session": "ses_1", "started": "2026-12-08T00:00:00+00:00", "alerted": False}}
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=lambda text: None)
+        self.assertEqual(state, {})
+        body = gh.made("comment")[0][-1]
+        self.assertIn("empty", body)
+        self.assertEqual(gh.made("close"), [])
+        self.assertEqual([e for e in gh.made("edit") if "status:done" in e], [])
+        self.assertIn("friday-persona#7", out.getvalue())
+
+    def test_whitespace_only_reply_stays_open(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("  \n  ", True)})
+        state = {"7": {"session": "ses_1", "started": "2026-12-08T00:00:00+00:00", "alerted": False}}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=lambda text: None)
+        self.assertEqual(state, {})
+        self.assertEqual(gh.made("close"), [])
+
     def test_approval_line_dropped_without_linked_pr(self):
         gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("fine\nOpencode approved at " + "b" * 40, True)})
@@ -292,6 +318,150 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("dropped", comment)
         self.assertIn("status:done", gh.made("edit")[0])
         self.assertEqual(len(gh.made("close")), 1)
+
+    def test_stuck_session_alerts_once_with_metadata_only(self):
+        old = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=200)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(len(notified), 1)
+        # Exact shape: metadata only. A reply mentioning the prod bundle
+        # would fail this match, so a leak cannot slip through a substring
+        # check.
+        self.assertRegex(notified[0],
+                         r"^Opencode session stuck on friday-persona#7: "
+                         r"session ses_1 started \d+ min ago with no reply\.$")
+        self.assertTrue(state["7"]["alerted"])
+        self.assertIn("friday-persona#7", out.getvalue())
+        self.assertEqual(gh.made("comment"), [])
+        self.assertEqual(gh.made("close"), [])
+
+    def test_stuck_alert_does_not_repeat(self):
+        old = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=200)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": old, "alerted": True}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+
+    def test_fresh_session_is_quiet(self):
+        recent = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=5)).isoformat()
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": recent, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(out.getvalue(), "")
+        self.assertFalse(state["7"]["alerted"])
+
+    def test_legacy_string_mapping_migrates_without_alert(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": "ses_1"}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(state["7"]["session"], "ses_1")
+        self.assertFalse(state["7"]["alerted"])
+
+    def test_done_session_needs_no_watch_alert(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("all good", True)})
+        old = (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=200)).isoformat()
+        state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        self.assertEqual(state, {})
+
+
+    def test_webhook_notify_posts_v2_signed_message(self):
+        calls = {}
+
+        class FakeResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            calls["url"] = request.full_url
+            calls["headers"] = dict(request.header_items())
+            calls["body"] = request.data
+            return FakeResponse()
+
+        with patch.dict(os.environ, {"NOTIFY_URL": "http://127.0.0.1:1/hook",
+                                     "HERMES_WEBHOOK_SECRET": "s3cret",
+                                     "HERMES_HOME": "/nonexistent",
+                                     "HOME": "/nonexistent"}):
+            with patch.object(board.urllib.request, "urlopen", fake_urlopen):
+                board.webhook_notify("hello")
+        lowered = {key.lower(): value for key, value in calls["headers"].items()}
+        self.assertEqual(calls["url"], "http://127.0.0.1:1/hook")
+        self.assertEqual(calls["body"], b'{"message": "hello"}')
+        self.assertIn("x-webhook-signature", lowered)
+        self.assertIn("x-webhook-timestamp", lowered)
+        self.assertIn("x-webhook-signature-v2", lowered)
+
+    def test_unparseable_started_is_reset_not_silent(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": "not-a-date", "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        started = state["7"]["started"]
+        datetime.datetime.fromisoformat(started)  # must be a valid timestamp now
+        self.assertNotEqual(started, "not-a-date")
+
+
+    def test_stuck_threshold_defaults_and_rejects_garbage(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OPENCODE_BOARD_STUCK_MINUTES", None)
+            self.assertEqual(board._stuck_after_minutes(), 90)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "abc"}):
+            self.assertEqual(board._stuck_after_minutes(), 90)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "-5"}):
+            self.assertGreaterEqual(board._stuck_after_minutes(), 1)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "30"}):
+            self.assertEqual(board._stuck_after_minutes(), 30)
+
+    def test_profile_env_value_strips_quotes_and_export(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            with open(os.path.join(home, ".env"), "w") as handle:
+                handle.write('HERMES_WEBHOOK_SECRET=stale\n')
+                handle.write('export HERMES_WEBHOOK_SECRET="abc123"\n')
+                handle.write("OTHER=1\n")
+            with patch.dict(os.environ, {"HERMES_HOME": home}, clear=False):
+                with patch.dict(os.environ, {}, clear=False):
+                    if "HERMES_WEBHOOK_SECRET" in os.environ:
+                        del os.environ["HERMES_WEBHOOK_SECRET"]
+                    self.assertEqual(board._profile_env_value("HERMES_WEBHOOK_SECRET"), "abc123")
+                    self.assertEqual(board._profile_env_value("MISSING_KEY"), "")
 
 
 if __name__ == "__main__":
