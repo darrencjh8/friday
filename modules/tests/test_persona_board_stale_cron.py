@@ -100,6 +100,8 @@ class PersonaBoardStaleCronTest(unittest.TestCase):
             "comes after it",
             "Never reply [SILENT] after a failed step.",
             "Reply exactly [SILENT] when nothing changes",
+            "remove status:in-progress and status:ready",
+            "remove status:in-progress when setting status:backlog",
         ):
             self.assertIn(required, prompt)
         positions = [prompt.index(marker) for marker in (
