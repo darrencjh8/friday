@@ -89,10 +89,16 @@ def _run(args, *, timeout=120, input_text=None, input_bytes=None, cwd=None):
     """Run one fixed executable without a shell; never return credential-bearing errors."""
     if input_text is not None and input_bytes is not None:
         raise ValueError("only one input type may be provided")
+    # A stale GH_TOKEN/GITHUB_TOKEN in the gateway env overrides the App login
+    # github-auth.sh maintains and cannot see repos the App can (friday-persona#44).
+    env = None
+    if args[:1] == ["gh"]:
+        env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     try:
         result = subprocess.run(
             args,
             cwd=cwd,
+            env=env,
             input=input_bytes if input_bytes is not None else input_text,
             text=input_bytes is None,
             capture_output=True,
