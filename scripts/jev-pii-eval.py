@@ -122,7 +122,7 @@ def build_candidates(repo, allowlist_path):
             entries = json.load(fh)["entries"]
     except Exception as e:
         raise EvalRefused(f"cannot read allowlist: {type(e).__name__}") from None
-    cache, seen = {}, set()
+    cache, seen_labelled, seen_discarded = {}, set(), set()
     for entry in entries:
         value, commit, file = entry.get("value", ""), entry.get("commit", ""), entry.get("file", "")
         if (commit, file) not in cache:
@@ -142,14 +142,15 @@ def build_candidates(repo, allowlist_path):
             occ = _occurrences(line, value)
             for span in weak:
                 key = (file, lineno, line, span[0], span[1], span[2])
-                if key in seen:
-                    continue
-                seen.add(key)
                 if any(span[0] < oe and os_ < span[1] for os_, oe in [(a, b) for a, b in occ]):
+                    if key in seen_labelled:
+                        continue
+                    seen_labelled.add(key)
                     labelled.append({"type": span[2], "labelled_real": False, "line": line,
                                      "file": file, "lineno": lineno, "span": span,
                                      "strong": strong, "sortkey": (span[2], value, line)})
-                else:
+                elif key not in seen_discarded:
+                    seen_discarded.add(key)
                     buckets["unlabelled_discarded"] += 1
     canary_cands = []
     for idx, c in enumerate(canaries(), 1):
@@ -227,6 +228,8 @@ def compute_metrics(per_type):
 
 
 def run_eval(key, expect_sha=None, max_calls=300, allowlist_path=None, repo=None):
+    if not 0 <= max_calls <= 300:
+        raise EvalRefused(f"max_calls out of range: {max_calls}")
     repo = repo or ROOT
     status = subprocess.run(["git", "-C", repo, "status", "--porcelain"],
                             capture_output=True, text=True).stdout.strip()
@@ -334,8 +337,13 @@ def main(argv=None):
         print("JEV_API_KEY not set")
         return 2
     try:
+        max_calls = int(opts.get("--max-calls", "300"))
+    except ValueError:
+        print("usage: jev-pii-eval.py [--expect-sha SHA] [--allowlist PATH] [--max-calls N]")
+        return 2
+    try:
         rep = run_eval(key, expect_sha=opts.get("--expect-sha"),
-                       max_calls=int(opts.get("--max-calls", "300")),
+                       max_calls=max_calls,
                        allowlist_path=opts.get("--allowlist"))
     except EvalRefused as e:
         print(f"eval refused: {e}")
