@@ -77,12 +77,24 @@ REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
 # answer in minutes. Override per cron with OPENCODE_BOARD_STUCK_MINUTES.
 DEFAULT_STUCK_AFTER_MINUTES = 90
 
+# An in-progress issue with no live session untouched this long is orphaned
+# and re-readied. The 24h default bounds retries to about one per day per
+# issue. Override per cron with OPENCODE_BOARD_ORPHAN_HOURS.
+DEFAULT_ORPHAN_AFTER_HOURS = 24
+
 
 def _stuck_after_minutes():
     try:
         return max(1, int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", "")))
     except (TypeError, ValueError):
         return DEFAULT_STUCK_AFTER_MINUTES
+
+
+def _orphan_after_hours():
+    try:
+        return max(1, int(os.environ.get("OPENCODE_BOARD_ORPHAN_HOURS", "")))
+    except (TypeError, ValueError):
+        return DEFAULT_ORPHAN_AFTER_HOURS
 
 # Webhook the bridge alerts through when a session sticks: the Hermes notify
 # route (same shape as expense-tracker's notify_user). Cron scrubs secrets
@@ -186,7 +198,7 @@ def gh(run, *args):
 
 def open_issues(run):
     out = gh(run, "issue", "list", "--repo", REPO, "--label", LABEL, "--state", "open",
-             "--json", "number,title,body,labels,author", "--limit", "50")
+             "--json", "number,title,body,labels,author,updatedAt", "--limit", "50")
     issues = []
     for issue in json.loads(out or "[]"):
         if isinstance(issue.get("number"), int):
@@ -196,12 +208,19 @@ def open_issues(run):
 
 
 def load_state():
+    """(state, readable): absent or valid dict reads readable; anything else
+    (unreadable, corrupt, non-dict JSON) reads unreadable, so the reaper sits
+    that run out instead of mistaking lost mappings for no live sessions."""
     try:
         with open(STATE_PATH, encoding="utf-8") as handle:
             data = json.load(handle)
-        return {str(k): v for k, v in data.items()} if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}, True
     except (OSError, ValueError):
-        return {}
+        return {}, False
+    if not isinstance(data, dict):
+        return {}, False
+    return {str(k): v for k, v in data.items()}, True
 
 
 def save_state(state):
@@ -410,6 +429,49 @@ def entry_age_minutes(entry, now):
         return None
 
 
+def _parse_instant(value):
+    text = str(value or "").strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=datetime.timezone.utc) if parsed.tzinfo is None else parsed
+
+
+# Standing states the reaper must never auto-ready: blocked work awaits a
+# human decision, and open-by-design issues stay open by design.
+ORPHAN_SKIP_LABELS = {"blocked", "needs-darren", "status:in-review", "open-by-design"}
+
+
+def orphan_numbers(issues, state, now, min_age_hours, handled=frozenset()):
+    """Numbers of orphaned in-progress issues to flip back to ready.
+
+    Orphan = board issue still in-progress, no session mapping, not handled
+    earlier this run (the in-memory snapshot predates this run's deliveries),
+    AGENTS-authored, none of the standing labels, and untouched for at least
+    min_age_hours. Unparseable updatedAt never reaps.
+    """
+    found = set()
+    for issue in issues:
+        number = issue.get("number")
+        labels = issue.get("labels") or set()
+        if not isinstance(number, int) or "status:in-progress" not in labels:
+            continue
+        if str(number) in state or number in handled:
+            continue
+        if labels & ORPHAN_SKIP_LABELS:
+            continue
+        if (issue.get("author") or {}).get("login") not in AGENTS:
+            continue
+        updated = _parse_instant(issue.get("updatedAt"))
+        if updated is None or (now - updated).total_seconds() < min_age_hours * 3600:
+            continue
+        found.add(number)
+    return found
+
+
 def relabel(run, number, add=(), remove=()):
     args = ["issue", "edit", str(number), "--repo", REPO]
     for name in add:
@@ -500,7 +562,10 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     token = mint()
     _GH_ENV = {**os.environ, "GH_TOKEN": token} if token else None
     persist = state is None
-    state = load_state() if persist else state
+    if persist:
+        state, state_readable = load_state()
+    else:
+        state_readable = True
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     migrated = False
     for number in list(state):
@@ -517,10 +582,12 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     # A ready issue with a mapping is stale (sends finish by moving off
     # ready): drop the mapping without reposting and let the sends loop
     # start a fresh session with the current body in this same run.
+    handled = set()
     for number, entry in sorted(state.items(), key=lambda kv: int(kv[0])):
         if number.isdigit() and int(number) in issues:
             if "status:ready" in issues[int(number)]["labels"]:
                 del state[number]
+                handled.add(int(number))
                 if persist:
                     save_state(state)
                 continue
@@ -528,6 +595,7 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
             if done:
                 line = deliver_reply(run, issues[int(number)], parse_reply(reply))
                 del state[number]
+                handled.add(int(number))
                 if persist:
                     save_state(state)
                 if line:
@@ -548,6 +616,22 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                     state[number] = entry
                     if persist:
                         save_state(state)
+
+    # Reap orphans: in-progress issues no live session owns (their session
+    # ended without a mapping, or delivery cleared one on an older run).
+    # Skipped when the state file was unreadable (lost mappings must not read
+    # as no live sessions) and for anything handled above this run, whose
+    # in-memory snapshot predates its delivery.
+    if state_readable:
+        for number in sorted(orphan_numbers(issues.values(), state,
+                                             datetime.datetime.now(datetime.timezone.utc),
+                                             _orphan_after_hours(), handled)):
+            relabel(run, number, add=["status:ready"], remove=["status:in-progress"])
+            gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+               f"Opencode bridge: recovered orphaned in-progress issue (no live session) "
+               f"back to ready.\n{MARKER}")
+            issues[number]["labels"].discard("status:in-progress")
+            issues[number]["labels"].add("status:ready")
 
     for number, issue in sorted(issues.items()):
         if "status:ready" not in issue["labels"]:
