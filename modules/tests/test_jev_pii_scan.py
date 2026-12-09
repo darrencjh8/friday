@@ -458,6 +458,29 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("jev-pii-scan.py diff", text)
         subprocess.run(["sh", "-n", path], check=True)
 
+    def test_malformed_jev_verdict_is_fail_open(self):
+        def bad(request, timeout=None):
+            body = {"answers": {"verdict": {"choice": "real_pii", "confidence": "high",
+                                            "probabilities": ["x"]}}}
+            return FakeResponse(json.dumps(body).encode())
+
+        urllib.request.urlopen = bad
+        try:
+            records, _o, _c = scan.scan_items(
+                [("f", "t.md", 1, f"mail {GMAIL} account ending 4242", None)], mode="raw", key="k")
+        finally:
+            urllib.request.urlopen = FakeJev()
+        self.assertTrue(any(r["tier"] == "strong" for r in records))
+        self.assertEqual([r for r in records if r["tier"] == "weak"], [])
+
+    def test_diff_context_line_numbers(self):
+        diff = ("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n"
+                "@@ -0,0 +1,5 @@\n ctx one\n ctx two\n+" + f"mail {GMAIL}\n"
+                " ctx three\n+" + f"mail {GMAIL}\n")
+        _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="")
+        lines = [r["line"] for r in records if r["tier"] == "strong"]
+        self.assertEqual(lines, [3, 5])
+
     def test_stdout_never_contains_canary(self):
         import contextlib
         out = io.StringIO()
