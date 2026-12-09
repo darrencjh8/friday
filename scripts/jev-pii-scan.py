@@ -332,13 +332,15 @@ def _loc(r):
 def _diff_items(text):
     items, path, lineno, in_hunk = [], None, 0, False
     for line in text.splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("diff --git "):
+            path, in_hunk = None, False
+        elif line.startswith("+++ b/") and not in_hunk:
             path = line[6:]
         elif line.startswith("@@ "):
             m = re.search(r"\+(\d+)", line)
             lineno = int(m.group(1)) if m else 0
             in_hunk = True
-        elif line.startswith("+") and not line.startswith("+++") and path:
+        elif line.startswith("+") and path:
             items.append((None, path, lineno, line[1:]))
             lineno += 1
         elif in_hunk and not line.startswith(("-", "\\")):
@@ -376,19 +378,20 @@ def history_records(key="", full=False, cwd=None):
     cmd += ["--", ".", ":!*package-lock.json", ":!scripts/pii-scan-allowlist.json"]
     out = subprocess.run(cmd, cwd=cwd or ROOT, capture_output=True, text=True,
                          errors="replace", check=True).stdout
-    items, commit, path, lineno, in_diff = [], None, None, 0, False
+    items, commit, path, lineno, in_diff, in_hunk = [], None, None, 0, False, False
     for line in out.split("\n"):
         if line.startswith("\x00"):
-            commit, path, in_diff = line[1:].strip(), None, False
+            commit, path, in_diff, in_hunk = line[1:].strip(), None, False, False
         elif line.startswith("diff --git "):
             in_diff = True
-            path = None
+            path, in_hunk = None, False
         elif not in_diff:
             if line.strip() and commit:
                 items.append((commit, None, 0, line))
-        elif line.startswith("+++ "):
+        elif line.startswith("+++ ") and not in_hunk:
             path = line[6:] if line.startswith("+++ b/") else None
         elif line.startswith("@@ "):
+            in_hunk = True
             m = re.search(r"\+(\d+)", line)
             lineno = int(m.group(1)) if m else 0
         elif line.startswith("+") and path:
@@ -478,7 +481,13 @@ def run_github(kind, oid, pr=None, key="", enforce=False, token=False):
                 payload = {"title": new_title, "body": new_body} if has_title else {"body": new_body}
                 _gh(["-X", "PATCH", patch_path], payload)
                 return {"action": "patch", "counts": counts}
-    existing = json.loads(_gh([comment_path + "?per_page=100"]) or "[]")
+    existing, page = [], 1
+    while page <= 20:  # ponytail: 2000-comment ceiling; raise if threads grow
+        batch = json.loads(_gh([f"{comment_path}?per_page=100&page={page}"]) or "[]")
+        existing.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
     bot_markers = [c for c in existing if isinstance(c, dict)
                    and ((c.get("user") or {}).get("login") == BOT_LOGIN)
                    and MARKER in (c.get("body") or "")]

@@ -20,4 +20,7 @@ elif git rev-parse --verify -q origin/main >/dev/null 2>&1; then
 else
     RANGE='HEAD'
 fi
-git diff --unified=0 "$RANGE" | "$PY" scripts/jev-pii-scan.py diff --mode block
+TMP=$(mktemp)
+trap 'rm -f "$TMP"' EXIT INT TERM
+git diff --unified=0 "$RANGE" > "$TMP"
+"$PY" scripts/jev-pii-scan.py diff --mode block < "$TMP"
