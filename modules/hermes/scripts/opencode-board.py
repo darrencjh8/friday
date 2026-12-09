@@ -15,6 +15,14 @@ no_agent cron (every 10 minutes) is the pipe:
   "Opencode reply: ..." (the "REPLY:" marker is dropped, the evidence above it
   is kept) and the issue is closed as status:done. An open-by-design issue
   only gets the comment.
+- An in-progress issue with no live mapping and new follow-up activity — the
+  withheld-reply rephrase notice, or a marker-free AGENTS comment after the
+  last handled comment — is re-picked in the same run, with those comments in
+  the session prompt (capped). Per-issue tracking lives under the reserved
+  "_followup" state key; at most 2 automatic re-pickups per withholding cycle,
+  then a stop comment until a human comments. The 24h orphan reaper stays as
+  the backstop, anchored on the tracking timestamp when present so a nudge
+  comment never pushes recovery out.
 
 Production values travel only in the opencode session prompt (the owner's
 laptop, over authenticated tailnet-local HTTP) and in the local bundle audit
@@ -81,6 +89,15 @@ DEFAULT_STUCK_AFTER_MINUTES = 90
 # and re-readied. The 24h default bounds retries to about one per day per
 # issue. Override per cron with OPENCODE_BOARD_ORPHAN_HOURS.
 DEFAULT_ORPHAN_AFTER_HOURS = 24
+
+# Follow-up re-pickup limits: at most this many automatic re-pickups per
+# withholding cycle, and the follow-up section of the prompt is the last few
+# comments up to a character cap (per comment and in total).
+MAX_REPICKUPS = 2
+FOLLOWUP_MAX_COMMENTS = 5
+FOLLOWUP_PER_COMMENT_MAX = 1200
+FOLLOWUP_MAX_CHARS = 6000
+WITHHELD_PREFIX = "Opencode reply withheld"
 
 
 def _stuck_after_minutes():
@@ -207,6 +224,56 @@ def open_issues(run):
     return issues
 
 
+def issue_comments(run, number):
+    """Issue comments via the REST API, oldest first, authors normalised.
+
+    REST bot logins are ``<slug>[bot]``; canonicalise to the AGENTS GraphQL
+    form ``app/<slug>`` so membership checks compare like with like.
+    ponytail: one page of 100 (oldest first); paginate and take the tail if
+    a board issue ever passes 100 comments.
+    """
+    out = gh(run, "api", f"repos/{REPO}/issues/{number}/comments?per_page=100")
+    try:
+        data = json.loads(out.strip() or "[]")
+    except ValueError:
+        return []
+    rows = []
+    for row in data if isinstance(data, list) else []:
+        if not isinstance(row, dict):
+            continue
+        login = str(((row.get("user") or {}).get("login") or ""))
+        if login.endswith("[bot]"):
+            login = "app/" + login[:-len("[bot]")]
+        cid = row.get("id")
+        rows.append({"id": cid if isinstance(cid, int) else None,
+                     "body": str(row.get("body") or ""), "author": login})
+    return rows
+
+
+def followup_comments(comments, seen):
+    """Comments after the last handled id that count as follow-up work.
+
+    A withheld notice qualifies only with its prefix, the bridge marker and
+    an author exactly in AGENTS — the format is public in this code, so a
+    prefix alone is forgeable. A marker-free AGENTS comment qualifies as a
+    human follow-up. Everything else (bridge chatter, strangers, other
+    bots) never does. ``seen=None`` (no tracking yet) takes the whole
+    fetched history, so issues stranded before tracking existed still play.
+    """
+    picked = []
+    for row in comments:
+        cid = row.get("id")
+        if isinstance(seen, int) and isinstance(cid, int) and cid <= seen:
+            continue
+        body = str(row.get("body") or "")
+        author = row.get("author") or ""
+        if body.startswith(WITHHELD_PREFIX) and MARKER in body and author in AGENTS:
+            picked.append(row)
+        elif author in AGENTS and MARKER not in body:
+            picked.append(row)
+    return picked
+
+
 def load_state():
     """(state, readable): absent or valid dict reads readable; anything else
     (unreadable, corrupt, non-dict JSON) reads unreadable, so the reaper sits
@@ -229,6 +296,33 @@ def save_state(state):
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(state, handle, indent=2)
     os.replace(tmp, STATE_PATH)
+
+
+FOLLOWUP_KEY = "_followup"
+
+
+def _tracking_get(state, number):
+    tracked = state.get(FOLLOWUP_KEY) if isinstance(state, dict) else None
+    entry = tracked.get(str(number)) if isinstance(tracked, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _tracking_set(state, number):
+    tracked = state.setdefault(FOLLOWUP_KEY, {})
+    if not isinstance(tracked, dict):
+        tracked = state[FOLLOWUP_KEY] = {}
+    entry = tracked.get(str(number))
+    if not isinstance(entry, dict):
+        entry = tracked[str(number)] = {}
+    return entry
+
+
+def _tracking_drop(state, number):
+    tracked = state.get(FOLLOWUP_KEY) if isinstance(state, dict) else None
+    if isinstance(tracked, dict):
+        tracked.pop(str(number), None)
+        if not tracked:
+            del state[FOLLOWUP_KEY]
 
 
 def pick_repo(body):
@@ -305,11 +399,19 @@ def build_bundle(names, fetch=None):
     return {"bundle": "withheld: over size cap"}
 
 
-def session_task(issue, bundle):
+def session_task(issue, bundle, followups=()):
     title = re.sub(r"\s+", " ", str(issue.get("title") or "")).strip()[:200]
     body = str(issue.get("body") or "").strip()
     task = f"friday-persona#{issue['number']}: {title}\n\n{body}"
     task += f"\n\nprod-data: {json.dumps(bundle, ensure_ascii=False)}"
+    if followups:
+        lines = []
+        for row in list(followups)[-FOLLOWUP_MAX_COMMENTS:]:
+            author = re.sub(r"\s+", " ", str(row.get("author") or "unknown")).strip()
+            text = str(row.get("body") or "").strip()[:FOLLOWUP_PER_COMMENT_MAX]
+            lines.append(f"- {author}: {text}")
+        section = "\n".join(lines)[:FOLLOWUP_MAX_CHARS]
+        task += f"\n\nFollow-up since the last session:\n{section}"
     if linked_pr(body):
         task += ("\n\nThis is a code-review task: verify the diff against the PR goal, "
                  "report findings with file, line and trigger, and finish with findings. "
@@ -453,7 +555,11 @@ def orphan_numbers(issues, state, now, min_age_hours, handled=frozenset()):
     Orphan = board issue still in-progress, no session mapping, not handled
     earlier this run (the in-memory snapshot predates this run's deliveries),
     AGENTS-authored, none of the standing labels, and untouched for at least
-    min_age_hours. Unparseable updatedAt never reaps.
+    min_age_hours. The age anchors on the tracking "last" delivery time when
+    the bridge recorded one, so a nudge comment (which moves updatedAt)
+    never pushes recovery out; issues with no tracking fall back to
+    updatedAt. Stopped (budget-exhausted) tracking is never reaped.
+    Unparseable anchor never reaps.
     """
     found = set()
     for issue in issues:
@@ -467,7 +573,11 @@ def orphan_numbers(issues, state, now, min_age_hours, handled=frozenset()):
             continue
         if (issue.get("author") or {}).get("login") not in AGENTS:
             continue
-        updated = _parse_instant(issue.get("updatedAt"))
+        track = _tracking_get(state, number) or {}
+        if track.get("stopped"):
+            continue
+        updated = _parse_instant(track.get("last")) if track.get("last") \
+            else _parse_instant(issue.get("updatedAt"))
         if updated is None or (now - updated).total_seconds() < min_age_hours * 3600:
             continue
         found.add(number)
@@ -571,6 +681,8 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     migrated = False
     for number in list(state):
+        if not str(number).isdigit():
+            continue  # reserved keys (e.g. "_followup") are not session entries
         entry = entry_of(state[number], now)
         if entry != state[number]:
             state[number] = entry
@@ -585,7 +697,8 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     # ready): drop the mapping without reposting and let the sends loop
     # start a fresh session with the current body in this same run.
     handled = set()
-    for number, entry in sorted(state.items(), key=lambda kv: int(kv[0])):
+    for number, entry in sorted(((k, v) for k, v in state.items() if str(k).isdigit()),
+                                key=lambda kv: int(kv[0])):
         if number.isdigit() and int(number) in issues:
             if "status:ready" in issues[int(number)]["labels"]:
                 del state[number]
@@ -598,6 +711,20 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                 line = deliver_reply(run, issues[int(number)], parse_reply(reply))
                 del state[number]
                 handled.add(int(number))
+                # Follow-up bookkeeping before the save below, so it is never
+                # lost when the run ends right after this delivery.
+                if line and "needs a rephrase" in line:
+                    track = _tracking_set(state, int(number))
+                    current = track.get("withholds")
+                    track["withholds"] = (current if isinstance(current, int) else 0) + 1
+                    track["last"] = now
+                    track.setdefault("seen", None)
+                elif line is None:
+                    _tracking_drop(state, int(number))
+                else:
+                    track = _tracking_get(state, int(number))
+                    if track is not None:
+                        track["last"] = now
                 if persist:
                     save_state(state)
                 if line:
@@ -618,6 +745,61 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                     state[number] = entry
                     if persist:
                         save_state(state)
+
+    # Re-pick follow-ups first: an in-progress issue with no live mapping and
+    # new follow-up activity (withheld notice, or a marker-free AGENTS
+    # comment since the last handled comment) goes straight back to the
+    # pickup loop below with those comments in its prompt, instead of
+    # waiting out the orphan timer. Budget: at most MAX_REPICKUPS automatic
+    # re-pickups per withholding cycle; past that, one stop comment and no
+    # auto-start (orphan reaper included) until a human comment resets it.
+    # Skipped when state was unreadable: an unknown mapping must never read
+    # as "no live session" here either.
+    pending = {}
+    if state_readable:
+        for number, issue in sorted(issues.items()):
+            if number in handled or str(number) in state:
+                continue
+            labels = issue["labels"]
+            if "status:in-progress" not in labels or labels & ORPHAN_SKIP_LABELS:
+                continue
+            if (issue.get("author") or {}).get("login") not in AGENTS:
+                continue
+            track = _tracking_get(state, number) or {}
+            seen = track.get("seen") if isinstance(track.get("seen"), int) else None
+            picked = followup_comments(issue_comments(run, number), seen)
+            if not picked:
+                continue
+            human = any(not str(row.get("body") or "").startswith(WITHHELD_PREFIX)
+                        for row in picked)
+            withholds = track.get("withholds") if isinstance(track.get("withholds"), int) else 0
+            ids = [row["id"] for row in picked if isinstance(row.get("id"), int)]
+            max_seen = max(ids) if ids else seen
+            if withholds > MAX_REPICKUPS and not human:
+                if not track.get("stopped"):
+                    track = _tracking_set(state, number)
+                    track["stopped"] = True
+                    track["seen"] = max_seen
+                    gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+                       "Opencode bridge: automatic retries stopped after repeated withheld "
+                       "replies. This needs the owner or Muse to edit the issue body, "
+                       f"then a human comment here re-arms it.\n{MARKER}")
+                    lines.append(f"Opencode stopped auto-retrying friday-persona#{number} "
+                                 "after repeated withheld replies")
+                    if persist:
+                        save_state(state)
+                handled.add(number)
+                continue
+            if track.get("stopped") and not human:
+                continue
+            pending[number] = {
+                "comments": picked,
+                "seen": max_seen,
+                "reset": bool(human and (track.get("stopped") or withholds > MAX_REPICKUPS)),
+            }
+            handled.add(number)
+            labels.discard("status:in-progress")
+            labels.add("status:ready")
 
     # Reap orphans: in-progress issues no live session owns (their session
     # ended without a mapping, or delivery cleared one on an older run).
@@ -658,11 +840,29 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
             bundle = build_bundle(pick_sources(issue.get("body")), fetch=fetch)
             save_bundle(number, bundle)
             state[str(number)] = {
-                "session": sessions.start(pick_repo(issue.get("body")),
-                                          session_task(issue, bundle)),
+                "session": sessions.start(
+                    pick_repo(issue.get("body")),
+                    session_task(issue, bundle,
+                                 followups=pending.get(number, {}).get("comments", ()))),
                 "started": now,
                 "alerted": False,
             }
+            # The session really started: now advance the follow-up cursor.
+            # A re-pickup that a human comment reset starts a fresh cycle; a
+            # deliberate manual ready start does the same when tracking exists.
+            if number in pending:
+                track = _tracking_set(state, number)
+                track["seen"] = pending[number]["seen"]
+                track["last"] = now
+                if pending[number]["reset"]:
+                    track["withholds"] = 0
+                    track["stopped"] = False
+            else:
+                track = _tracking_get(state, number)
+                if track is not None:
+                    track["withholds"] = 0
+                    track["stopped"] = False
+                    track["last"] = now
             if persist:
                 save_state(state)
             gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
