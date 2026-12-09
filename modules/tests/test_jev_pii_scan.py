@@ -448,6 +448,11 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("jev-pii-scan.py github", text)
         self.assertIn("concurrency:", text)
 
+    def test_pii_scan_jev_step_has_key(self):
+        text = open(os.path.join(ROOT, ".github/workflows/pii-scan.yml")).read()
+        seg = text.split("Scan for semantic PII", 1)[1].split("- name:", 1)[0]
+        self.assertIn("JEV_API_KEY: ${{ secrets.JEV_API_KEY }}", seg)
+
     def test_hook_wiring(self):
         path = os.path.join(ROOT, "scripts/hooks/pre-push")
         self.assertTrue(os.path.isfile(path))
