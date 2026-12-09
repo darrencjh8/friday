@@ -6,10 +6,12 @@ opencode session prompt (owner's laptop, authenticated); issue comments carry
 pointers and PII-gated replies, never raw values.
 """
 
+import datetime
 import importlib.util
 import io
 import json
 import os
+import re
 import types
 import unittest
 from contextlib import redirect_stdout
@@ -313,9 +315,8 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertEqual(len(gh.made("close")), 1)
 
     def test_stuck_session_alerts_once_with_metadata_only(self):
-        import datetime
         old = (datetime.datetime.now(datetime.timezone.utc)
-               - datetime.timedelta(minutes=200)).isoformat()
+            - datetime.timedelta(minutes=200)).isoformat()
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("", False)})
         state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
@@ -324,18 +325,20 @@ class OpencodeBoardTest(unittest.TestCase):
             board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
                        notify=notified.append)
         self.assertEqual(len(notified), 1)
-        self.assertIn("friday-persona#7", notified[0])
-        self.assertIn("ses_1", notified[0])
-        self.assertNotIn("prod-data", notified[0])
+        # Exact shape: metadata only. A reply mentioning the prod bundle
+        # would fail this match, so a leak cannot slip through a substring
+        # check.
+        self.assertRegex(notified[0],
+                         r"^Opencode session stuck on friday-persona#7: "
+                         r"session ses_1 started \d+ min ago with no reply\.$")
         self.assertTrue(state["7"]["alerted"])
         self.assertIn("friday-persona#7", out.getvalue())
         self.assertEqual(gh.made("comment"), [])
         self.assertEqual(gh.made("close"), [])
 
     def test_stuck_alert_does_not_repeat(self):
-        import datetime
         old = (datetime.datetime.now(datetime.timezone.utc)
-               - datetime.timedelta(minutes=200)).isoformat()
+            - datetime.timedelta(minutes=200)).isoformat()
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("", False)})
         state = {"7": {"session": "ses_1", "started": old, "alerted": True}}
@@ -346,9 +349,8 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertEqual(notified, [])
 
     def test_fresh_session_is_quiet(self):
-        import datetime
         recent = (datetime.datetime.now(datetime.timezone.utc)
-                  - datetime.timedelta(minutes=5)).isoformat()
+            - datetime.timedelta(minutes=5)).isoformat()
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("", False)})
         state = {"7": {"session": "ses_1", "started": recent, "alerted": False}}
@@ -375,9 +377,8 @@ class OpencodeBoardTest(unittest.TestCase):
     def test_done_session_needs_no_watch_alert(self):
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("all good", True)})
-        import datetime
         old = (datetime.datetime.now(datetime.timezone.utc)
-               - datetime.timedelta(minutes=200)).isoformat()
+            - datetime.timedelta(minutes=200)).isoformat()
         state = {"7": {"session": "ses_1", "started": old, "alerted": False}}
         notified = []
         with redirect_stdout(io.StringIO()):
@@ -385,6 +386,51 @@ class OpencodeBoardTest(unittest.TestCase):
                        notify=notified.append)
         self.assertEqual(notified, [])
         self.assertEqual(state, {})
+
+
+    def test_webhook_notify_posts_v2_signed_message(self):
+        calls = {}
+
+        class FakeResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            calls["url"] = request.full_url
+            calls["headers"] = dict(request.header_items())
+            calls["body"] = request.data
+            return FakeResponse()
+
+        with patch.dict(os.environ, {"NOTIFY_URL": "http://127.0.0.1:1/hook",
+                                     "HERMES_WEBHOOK_SECRET": "s3cret",
+                                     "HERMES_HOME": "/nonexistent",
+                                     "HOME": "/nonexistent"}):
+            with patch.object(board.urllib.request, "urlopen", fake_urlopen):
+                board.webhook_notify("hello")
+        lowered = {key.lower(): value for key, value in calls["headers"].items()}
+        self.assertEqual(calls["url"], "http://127.0.0.1:1/hook")
+        self.assertEqual(calls["body"], b'{"message": "hello"}')
+        self.assertIn("x-webhook-signature", lowered)
+        self.assertIn("x-webhook-timestamp", lowered)
+        self.assertIn("x-webhook-signature-v2", lowered)
+
+    def test_unparseable_started_is_reset_not_silent(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", False)})
+        state = {"7": {"session": "ses_1", "started": "not-a-date", "alerted": False}}
+        notified = []
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=notified.append)
+        self.assertEqual(notified, [])
+        started = state["7"]["started"]
+        datetime.datetime.fromisoformat(started)  # must be a valid timestamp now
+        self.assertNotEqual(started, "not-a-date")
 
 
 if __name__ == "__main__":

@@ -74,7 +74,14 @@ REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
 
 # A session with no reply this long is stuck, not slow: opencode sessions
 # answer in minutes. Override per cron with OPENCODE_BOARD_STUCK_MINUTES.
-STUCK_AFTER_MINUTES = int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", "90"))
+DEFAULT_STUCK_AFTER_MINUTES = 90
+
+
+def _stuck_after_minutes():
+    try:
+        return int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", ""))
+    except (TypeError, ValueError):
+        return DEFAULT_STUCK_AFTER_MINUTES
 
 # Webhook the bridge alerts through when a session sticks: the Hermes notify
 # route (same shape as expense-tracker's notify_user). Cron scrubs secrets
@@ -323,8 +330,14 @@ def _profile_env_value(key):
         home = os.environ.get("HERMES_HOME", "/opt/data")
         with open(os.path.join(home, ".env"), encoding="utf-8") as handle:
             for line in handle:
-                if line.startswith(key + "="):
-                    return line[len(key) + 1:].strip()
+                stripped = line.strip()
+                if stripped.startswith("export "):
+                    stripped = stripped[len("export "):].lstrip()
+                if stripped.startswith(key + "="):
+                    value = stripped[len(key) + 1:].strip()
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\'\"":
+                        value = value[1:-1]
+                    return value
     except OSError:
         pass
     return ""
@@ -337,13 +350,19 @@ def webhook_notify(text):
     HMAC-SHA256 over the raw body. Never fatal: the stdout Dots line is the
     fallback delivery, so a webhook failure only leaves a stderr note.
     """
-    url = os.environ.get("NOTIFY_URL", "http://127.0.0.1:8644/notify")
+    url = os.environ.get("NOTIFY_URL", "http://127.0.0.1:8644/webhooks/notify")
     body = json.dumps({"message": text}).encode()
     headers = {"Content-Type": "application/json"}
     secret = _profile_env_value("HERMES_WEBHOOK_SECRET")
     if secret:
+        # V1 stays alongside for older receivers; the gateway verifies V2
+        # (timestamp.body) and rejects body-only HMAC as replayable.
         headers["X-Webhook-Signature"] = hmac.new(
             secret.encode(), body, hashlib.sha256).hexdigest()
+        timestamp = headers["X-Webhook-Timestamp"] = str(
+            int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
+        headers["X-Webhook-Signature-V2"] = hmac.new(
+            secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
     try:
         request = urllib.request.Request(url, data=body, headers=headers)
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -363,8 +382,13 @@ def entry_of(value, now):
         entry = dict(value)
         entry.setdefault("started", now)
         entry.setdefault("alerted", False)
-        return entry
-    return {"session": value, "started": now, "alerted": False}
+    else:
+        entry = {"session": value, "started": now, "alerted": False}
+    try:
+        entry["started"] = datetime.datetime.fromisoformat(entry["started"]).isoformat()
+    except (ValueError, TypeError, AttributeError):
+        entry["started"] = now
+    return entry
 
 
 def entry_age_minutes(entry, now):
@@ -466,8 +490,14 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     persist = state is None
     state = load_state() if persist else state
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    migrated = False
     for number in list(state):
-        state[number] = entry_of(state[number], now)
+        entry = entry_of(state[number], now)
+        if entry != state[number]:
+            state[number] = entry
+            migrated = True
+    if persist and migrated:
+        save_state(state)
     issues = {issue["number"]: issue for issue in open_issues(run)}
     lines = []
 
@@ -495,7 +525,7 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                 # (metadata only, never values), then stay quiet — the next
                 # deliberate re-ready starts fresh.
                 age = entry_age_minutes(entry, now)
-                if (age is not None and age > STUCK_AFTER_MINUTES
+                if (age is not None and age > _stuck_after_minutes()
                         and not entry.get("alerted")):
                     text = (f"Opencode session stuck on friday-persona#{number}: "
                             f"session {entry['session']} started "
