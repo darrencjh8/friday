@@ -533,6 +533,20 @@ class JevPiiScanTest(unittest.TestCase):
     def test_diff_mode_flag_without_value_is_usage_error(self):
         self.assertEqual(scan.main(["diff", "--mode"]), 2)
 
+    def test_uppercase_tailnet_detected_and_masked(self):
+        upper = TAILNET.upper()
+        _s, weak = scan.candidates_for_line(f"ssh {upper}")
+        self.assertIn("tailnet-host", {w[2] for w in weak})
+        line = f"ssh {upper} account ending 4242 JEVREAL"
+        scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
+        states = [c.get("state", "") for c in FakeJev.calls]
+        for st in states:
+            self.assertNotIn(upper, st)
+
+    def test_diff_invalid_mode_value_usage_error(self):
+        self.assertEqual(scan.main(["diff", "--mode", "blok"]), 2)
+        self.assertEqual(scan.main(["diff", "--mode", "BLOCK"]), 2)
+
     def test_stdout_never_contains_canary(self):
         import contextlib
         out = io.StringIO()
