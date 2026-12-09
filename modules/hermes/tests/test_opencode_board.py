@@ -25,9 +25,26 @@ spec.loader.exec_module(board)
 
 
 def issue(number, labels=("agent:opencode", "status:ready"), author="app/friday-claude",
-          body="Do it.", title="Task"):
-    return {"number": number, "title": title, "body": body, "author": {"login": author},
-            "labels": [{"name": name} for name in labels]}
+          body="Do it.", title="Task", updated_at=None):
+    got = {"number": number, "title": title, "body": body, "author": {"login": author},
+           "labels": [{"name": name} for name in labels]}
+    if updated_at is not None:
+        got["updatedAt"] = updated_at
+    return got
+
+
+def hours_ago(hours, suffix="Z"):
+    when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    text = when.isoformat()
+    return text.replace("+00:00", suffix) if suffix else text
+
+
+def orphan_issue(number, labels=("agent:opencode", "status:in-progress"),
+                 updated_at=None, author="app/friday-claude"):
+    got = {"number": number, "labels": set(labels), "author": {"login": author}}
+    if updated_at is not None:
+        got["updatedAt"] = updated_at
+    return got
 
 
 class FakeGh:
@@ -462,6 +479,106 @@ class OpencodeBoardTest(unittest.TestCase):
             self.assertGreaterEqual(board._stuck_after_minutes(), 1)
         with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "30"}):
             self.assertEqual(board._stuck_after_minutes(), 30)
+
+    def test_orphan_numbers_selects_only_stale_unmapped_unblocked(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        stale = hours_ago(48)
+        good = orphan_issue(1, updated_at=stale)
+        fresh = orphan_issue(2, updated_at=hours_ago(1))
+        mapped = orphan_issue(3, updated_at=stale)
+        handled = orphan_issue(4, updated_at=stale)
+        blocked = orphan_issue(5, labels=("agent:opencode", "status:in-progress", "blocked"),
+                               updated_at=stale)
+        needs = orphan_issue(6, labels=("agent:opencode", "status:in-progress", "needs-darren"),
+                             updated_at=stale)
+        in_review = orphan_issue(7, labels=("agent:opencode", "status:in-progress",
+                                            "status:in-review"), updated_at=stale)
+        open_by_design = orphan_issue(8, labels=("agent:opencode", "status:in-progress",
+                                                 "open-by-design"), updated_at=stale)
+        ready = orphan_issue(9, labels=("agent:opencode", "status:ready"), updated_at=stale)
+        stranger = orphan_issue(10, updated_at=stale, author="stranger")
+        garbage = orphan_issue(11, updated_at="not-a-date")
+        missing = orphan_issue(12)
+        got = board.orphan_numbers(
+            [good, fresh, mapped, handled, blocked, needs, in_review, open_by_design,
+             ready, stranger, garbage, missing],
+            {"3": {"session": "ses_1"}}, now, 24, handled={4})
+        self.assertEqual(got, {1})
+
+    def test_orphan_numbers_timestamp_edges(self):
+        now = datetime.datetime(2026, 12, 9, 12, 0, tzinfo=datetime.timezone.utc)
+        stale_z = orphan_issue(1, updated_at="2026-12-07T12:00:00Z")
+        exact = orphan_issue(2, updated_at="2026-12-08T12:00:00+00:00")
+        under = orphan_issue(3, updated_at="2026-12-08T12:01:00+00:00")
+        naive = orphan_issue(4, updated_at="2026-12-07T12:00:00")
+        got = board.orphan_numbers([stale_z, exact, under, naive], {}, now, 24)
+        self.assertEqual(got, {1, 2, 4})
+
+    def test_orphan_after_hours_env_fallback(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OPENCODE_BOARD_ORPHAN_HOURS", None)
+            self.assertEqual(board._orphan_after_hours(), 24)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "abc"}):
+            self.assertEqual(board._orphan_after_hours(), 24)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "0"}):
+            self.assertEqual(board._orphan_after_hours(), 1)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "-5"}):
+            self.assertEqual(board._orphan_after_hours(), 1)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "48"}):
+            self.assertEqual(board._orphan_after_hours(), 48)
+
+    def test_main_reaps_orphan_and_starts_session_same_run(self):
+        gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"),
+                           updated_at=hours_ago(48))])
+        sessions = FakeSessions()
+        run(gh, sessions)
+        self.assertTrue(any("status:ready" in argv for argv in gh.made("edit")))
+        self.assertTrue(any("recovered orphaned" in argv[-1] for argv in gh.made("comment")))
+        self.assertEqual(len(sessions.started), 1)
+
+    def test_main_does_not_reap_issue_delivered_this_run(self):
+        for reply, marker in (("shipped it", "status:done"),
+                              ("BLOCKED: waiting on creds", "needs-darren")):
+            gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"),
+                               updated_at=hours_ago(48))])
+            sessions = FakeSessions({"ses_1": (reply, True)})
+            state = {"7": {"session": "ses_1",
+                           "started": hours_ago(48).replace("Z", "+00:00"),
+                           "alerted": False}}
+            run(gh, sessions, files=state)
+            self.assertEqual(sessions.started, [])
+            self.assertFalse(any("status:ready" in argv for argv in gh.made("edit")), reply)
+            self.assertTrue(any(marker in argv for argv in gh.made("edit")), reply)
+
+    def test_load_state_absent_corrupt_and_nondict(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "sessions.json")
+            with patch.object(board, "STATE_PATH", path):
+                self.assertEqual(board.load_state(), ({}, True))
+                Path(path).write_text("not json", encoding="utf-8")
+                self.assertEqual(board.load_state(), ({}, False))
+                Path(path).write_text("[]", encoding="utf-8")
+                self.assertEqual(board.load_state(), ({}, False))
+                Path(path).write_text('{"7": {"session": "ses_1"}}', encoding="utf-8")
+                state, readable = board.load_state()
+                self.assertTrue(readable)
+                self.assertEqual(state["7"]["session"], "ses_1")
+
+    def test_main_corrupt_state_does_not_reap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "sessions.json")
+            Path(path).write_text("not json", encoding="utf-8")
+            gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"),
+                               updated_at=hours_ago(48))])
+            sessions = FakeSessions()
+            with patch.object(board, "STATE_PATH", path):
+                with redirect_stdout(io.StringIO()):
+                    board.main(run=gh, sessions=sessions, state=None, mint=lambda: None)
+            self.assertEqual(sessions.started, [])
+            self.assertFalse(any("status:ready" in argv for argv in gh.made("edit")))
+            self.assertEqual(gh.made("comment"), [])
 
     def test_profile_env_value_strips_quotes_and_export(self):
         import tempfile
