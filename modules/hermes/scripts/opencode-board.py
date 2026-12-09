@@ -79,7 +79,7 @@ DEFAULT_STUCK_AFTER_MINUTES = 90
 
 def _stuck_after_minutes():
     try:
-        return int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", ""))
+        return max(1, int(os.environ.get("OPENCODE_BOARD_STUCK_MINUTES", "")))
     except (TypeError, ValueError):
         return DEFAULT_STUCK_AFTER_MINUTES
 
@@ -326,6 +326,9 @@ def already_reviewed(head, reviews):
 def _profile_env_value(key):
     if os.environ.get(key):
         return os.environ[key]
+    # Last match wins (shell convention for duplicate assignments), matching
+    # opencode-bot-token.sh which reads the same file with tail -1.
+    found = None
     try:
         home = os.environ.get("HERMES_HOME", "/opt/data")
         with open(os.path.join(home, ".env"), encoding="utf-8") as handle:
@@ -337,10 +340,10 @@ def _profile_env_value(key):
                     value = stripped[len(key) + 1:].strip()
                     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\'\"":
                         value = value[1:-1]
-                    return value
+                    found = value
     except OSError:
         pass
-    return ""
+    return found or ""
 
 
 def webhook_notify(text):

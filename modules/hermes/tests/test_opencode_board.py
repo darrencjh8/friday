@@ -433,5 +433,31 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertNotEqual(started, "not-a-date")
 
 
+    def test_stuck_threshold_defaults_and_rejects_garbage(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OPENCODE_BOARD_STUCK_MINUTES", None)
+            self.assertEqual(board._stuck_after_minutes(), 90)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "abc"}):
+            self.assertEqual(board._stuck_after_minutes(), 90)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "-5"}):
+            self.assertGreaterEqual(board._stuck_after_minutes(), 1)
+        with patch.dict(os.environ, {"OPENCODE_BOARD_STUCK_MINUTES": "30"}):
+            self.assertEqual(board._stuck_after_minutes(), 30)
+
+    def test_profile_env_value_strips_quotes_and_export(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            with open(os.path.join(home, ".env"), "w") as handle:
+                handle.write('HERMES_WEBHOOK_SECRET=stale\n')
+                handle.write('export HERMES_WEBHOOK_SECRET="abc123"\n')
+                handle.write("OTHER=1\n")
+            with patch.dict(os.environ, {"HERMES_HOME": home}, clear=False):
+                with patch.dict(os.environ, {}, clear=False):
+                    if "HERMES_WEBHOOK_SECRET" in os.environ:
+                        del os.environ["HERMES_WEBHOOK_SECRET"]
+                    self.assertEqual(board._profile_env_value("HERMES_WEBHOOK_SECRET"), "abc123")
+                    self.assertEqual(board._profile_env_value("MISSING_KEY"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
