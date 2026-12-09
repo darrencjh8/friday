@@ -440,6 +440,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("python3 .tools/scripts/jev-pii-scan.py diff", job)
         self.assertIn("git -C .pr diff", job)
         self.assertIn("set -o pipefail", job)
+        self.assertIn("quotepath=off", job)
 
     def test_text_scan_workflow_wiring(self):
         path = os.path.join(ROOT, ".github/workflows/pii-text-scan.yml")
@@ -463,6 +464,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("check-no-pii.py", text)
         self.assertIn("jev-pii-scan.py diff", text)
         self.assertIn("mktemp", text)
+        self.assertIn("quotepath=off", text)
         subprocess.run(["sh", "-n", path], check=True)
 
     def test_malformed_jev_verdict_is_fail_open(self):
@@ -516,6 +518,20 @@ class JevPiiScanTest(unittest.TestCase):
         result = scan.run_github(kind="issue", oid=7, pr=None, key="k", enforce=False, token=True)
         self.assertEqual(result["action"], "none")
         self.assertTrue(any("DELETE" in c[0] for c in calls))
+
+    def test_quoted_path_diff_scanned(self):
+        diff = ('diff --git a/x b/x\n--- a/x\n+++ "b/caf\\303\\251.txt"\n'
+                "@@ -0,0 +1 @@\n+" + f"mail {GMAIL}\n")
+        _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="")
+        self.assertTrue(any(r["tier"] == "strong" for r in records))
+
+    def test_long_line_candidate_found(self):
+        line = ("x " * 10005) + f"mail {GMAIL}"
+        records, _o, _c = scan.scan_items([(None, "t.md", 1, line, None)], mode="raw", key="")
+        self.assertTrue(any(r["tier"] == "strong" for r in records))
+
+    def test_diff_mode_flag_without_value_is_usage_error(self):
+        self.assertEqual(scan.main(["diff", "--mode"]), 2)
 
     def test_stdout_never_contains_canary(self):
         import contextlib
