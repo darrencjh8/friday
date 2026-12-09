@@ -184,6 +184,7 @@ def _cron_health(args):
         findings.append(_cron_finding("scheduler", "cron-scheduler", "ticker_stale", f"ticker heartbeat is {int(heartbeat_age)} seconds old", now))
 
     latest = {}
+    oldest_claimed = None
     try:
         db_path = _CRON_ROOT / "executions.db"
         with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5) as db:
@@ -193,6 +194,9 @@ def _cron_health(args):
             )
             for row in rows:
                 latest.setdefault(row[0], row)
+                claimed = _parse_time(row[2])
+                if claimed and (oldest_claimed is None or claimed < oldest_claimed):
+                    oldest_claimed = claimed
     except (OSError, sqlite3.Error):
         return {"status": "health_check_failed", "detail": "cron execution history is missing or unreadable"}
 
@@ -207,7 +211,16 @@ def _cron_health(args):
             if next_run and next_run < now - dt.timedelta(seconds=_CRON_STALE_TICKER_SECONDS):
                 findings.append(_cron_finding(job_id, job_name, "invocation_missing", "scheduled invocation has no execution record", now, schedule=job.get("schedule")))
             elif job.get("last_status") not in (None, *_CRON_SUCCESS_STATUSES):
-                findings.append(_cron_finding(job_id, job_name, "execution_failed", "job metadata reports a non-success status without a matching execution record", now, schedule=job.get("schedule")))
+                # The ledger keeps only the newest 1000 terminal rows across all jobs,
+                # so a sparse job's row is pruned within days of its run. A last run
+                # older than the oldest retained claim explains the absence; report
+                # the metadata status like the row-present path below instead of
+                # claiming a record that should exist is missing.
+                last_run = _parse_time(job.get("last_run_at"))
+                if last_run and oldest_claimed and last_run < oldest_claimed:
+                    findings.append(_cron_finding(job_id, job_name, "metadata_failed", f"job metadata reports status {job['last_status']}", now, schedule=job.get("schedule")))
+                else:
+                    findings.append(_cron_finding(job_id, job_name, "execution_failed", "job metadata reports a non-success status without a matching execution record", now, schedule=job.get("schedule")))
             continue
         status, claimed_at, finished_at, error, delivery, scheduled = row[1:]
         claimed = _parse_time(claimed_at)

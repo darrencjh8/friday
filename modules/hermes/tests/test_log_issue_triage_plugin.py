@@ -247,6 +247,60 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         second = triage._cron_finding("scheduler", "cron-scheduler", "ticker_stale", "ticker heartbeat is 900 seconds old", observed + dt.timedelta(minutes=10))
         self.assertEqual(first["finding_id"], second["finding_id"])
 
+    def test_cron_health_pruned_row_reports_metadata_not_missing_record(self):
+        # Upstream prunes executions.db to the newest 1000 terminal rows across all
+        # jobs, so a weekly job's row is gone within days. Absence then proves
+        # pruning, not a missing record: report the metadata status instead.
+        now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-weekly", "name": "weekly-job", "enabled": True,
+                "schedule": {"kind": "cron", "expr": "30 2 * * 0"},
+                "last_status": "error", "last_run_at": "2026-10-04T18:31:00+00:00",
+                "next_run_at": "2026-10-11T18:30:00+00:00",
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                "job-other", "completed", "2026-10-07T00:53:00+00:00", "2026-10-07T00:54:00+00:00",
+                None, "delivered", "2026-10-07T00:53:00+00:00",
+            ))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now):
+                result = triage._cron_health({})
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "metadata_failed")
+        self.assertIn("error", result["findings"][0]["detail"])
+
+    def test_cron_health_missing_row_within_ledger_horizon_is_execution_failed(self):
+        now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-weekly", "name": "weekly-job", "enabled": True,
+                "schedule": {"kind": "cron", "expr": "30 2 * * 0"},
+                "last_status": "error", "last_run_at": "2026-10-08T18:31:00+00:00",
+                "next_run_at": "2026-10-11T18:30:00+00:00",
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                "job-other", "completed", "2026-10-07T00:53:00+00:00", "2026-10-07T00:54:00+00:00",
+                None, "delivered", "2026-10-07T00:53:00+00:00",
+            ))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now):
+                result = triage._cron_health({})
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "execution_failed")
+
     def test_cron_health_returns_all_findings(self):
         now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
