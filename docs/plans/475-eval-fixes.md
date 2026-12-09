@@ -87,6 +87,17 @@ fake allowlist + FakeJev: reconstruction, buckets, cap, no values in
 stdout). Neighbouring suites stay green (test_issue_205,
 test-check-no-pii, test_pii_allowlist, test-pii-scan-alert).
 
+## Truth-up (hallucination prevention, added 2026-12-10)
+
+- scripts/.pii-patterns.local.json does not exist on any reachable
+  machine (owner-confirmed; searched prod via ssh friday, this host,
+  owner PC). Local name/short-suffix verification is currently dead
+  everywhere; check-no-pii PASS must never be reported as full
+  verification. Sharpen the NOTE wording in check-no-pii.py main()
+  to say names/short suffixes are NOT VERIFIED (absent local file),
+  not merely "not checked", and add the same status line to the
+  module docstring. No behaviour change beyond wording.
+
 ## Exclusions
 
 No JEV_PII_ENFORCE promotion, no --mode changes, no ruleset changes,
