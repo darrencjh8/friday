@@ -278,6 +278,30 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("Opencode approved at " + "a" * 40, comment)
         self.assertIn("status:done", gh.made("edit")[0])
 
+    def test_empty_reply_stays_open(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("", True)})
+        state = {"7": {"session": "ses_1", "started": "2026-12-08T00:00:00+00:00", "alerted": False}}
+        with redirect_stdout(io.StringIO()) as out:
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=lambda text: None)
+        self.assertEqual(state, {})
+        body = gh.made("comment")[0][-1]
+        self.assertIn("empty", body)
+        self.assertEqual(gh.made("close"), [])
+        self.assertEqual([e for e in gh.made("edit") if "status:done" in e], [])
+        self.assertIn("friday-persona#7", out.getvalue())
+
+    def test_whitespace_only_reply_stays_open(self):
+        gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
+        sessions = FakeSessions({"ses_1": ("  \n  ", True)})
+        state = {"7": {"session": "ses_1", "started": "2026-12-08T00:00:00+00:00", "alerted": False}}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None,
+                       notify=lambda text: None)
+        self.assertEqual(state, {})
+        self.assertEqual(gh.made("close"), [])
+
     def test_approval_line_dropped_without_linked_pr(self):
         gh = FakeGh([issue(9, labels=("agent:opencode", "status:in-progress"))])
         sessions = FakeSessions({"ses_1": ("fine\nOpencode approved at " + "b" * 40, True)})

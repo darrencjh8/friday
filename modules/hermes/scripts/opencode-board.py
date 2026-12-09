@@ -116,7 +116,8 @@ FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
           "read the shared llm-wiki at "
           "/home/darren/workspace/claude/hermes-wiki — start at index.md, "
           "then the pages your task touches — and build on what it records; "
-          "cite the pages you used. When finished, end "
+          "cite the pages you used. When finished, reply with completed work "
+          "only — never with just a plan — ending "
           "with a line starting \"REPLY:\" followed by the short result "
           "summary for the board. If you are blocked with no way forward, end "
           "with a line starting \"BLOCKED:\" followed by what you need instead "
@@ -414,6 +415,14 @@ def deliver_reply(run, issue, reply):
            f"Opencode reply withheld (personal-information gate: {', '.join(hits)}). "
            f"Rephrase without personal details and end with a REPLY: line.{dropped}\n{MARKER}")
         return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
+    if not (reply or "").strip():
+        # A finished session with nothing to say is not a done deal: keep
+        # the issue open exactly as it is (no done, no close) and let the
+        # next deliberate re-ready start fresh. Closing here is what fuelled
+        # the #151 close-reopen loop on empty relays.
+        gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
+           f"Opencode reply: empty — the session finished with no REPLY: line and no text.{dropped}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
+        return f"Opencode reply on friday-persona#{number} was empty; needs a fresh attempt"
     text = reply or "(The opencode session finished without a REPLY: line.)"
     if BLOCKED_RE.search(reply or ""):
         # A blocked session stays open: the owner (or the next handoff) must
