@@ -138,6 +138,22 @@ it("aborts sync-all without flex, updates, or push when pull fails", async () =>
     expect(bridge.push).not.toHaveBeenCalled();
 }, 20000);
 
+it("syncs a loan source list with more than three accounts", async () => {
+    const targets = defaultTargets().map((item) => item.key === "loans_primary"
+        ? { ...item, actual_account_ids: ["a", "b", "c", "d"] }
+        : item);
+    const { registry } = setup({
+        targets,
+        balances: { a: -200, b: -150, c: 25, d: -100 },
+        accounts: [
+            { id: "a", offbudget: true }, { id: "b", offbudget: true },
+            { id: "c", offbudget: true }, { id: "d", offbudget: true },
+        ],
+    });
+    const result = await registry._computeSyncAll();
+    expect(target(result)).toMatchObject({ amount: -4.25, status: "updated", delta: -1 });
+}, 20000);
+
 it("sanitizes bridge errors before returning target results", async () => {
     const { registry } = setup({ failUpdateAccount: "pp-emergency" });
     const result = await registry._computeSyncAll();
@@ -162,6 +178,9 @@ it.each([
     ["duplicate non-loan destinations", defaultTargets().map((item) => item.key === "warchest_primary" ? { ...item, portfolio_account_id: "pp-emergency" } : item)],
     ["an unknown metric", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, metric: "unexpected_total" } : item)],
     ["an empty loan source list", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: [] } : item)],
+    ["duplicate loan source ids", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", "a", "c", "d"] } : item)],
+    ["a non-string loan source id", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", 123, "c", "d"] } : item)],
+    ["an empty loan source id", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", "", "c", "d"] } : item)],
     ["a secondary-budget loan mapping", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, budget: "secondary" } : item)],
 ])("fails closed when sync mapping has %s", async (_label, targets) => {
     const { registry, bridge } = setup({ targets });
