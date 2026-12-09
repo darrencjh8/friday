@@ -78,6 +78,8 @@ jobs:
             - name: Scan for semantic PII
               id: jev
               continue-on-error: true
+              env:
+                  JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
               run: |
                   touch "$RUNNER_TEMP/jev.jsonl"
                   python3 scripts/jev-pii-scan.py history > "$RUNNER_TEMP/jev.jsonl" 2> /dev/null
