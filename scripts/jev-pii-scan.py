@@ -191,6 +191,21 @@ def _mask_digits(text):
     return re.sub(r"[0-9]+", lambda m: f"<{len(m.group())}d>", text)
 
 
+AT_TOKEN_RE = re.compile(r"\S+@\S+")
+CAPS_RUN_RE = re.compile(r"(?<![A-Z])[A-Z]{2,}[A-Z0-9]*")
+
+
+def _mask_plain(text):
+    """Diff-mode plain-segment masking: digits, @-tokens, lone caps runs."""
+    text = _mask_digits(text)
+    text = AT_TOKEN_RE.sub(lambda m: f"<at:{len(m.group())}>", text)
+
+    def caps(m):
+        return m.group() if m.group() in TECH_WORDS else f"<caps:{len(m.group())}>"
+
+    return CAPS_RUN_RE.sub(caps, text)
+
+
 def build_snippet(line, own, strong, weak_all, mode="raw"):
     s, e, own_type = own
     if e - s > SNIPPET_MAX:
@@ -232,11 +247,11 @@ def build_snippet(line, own, strong, weak_all, mode="raw"):
     parts, cursor = [], w_s
     for a, b, repl, _own in merged:
         plain = line[cursor:a]
-        parts.append(_mask_digits(plain) if mode == "diff" else plain)
+        parts.append(_mask_plain(plain) if mode == "diff" else plain)
         parts.append(repl)
         cursor = b
     tail = line[cursor:w_e]
-    parts.append(_mask_digits(tail) if mode == "diff" else tail)
+    parts.append(_mask_plain(tail) if mode == "diff" else tail)
     return "".join(parts)
 
 
@@ -250,12 +265,16 @@ def jev_verdict(state, key):
             v = json.load(resp)["answers"]["verdict"]
         if not isinstance(v, dict):
             return None
-        probs = sorted((float(p) for p in (v.get("probabilities") or {}).values()), reverse=True)
+        pmap = {k: float(x) for k, x in (v.get("probabilities") or {}).items()}
         conf = float(v.get("confidence") or 0)
     except Exception:
         return None
-    margin = (probs[0] - probs[1]) if len(probs) > 1 else 0.0
-    return {"choice": v.get("choice"), "confidence": conf, "margin": margin}
+    choice = v.get("choice")
+    if choice not in pmap:
+        margin = -1.0
+    else:
+        margin = pmap[choice] - max((p for k, p in pmap.items() if k != choice), default=0.0)
+    return {"choice": choice, "confidence": conf, "margin": margin}
 
 
 def is_confident_real(v):
@@ -328,6 +347,9 @@ def _loc(r):
 
 
 # ---- diff mode ----------------------------------------------------------------
+DIFF_GIT_RE = re.compile(r'^diff --git (?:a/\S+|"a/(?:\\.|[^"])*") (?:b/\S+|"b/(?:\\.|[^"])*")$')
+
+
 def _unquote_path(p):
     """Decode a git diff header path, quoted or not (core.quotepath)."""
     p = p.strip()
@@ -393,7 +415,7 @@ def history_records(key="", full=False, cwd=None):
     for line in out.split("\n"):
         if line.startswith("\x00"):
             commit, path, in_diff, in_hunk = line[1:].strip(), None, False, False
-        elif line.startswith("diff --git "):
+        elif DIFF_GIT_RE.match(line):
             in_diff = True
             path, in_hunk = None, False
         elif not in_diff:

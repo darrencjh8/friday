@@ -264,6 +264,13 @@ if LOCAL:
         [f"Contact: {F['own employer email']}"],
         ["own employer email"])
 
+if LOCAL is None:
+    _note = subprocess.run([sys.executable, GATE], capture_output=True, text=True)
+    if "NOT VERIFIED" not in _note.stderr:
+        failures.append("absent-local-file NOTE must say NOT VERIFIED on stderr")
+    if "NOT VERIFIED" in _note.stdout:
+        failures.append("absent-local-file NOTE must not be on stdout")
+
 print()
 if failures:
     print(f"GATE SELF-TEST FAILED — {len(failures)} problem(s):")

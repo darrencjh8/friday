@@ -31,7 +31,7 @@ SGPHONE = "+65 " + "8123 4567"
 NRIC = "S" + "1234567" + "A"
 CAPSNAME = "CANARY" + " PERSON"
 TAILNET = "canaryhost" + ".tailnet.ts.net"
-SUFFIX_LINE = "payment from account ending 4242 balance SGD 1,234.56 JEVREAL"
+SUFFIX_LINE = "payment from account ending 4242 balance SGD 1,234.56 jevreal"
 
 
 def load_scan():
@@ -55,7 +55,7 @@ class FakeResponse(io.BytesIO):
 
 
 class FakeJev:
-    """Marker-driven: JEVREAL -> real, JEVFP -> false_positive, else uncertain."""
+    """Marker-driven: jevreal -> real, jevfp -> false_positive, else uncertain."""
 
     calls = []
     error = None
@@ -66,9 +66,9 @@ class FakeJev:
         if FakeJev.error is not None:
             raise FakeJev.error
         state = payload.get("state", "")
-        if "JEVREAL" in state:
+        if "jevreal" in state:
             choice, conf, probs = "real_pii", 0.97, {"real_pii": 0.97, "false_positive": 0.02, "uncertain": 0.01}
-        elif "JEVFP" in state:
+        elif "jevfp" in state:
             choice, conf, probs = "false_positive", 0.97, {"false_positive": 0.97, "real_pii": 0.02, "uncertain": 0.01}
         else:
             choice, conf, probs = "uncertain", 0.5, {"real_pii": 0.34, "false_positive": 0.33, "uncertain": 0.33}
@@ -143,7 +143,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertTrue(any(r["tier"] == "weak" and r["verdict"] == "real_pii" for r in records))
 
     def test_false_positive_weak_suppressed(self):
-        line = SUFFIX_LINE.replace("JEVREAL", "JEVFP")
+        line = SUFFIX_LINE.replace("jevreal", "jevfp")
         records, _o, counts = scan.scan_items([("f.txt", "t.md", 3, line, None)], mode="raw", key="k")
         self.assertEqual([r for r in records if r["tier"] == "weak"], [])
         self.assertGreaterEqual(counts.get("jev_false_positive", 0), 1)
@@ -155,7 +155,7 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertTrue(any(r["tier"] == "strong" for r in records))
 
     def test_no_strong_span_in_jev_state(self):
-        scan.scan_items([("f.txt", "t.md", 1, f"mail {GMAIL} account ending 4242 JEVREAL", None)],
+        scan.scan_items([("f.txt", "t.md", 1, f"mail {GMAIL} account ending 4242 jevreal", None)],
                         mode="raw", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
         self.assertTrue(states)
@@ -164,13 +164,13 @@ class JevPiiScanTest(unittest.TestCase):
             self.assertIn("strong-redacted", st)
 
     def test_late_line_candidate_in_raw_snippet(self):
-        line = ("x " * 260) + "account ending 4242 JEVREAL"
+        line = ("x " * 260) + "account ending 4242 jevreal"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="raw", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
         self.assertTrue(any("4242" in st for st in states), states)
 
     def test_diff_mode_masks_all_weak_canaries(self):
-        line = f"payee {CAPSNAME} via {TAILNET} account ending 4242 JEVREAL"
+        line = f"payee {CAPSNAME} via {TAILNET} account ending 4242 jevreal"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
         self.assertTrue(states)
@@ -180,14 +180,14 @@ class JevPiiScanTest(unittest.TestCase):
             self.assertNotIn("4242", st)
 
     def test_diff_mode_long_span_placeholder_only(self):
-        line = "account ending " + ("7" * 350) + " JEVREAL balance SGD 10.00"
+        line = "account ending " + ("7" * 350) + " jevreal balance SGD 10.00"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
         for st in states:
             self.assertNotIn("7" * 20, st)
 
     def test_raw_mode_long_line_keeps_span(self):
-        line = ("y " * 200) + "account ending 4242 JEVREAL"
+        line = ("y " * 200) + "account ending 4242 jevreal"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="raw", key="k")
         self.assertTrue(any("4242" in c.get("state", "") for c in FakeJev.calls))
 
@@ -492,7 +492,7 @@ class JevPiiScanTest(unittest.TestCase):
 
     def test_diff_plusplus_content_line_scanned(self):
         diff = ("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n"
-                "@@ -0,0 +1,2 @@\n+++ account ending 4242 JEVREAL\n+" + f"mail {GMAIL}\n")
+                "@@ -0,0 +1,2 @@\n+++ account ending 4242 jevreal\n+" + f"mail {GMAIL}\n")
         _code, records, _c = scan.scan_diff(diff, mode="report", enforce=False, key="k")
         lines = sorted(r["line"] for r in records)
         self.assertEqual(lines, [1, 2])  # suffix weak on 1, strong on 2
@@ -537,7 +537,7 @@ class JevPiiScanTest(unittest.TestCase):
         upper = TAILNET.upper()
         _s, weak = scan.candidates_for_line(f"ssh {upper}")
         self.assertIn("tailnet-host", {w[2] for w in weak})
-        line = f"ssh {upper} account ending 4242 JEVREAL"
+        line = f"ssh {upper} account ending 4242 jevreal"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
         for st in states:
@@ -546,6 +546,66 @@ class JevPiiScanTest(unittest.TestCase):
     def test_diff_invalid_mode_value_usage_error(self):
         self.assertEqual(scan.main(["diff", "--mode", "blok"]), 2)
         self.assertEqual(scan.main(["diff", "--mode", "BLOCK"]), 2)
+
+    def test_mask_plain_at_and_caps_canaries_absent(self):
+        line = ("contact colleague@acme-corp.example holder_JOHN_SMITH "
+                "ref ABC_DEF456 DBS account ending 4242 jevreal")
+        scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
+        states = [c.get("state", "") for c in FakeJev.calls]
+        self.assertTrue(states)
+        for st in states:
+            self.assertNotIn("colleague@acme-corp.example", st)
+            self.assertNotIn("JOHN_SMITH", st)
+            self.assertNotIn("ABC_DEF456", st)
+            self.assertNotIn("4242", st)
+        self.assertTrue(any("DBS" in st for st in states), states)
+
+    def _run_with_probs(self, probs, choice="real_pii", conf=0.97):
+        def fake(request, timeout=None):
+            body = {"answers": {"verdict": {"choice": choice, "confidence": conf, "probabilities": probs}}}
+            return FakeResponse(json.dumps(body).encode())
+
+        real = urllib.request.urlopen
+        urllib.request.urlopen = fake
+        try:
+            return scan.scan_items([("f", "t.md", 3, SUFFIX_LINE, None)], mode="raw", key="k")
+        finally:
+            urllib.request.urlopen = real
+
+    def test_choice_relative_margin_rejects_inconsistent_verdict(self):
+        records, _o, _c = self._run_with_probs(
+            {"real_pii": 0.05, "false_positive": 0.9, "uncertain": 0.05})
+        self.assertEqual([r for r in records if r["tier"] == "weak"], [])
+        records, _o, _c = self._run_with_probs({"false_positive": 0.9})
+        self.assertEqual([r for r in records if r["tier"] == "weak"], [])
+        records, _o, _c = self._run_with_probs({"real_pii": 0.9})
+        self.assertTrue(any(r["tier"] == "weak" for r in records))
+
+    def test_history_message_diff_git_line_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=tmp, check=True)
+            with open(os.path.join(tmp, "a.txt"), "w") as fh:
+                fh.write("clean\n")
+            subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+            subprocess.run(["git", "commit", "-qm", "diff --git not a header", "-m", f"mail {GMAIL}"], cwd=tmp, check=True)
+            records, _o, _c = scan.history_records(key="", full=True, cwd=tmp)
+        self.assertTrue(any(r["Raw"] == GMAIL for r in records), records)
+
+    def test_history_quoted_path_file_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=tmp, check=True)
+            with open(os.path.join(tmp, 'a"b.txt'), "w") as fh:
+                fh.write(f"mail {GMAIL}\n")
+            subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+            subprocess.run(["git", "commit", "-qm", "init"], cwd=tmp, check=True)
+            records, _o, _c = scan.history_records(key="", full=True, cwd=tmp)
+        hits = [r for r in records if r["Raw"] == GMAIL]
+        self.assertTrue(hits, records)
+        self.assertEqual(hits[0]["SourceMetadata"]["Data"]["Git"]["file"], 'a"b.txt')
 
     def test_stdout_never_contains_canary(self):
         import contextlib
