@@ -1,7 +1,7 @@
 QUESTIONS
-q: Which IP should the hermes hostname resolve to on prod? | a: 192.168.68.69 (laptop LAN IP where Hermes now runs), overridable via HERMES_HOST_IP env with that default. Verified from modules-portfolio-tracker-1: GET http://192.168.68.69:8644/health -> 200 (2026-12-10)
-q: Which services need the entry? | a: portfolio-tracker and expense-tracker. Both post to http://hermes:8644/webhooks/* (NOTIFY_URL) and both verified ENOTFOUND (getent exit 2) on the prod modules_default network, which has no hermes container
-q: What happens to stuck pending offers after deploy? | a: Nothing manual: pending entries carry sent=false, so the next finance-portfolio-sync resends the same offers and Dots cards arrive. Verified state in prod loan-decisions.json (8 pending, all sent:false)
+q: Which IP should the hermes hostname resolve to on prod, and where does the entry live? | a: 192.168.68.69 today, via the existing LAPTOP_LAN_HOST env (required-when-set, deploy.yml server-lan topology) — NOT a new HERMES_HOST_IP and NOT in base docker-compose.yml (which defines a local hermes service; an unconditional /etc/hosts entry there would override Docker DNS in server-local topology). Entry goes in docker-compose.server-lan.yml, mirroring hermes-sync's existing pattern (round-1 H1)
+q: Which services need the entry? | a: expense-tracker, portfolio-tracker, actual-api. All hold NOTIFY_URL=http://hermes:8644/... (docker-compose.yml expense env, portfolio env #485, actual-api env :168 with version-check.js notifyOnce). All three verified ENOTFOUND for hermes on prod modules_default (round-1 M1)
+q: What happens to stuck pending offers after deploy? | a: Loan offers resend automatically (sent=false, tools.js sends iff !sent). Expense-tracker learning offers do NOT resend while live (already_offered, 7-day TTL learning.js:54) — they expire silently; only new expense offers deliver normally after the fix (round-1 L1). Verified loan state in prod: 8 pending, all sent:false
 
 # Plan: compose extra_hosts for hermes on prod (#486)
 
@@ -15,52 +15,68 @@ expense-tracker learning offers are stuck: 8 pending loan offers sat at
 `sent:false` after the 2026-12-10 sync while Hermes logged zero webhook
 POSTs that day.
 
-## Fact-check (base c03542c)
+## Fact-check (base c03542c, corrected round 1)
 
-- `modules/docker-compose.yml`: portfolio-tracker env includes `NOTIFY_URL`
-  (added #485); expense-tracker likewise. Compose interpolation sources host
-  env; no `extra_hosts` anywhere today.
-- Verified live on prod: `getent hosts hermes` exit 2 in both containers;
-  `modules_default` members listed (actual-api, dots-web, expense-tracker,
-  hermes-sync, whisper, codex-router, portfolio-tracker — no hermes).
+- Two topologies: base `docker-compose.yml` defines a local `hermes:`
+  service (single-host). `docker-compose.server-lan.yml` is the override
+  added by deploy jobs only when `SERVER_LAN_HOST` is set (deploy.yml),
+  for the server-with-Hermes-on-laptop topology. It already maps
+  `hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}` in `/etc/hosts`
+  for hermes-sync (server-lan:57-59) — the pattern to mirror.
+- Services holding `NOTIFY_URL` with the `hermes` hostname: expense-tracker,
+  portfolio-tracker (#485), actual-api (version-check.js notifyOnce).
+- Verified live on prod: `getent hosts hermes` exit 2 in portfolio-tracker
+  and expense-tracker; `modules_default` has no hermes container.
 - Verified reachability: from modules-portfolio-tracker-1,
   `GET http://192.168.68.69:8644/health -> 200`.
-- Rejected alternatives: editing `/etc/hosts` in running containers
-  (ephemeral, lost on recreate); custom DNS server (overkill for one name);
-  changing NOTIFY_URL to the literal IP (couples config to topology and
-  diverges prod env from other hosts; extra_hosts keeps the `hermes` name).
+- Rejected: entry in base compose (breaks server-local topology, H1);
+  editing `/etc/hosts` in running containers (ephemeral); custom DNS
+  (overkill for one name); literal IP in NOTIFY_URL (diverges prod env).
 
 ## Change
 
-`modules/docker-compose.yml`, service level (indent with other service keys)
-on both `expense-tracker:` and `portfolio-tracker:`:
+`modules/docker-compose.server-lan.yml` only. Under each existing service
+stanza (expense-tracker, portfolio-tracker, actual-api — alongside their
+`ports:` entries), add:
 
 ```yaml
-    extra_hosts:
-        - "hermes:${HERMES_HOST_IP:-192.168.68.69}"
+        extra_hosts:
+            - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
 ```
 
-No other files change. CI/CD rolling deploy recreates both containers with
-the entry; `/etc/hosts` inside each gains the hermes line (docker-managed).
+Base `docker-compose.yml` untouched: without the override, Docker DNS
+resolves the local hermes service as today. No other files change except
+tests. CI/CD rolling deploy recreates the three containers on the server
+topology; each container's `/etc/hosts` gains the hermes line.
 
 ## Tests
 
 - RED recorded: `modules/portfolio-tracker/tests/hermes-dns-486.test.js`
-  (`hermes-dns-486.extra_hosts`) fails at base (no extra_hosts), passes
-  after. It parses both service blocks and asserts the hermes entry.
-- Existing `compose-config` CI job renders the full compose file, catching
-  YAML/interpolation errors.
+  (`hermes-dns-486.extra_hosts`) fails at base c03542c. Updated to parse
+  `docker-compose.server-lan.yml` and assert the exact
+  `hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}` value for all
+  three services (presence + value, not just prefix — round-1 M2). Kept as
+  the repro-control vehicle; the python rendered test below is primary.
+- Primary: extend `modules/tests/test_server_lan_override.py`
+  (`ServerLanOverrideTests`, existing rendered-config harness): with
+  `SERVER_LAN_HOST` + `LAPTOP_LAN_HOST=198.51.100.20` set, assert rendered
+  `extra_hosts` for expense-tracker, portfolio-tracker, actual-api equals
+  `hermes:198.51.100.20`. Existing `test_missing_addresses_fail_loudly`
+  already covers the `:?` guards.
+- Existing `compose-config` CI job renders compose files (YAML validity).
 - Post-deploy verification (manual, not in PR): trigger
-  finance-portfolio-sync via Hermes; the 8 pending offers resend and Dots
-  cards arrive; confirm `sent:true` in loan-decisions.json.
+  finance-portfolio-sync via Hermes; the 8 pending loan offers resend
+  (`sent:true` in loan-decisions.json) and Dots cards arrive. Expense
+  learning offers stuck pre-fix expire at 7d without resend (L1) — only
+  new ones deliver.
 
-Test command: docker `node:22` vitest `tests/hermes-dns-486.test.js` (same
-harness as #485 loan tests). RED control via dev-loop repro at base
-`c03542c`, exit 1 recorded.
+Test commands: docker `node:22` vitest `tests/hermes-dns-486.test.js`;
+host `python3 -m unittest modules.tests.test_server_lan_override`. RED
+control via dev-loop repro at base (recorded, exit 1).
 
 ## Rollout
 
-Merge → CI/CD deploy recreates expense-tracker + portfolio-tracker →
-trigger sync via Hermes → Dots cards for the 8 pending accounts. If the
-laptop LAN IP ever changes, set `HERMES_HOST_IP` in prod env; default needs
-no env change today.
+Merge → CI/CD deploy (server-lan override active via SERVER_LAN_HOST) →
+three containers recreated → trigger sync via Hermes → Dots cards for the
+8 pending loan accounts. If the laptop LAN IP changes, `LAPTOP_LAN_HOST`
+in prod env is the single knob (already required by hermes-sync today).
