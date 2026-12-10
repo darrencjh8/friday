@@ -15,8 +15,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-export const JEV_DEFAULT_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
-export const JEV_DEFAULT_MODEL = "jev-latest";
+const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
+const JEV_MODEL = "jev-latest";
 
 // The confident bar mirrors expense-tracker's category bar (auto-booked, no
 // offer): confidence 0.85, margin 0.3, evidence 0.8.
@@ -26,17 +26,17 @@ const NONE_OPTION = "NONE OF THESE";
 const OFFER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const OFFER_ID_RE = /^[A-Z0-9]{1,16}$/;
 
-async function ask({ apiKey, endpoint, model, fetchImpl, state, questions }) {
+async function ask({ apiKey, fetchImpl, state, questions }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
-        const response = await fetchImpl(endpoint || JEV_DEFAULT_ENDPOINT, {
+        const response = await fetchImpl(JEV_ENDPOINT, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
             },
-            body: JSON.stringify({ model: model || JEV_DEFAULT_MODEL, state, questions }),
+            body: JSON.stringify({ model: JEV_MODEL, state, questions }),
             signal: controller.signal,
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -53,14 +53,14 @@ async function ask({ apiKey, endpoint, model, fetchImpl, state, questions }) {
  * loan=null means unsure: the caller must ask the owner (Dots) and exclude
  * the account until answered.
  */
-export async function classifyLoanAccount({ name, negative, zero }, { apiKey, endpoint, model, fetchImpl = fetch } = {}) {
+export async function classifyLoanAccount({ name, negative, zero }, { apiKey, fetchImpl = fetch } = {}) {
     const unsure = (reason, extra = {}) => ({ loan: null, suggestion: "unsure", winner: null, confidence: null, evidence: null, reason, ...extra });
     if (!apiKey) return unsure("disabled");
     const sign = zero ? "zero balance" : negative ? "negative balance (account owes money)" : "positive balance";
     const state = `Off-budget account in the owner's actual budget.\nAccount name: ${name}\nBalance direction: ${sign}`;
     try {
         const first = await ask({
-            apiKey, endpoint, model, fetchImpl, state,
+            apiKey, fetchImpl, state,
             questions: {
                 kind: {
                     type: "choice",
@@ -94,7 +94,7 @@ export async function classifyLoanAccount({ name, negative, zero }, { apiKey, en
             return unsure("close_runner_up", { winner: best, suggestion: suggestionFor(best), confidence });
         }
         const second = await ask({
-            apiKey, endpoint, model, fetchImpl, state,
+            apiKey, fetchImpl, state,
             questions: {
                 evidence: {
                     type: "noul",
@@ -187,19 +187,6 @@ export class LoanAccountStore {
         return doc.decisions[accountId];
     }
 
-    pendingOffer(offerId) {
-        const doc = this._read();
-        return doc.pending[String(offerId).toUpperCase()] || null;
-    }
-
-    pendingForAccount(accountId) {
-        const doc = this._read();
-        for (const [id, offer] of Object.entries(doc.pending)) {
-            if (offer.accountId === accountId) return { id, ...offer };
-        }
-        return null;
-    }
-
     /** Reuse a live offer for same id+name, else mint fresh (replacing any stale one for the account). */
     offerFor(accountId, name, suggestion) {
         const doc = this._read();
@@ -251,9 +238,12 @@ export class LoanAccountStore {
 /** Post one loan offer to the Hermes learning-offer webhook. Resolves true/false; never throws. */
 export async function sendLoanOffer({ url, secret, offer, fetchImpl = fetch }) {
     const id = offer.id.toLowerCase();
+    // Single-line name: the Dots adapter only cards a message whose every
+    // line matches the Tap regex, so newlines/quotes must not break it.
+    const safeName = String(offer.name).replace(/[\s"]+/g, " ").trim();
     const suggestion = offer.suggestion && offer.suggestion !== "unsure" ? ` Jev leans: ${offer.suggestion}.` : "";
     const body = JSON.stringify({
-        message: `Is "${offer.name}" a loan account?${suggestion} Tap /loan_${id} or /notloan_${id}. Nothing is counted until you choose.`,
+        message: `Is "${safeName}" a loan account?${suggestion} Tap /loan_${id} or /notloan_${id}. Nothing is counted until you choose.`,
     });
     try {
         const response = await fetchImpl(url, {

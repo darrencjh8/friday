@@ -1294,6 +1294,22 @@ export class ToolRegistry {
                                 !item.closed &&
                                 (item.currency == null || item.currency === "SGD"),
                         );
+                        // An empty candidate set means upstream drift, never
+                        // "loans are zero": fail the leg instead of zeroing PP.
+                        if (!candidates.length) {
+                            throw new Error("No eligible SGD off-budget loan accounts");
+                        }
+                        // Derive the offer URL once, before any decision is
+                        // persisted: a malformed NOTIFY_URL degrades to
+                        // pending-only instead of erroring the leg mid-loop.
+                        let offerUrl = null;
+                        if (this._config.notifyUrl && this._config.hermesWebhookSecret) {
+                            try {
+                                offerUrl = new URL("learning-offer", this._config.notifyUrl).href;
+                            } catch {
+                                offerUrl = null;
+                            }
+                        }
                         const balancesById = new Map();
                         for (const source of candidates) {
                             const balance = await getActual(
@@ -1337,13 +1353,9 @@ export class ToolRegistry {
                                         source.name,
                                         verdict.suggestion,
                                     );
-                                    if (
-                                        !offer.sent &&
-                                        this._config.notifyUrl &&
-                                        this._config.hermesWebhookSecret
-                                    ) {
+                                    if (!offer.sent && offerUrl) {
                                         const sent = await sendLoanOffer({
-                                            url: new URL("learning-offer", this._config.notifyUrl).href,
+                                            url: offerUrl,
                                             secret: this._config.hermesWebhookSecret,
                                             offer,
                                         });
@@ -1376,6 +1388,7 @@ export class ToolRegistry {
                             "Loan destination is missing or not SGD",
                             "Actual Budget loan read failed",
                             "Actual Budget loan account list is invalid",
+                            "No eligible SGD off-budget loan accounts",
                             "Loan account store is corrupt",
                             "Loan balance is invalid",
                         ];

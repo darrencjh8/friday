@@ -11,6 +11,7 @@ import {
     LoanAccountStore,
     classifyLoanAccount,
     createLoanAnswerHandler,
+    sendLoanOffer,
     signLoanAnswer,
 } from "../src/loan-accounts.js";
 
@@ -223,14 +224,15 @@ it("re-classifies a renamed decided account and replaces a renamed pending offer
 
     const p = setup({ accounts: [{ id: "y", name: "Mystery Pot", offbudget: true }], balances: { y: -100 } });
     await p.registry._computeSyncAll();
-    const firstOffer = p.store.pendingForAccount("y");
-    expect(firstOffer).toBeTruthy();
+    const readPending = () => JSON.parse(readFileSync(p.storePath, "utf8")).pending;
+    const firstId = Object.keys(readPending()).find((id) => readPending()[id].accountId === "y");
+    expect(firstId).toBeTruthy();
     stubFetch({ accounts: [{ id: "y", name: "Mystery Pot 2", offbudget: true }], balances: { y: -100 } });
     // Mystery Pot 2 still hits the unsure stub profile via /Mystery Pot/.
     await p.registry._computeSyncAll();
-    const secondOffer = p.store.pendingForAccount("y");
-    expect(secondOffer.id).not.toBe(firstOffer.id);
-    expect(p.store.pendingOffer(firstOffer.id)).toBeNull();
+    const secondId = Object.keys(readPending()).find((id) => readPending()[id].accountId === "y");
+    expect(secondId).not.toBe(firstId);
+    expect(readPending()[firstId]).toBeUndefined();
 }, 20000);
 
 it("fails the loan leg before touching the store when a balance read fails", async () => {
@@ -304,7 +306,7 @@ it("answers /loan/answer: persists user decision, 403 bad signature, 404 expired
     const good = await call({ id: offer.id, action: "loan" }, signLoanAnswer("loan", offer.id, "test-token"));
     expect(good).toMatchObject({ status: 200, body: { ok: true, result: "loan" } });
     expect(store.decisionFor("mari", "Mari Loan")).toMatchObject({ loan: true, source: "user" });
-    expect(store.pendingOffer(offer.id)).toBeNull();
+    expect(JSON.parse(readFileSync(join(dir, "decisions.json"), "utf8")).pending[offer.id]).toBeUndefined();
     const bad = await call({ id: offer.id, action: "loan" }, "deadbeef");
     expect(bad.status).toBe(403);
     const expired = await call({ id: "ZZZZ9999", action: "notloan" }, signLoanAnswer("notloan", "ZZZZ9999", "test-token"));
@@ -335,4 +337,37 @@ it("portfolio-sync.sh PARSE_PROG prints pending account names", () => {
     });
     const out = execFileSync("python3", ["-c", m[1]], { input: fixture, encoding: "utf8" });
     expect(out).toContain("Mari Loan");
+});
+
+it("loan-jev-482.empty-candidates: empty candidate set fails the leg, never zeroes PP loan", async () => {
+    const { registry } = setup({ accounts: [], balances: {} });
+    const result = await registry._computeSyncAll();
+    expect(loanTarget(result)).toMatchObject({ status: "error", delta: 0 });
+    expect(loanTarget(result).amount).toBeUndefined();
+}, 20000);
+
+it("loan-jev-482.malformed-notify-url: bad NOTIFY_URL degrades to pending, leg still syncs", async () => {
+    const { registry } = setup({
+        accounts: [{ id: "mystery", name: "Mystery Pot", offbudget: true }],
+        balances: { mystery: -5000 },
+    });
+    registry._config.notifyUrl = "hermes:8644/webhooks/notify"; // no scheme
+    const result = await registry._computeSyncAll();
+    expect(loanTarget(result).status).not.toBe("error");
+    expect(loanTarget(result).pending_accounts).toEqual(["Mystery Pot"]);
+}, 20000);
+
+it("loan-jev-482.newline-name: offer text stays single-line for the Dots card", async () => {
+    let body = null;
+    const fetchImpl = async (_url, opts) => { body = opts.body; return { ok: true }; };
+    const ok = await sendLoanOffer({
+        url: "http://hermes.test/webhooks/learning-offer",
+        secret: "s",
+        offer: { id: "ABC12345", name: 'Mari\nLoan "x"', suggestion: "loan" },
+        fetchImpl,
+    });
+    expect(ok).toBe(true);
+    const message = JSON.parse(body).message;
+    expect(message.split("\n")).toHaveLength(1);
+    expect(message).toMatch(/Tap \/loan_abc12345 or \/notloan_abc12345/);
 });
