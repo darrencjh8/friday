@@ -6,6 +6,7 @@
  */
 
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { existsSync } from "fs";
 import { Config } from "./config.js";
 import { ToolRegistry } from "./tools.js";
@@ -149,7 +150,11 @@ async function main() {
 
     // Dots loan-offer answers (#482), signed by the Hermes plugin like
     // expense-tracker's /learning/answer.
-    app.post("/loan/answer", createLoanAnswerHandler({ store: loanStore, token: cfg.telegramBotToken }));
+    app.post(
+        "/loan/answer",
+        rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+        createLoanAnswerHandler({ store: loanStore, token: cfg.telegramBotToken }),
+    );
 
     // Tool schemas endpoint
     app.get("/tools", (_req, res) => res.json(registry.getToolSchemas()));

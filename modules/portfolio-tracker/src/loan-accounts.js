@@ -11,7 +11,7 @@
  * this service never writes the wiki (read-only mount); the plugin reply
  * names the agent:hermes board-issue path for wiki updates.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -140,8 +140,7 @@ export function verifyLoanAnswer(signature, action, id, token) {
 
 function mintOfferId() {
     const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-    const bytes = randomBytes(8);
-    return [...bytes].map((b) => alphabet[b % alphabet.length]).join("").toUpperCase();
+    return Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join("").toUpperCase();
 }
 
 export class LoanAccountStore {
