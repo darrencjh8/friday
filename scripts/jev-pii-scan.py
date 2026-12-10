@@ -168,8 +168,8 @@ def weak_spans(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
-    # Person-name: runs of >=2 consecutive capital-initial tokens (single
-    # space apart). Token scan (not a Title regex) so McDonald, O'Brien,
+    # Person-name: runs of >=2 consecutive capital-initial tokens (any
+    # whitespace apart). Token scan (not a Title regex) so McDonald, O'Brien,
     # Smith-Jones and non-Latin-1 names stay one span; first/last token
     # need >=2 letters (middle initials allowed), all-caps runs belong to
     # caps-name. A maximal run may swallow an allowlisted value with an
@@ -186,8 +186,9 @@ def weak_spans(line):
             i += 1
             continue
         j = i
-        while (j + 1 < len(toks) and toks[j + 1][0] == toks[j][1] + 1
-               and line[toks[j][1]] == " " and titleish(toks[j + 1][2])
+        while (j + 1 < len(toks)
+               and line[toks[j][1]:toks[j + 1][0]].isspace()
+               and titleish(toks[j + 1][2])
                and not (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2)):
             j += 1
         run = toks[i:j + 1]

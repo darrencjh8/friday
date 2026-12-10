@@ -170,6 +170,22 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"sentence-period run spans wrong: {texts}")
         return failures
 
+    def _round4_failures(self):
+        failures = []
+        first, last = REALISH.split(" ")
+        for sep in ("  ", "\t", " "):
+            line = f"payee {first}{sep}{last} paid"
+            _s, weak = scan.candidates_for_line(line)
+            spans = [line[s:e] for s, e, t in weak if t == "person-name"]
+            if not any(sp.split() == [first, last] for sp in spans):
+                failures.append(f"no person-name span across {sep!r} separator: {spans}")
+        line = f"payee {ALLOWLISTED_NAME.replace(' ', ' ')} paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [line[s:e] for s, e, t in weak if t == "person-name"]
+        if any(sp.split() == ALLOWLISTED_NAME.split() for sp in spans):
+            failures.append(f"allowlisted name across NBSP still candidate: {spans}")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -275,6 +291,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round2_failures())
         failures.extend(self._name_form_failures())
         failures.extend(self._round3_failures())
+        failures.extend(self._round4_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
