@@ -48,7 +48,8 @@ REPLACEMENTS = [
         '    return f"{drive}:/{rest}" if rest else f"{drive}:/"\n',
     ),
     (
-        "    def __init__(self, env_for_call: Callable[[], Any], temp_dir: str, permission_mode: str) -> None:\n"
+        "    def __init__(self, env_for_call: Callable[[], "
+        "Any], temp_dir: str, permission_mode: str) -> None:\n"
         "        super().__init__(bridge=_AsyncBridge())  # never started: this transport is the device's shell\n"
         "        self._env_for_call = env_for_call\n"
         "        self._permission_mode = permission_mode\n"
@@ -58,7 +59,8 @@ REPLACEMENTS = [
         '        self._socket = f"{sock_dir}/hcua-{uuid.uuid4().hex[:10]}.sock"\n',
         "    def __init__(\n"
         "        self,\n"
-        "        env_for_call: Callable[[], Any],\n"
+        "        env_for_call: Callable[[], "
+        "Any],\n"
         "        temp_dir: str,\n"
         "        permission_mode: str,\n"
         "        *,\n"
@@ -109,10 +111,12 @@ REPLACEMENTS = [
         "                                               f\"{shot_dir.rstrip('/')}/hermes-cua-shot-{uuid.uuid4().hex[:12]}.png\")\n",
     ),
     (
-        "    def __init__(self, env_for_call: Callable[[], Any], temp_dir: str, permission_mode: str = \"standard\") -> None:\n",
+        "    def __init__(self, env_for_call: Callable[[], "
+        "Any], temp_dir: str, permission_mode: str = \"standard\") -> None:\n",
         "    def __init__(\n"
         "        self,\n"
-        "        env_for_call: Callable[[], Any],\n"
+        "        env_for_call: Callable[[], "
+        "Any],\n"
         "        temp_dir: str,\n"
         "        permission_mode: str = \"standard\",\n"
         "        *,\n"
@@ -133,7 +137,9 @@ REPLACEMENTS = [
 ]
 
 
-class PatchError(Exception):
+class PatchError(
+    Exception
+):
     pass
 
 

@@ -13,8 +13,8 @@ desktop. Binding and descriptor now pass, but driver start on desktop fails:
 
 ```
 computer_use backend unavailable: cua-driver could not start on the user's
-computer: cua-driver did not start on this computer. Cua Driver daemon is
-already running on /c/Users/chong/AppData/Local/Temp/hcua-<id>.sock.
+computer: cua-driver did not start on this computer; the daemon is
+already running on <temp>/hcua-<id>.sock.
 ```
 
 Desktop isolation tests (2026-12-11) prove the desktop side healthy:
