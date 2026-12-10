@@ -1,5 +1,5 @@
 QUESTIONS
-q: Which IP should the hermes hostname resolve to on prod, and where does the entry live? | a: 192.168.68.69 today, via the existing LAPTOP_LAN_HOST env (required-when-set, deploy.yml server-lan topology) — NOT a new HERMES_HOST_IP and NOT in base docker-compose.yml (which defines a local hermes service; an unconditional /etc/hosts entry there would override Docker DNS in server-local topology). Entry goes in docker-compose.server-lan.yml, mirroring hermes-sync's existing pattern (round-1 H1)
+q: Which IP should the hermes hostname resolve to on prod, and where does the entry live? | a: the laptop LAN host (<laptop-host>) today, via the existing LAPTOP_LAN_HOST env (required-when-set, deploy.yml server-lan topology) — NOT a new HERMES_HOST_IP and NOT in base docker-compose.yml (which defines a local hermes service; an unconditional /etc/hosts entry there would override Docker DNS in server-local topology). Entry goes in docker-compose.server-lan.yml, mirroring hermes-sync's existing pattern (round-1 H1)
 q: Which services need the entry? | a: expense-tracker, portfolio-tracker, actual-api. All hold NOTIFY_URL=http://hermes:8644/... (docker-compose.yml expense env, portfolio env #485, actual-api env :168 with version-check.js notifyOnce). ENOTFOUND verified live for portfolio+expense on prod modules_default; actual-api inferred (same network + same NOTIFY_URL pattern, round-2 L2)
 q: What happens to stuck pending offers after deploy? | a: Loan offers resend automatically (sent=false, tools.js sends iff !sent). Expense-tracker learning offers do NOT resend while live (already_offered, 7-day TTL learning.js:54) — they expire silently; only new expense offers deliver normally after the fix (round-1 L1). Verified loan state in prod: 8 pending, all sent:false
 
@@ -28,7 +28,7 @@ POSTs that day.
 - Verified live on prod: `getent hosts hermes` exit 2 in portfolio-tracker
   and expense-tracker; `modules_default` has no hermes container.
 - Verified reachability: from modules-portfolio-tracker-1,
-  `GET http://192.168.68.69:8644/health -> 200`.
+  `GET http://<laptop-host>:8644/health -> 200`.
 - Rejected: entry in base compose (breaks server-local topology, H1);
   editing `/etc/hosts` in running containers (ephemeral); custom DNS
   (overkill for one name); literal IP in NOTIFY_URL (diverges prod env).
