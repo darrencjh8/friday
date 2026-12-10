@@ -36,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -126,7 +127,7 @@ NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
 TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
-TOKEN_RE = re.compile(r"[^\W\d_]+(?:['’\-][^\W\d_]+)*\.?")
+TOKEN_RE = re.compile(r"(?:[^\W\d_]|[̀-ͯ])+(?:['’\-](?:[^\W\d_]|[̀-ͯ])+)*\.?")  # combining marks U+0300-U+036F branch
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
     "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
@@ -141,7 +142,7 @@ PARTICLES = {
     "bin", "bte", "binti", "binte", "ben", "ibn", "van", "von", "der", "den",
     "ten", "ter", "de", "del", "della", "dela", "delos", "delas", "di", "da",
     "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
-    "zur", "am", "im", "auf"}
+    "zur", "am", "im", "auf", "y", "e"}
 
 
 def _luhn(text):
@@ -176,7 +177,7 @@ def weak_spans(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
-    synth_toks = [[m.group().rstrip(".").casefold()
+    synth_toks = [[unicodedata.normalize("NFC", m.group()).rstrip(".").casefold()
                    for m in TOKEN_RE.finditer(v)] for v in synth]
     synth_toks = [t for t in synth_toks if t]
     # Person-name: runs of >=2 consecutive capital-initial tokens (any
@@ -185,7 +186,8 @@ def weak_spans(line):
     # need >=2 letters (middle initials allowed), all-caps runs belong to
     # caps-name. A maximal run may swallow an allowlisted value with an
     # adjacent Title word; emit only uncovered token sub-runs then.
-    toks = [(m.start(), m.end(), m.group()) for m in TOKEN_RE.finditer(line)]
+    toks = [(m.start(), m.end(), unicodedata.normalize("NFC", m.group()))
+            for m in TOKEN_RE.finditer(line)]
 
     def titleish(text):
         letters = text.rstrip(".")
@@ -193,11 +195,17 @@ def weak_spans(line):
 
     def nameish(text):
         # Titleish, or an all-caps token (mixed Title/caps names); pure
-        # all-caps runs are diverted to caps-name below.
+        # all-caps runs are diverted to caps-name below. Hyphenated
+        # article surnames (al-Bakri, de-la-Cruz) count via first segment.
         letters = text.rstrip(".")
-        return titleish(text) or (
-            len(letters) >= 2 and letters.isupper()
-            and letters not in TECH_WORDS)
+        if titleish(text) or (
+                len(letters) >= 2 and letters.isupper()
+                and letters not in TECH_WORDS):
+            return True
+        parts = letters.split("-")
+        return len(parts) > 1 and parts[0].casefold() in PARTICLES and all(
+            p and (p[:1].isupper() or p.casefold() in PARTICLES)
+            for p in parts[1:])
 
     def joinable(a, b):
         gap = line[a[1]:b[0]]
@@ -282,9 +290,13 @@ def weak_spans(line):
                     run_start = k
             elif run_start is not None:
                 a, b = run_start, k
-                while b - a >= 2 and (len(words[a]) < 2 or run[a][2][0].islower()):
+                while b - a >= 2 and (len(words[a]) < 2 or (
+                        run[a][2][0].islower()
+                        and run[a][2].rstrip(".").casefold() in PARTICLES)):
                     a += 1
-                while b - a >= 2 and (len(words[b - 1]) < 2 or run[b - 1][2][0].islower()):
+                while b - a >= 2 and (len(words[b - 1]) < 2 or (
+                        run[b - 1][2][0].islower()
+                        and run[b - 1][2].rstrip(".").casefold() in PARTICLES)):
                     b -= 1
                 if b - a >= 2:
                     out.append((run[a][0], run[b - 1][1], "person-name"))
