@@ -1830,11 +1830,17 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         if "pp:Loan" in a_keys or "pp:Loan" in b_keys:
             # Same derivation as the pp:Loan mirror (#490); config lists
             # for this check go stale when loan accounts are added.
+            # Non-loan-like companions on the replaced side are preserved.
+            orig_a, orig_b = a_keys, b_keys
             derived = loan_mirror_sources(rows)
-            if "pp:Loan" in b_keys:
-                a_keys = derived
-            if "pp:Loan" in a_keys:
-                b_keys = derived
+            if "pp:Loan" in orig_b:
+                a_keys = derived + [k for k in orig_a
+                                    if k in by_key and k not in derived
+                                    and not _loan_like(by_key.get(k))]
+            if "pp:Loan" in orig_a:
+                b_keys = derived + [k for k in orig_b
+                                    if k in by_key and k not in derived
+                                    and not _loan_like(by_key.get(k))]
         missing = [k for k in a_keys + b_keys if k not in by_key]
         a = sum(by_key[k]["sgd"] for k in a_keys if k in by_key)
         b = sum(by_key[k]["sgd"] for k in b_keys if k in by_key)
@@ -2009,6 +2015,11 @@ def loan_mirror_sources(rows):
             and r.get("offbudget") and (r.get("balance") or 0) < 0]
 
 
+def _loan_like(row):
+    """Actual off-budget account of any currency/balance (companion filter, #490)."""
+    return bool(row) and row.get("source") == "Actual" and row.get("offbudget")
+
+
 def compare_mirrors(rows, mirrors):
     """Set row["mirror"] on mirrored rows and row["mirrored_by"] on the
     accounts they copy, comparing the two balances.
@@ -2035,7 +2046,12 @@ def compare_mirrors(rows, mirrors):
         if key == "pp:Loan":
             # Derived, not config-listed (#490): new loan accounts included
             # automatically; the stale config list would mismatch forever.
-            m = dict(m, of=loan_mirror_sources(rows))
+            # Non-loan-like config companions are preserved.
+            derived = loan_mirror_sources(rows)
+            companions = [k for k in m["of"]
+                          if k in by_key and k not in derived
+                          and not _loan_like(by_key.get(k))]
+            m = dict(m, of=derived + companions)
         targets = [by_key[k] for k in m["of"] if k in by_key]
         missing = [k for k in m["of"] if k not in by_key]
         info = dict(m, missing=missing, currency=None, value=None,
@@ -2076,7 +2092,7 @@ def compare_mirrors(rows, mirrors):
                            "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"] - sum(t["sgd"] for t in targets),
                            "ok": ok, "missing": missing, "drift": drift})
-        elif key == "pp:Loan" and r.get("sgd"):
+        elif key == "pp:Loan" and any((r.get("values") or {}).values()):
             # Derived set empty while PP Loan is nonzero (#490): stay red
             # instead of silently dropping the check.
             info["ok"] = False
