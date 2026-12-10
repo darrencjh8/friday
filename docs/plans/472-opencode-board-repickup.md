@@ -1,3 +1,5 @@
+NOTE: Orphan threshold changed 24h -> 6h on 2026-12-10, see friday PR #496. The decision text below is the historical record and is unchanged.
+
 QUESTIONS
 q: How is the "at most 2 automatic re-pickups" budget counted? | assumption: per withholding cycle, a re-pickup is a session started only because of follow-up activity — first withholding re-picks once, second re-picks a second time, third withholding posts the stop comment and starts nothing until a human (non-bridge AGENTS) comment resets the cycle
 q: Which comment authors count as follow-up triggers? | a: REST logins are canonicalised `<slug>[bot]` → `app/<slug>` (the AGENTS GraphQL form; seed defaults already note `friday-hermes-agent[bot]`); withheld notices qualify only with prefix + bridge marker + canonical author exactly in AGENTS — no `app/*` glob — which covers both observed bridge posters (friday-hermes-agent[bot] on friday-persona#149, ambient owner). A stranger- or other-bot-forged withheld prefix never qualifies; marker-free AGENTS comments qualify as human follow-up; other marker-bearing bridge comments never trigger
