@@ -186,6 +186,34 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"allowlisted name across NBSP still candidate: {spans}")
         return failures
 
+    def _round5_failures(self):
+        failures = []
+        first, last = REALISH.split(" ")
+
+        def spans_of(line, typ="person-name"):
+            _s, weak = scan.candidates_for_line(line)
+            return [line[s:e] for s, e, t in weak if t == typ]
+
+        for line, want in (
+            (f"Holder: {last}, {first} paid", [last, first]),
+            (f"Holder: {first}, {last} paid", [first, last]),
+            (f"payee {first} {last.upper()} paid", [first, last.upper()]),
+            (f"payee {first.upper()} {last} paid", [first.upper(), last]),
+        ):
+            spans = spans_of(line)
+            if not any(sp.replace(",", " ").split() == want for sp in spans):
+                failures.append(f"round5 no span {want} in {spans} for {line[:30]!r}")
+        pure = f"payee {REALISH.upper()} paid"
+        if spans_of(pure) or not spans_of(pure, "caps-name"):
+            failures.append("pure-caps name must stay caps-name only")
+        if spans_of(f"payee {first} USD paid"):
+            failures.append("tech-word caps token joined person-name run")
+        aline = ALLOWLISTED_NAME.rsplit(" ", 1)
+        line = f"payee {aline[0]} {aline[1].upper()} paid"
+        if spans_of(line):
+            failures.append("allowlisted name with caps surname still candidate")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -292,6 +320,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._name_form_failures())
         failures.extend(self._round3_failures())
         failures.extend(self._round4_failures())
+        failures.extend(self._round5_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

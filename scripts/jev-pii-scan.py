@@ -169,7 +169,7 @@ def weak_spans(line):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
     # Person-name: runs of >=2 consecutive capital-initial tokens (any
-    # whitespace apart). Token scan (not a Title regex) so McDonald, O'Brien,
+    # whitespace, or a single comma, apart). Token scan (not a Title regex) so McDonald, O'Brien,
     # Smith-Jones and non-Latin-1 names stay one span; first/last token
     # need >=2 letters (middle initials allowed), all-caps runs belong to
     # caps-name. A maximal run may swallow an allowlisted value with an
@@ -180,15 +180,28 @@ def weak_spans(line):
         letters = text.rstrip(".")
         return letters[0].isupper() and not (len(letters) > 1 and letters.isupper())
 
+    def nameish(text):
+        # Titleish, or an all-caps token (mixed Title/caps names); pure
+        # all-caps runs are diverted to caps-name below.
+        letters = text.rstrip(".")
+        return titleish(text) or (
+            len(letters) >= 2 and letters.isupper()
+            and letters not in TECH_WORDS)
+
+    def joinable(a, b):
+        gap = line[a[1]:b[0]]
+        return bool(gap) and gap.count(",") <= 1 and all(
+            ch.isspace() or ch == "," for ch in gap)
+
     i = 0
     while i < len(toks):
-        if not titleish(toks[i][2]):
+        if not nameish(toks[i][2]):
             i += 1
             continue
         j = i
         while (j + 1 < len(toks)
-               and line[toks[j][1]:toks[j + 1][0]].isspace()
-               and titleish(toks[j + 1][2])
+               and joinable(toks[j], toks[j + 1])
+               and nameish(toks[j + 1][2])
                and not (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2)):
             j += 1
         run = toks[i:j + 1]
@@ -203,10 +216,10 @@ def weak_spans(line):
             continue
         if all(t[2].rstrip(".").isupper() for t in run):
             continue
-        words = [t[2].rstrip(".") for t in run]
+        words = [t[2].rstrip(".").casefold() for t in run]
         covered = [False] * len(words)
         for value in synth:
-            vt = [t.rstrip(".") for t in value.split(" ")]
+            vt = [t.rstrip(".").casefold() for t in value.split(" ")]
             for k in range(len(words) - len(vt) + 1):
                 if words[k:k + len(vt)] == vt:
                     for x in range(k, k + len(vt)):
@@ -226,9 +239,13 @@ def weak_spans(line):
                     out.append((run[a][0], run[b - 1][1], "person-name"))
                 run_start = None
     seen, uniq = set(), []
+    persons = [s for s in out if s[2] == "person-name"]
     for span in out:
         text = line[span[0]:span[1]]
         if text in synth or span in seen:
+            continue
+        # A mixed Title/caps person span supersedes its caps-name sub-span.
+        if span[2] == "caps-name" and any(_overlaps(span, p) for p in persons):
             continue
         seen.add(span)
         uniq.append(span)
