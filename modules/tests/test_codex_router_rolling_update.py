@@ -234,7 +234,6 @@ class CodexRouterRollingUpdateTests(unittest.TestCase):
 
         # The credentials and knobs the single router service used to carry.
         for key in (
-            "CODEX_ROUTER_AUTH_PASSWORD",
             "MODEL_API_KEY",
             "CODEX_ROUTER_OPENCODE_ZEN_MODELS",
             "CODEX_ROUTER_AUTO_THINKING_TIMEOUT_SECONDS",
@@ -245,6 +244,17 @@ class CodexRouterRollingUpdateTests(unittest.TestCase):
                     any(entry.startswith(f"{key}=") for entry in router["environment"]),
                     f"{key} missing from the colour environment",
                 )
+        # The dead shared password stays out of every service environment
+        # and out of the deploy preflight.
+        for service in (router, self.services["hermes"]):
+            self.assertFalse(
+                any(entry.startswith("CODEX_ROUTER_AUTH_PASSWORD=")
+                    for entry in service["environment"]),
+            )
+        self.assertNotIn(
+            "CODEX_ROUTER_AUTH_PASSWORD",
+            DEPLOY_SCRIPT.read_text(encoding="utf-8"),
+        )
         self.assertEqual(
             "codex_router_state:/app/state", router["volumes"][0]
         )
@@ -723,10 +733,8 @@ class CodexRouterRollingUpdateTests(unittest.TestCase):
 
         # `--component codex-router-a` is rewritten to the router, and the
         # preflight is keyed on the component: rewriting it afterwards skips the
-        # router's required secrets and starts a router with an empty auth
-        # password.
+        # router's required secrets check.
         normalise = deploy.index('for i in "${!COMPONENTS[@]}"; do')
-        self.assertLess(normalise, deploy.index('check_var "CODEX_ROUTER_AUTH_PASSWORD"'))
         self.assertLess(normalise, deploy.index('check_var_optional "MODEL_API_KEY"'))
         self.assertLess(normalise, deploy.index("TARGETS=$($COMPOSE config --services"))
 

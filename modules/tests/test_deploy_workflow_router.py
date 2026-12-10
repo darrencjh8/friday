@@ -9,6 +9,7 @@ import yaml
 
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/deploy.yml"
 SYNC_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/sync-codex-router.yml"
+DEPLOY_ROUTER_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/deploy-codex-router.yml"
 COMPOSE_FILE = Path(__file__).parents[1] / "docker-compose.yml"
 TEST_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/test.yml"
 HERMES_STABLE_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/hermes-stable-update.yml"
@@ -64,7 +65,11 @@ class DeployWorkflowRouterTests(unittest.TestCase):
 
         # Credentials remain in secrets
         self.assertIn("LLM_API_KEY: ${{ secrets.LLM_API_KEY }}", workflow)
-        self.assertIn("CODEX_ROUTER_AUTH_PASSWORD: ${{ secrets.CODEX_ROUTER_AUTH_PASSWORD }}", workflow)
+        self.assertNotIn("CODEX_ROUTER_AUTH_PASSWORD", workflow)
+        self.assertIn("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}", workflow)
+        router_workflow = DEPLOY_ROUTER_WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("CODEX_ROUTER_AUTH_PASSWORD", router_workflow)
+        self.assertIn("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}", router_workflow)
         self.assertIn("DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}", workflow)
         # The router routes to external providers again, so their keys travel to
         # the deploy environment; hermes still never receives them.
