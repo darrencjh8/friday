@@ -274,6 +274,8 @@ class ModelTests(unittest.TestCase):
         loans = [c for c in model["checks"] if "Loan" in c["label"]]
         self.assertEqual(len(loans), 1, model["checks"])
         self.assertFalse(loans[0]["ok"], loans)
+        self.assertIsNone(loans[0]["expected"])
+        self.assertFalse(loans[0]["drift"])
 
     def test_rows_keep_not_counted_with_freshness(self):
         rows = self.rows
@@ -2879,6 +2881,9 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertFalse(checks[0]["ok"])
         self.assertEqual(checks[0]["b_keys"], [])
         self.assertEqual(checks[0]["diff"], -60000.0)
+        self.assertIsNone(checks[0]["expected"])
+        self.assertFalse(checks[0]["drift"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
 
     def test_networth_loan_490_empty_zero_sgd_stays_red(self):
         m = load_module()
@@ -3177,6 +3182,29 @@ class ExpectedDriftConfigTests(unittest.TestCase):
         self.assertFalse(c["ok"])
         self.assertIsNone(c["expected"])
         self.assertFalse(c["drift"])
+
+    def test_loans_mismatch_stays_real_expected_none(self):
+        # #495 round-3 L1: mismatched SGD Loans (config + mirror) must stay
+        # real mismatches — never expected fx/market.
+        status = json.loads(json.dumps(PP_STATUS))
+        status["accounts"].append(
+            {"name": "Loan", "currency": "SGD", "balance": -6000.0,
+             "last_transaction_date": "2026-03-10"})
+        c = self.check(["actual:Main:Loan"], ["pp:Loan"], status)
+        self.assertFalse(c["ok"])   # Actual -5000 vs PP Loan -6000
+        self.assertIsNone(c["expected"])
+        self.assertFalse(c["drift"])
+        def row(key, values, sgd, counted=True):
+            return {"key": key, "name": key.split(":")[-1], "values": values,
+                    "sgd": sgd, "counted": counted}
+        rows = [row("actual:Main:Loan", {"SGD": -5000.0}, -5000.0, False),
+                row("pp:Loan", {"SGD": -6000.0}, -6000.0)]
+        checks = load_module().compare_mirrors(
+            rows, {"actual:Main:Loan": ["pp:Loan"]})
+        self.assertFalse(rows[0]["mirror"]["ok"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
+        self.assertIsNone(checks[0]["expected"])
+        self.assertFalse(checks[0]["drift"])
 
 
 APP_JS = Path(__file__).parents[1] / "hermes" / "webui" / "networth" / "app.js"
