@@ -249,7 +249,7 @@ or backticks.</p>
 <script>
 // Served under a path prefix (tailscale --set-path /reminders): derive the
 // API base from the mount path so fetches never escape it.
-const BASE = location.pathname.replace(/\/+$/, "");
+const BASE = location.pathname.replace(/\\/+$/, "");
 function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function getStored(k) { try { return localStorage.getItem(k) || ""; }
                    catch (e) { return ""; } }
