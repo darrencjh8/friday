@@ -584,7 +584,14 @@ def _publish_cron_failure(args):
         f"- Detail: {finding['detail']}\n\n"
         f"Scheduler health finding ID: `{finding_id}`\n"
     )
-    if _SECRET_RE.search(title) or _SECRET_RE.search(body):
+    # Structured IDs are system-generated hex, not secrets; an all-digit job
+    # ID would otherwise trip the digit-run branch. Scan a masked copy only —
+    # the published body stays verbatim.
+    scan_body = body
+    for structured_id in (str(finding.get("job_id", "")), finding_id):
+        if structured_id:
+            scan_body = scan_body.replace(structured_id, "structured-id")
+    if _SECRET_RE.search(title) or _SECRET_RE.search(scan_body):
         return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
     marker_search = _run([
         "gh", "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
@@ -616,7 +623,10 @@ def _publish_cron_failure(args):
         issue = json.loads(verify["stdout"])
     except (TypeError, ValueError):
         return {"status": "published_unverified", "url": url}
-    if issue.get("title") != title or issue.get("body") != body or issue.get("url") != url:
+    # _run redacts matched runs in gh stdout, so an all-digit ID read back
+    # from GitHub arrives as [REDACTED]; accept the redacted form of body too.
+    redacted_body = _SECRET_RE.sub("[REDACTED]", body)
+    if issue.get("title") != title or issue.get("body") not in (body, redacted_body) or issue.get("url") != url:
         return {"status": "published_unverified", "url": url}
     return {"status": "verified", "repository": repo, "number": int(number), "url": url}
 

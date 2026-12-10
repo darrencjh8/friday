@@ -1,0 +1,58 @@
+"""All-digit hex job IDs must not block cron publication (review M1)."""
+
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+PLUGIN_PATH = Path(__file__).resolve().parents[1] / "plugins/log-issue-triage/__init__.py"
+spec = importlib.util.spec_from_file_location("log_issue_triage_secret_digit_job", PLUGIN_PATH)
+triage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(triage)
+
+
+class SecretDigitJobTest(unittest.TestCase):
+    def setUp(self):
+        triage._CRON_FINDINGS.clear()
+        self.addCleanup(triage._CRON_FINDINGS.clear)
+
+    def test_cron_publication_allows_all_digit_job_id(self):
+        finding = {
+            "finding_id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+            "job_id": "123456789012",
+            "job_name": "digit-job",
+            "kind": "invocation_late",
+            "detail": "execution started more than five minutes after its scheduled instant",
+            "observed_at": "2026-12-10T10:30:57.188765+00:00",
+            "schedule": {"display": "every day 3:30am", "expr": "30 3 * * *", "kind": "cron"},
+        }
+        triage._CRON_FINDINGS[finding["finding_id"]] = finding
+        url = "https://github.com/darrencjh8/friday-persona/issues/1000"
+        captured = {}
+
+        def fake_run(args, **kwargs):
+            if args[:3] == ["gh", "issue", "list"]:
+                return {"ok": True, "returncode": 0, "stdout": "[]", "stderr": ""}
+            if args[:3] == ["gh", "issue", "create"]:
+                captured["body"] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
+                return {"ok": True, "returncode": 0, "stdout": url + "\n", "stderr": ""}
+            if args[:3] == ["gh", "issue", "view"]:
+                # Real _run redacts stdout; simulate that on the JSON payload.
+                stdout = json.dumps({
+                    "number": 1000, "title": "[cron] digit-job: invocation_late",
+                    "body": captured["body"], "url": url,
+                })
+                return {"ok": True, "returncode": 0,
+                        "stdout": triage._SECRET_RE.sub("[REDACTED]", stdout), "stderr": ""}
+            raise AssertionError(args)
+
+        with patch.object(triage, "_run", side_effect=fake_run):
+            result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["url"], url)
+        self.assertIn("123456789012", captured["body"])
+
+
+if __name__ == "__main__":
+    unittest.main()
