@@ -205,6 +205,24 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(g["Retirement"], 40000.0)
         self.assertNotIn("Other assets", g)
 
+    def test_loans_check_derives_sources_490(self):
+        # Config check + mirror both stale-listed; derivation makes one
+        # green Loans check (dedupe), no configuration edit needed (#490).
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans (Actual vs PP Loan)",
+                            "a": ["actual:Main:Nope"], "b": ["pp:Loan"]}],
+                   mirrors={"pp:Loan": {"of": ["actual:Main:Nope"]}})
+        model, _ = self.m.build_model(cfg, actual_data(), status, TODAY)
+        loans = [c for c in model["checks"] if "Loan" in c["label"]]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertTrue(loans[0]["ok"], loans)
+        self.assertEqual(loans[0]["diff"], 0.0)
+
     def test_rows_keep_not_counted_with_freshness(self):
         rows = self.rows
         self.assertFalse(rows["pp:Cash mirror"]["counted"])

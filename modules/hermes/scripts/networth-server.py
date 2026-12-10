@@ -1825,14 +1825,23 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     checks = []
     by_key = {r["key"]: r for r in rows}
     for c in config.get("checks", []):
-        missing = [k for k in c.get("a", []) + c.get("b", [])
-                   if k not in by_key]
-        a = sum(by_key[k]["sgd"] for k in c.get("a", []) if k in by_key)
-        b = sum(by_key[k]["sgd"] for k in c.get("b", []) if k in by_key)
+        a_keys = list(c.get("a", []))
+        b_keys = list(c.get("b", []))
+        if "pp:Loan" in a_keys or "pp:Loan" in b_keys:
+            # Same derivation as the pp:Loan mirror (#490); config lists
+            # for this check go stale when loan accounts are added.
+            derived = loan_mirror_sources(rows)
+            if "pp:Loan" in b_keys:
+                a_keys = derived
+            if "pp:Loan" in a_keys:
+                b_keys = derived
+        missing = [k for k in a_keys + b_keys if k not in by_key]
+        a = sum(by_key[k]["sgd"] for k in a_keys if k in by_key)
+        b = sum(by_key[k]["sgd"] for k in b_keys if k in by_key)
         diff = a - b
         tolerance = max(50.0, 0.01 * max(abs(a), abs(b)))
         checks.append({"label": c.get("label", ""), "a": a, "b": b,
-                       "a_keys": c.get("a", []), "b_keys": c.get("b", []),
+                       "a_keys": a_keys, "b_keys": b_keys,
                        "diff": diff, "ok": abs(diff) <= tolerance
                        and not missing, "missing": missing})
     covered = {(tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
@@ -1988,6 +1997,18 @@ def mirror_entry(value):
     return {"of": [], "note": "", "why": ""}
 
 
+def loan_mirror_sources(rows):
+    """Actual SGD loan accounts that pp:Loan copies (#490).
+
+    Derived from row fields, never the config mirror/check lists: those go
+    stale whenever a loan account is added. Proxy for the PP sync's
+    JEV-decided set (see docs/plans/490): SGD, off-budget, negative.
+    """
+    return [r["key"] for r in rows
+            if r.get("source") == "Actual" and r.get("currency") == "SGD"
+            and r.get("offbudget") and (r.get("balance") or 0) < 0]
+
+
 def compare_mirrors(rows, mirrors):
     """Set row["mirror"] on mirrored rows and row["mirrored_by"] on the
     accounts they copy, comparing the two balances.
@@ -2011,6 +2032,10 @@ def compare_mirrors(rows, mirrors):
         if r is None:
             continue
         m = mirror_entry(value)
+        if key == "pp:Loan":
+            # Derived, not config-listed (#490): new loan accounts included
+            # automatically; the stale config list would mismatch forever.
+            m = dict(m, of=loan_mirror_sources(rows))
         targets = [by_key[k] for k in m["of"] if k in by_key]
         missing = [k for k in m["of"] if k not in by_key]
         info = dict(m, missing=missing, currency=None, value=None,
@@ -2051,6 +2076,14 @@ def compare_mirrors(rows, mirrors):
                            "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"] - sum(t["sgd"] for t in targets),
                            "ok": ok, "missing": missing, "drift": drift})
+        elif key == "pp:Loan" and r.get("sgd"):
+            # Derived set empty while PP Loan is nonzero (#490): stay red
+            # instead of silently dropping the check.
+            info["ok"] = False
+            checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
+                           "b": 0.0, "a_keys": [key], "b_keys": [],
+                           "diff": r["sgd"], "ok": False,
+                           "missing": [], "drift": False})
         elif missing:
             checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
                            "b": 0.0, "a_keys": [key], "b_keys": m["of"],
