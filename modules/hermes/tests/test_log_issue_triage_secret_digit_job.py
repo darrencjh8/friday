@@ -80,10 +80,16 @@ class SecretDigitJobTest(unittest.TestCase):
         self.assertNotIn("body", captured)
 
     def test_cron_publication_blocks_phone_prefixed_by_job_id_in_schedule(self):
-        finding = self._finding(schedule={"display": "call 1234567890123 daily", "kind": "cron"})
-        result, captured, _ = self._publish(finding)
-        self.assertEqual(result["status"], "blocked")
-        self.assertNotIn("body", captured)
+        for display in (
+            "call 1234567890123 daily",
+            "call 123456789012-345 daily",
+            "call 123456789012_345 daily",
+        ):
+            with self.subTest(display=display):
+                finding = self._finding(schedule={"display": display, "kind": "cron"})
+                result, captured, _ = self._publish(finding)
+                self.assertEqual(result["status"], "blocked")
+                self.assertNotIn("body", captured)
 
 
 if __name__ == "__main__":

@@ -587,9 +587,9 @@ def _publish_cron_failure(args):
     # Structured IDs are system-generated hex, not secrets; an all-digit job
     # ID would otherwise trip the digit-run branch. Mask bounded occurrences
     # in scan copies only — the published title/body stay verbatim. Bounds
-    # keep a longer run that merely starts with an ID (e.g. a phone in
-    # schedule text) visible to the filter. job_name joins the mask set only
-    # when digit-only (or equal to job_id): a keyword-named job must stay
+    # include `-`/`_` so a longer run that merely starts with an ID (e.g. a
+    # hyphen-grouped phone in schedule text) stays visible to the filter.
+    # job_name joins the mask set only when digit-only (or equal to job_id): a keyword-named job must stay
     # visible so `token: <value>` in schedule text still trips the filter.
     job_id = str(finding.get("job_id", ""))
     job_name = str(finding.get("job_name", ""))
@@ -601,7 +601,7 @@ def _publish_cron_failure(args):
         for structured_id in sorted(mask_ids, key=len, reverse=True):
             if structured_id:
                 text = re.sub(
-                    rf"(?<![A-Za-z0-9]){re.escape(structured_id)}(?![A-Za-z0-9])",
+                    rf"(?<![A-Za-z0-9_-]){re.escape(structured_id)}(?![A-Za-z0-9_-])",
                     "structured-id", text,
                 )
         return text
