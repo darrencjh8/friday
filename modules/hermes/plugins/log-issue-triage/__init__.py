@@ -605,25 +605,75 @@ def _publish_cron_failure(args):
         # whitespace/colon/digit-group separators (single or combined,
         # e.g. "345  <id>", "<id> -345", "345- <id>", "(345) <id>"); Python
         # lookbehinds are fixed-width, so scan separator runs either side.
-        # Beyond the run, only legitimate boundaries may neighbour a masked
-        # ID (word char, backtick/quote as in title/body/JSON, start/end) —
-        # any other punctuation (em-dash, #, =, ...) means longer number.
+        # Schedule text reaches the scan copy JSON-escaped (\t, \n, \",
+        # \u2014), so decode those escapes first or the escape letter
+        # glues the digit run and hides it from the filter. Beyond the
+        # separator run a digit may still follow one word token
+        # ("345 ext <id>", "<id> x 345"); exotic punctuation (em-dash,
+        # #, =, ...) there also means a longer number. Only a word,
+        # quote/backtick boundary, or text edge may neighbour a masked ID.
+        text = re.sub(
+            r"\\(?:u([0-9a-fA-F]{4})|(.))",
+            lambda m: chr(int(m.group(1), 16)) if m.group(1) else {
+                "t": "\t", "n": "\n", "r": "\r", '"': '"', "\\": "\\",
+                "/": "/", "b": "\b", "f": "\f",
+            }.get(m.group(2), m.group(0)),
+            text,
+            flags=re.DOTALL,
+        )
+        _SEPS = r"[\s:./+\-_(),;\[\]]"
+        _FULL = r"[\s:./+\-_(),;\[\]`'\"]"
+
+        def _digit_token(s, at_start):
+            m = re.match(r"\d+", s) if at_start else re.search(r"\d+\Z", s)
+            return m.group(0) if m else ""
+
         def _in_longer_number(start, end):
             if start > 0 and text[start - 1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./:-":
                 return True
             if end < len(text) and text[end] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./-":
                 return True
-            if re.search(r"\d[\s:./+\-_(),;\[\]]*\Z", text[:start]) or re.search(r"\A[\s:./+\-_(),;\[\]]*\d", text[end:]):
-                return True
-            left = start
-            while left > 0 and (text[left - 1].isspace() or text[left - 1] in ":./+-_(),;[]"):
-                left -= 1
-            if left > 0 and not (text[left - 1].isalpha() or text[left - 1] in "`'\""):
-                return True
-            right = end
-            while right < len(text) and (text[right].isspace() or text[right] in ":./+-_(),;[]"):
-                right += 1
-            return right < len(text) and not (text[right].isalpha() or text[right] in "`'\"")
+            left = re.sub(_SEPS + r"+\Z", "", text[:start])
+            if left:
+                if left[-1] in "\"'`":
+                    left = re.sub(_FULL + r"+\Z", "", left)
+                    if left and left[-1].isdigit():
+                        return _digit_token(left, False) not in mask_ids
+                    if left and (left[-1].isalpha() or left[-1] == "_"):
+                        left = re.sub(_FULL + r"+\Z", "", re.sub(r"[A-Za-z0-9_]+\Z", "", left))
+                        if left and left[-1].isdigit():
+                            return _digit_token(left, False) not in mask_ids
+                    elif left:
+                        return True
+                elif left[-1].isdigit():
+                    return True
+                elif left[-1].isalpha() or left[-1] == "_":
+                    left = re.sub(_FULL + r"+\Z", "", re.sub(r"[A-Za-z0-9_]+\Z", "", left))
+                    if left and left[-1].isdigit():
+                        return _digit_token(left, False) not in mask_ids
+                else:
+                    return True
+            right = re.sub(r"\A" + _SEPS + r"+", "", text[end:])
+            if right:
+                if right[0] in "\"'`":
+                    right = re.sub(r"\A" + _FULL + r"+", "", right)
+                    if right and right[0].isdigit():
+                        return _digit_token(right, True) not in mask_ids
+                    if right and (right[0].isalpha() or right[0] == "_"):
+                        right = re.sub(r"\A" + _FULL + r"+", "", re.sub(r"\A[A-Za-z0-9_]+", "", right))
+                        if right and right[0].isdigit():
+                            return _digit_token(right, True) not in mask_ids
+                    elif right:
+                        return True
+                elif right[0].isdigit():
+                    return True
+                elif right[0].isalpha() or right[0] == "_":
+                    right = re.sub(r"\A" + _FULL + r"+", "", re.sub(r"\A[A-Za-z0-9_]+", "", right))
+                    if right and right[0].isdigit():
+                        return _digit_token(right, True) not in mask_ids
+                else:
+                    return True
+            return False
 
         for structured_id in sorted(mask_ids, key=len, reverse=True):
             if structured_id:
