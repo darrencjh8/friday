@@ -398,10 +398,13 @@ function stamp(r) {
   const ds = base.getFullYear() + "-" + String(base.getMonth() + 1).padStart(2, "0") + "-" + String(base.getDate()).padStart(2, "0");
   return `<span class="asof ${stale ? "stale" : "ok"}">${icon(stale ? "clock" : "tick")}as of ${esc(fmtDate(ds))}</span>`;
 }
-/** A group's stamp comes from its stalest member account (max f.days, null = never). */
+/** A group's stamp comes from its stalest counted member account (max
+ *  f.days, null = never). Not-counted mirror copies never stamp a group:
+ *  they can sit stale/never for years while the counted money is fresh. */
 function groupStamp(rows) {
+  const counted = (rows || []).filter((r) => r.counted);
   let worst = null;
-  for (const r of rows || []) {
+  for (const r of counted.length ? counted : rows || []) {
     const f = r.fresh || {};
     if (!worst) { worst = r; continue; }
     const wf = worst.fresh || {};
