@@ -126,7 +126,7 @@ NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
 TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
-PERSON_RE = re.compile(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]*\.?(?: [A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]*\.?)+\b")
+TOKEN_RE = re.compile(r"[^\W\d_]+(?:['’\-][^\W\d_]+)*\.?")
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
     "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
@@ -168,28 +168,51 @@ def weak_spans(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
-    for m in PERSON_RE.finditer(line):
-        # A maximal span may swallow an allowlisted value with an adjacent
-        # Title word ("Account <allowlisted>"); emit only the uncovered
-        # token sub-runs so the shipped entry still drops its own span.
-        tokens = m.group().split(" ")
-        covered = [False] * len(tokens)
+    # Person-name: runs of >=2 consecutive capital-initial tokens (single
+    # space apart). Token scan (not a Title regex) so McDonald, O'Brien,
+    # Smith-Jones and non-Latin-1 names stay one span; first/last token
+    # need >=2 letters (middle initials allowed), all-caps runs belong to
+    # caps-name. A maximal run may swallow an allowlisted value with an
+    # adjacent Title word; emit only uncovered token sub-runs then.
+    toks = [(m.start(), m.end(), m.group()) for m in TOKEN_RE.finditer(line)]
+
+    def titleish(text):
+        letters = text.rstrip(".")
+        return letters[0].isupper() and not (len(letters) > 1 and letters.isupper())
+
+    i = 0
+    while i < len(toks):
+        if not titleish(toks[i][2]):
+            i += 1
+            continue
+        j = i
+        while (j + 1 < len(toks) and toks[j + 1][0] == toks[j][1] + 1
+               and line[toks[j][1]] == " " and titleish(toks[j + 1][2])):
+            j += 1
+        run = toks[i:j + 1]
+        i = j + 1
+        if len(run) < 2:
+            continue
+        if all(t[2].rstrip(".").isupper() for t in run):
+            continue
+        if len(run[0][2].rstrip(".")) < 2 or len(run[-1][2].rstrip(".")) < 2:
+            continue
+        words = [t[2] for t in run]
+        covered = [False] * len(words)
         for value in synth:
             vt = value.split(" ")
-            for i in range(len(tokens) - len(vt) + 1):
-                if tokens[i:i + len(vt)] == vt:
-                    for j in range(i, i + len(vt)):
-                        covered[j] = True
+            for k in range(len(words) - len(vt) + 1):
+                if words[k:k + len(vt)] == vt:
+                    for x in range(k, k + len(vt)):
+                        covered[x] = True
         run_start = None
-        for i in range(len(tokens) + 1):
-            if i < len(tokens) and not covered[i]:
+        for k in range(len(words) + 1):
+            if k < len(words) and not covered[k]:
                 if run_start is None:
-                    run_start = i
+                    run_start = k
             elif run_start is not None:
-                if i - run_start >= 2:
-                    start = m.start() + sum(len(t) + 1 for t in tokens[:run_start])
-                    end = m.start() + sum(len(t) + 1 for t in tokens[:i]) - 1
-                    out.append((start, end, "person-name"))
+                if k - run_start >= 2:
+                    out.append((run[run_start][0], run[k - 1][1], "person-name"))
                 run_start = None
     seen, uniq = set(), []
     for span in out:

@@ -149,6 +149,34 @@ class TestIssue494(unittest.TestCase):
             failures.append("maximal span swallows allowlisted value with adjacent word")
         return failures
 
+    def _name_form_failures(self):
+        failures = []
+        probes = [
+            "Mc" + "Donald Smith",
+            "Mary O'" + "Brien",
+            "Anna-" + "Maria Smith",
+            "Łuk" + "asz Żółwik",
+            "Νί" + "κος Παπάς",
+        ]
+        for name in probes:
+            line = f"payee {name} paid"
+            _s, weak = scan.candidates_for_line(line)
+            texts = [line[s:e] for s, e, t in weak if t == "person-name"]
+            if name not in texts:
+                failures.append(f"no full person-name span for {name!r}: {texts}")
+        line = "payee Mary O'" + "Brien paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [w for w in weak if w[2] == "person-name"]
+        if spans:
+            snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+            if "Brien" in snippet:
+                failures.append("diff snippet leaks partial surname fragment")
+        for junk in ("U." + "S. Bank account opened today", "Plan A B rollout"):
+            _s, weak = scan.candidates_for_line(junk)
+            if any(t == "person-name" for _s2, _e2, t in weak):
+                failures.append(f"junk person-name candidate for {junk!r}")
+        return failures
+
     def _judge_failures(self, ev):
         failures = []
 
@@ -224,6 +252,7 @@ class TestIssue494(unittest.TestCase):
         ev_spec.loader.exec_module(ev)
         failures.extend(self._judge_failures(ev))
         failures.extend(self._round2_failures())
+        failures.extend(self._name_form_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
