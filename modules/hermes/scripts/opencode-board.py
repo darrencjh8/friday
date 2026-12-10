@@ -148,7 +148,14 @@ def mint_bot_token():
         raise RuntimeError("opencode-bot-token.sh printed no token")
     return token
 MONEY = re.compile(r"(?i)(?:S\$|\$|SGD|MYR|\bRM)\s?[0-9]")
-FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. Production "
+FOOTER = ("\n\n---\nYou are answering a Friday agent-board task. You are unattended: "
+          "nobody will see or answer an interactive prompt in this session, so never "
+          "use one and never wait for user input. Answer what you can from the "
+          "repository, and state the rest as explicit assumptions. For dev-loop "
+          "plan approval, use `plan-approve --author-comment` when policy allows "
+          "it, or start the run with `init --autonomous`; if approval still cannot "
+          "be recorded, end with a BLOCKED: line naming the plan hash and the "
+          "tracked issue. Production "
           "context is attached as JSON under 'prod-data' (already sanitized; "
           "do not paste secrets or credentials anywhere). Before any work, "
           "read the shared llm-wiki at "

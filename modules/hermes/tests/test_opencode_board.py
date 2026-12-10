@@ -231,6 +231,18 @@ class OpencodeBoardTest(unittest.TestCase):
         for argv in gh.made("comment"):
             self.assertNotIn("prod-data-line", argv[-1])
 
+    def test_session_prompt_forbids_interactive_prompts(self):
+        # A board session is unattended: an interactive question dialog inside
+        # it is visible to nobody and parks the run forever (friday#502).
+        task = board.session_task(issue(7), {})
+        self.assertIn("You are unattended", task)
+        self.assertIn("never wait for user input", task)
+        self.assertIn("plan-approve --author-comment", task)
+        self.assertIn("init --autonomous", task)
+        self.assertIn("explicit assumptions", task)
+        self.assertIn("BLOCKED:", task)
+        self.assertIn("naming the plan hash", task)
+
     def test_oversize_bundle_trims_lists_instead_of_dying(self):
         big = {"cron": [{"name": f"job-{i:03d}", "enabled": True} for i in range(200)]}
         self.assertLess(len(json.dumps(big)), 60000)  # guard: fixture really is big
