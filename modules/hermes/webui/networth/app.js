@@ -1653,7 +1653,7 @@ async function viewChecks(view) {
       ${src("Portfolio Performance", rows.filter((r) => r.source !== "Actual"))}</section>
     ${n.checks.length ? `${restChecks.length ? `<h3 class="section-title">Cross-checks</h3>
     <section class="card flush">${restChecks.map(checkRow).join("")}</section>` : ""}${expectedChecks.length ? `<h3 class="section-title">Expected drift (FX / market movement)</h3>
-    <section class="card flush">${expectedChecks.map(checkRow).join("")}</section>` : ""}`
+    <section class="card flush">${expectedChecks.map(checkRow).join("")}</section>` : ""}
     <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>
     ${mismatches().count ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
       <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}

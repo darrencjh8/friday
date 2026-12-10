@@ -3220,6 +3220,16 @@ class ExpectedDriftJsTests(unittest.TestCase):
         self.assertIn("expectedOf(c)", self.src)
         self.assertIn('"exchange-rate drift"', self.src)
 
+    def test_js_template_backticks_balance(self):
+        # Ungated structural guard (round-1 M1/C1): an odd count of
+        # unescaped backticks means a template literal closed early and
+        # markup landed in JS code context — node --check territory, but
+        # this runs even where node is absent.
+        import re
+        unescaped = len(re.findall(r"(?<!\\)`", self.src))
+        self.assertEqual(unescaped % 2, 0,
+                         "unbalanced template literals in app.js")
+
     @unittest.skipUnless(shutil.which("node"), "node not available")
     def test_js_syntax_parses(self):
         result = subprocess.run(["node", "--check", str(APP_JS)],
