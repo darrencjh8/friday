@@ -142,7 +142,8 @@ PARTICLES = {
     "bin", "bte", "binti", "binte", "ben", "ibn", "van", "von", "der", "den",
     "ten", "ter", "de", "del", "della", "dela", "delos", "delas", "di", "da",
     "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
-    "zur", "am", "im", "auf", "y", "e", "bint", "und", "delle", "ap"}
+    "zur", "am", "im", "auf", "y", "e", "bint", "und", "delle", "ap", "of",
+    "du", "des", "af", "av", "vom", "ab", "aan", "bij", "bar", "degli", "dei"}
 
 
 def _luhn(text):
@@ -210,8 +211,8 @@ def weak_spans(line):
 
     def joinable(a, b):
         gap = line[a[1]:b[0]]
-        return bool(gap) and gap.count(",") <= 1 and all(
-            ch.isspace() or ch in ",_" for ch in gap)
+        return bool(gap) and gap.count(",") <= 1 and gap.count("/") <= 1 and all(
+            ch.isspace() or ch in ",_/" for ch in gap)
 
     def bridge_cand(k):
         txt = toks[k][2].rstrip(".").casefold()

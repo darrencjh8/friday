@@ -332,6 +332,39 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"round9 weak_spans called {len(calls)}x for one line")
         return failures
 
+    def _round10_failures(self):
+        failures = []
+        cases = [
+            "Jean " + "du Pont paid",
+            "Joan " + "of Arc paid",
+            "Nils " + "af Ugglas paid",
+            "Lars " + "av Ugglas paid",
+            "Hans " + "vom Berg paid",
+            "Rhys " + "ab Thomas paid",
+            "Piet " + "aan den Berg paid",
+            "Jan " + "bij de Boer paid",
+            "Yossi " + "bar Cohen paid",
+            "Leonardo " + "degli Albizzi paid",
+            f"holder {REALISH.replace(' ', '/')} confirmed",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round10 no person-name for {line[:36]!r}")
+        john_smith = "John " + "Smith"
+        line = f"payee {REALISH}/{john_smith.split(' ')[1]} paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [w for w in weak if w[2] == "person-name"]
+        texts = [line[s:e] for s, e, _t in spans]
+        want = f"{REALISH}/{john_smith.split(' ')[1]}"
+        if want not in texts:
+            failures.append(f"round10 slash span partial: {texts}")
+        elif spans:
+            snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+            if john_smith.split(" ")[1] in snippet:
+                failures.append("round10 snippet leaks slash surname")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -443,6 +476,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round7_failures())
         failures.extend(self._round8_failures())
         failures.extend(self._round9_failures())
+        failures.extend(self._round10_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
