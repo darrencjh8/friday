@@ -54,6 +54,7 @@ const RENDERER_TESTS = [
     "tests/leg-coverage.test.js",
     "tests/shell-leg-coverage.test.js",
     "tests/loan-sync-147.test.js",
+    "tests/loan-jev-482.test.js",
     "tests/tools-extended.test.js",
     "tests/dedup.test.js",
 ];

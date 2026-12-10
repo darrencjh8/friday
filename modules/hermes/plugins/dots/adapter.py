@@ -220,13 +220,15 @@ TAKEOVER_TIMEOUT_S = 15 * 60
 _HIDDEN_TOOLS = frozenset({"clarify"})
 # Friday patch: some notices are shown as approval cards. An expense-tracker learning offer ("Tap
 # /remember_<id> or /forget_<id>") sends /remember_<id> or /forget_<id> as the owner, for the
-# learning-commands plugin to answer before the model sees them. A Muse purchase request from the
+# learning-commands plugin to answer before the model sees them; a portfolio-tracker loan offer
+# ("Tap /loan_<id> or /notloan_<id>", #482) takes the same route. A Muse purchase request from the
 # muse-requests cron ("Tap /buy_<n> or /skip_<n>") tells the agent, as the owner, to buy or refuse
 # issue <n> in friday-persona. The card id carries the kind and id, so a tap still works after a
 # gateway restart.
-_OFFER_RE = re.compile(r" ?Tap /(remember|buy)_([a-z0-9]{1,16}) or /(?:forget|skip)_\2\.?")
+_OFFER_RE = re.compile(r" ?Tap /(remember|buy|loan)_([a-z0-9]{1,16}) or /(?:forget|skip|notloan)_\2\.?")
 _OFFERS = {  # verb -> card prefix, title, Approve label, Refuse label, Approve text, Refuse text
     "remember": ("learn_", "Remember this mapping?", "Remember", "Forget", "/remember_{}", "/forget_{}"),
+    "loan": ("loan_", "Is this a loan account?", "Loan", "Not a loan", "/loan_{}", "/notloan_{}"),
     "buy": ("muse_", "Muse asks Friday to buy", "Buy", "Refuse",
             "Muse's purchase request darrencjh8/friday-persona#{} is approved. Buy it with the shopping skill "
             "(Requests from Muse).",
@@ -2203,9 +2205,10 @@ class DotsAdapter(BasePlatformAdapter):
                 timestamp=datetime.now(tz=UTC))
             # A tap while Friday is mid-turn takes the busy path, which steers the running turn and
             # never runs pre_gateway_dispatch, so learning-commands would not see /remember. Run the
-            # hook here; None means the plugin answered it.
+            # hook here; None means the plugin answered it. Loan taps (#482) take the same path:
+            # /loan_<id> only the plugin can sign.
             runner = getattr(self, "gateway_runner", None)
-            if verb == "remember" and runner is not None and await runner._hm_pre_gateway_dispatch_hook(
+            if verb in ("remember", "loan") and runner is not None and await runner._hm_pre_gateway_dispatch_hook(
                     event, event.source) is None:
                 return
             await self.handle_message(event)

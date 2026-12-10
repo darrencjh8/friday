@@ -6,6 +6,7 @@
  */
 
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { existsSync } from "fs";
 import { Config } from "./config.js";
 import { ToolRegistry } from "./tools.js";
@@ -20,6 +21,7 @@ import { createMcpServer } from "./mcp-server.js";
 import { mountProcessingRoute } from "./processing.js";
 import { mountBackupRoute } from "./actual_backup.js";
 import { mountOneDriveAuthRoutes } from "./onedrive_oauth.js";
+import { LoanAccountStore, createLoanAnswerHandler } from "./loan-accounts.js";
 
 // ── Startup guard: fail fast if critical env vars are missing ──
 function guardEnv() {
@@ -124,6 +126,12 @@ async function main() {
     );
     const orchestrator = new AgentOrchestrator(cfg, registry);
 
+    // Loan-account decisions (#482): one shared store for the sync leg and
+    // the answer route. Not a tool route: only the Hermes plugin (holding
+    // the bot token) can sign an answer.
+    const loanStore = new LoanAccountStore(cfg.loanDecisionsPath);
+    registry.setLoanStore(loanStore);
+
     // Build Express app
     const app = express();
     app.use(express.json({ limit: "10mb" }));
@@ -139,6 +147,14 @@ async function main() {
     // Deliberately not a tool, so no agent can call it through MCP.
     mountBackupRoute(app);
     mountOneDriveAuthRoutes(app);
+
+    // Dots loan-offer answers (#482), signed by the Hermes plugin like
+    // expense-tracker's /learning/answer.
+    app.post(
+        "/loan/answer",
+        rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+        createLoanAnswerHandler({ store: loanStore, token: cfg.telegramBotToken }),
+    );
 
     // Tool schemas endpoint
     app.get("/tools", (_req, res) => res.json(registry.getToolSchemas()));

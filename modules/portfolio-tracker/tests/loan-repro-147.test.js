@@ -32,10 +32,20 @@ test('loan_sync_147 failed reconciliation', async () => {
         queryTaxonomies: async () => ({ taxonomies: [] }),
         getStatus: async () => ({ summary: { currencies: {}, equity_currencies: {} } }),
     };
-    globalThis.fetch = async (url) => {
-        const { pathname, searchParams } = new URL(url);
+    globalThis.fetch = async (url, opts = {}) => {
+        const { pathname, searchParams, host } = new URL(url);
+        if (host === 'api.typesafe.ai') {
+            const body = JSON.parse(opts.body);
+            const answers = {};
+            for (const [key, q] of Object.entries(body.questions || {})) {
+                answers[key] = q.type === 'choice'
+                    ? { choice: 'LOAN', confidence: 0.95, probabilities: { LOAN: 0.95, 'NOT A LOAN': 0.04, 'NONE OF THESE': 0.01 } }
+                    : { noul: 0.9 };
+            }
+            return { ok: true, status: 200, json: async () => ({ answers }) };
+        }
         let data = { emergency_total: 0, investment_total: 0 };
-        if (pathname === '/accounts') data = Object.keys(balances).map((id) => ({ id, offbudget: true }));
+        if (pathname === '/accounts') data = Object.keys(balances).map((id) => ({ id, name: `Name ${id}`, offbudget: true }));
         if (pathname.startsWith('/accounts/balance/')) data = { balance: balances[pathname.split('/').pop()] };
         return { ok: true, status: 200, json: async () => data };
     };
@@ -43,6 +53,8 @@ test('loan_sync_147 failed reconciliation', async () => {
         primaryBudgetFile: 'primary',
         secondaryBudgetFile: 'secondary',
         syncTargetsFile: mapping,
+        jevApiKey: 'test',
+        loanDecisionsPath: join(dir, 'loan-decisions.json'),
     }, null, null, bridge);
     registry._exportTaxonomiesToSheet = async () => ({ status: 'skipped' });
     const result = await registry._computeSyncAll();

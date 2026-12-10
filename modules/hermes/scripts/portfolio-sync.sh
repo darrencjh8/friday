@@ -49,6 +49,8 @@ try:
         print(f'  {name}: {status} (delta={delta})')
         if t.get('error'):
             print(f'    {t["error"]}')
+        if t.get('pending_accounts'):
+            print(f'    pending loan confirmation: {", ".join(t["pending_accounts"])} (excluded until answered in Dots)')
     # Every remote leg, not just pull/push: the IBKR flex legs fail silently
     # the same way and on their own token expiry. `or '?'` and `or ''` cover an
     # explicit null as well as a missing key, so a null never prints `None`.

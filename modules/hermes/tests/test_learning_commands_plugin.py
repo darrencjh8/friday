@@ -152,6 +152,76 @@ class LearningCommandsPluginTest(unittest.TestCase):
                     plugin._call_tracker("forget", "abc", TOKEN)
         self.assertEqual(captured["url"], "http://localhost:9/x")
 
+    def test_loan_signature_matches_the_javascript_vector(self):
+        # Shared with modules/portfolio-tracker/tests/loan-jev-482.test.js (#482).
+        self.assertEqual(
+            plugin.sign_loan("loan", "abc12345", "test-token"),
+            "b8c7e3e4d8976c97c688b3851d4ed7ce0f287169ddbdd8bf652226aaee1f7e57",
+        )
+        self.assertEqual(
+            plugin.sign_loan("loan", "ABC12345", "test-token"),
+            plugin.sign_loan("loan", "abc12345", "test-token"),
+        )
+
+    def test_loan_command_regex(self):
+        for text in ("/loan_abc12345", "/notloan_a", "/loan_abc12345@MyBot"):
+            self.assertTrue(plugin._COMMAND_RE.match(text), text)
+        for text in ("/loan_", "/loan_ABC", "/notaloan_abc"):
+            self.assertIsNone(plugin._COMMAND_RE.match(text), text)
+
+    def test_loan_request_headers_and_body(self):
+        captured = {}
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b'{"ok": true}'
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["headers"] = {k.lower(): v for k, v in request.header_items()}
+            captured["body"] = json.loads(request.data)
+            return Response()
+
+        with patch.object(plugin.urllib.request, "urlopen", fake_urlopen):
+            plugin._call_tracker("loan", "abcdefgh", TOKEN)
+        self.assertEqual(captured["url"], "http://portfolio-tracker:8081/loan/answer")
+        self.assertEqual(captured["body"], {"id": "ABCDEFGH", "action": "loan"})
+        self.assertEqual(captured["headers"]["x-loan-signature"], plugin.sign_loan("loan", "abcdefgh", TOKEN))
+
+    def test_loan_url_override(self):
+        with patch.dict(os.environ, {"LOAN_ANSWER_URL": "http://localhost:9/loan"}):
+            captured = {}
+
+            def fake_urlopen(request, timeout):
+                captured["url"] = request.full_url
+                raise OSError("down")
+
+            with patch.object(plugin.urllib.request, "urlopen", fake_urlopen):
+                with self.assertRaises(OSError):
+                    plugin._call_tracker("notloan", "abc", TOKEN)
+        self.assertEqual(captured["url"], "http://localhost:9/loan")
+
+    def test_loan_command_calls_tracker_and_replies(self):
+        with patch.object(plugin, "_call_tracker", return_value=(200, {
+            "ok": True, "result": "loan", "name": "New Loan",
+        })) as call:
+            result = run(make_event("/loan_abcdefgh"), self.gateway)
+        self.assertEqual(result["action"], "skip")
+        call.assert_called_once_with("loan", "abcdefgh", TOKEN)
+        self.adapter.send.assert_awaited_once_with(
+            CHAT,
+            'Counted as a loan: "New Loan" from the next sync; wiki not updated: '
+            'requires an agent:hermes board issue with source, what was checked live, and when',
+        )
+
     def test_forget_and_expired_and_failure_replies(self):
         cases = [
             ("/forget_abc", (200, {"ok": True, "result": "forgotten", "descriptor": "X", "payee": "Y"}),
