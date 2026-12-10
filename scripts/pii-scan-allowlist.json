@@ -167,7 +167,11 @@
     {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "modules/tests/test_jev_pii_eval.py"},
     {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/test-pii-scan-alert.py"},
     {"detector": "Presidio", "name": "PII name", "value": "MARY LIM", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/jev-pii-eval.py"},
-    {"detector": "Presidio", "name": "PII name", "value": "Finding ID", "commit": "2de25c5d24dbd5f504316097c34f3523a4c6ed0e", "file": "docs/plans/triage-secret-hex-ids.md"}
+    {"detector": "Presidio", "name": "PII name", "value": "Finding ID", "commit": "2de25c5d24dbd5f504316097c34f3523a4c6ed0e", "file": "docs/plans/triage-secret-hex-ids.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "The Paseo", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "The Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "Fresh Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "Fresh-volume Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"}
 
   ]
 }

@@ -2601,51 +2601,6 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
-# Seed opencode-board: every 10 minutes, relay the agent board's agent:opencode
-# issues (friday-persona) to sessions on the laptop `opencode serve` and
-# opencode's done replies back as issue comments. Production values travel
-# only in the session prompt and the local bundle audit file, never in issue
-# comments (BOARD.md bans personal details there); replies pass the
-# personal-information patterns before posting. Silent on a quiet run;
-# failures are alerted.
-python3 <<'PYEOF' || true
-import os, json, uuid, datetime
-jobs_path = "/opt/data/cron/jobs.json"
-os.makedirs(os.path.dirname(jobs_path), exist_ok=True)
-try:
-    with open(jobs_path) as f:
-        data = json.load(f)
-    jobs = data.get("jobs", []) if isinstance(data, dict) else data
-except FileNotFoundError:
-    jobs = []
-except json.JSONDecodeError as error:
-    # Never treat an unreadable file as empty: rewriting it wipes every cron job.
-    raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
-
-MANAGED = {"script": "opencode-board.py", "no_agent": True, "deliver": "dots"}
-existing = next((j for j in jobs if isinstance(j, dict) and j.get("name") == "opencode-board"), None)
-if existing is None:
-    jobs.append({
-        "id": uuid.uuid4().hex[:12],
-        "name": "opencode-board",
-        "schedule": {"kind": "interval", "minutes": 10, "display": "every 10m"},
-        "schedule_display": "every 10m",
-        "enabled": True,
-        "next_run_at": None,
-        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        **MANAGED,
-    })
-    print("cron: opencode-board seeded (no_agent)")
-else:
-    changed = [key for key, value in MANAGED.items() if existing.get(key) != value]
-    for key in changed:
-        existing[key] = MANAGED[key]
-    print("cron: opencode-board migrated: " + ", ".join(changed) if changed else "cron: opencode-board unchanged")
-
-with open(jobs_path + ".tmp", "w") as f:
-    json.dump({"jobs": jobs, "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f, indent=2)
-os.replace(jobs_path + ".tmp", jobs_path)
-PYEOF
 
 # Seed skills-merge-proposals cron job (no_agent). The built-in curator still
 # prunes by age on its own schedule with consolidation off; this weekly dry run
