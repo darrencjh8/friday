@@ -211,14 +211,14 @@ class LearningCommandsPluginTest(unittest.TestCase):
 
     def test_loan_command_calls_tracker_and_replies(self):
         with patch.object(plugin, "_call_tracker", return_value=(200, {
-            "ok": True, "result": "loan", "name": "Mari Loan",
+            "ok": True, "result": "loan", "name": "New Loan",
         })) as call:
             result = run(make_event("/loan_abcdefgh"), self.gateway)
         self.assertEqual(result["action"], "skip")
         call.assert_called_once_with("loan", "abcdefgh", TOKEN)
         self.adapter.send.assert_awaited_once_with(
             CHAT,
-            'Counted as a loan: "Mari Loan" from the next sync; wiki not updated: '
+            'Counted as a loan: "New Loan" from the next sync; wiki not updated: '
             'requires an agent:hermes board issue with source, what was checked live, and when',
         )
 

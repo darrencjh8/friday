@@ -2,7 +2,7 @@
  * JEV loan-account adjudication for the daily PP balance sync (#482).
  *
  * The sync used to sum Actual account IDs hardcoded in the wiki mapping, so a
- * new loan account (Mari Loan) silently inflated the PP Loan balance. Now
+ * new loan account silently inflated the PP Loan balance. Now
  * every SGD off-budget account is classified by name with the same
  * choice+noul gates expense-tracker uses for its auto-booked category bar:
  * a confident answer is persisted and applied; anything unsure becomes a

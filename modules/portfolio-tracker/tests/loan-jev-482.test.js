@@ -148,23 +148,23 @@ afterEach(() => {
 });
 
 const ACCOUNTS = [
-    { id: "mari", name: "Mari Loan", offbudget: true },
+    { id: "newloan", name: "New Loan", offbudget: true },
     { id: "invest", name: "GXS Invest", offbudget: true },
     { id: "mystery", name: "Mystery Pot", offbudget: true },
     { id: "card", name: "Some Card", offbudget: false },
     { id: "closed", name: "Old Loan", offbudget: true, closed: true },
 ];
-const BALANCES = { mari: -4440000, invest: 771, mystery: -5000, card: -100, closed: -999 };
+const BALANCES = { newloan: -1000000, invest: 771, mystery: -5000, card: -100, closed: -999 };
 
 it("includes confident JEV loans, excludes confident not-loans and pending unsure accounts", async () => {
     const { registry, storePath } = setup({ accounts: ACCOUNTS, balances: BALANCES });
     const result = await registry._computeSyncAll();
     const t = loanTarget(result);
-    expect(t.amount).toBe(-44400);
+    expect(t.amount).toBe(-10000);
     expect(t.pending_accounts).toEqual(["Mystery Pot"]);
-    expect(JSON.stringify(result.sync_targets)).not.toContain("mari");
+    expect(JSON.stringify(result.sync_targets)).not.toContain("newloan");
     const decisions = JSON.parse(readFileSync(storePath, "utf8"));
-    expect(decisions.decisions.mari).toMatchObject({ name: "Mari Loan", loan: true, source: "jev" });
+    expect(decisions.decisions.newloan).toMatchObject({ name: "New Loan", loan: true, source: "jev" });
     expect(decisions.decisions.invest).toMatchObject({ loan: false, source: "jev" });
     expect(decisions.decisions.mystery).toBeUndefined();
     // Offer sent once, to learning-offer route, V1+V2 headers, tap text.
@@ -178,7 +178,7 @@ it("includes confident JEV loans, excludes confident not-loans and pending unsur
     // Mystery Pot is re-classified (1 choice call, gated before noul).
     jevCalls = 0;
     const again = await registry._computeSyncAll();
-    expect(loanTarget(again).amount).toBe(-44400);
+    expect(loanTarget(again).amount).toBe(-10000);
     expect(sentOffers).toHaveLength(1);
     expect(jevCalls).toBe(1);
 }, 20000);
@@ -186,13 +186,13 @@ it("includes confident JEV loans, excludes confident not-loans and pending unsur
 it("accepts legacy wiki JSON with actual_account_ids and ignores it", async () => {
     const { registry } = setup({ accounts: ACCOUNTS, balances: BALANCES, withIds: true });
     const result = await registry._computeSyncAll();
-    expect(loanTarget(result).amount).toBe(-44400);
+    expect(loanTarget(result).amount).toBe(-10000);
 }, 20000);
 
 it("goes pending without a JEV key and never throws", async () => {
     const { registry } = setup({ accounts: ACCOUNTS, balances: BALANCES, jevKey: null });
     const result = await registry._computeSyncAll();
-    expect(loanTarget(result).pending_accounts).toEqual(expect.arrayContaining(["Mari Loan", "Mystery Pot"]));
+    expect(loanTarget(result).pending_accounts).toEqual(expect.arrayContaining(["New Loan", "Mystery Pot"]));
     expect(loanTarget(result).amount).toBe(0);
 }, 20000);
 
@@ -213,11 +213,11 @@ it("resends the same offer after a failed send, then stops once sent", async () 
 
 it("re-classifies a renamed decided account and replaces a renamed pending offer", async () => {
     const { registry, store } = setup({
-        accounts: [{ id: "x", name: "Mari Loan", offbudget: true }],
+        accounts: [{ id: "x", name: "New Loan", offbudget: true }],
         balances: { x: -1000 },
     });
     await registry._computeSyncAll();
-    expect(store.decisionFor("x", "Mari Loan")?.loan).toBe(true);
+    expect(store.decisionFor("x", "New Loan")?.loan).toBe(true);
     stubFetch({ accounts: [{ id: "x", name: "GXS Invest", offbudget: true }], balances: { x: -1000 } });
     await registry._computeSyncAll();
     expect(store.decisionFor("x", "GXS Invest")?.loan).toBe(false);
@@ -239,7 +239,7 @@ it("fails the loan leg before touching the store when a balance read fails", asy
     const { registry, storePath } = setup({
         accounts: ACCOUNTS,
         balances: BALANCES,
-        failBalanceFor: "mari",
+        failBalanceFor: "newloan",
     });
     writeFileSync(storePath, '{"version":1,"decisions":{},"pending":{}}');
     const before = readFileSync(storePath, "utf8");
@@ -270,14 +270,14 @@ it("classifyLoanAccount gates on confidence, margin and evidence", async () => {
         }
         return { ok: true, json: async () => ({ answers }) };
     };
-    const r = await classifyLoanAccount({ name: "Mari Loan", negative: true }, { ...cfg, fetchImpl: okFetch });
+    const r = await classifyLoanAccount({ name: "New Loan", negative: true }, { ...cfg, fetchImpl: okFetch });
     expect(r).toMatchObject({ loan: true, suggestion: "loan" });
     const weakFetch = async () => ({ ok: true, json: async () => ({ answers: { kind: { choice: "LOAN", confidence: 0.4, probabilities: { LOAN: 0.4 } } } }) });
-    const w = await classifyLoanAccount({ name: "Mari Loan", negative: true }, { ...cfg, fetchImpl: weakFetch });
+    const w = await classifyLoanAccount({ name: "New Loan", negative: true }, { ...cfg, fetchImpl: weakFetch });
     expect(w.loan).toBeNull();
-    const none = await classifyLoanAccount({ name: "Mari Loan", negative: true }, { ...cfg, fetchImpl: async () => { throw new Error("down"); } });
+    const none = await classifyLoanAccount({ name: "New Loan", negative: true }, { ...cfg, fetchImpl: async () => { throw new Error("down"); } });
     expect(none.loan).toBeNull();
-    const disabled = await classifyLoanAccount({ name: "Mari Loan", negative: true }, { fetchImpl: okFetch });
+    const disabled = await classifyLoanAccount({ name: "New Loan", negative: true }, { fetchImpl: okFetch });
     expect(disabled.loan).toBeNull();
 });
 
@@ -292,7 +292,7 @@ it("answers /loan/answer: persists user decision, 403 bad signature, 404 expired
     const dir = mkdtempSync(join(tmpdir(), "loan-answer-482-"));
     dirs.push(dir);
     const store = new LoanAccountStore(join(dir, "decisions.json"));
-    const { offer } = store.offerFor("mari", "Mari Loan", "loan");
+    const { offer } = store.offerFor("newloan", "New Loan", "loan");
     const handler = createLoanAnswerHandler({ store, token: "test-token" });
     const call = (body, sig) => new Promise((resolve) => {
         const req = { body, get: (h) => (h === "X-Loan-Signature" ? sig : undefined) };
@@ -305,7 +305,7 @@ it("answers /loan/answer: persists user decision, 403 bad signature, 404 expired
     });
     const good = await call({ id: offer.id, action: "loan" }, signLoanAnswer("loan", offer.id, "test-token"));
     expect(good).toMatchObject({ status: 200, body: { ok: true, result: "loan" } });
-    expect(store.decisionFor("mari", "Mari Loan")).toMatchObject({ loan: true, source: "user" });
+    expect(store.decisionFor("newloan", "New Loan")).toMatchObject({ loan: true, source: "user" });
     expect(JSON.parse(readFileSync(join(dir, "decisions.json"), "utf8")).pending[offer.id]).toBeUndefined();
     const bad = await call({ id: offer.id, action: "loan" }, "deadbeef");
     expect(bad.status).toBe(403);
@@ -316,13 +316,13 @@ it("answers /loan/answer: persists user decision, 403 bad signature, 404 expired
 it("formatSyncResult keeps pending names ahead of analysis body", () => {
     const out = formatSyncResult({
         sync_targets: [
-            { name: "Loan balance", status: "updated", delta: -1, pending_accounts: ["Mari Loan"] },
+            { name: "Loan balance", status: "updated", delta: -1, pending_accounts: ["New Loan"] },
         ],
         analysis: { message_body: "ANALYSIS BODY" },
     });
-    expect(out).toContain("Mari Loan");
+    expect(out).toContain("New Loan");
     expect(out).toContain("ANALYSIS BODY");
-    expect(out.indexOf("Mari Loan")).toBeLessThan(out.indexOf("ANALYSIS BODY"));
+    expect(out.indexOf("New Loan")).toBeLessThan(out.indexOf("ANALYSIS BODY"));
 });
 
 it("portfolio-sync.sh PARSE_PROG prints pending account names", () => {
@@ -332,11 +332,11 @@ it("portfolio-sync.sh PARSE_PROG prints pending account names", () => {
     expect(m).toBeTruthy();
     const fixture = JSON.stringify({
         sync_targets: [
-            { name: "Loan balance", status: "updated", delta: -1, pending_accounts: ["Mari Loan"] },
+            { name: "Loan balance", status: "updated", delta: -1, pending_accounts: ["New Loan"] },
         ],
     });
     const out = execFileSync("python3", ["-c", m[1]], { input: fixture, encoding: "utf8" });
-    expect(out).toContain("Mari Loan");
+    expect(out).toContain("New Loan");
 });
 
 it("loan-jev-482.empty-candidates: empty candidate set fails the leg, never zeroes PP loan", async () => {
@@ -363,7 +363,7 @@ it("loan-jev-482.newline-name: offer text stays single-line for the Dots card", 
     const ok = await sendLoanOffer({
         url: "http://hermes.test/webhooks/learning-offer",
         secret: "s",
-        offer: { id: "ABC12345", name: 'Mari\nLoan "x"', suggestion: "loan" },
+        offer: { id: "ABC12345", name: 'New\nLoan "x"', suggestion: "loan" },
         fetchImpl,
     });
     expect(ok).toBe(true);

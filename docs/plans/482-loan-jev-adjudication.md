@@ -13,7 +13,7 @@ q: What happens while a decision is pending or JEV is unavailable? | a: Account 
 Daily PP sync (`modules/portfolio-tracker/src/tools.js` loan leg) sums Actual
 account IDs hardcoded in the private wiki page
 `entities/accounts/portfolio-sync-targets.md` (`loans_primary.actual_account_ids`,
-validated non-empty by `src/sync-targets.js`). Mari Loan (-S$44,400, added
+validated non-empty by `src/sync-targets.js`). A new loan account (added
 2026-12-09) was missing from the human loan list in
 `entities/accounts/loans-debts.md`, so the PP Loan balance inflated by ~S$40k:
 the debt exists in Actual but never entered the sum. Every future loan account
@@ -159,7 +159,7 @@ has the same failure mode until a human edits the wiki JSON.
 ## Surfaces for pending accounts (finding M2)
 
 - `portfolio-sync.sh` summary: append pending account names to the loan
-  target line (e.g. `Loan balance ... pending: Mari Loan`) in the heredoc
+  target line (e.g. `Loan balance ... pending: a new account`) in the heredoc
   `PARSE_PROG` (lines 35-51).
 - `mcp-server.js` `formatSyncResult`: pending lines go into the `pre` /
   legErrs path that survives the `analysis.message_body` early return
@@ -174,7 +174,7 @@ asserts the pending name is printed.
 
 New `modules/portfolio-tracker/tests/loan-jev-482.test.js` with stubbed JEV
 fetch and stubbed Actual fetch, covering:
-- confident JEV loan ("Mari Loan") → included in sum, decision persisted,
+- confident JEV loan ("New Loan") → included in sum, decision persisted,
   second run makes no JEV call;
 - confident JEV not-loan ("GXS Invest", positive) → excluded, persisted;
 - unsure (low confidence) → excluded, pending offer sent (URL derived via
@@ -224,13 +224,13 @@ unittest files above. RED control: `loan-jev-482` fails at base
 - Deploy order safe both ways: code ignores wiki IDs if present; wiki JSON can
   drop `actual_account_ids` before or after deploy.
 - First sync after deploy: JEV classifies all current off-budget SGD accounts
-  (Trust Loan, GXS Flexi Loan, Mari Loan, Malaysia Debts obvious; investments
+  (the current loan accounts obvious; investments
   not-loan). Anything unsure lands in Dots same day and is excluded until
   tapped — visible via `pending_accounts` in the sync result and both daily
   surfaces, never silent.
   ponytail: name+sign only as evidence; if a name like "Malaysia Debts" is
   judged unsure, criteria text covers mirror-debt accounts explicitly.
-- Wiki page edits (loans-debts table row for Mari Loan, JSON cleanup) are
+- Wiki page edits (loans-debts table row for the new loan account, JSON cleanup) are
   Hermes writes via its API with owner approval, out of this PR. Local-state
   decisions are the machine truth for the sum; the board-issue handoff (named
   in the plugin reply) is how Hermes learns of a new loan (finding M5).
