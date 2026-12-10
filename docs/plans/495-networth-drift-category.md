@@ -3,6 +3,7 @@ q: What counts as expected drift vs real mismatch? | a: expected="market" when a
 q: Does drift field semantics change? | a: No. Existing `drift=True` (ALL targets pp-portfolio) stays for row labels/back-compat. New `expected` field (market/fx/None) drives counting/grouping. Mixed pp-portfolio+pp-cash mirrors get expected="market" but drift=False (existing test_mixed_portfolio_and_deposit_mirror_stays_hard expectation preserved for drift). `expected` is set ONLY when not ok and nothing missing (guard applies to mirrors and config checks alike); ok or missing rows/checks always carry expected=None (and drift=False on config checks).
 q: Config checks (build_model list) — how classified? | a: Same rule from keys/currencies, present rows only: any pp-portfolio: key in a+b -> market; else currency sets of the two sides (from rows actually in by_key) disjoint and both non-empty -> fx; else None — and only when not ok and not missing. CPF check (pp:CPF cash accounts, SGD both sides) stays real — timing diffs there remain visible as mismatches by design.
 q: Frontend surface changes? | a: Home "copies don't match" count and Ask-Friday prompt count only non-expected mismatches. Data & checks lists expected checks in their own "Expected drift (FX / market movement)" section (info icon, muted); ok and real checks stay in Cross-checks as today. Every `!drift` render gate is replaced by an expected check: mismatches() counting, mirrorNotice (both counted and not-counted sides, incl. hiding the "Ask Friday to fix this" button when expected), accountItem crit-text/icon/suffix, and the checks-page icon/suffix. Covered-set is NOT extended to expected rows (round-1 M2 cut): `other` relies on expected-exclusion; covered stays built from non-expected bad rows only, so a distinct real check sharing a key with an expected mirror row still counts.
+q: Non-frontend drift consumers (monthly mirror review prompt + skill)? | a: They must see the same category (round-2 N1), else the 1st-of-month review asks for broker evidence on expected rows and contradicts the muted UI. The seed prompt's mirror field list gains `expected`, and its routine-frame sentence fires on `expected` (market or fx) instead of only `drift: true`; the networth-mirrors SKILL.md drift definition/evidence table is reworded from `drift` to `expected` (keeping drift=True rows covered, since all-pp-portfolio drift rows also carry expected="market").
 
 # Plan: expected-drift category for Networth checks (#495)
 
@@ -96,6 +97,19 @@ site below; no other `!drift` gates remain for counting/rendering.
    `mirrorDiffText` itself unchanged (only called from non-expected
    branches after this change).
 
+Non-frontend consumers (round-2 N1):
+6. `modules/hermes/50-seed-defaults` monthly mirror-review prompt:
+   add `expected` to the mirror field list (`mirror.of/why/currency/
+   value/target/diff/ok/fx/drift/expected`) and reword the routine-frame
+   sentence to fire when `expected` is "market" or "fx" (expected FX /
+   market movement, not a mismatch; frame as routine re-sync/revalue,
+   do not ask for evidence), keeping the drift:true case covered.
+7. `modules/hermes/skills/networth-mirrors/SKILL.md`: reword the drift
+   definition (:14-18), the evidence-field list (:53-56) and the
+   evidence table row (:142, "non-drift mismatch only") from `drift` to
+   `expected` (market/fx), so the skill judges expected rows as routine,
+   not evidence-worthy mismatches.
+
 No config changes needed; stale config lists untouched.
 
 ## Tests
@@ -104,9 +118,10 @@ Server (python, RED first — named new tests in
 `modules/tests/test_networth_server.py`, class `ExpectedDriftTests`;
 existing mixed test extended to also assert expected):
 Mirrors via compare_mirrors:
-- `test_mixed_portfolio_expected_market_drift_false` — mixed
-  pp-portfolio+pp-cash out of tolerance: expected="market", drift=False
-  (assert on both row mirror info and check dict).
+- Existing `test_mixed_portfolio_and_deposit_mirror_stays_hard` extended
+  (round-2 N3 cut: no duplicate fixture) to also assert
+  expected="market" on both row mirror info and check dict, drift=False
+  unchanged.
 - `test_fx_only_mirror_expected_fx` — cross-currency mirror >3% out,
   no pp-portfolio: expected="fx", drift=False.
 - `test_all_pp_portfolio_expected_market_drift_true` — expected="market",
@@ -144,13 +159,25 @@ reading `modules/hermes/webui/networth/app.js` as text:
   crit gate in those functions).
 - `test_js_checks_page_groups_expected` — checks render partitions by
   expectedOf and contains the "Expected drift" section title.
-Plus `node --check`-equivalent syntax sanity is NOT available (no node
-in CI image assumed); static assertions are the pre-merge gate, and
-post-deploy browse verification (below) is the live check. The
+Plus `test_js_syntax_parses` in the same class: `@unittest.skipUnless(
+shutil.which("node"))` guard (precedent
+test_compose_laptop_override.py) running `node --check app.js`
+(round-2 N2) — app.js is a classic script, parseable as-is; where node
+exists (local dev, possibly CI ubuntu-latest) a template syntax error
+fails pre-merge instead of blanking the page post-deploy. Static
+assertions remain the always-on gate; post-deploy browse verification
+(below) is the live confirmation. The
 distinct-real-check case (round-1 M2 trigger) is covered by the
 covered-narrow assertion: a real check sharing a key with an expected
 row is not covered (covered from bad only) and not expected itself, so
 it remains in `other`.
+
+Consumer fragments (round-2 N1): extend
+`modules/tests/test_networth_mirror_review_seed.py` (existing fragment
+pattern) to assert the seed prompt lists `expected` in the mirror field
+list and frames expected market/fx as routine/no-evidence; SKILL.md
+fragment assertions (same test class or file) that the drift definition
+and evidence-table row key on `expected`, not drift-only.
 
 Full suite green, including the #487 PII control file (synthetic
 fixtures only; round-1 M3 — named explicitly in the command).
@@ -158,8 +185,8 @@ fixtures only; round-1 M3 — named explicitly in the command).
 Test command:
 `.venv/bin/python -m unittest discover -s modules/tests -p test_networth_server.py`
 and `.venv/bin/python -m unittest modules.tests.test_issue_487_pii_loan_name`
-(run from repo root with module path adjusted to the discover layout
-actually used in this repo; both files must run).
+and `.venv/bin/python -m unittest discover -s modules/tests -p test_networth_mirror_review_seed.py`
+(all must run; discover layout as used in this repo).
 
 ## Rollout
 
