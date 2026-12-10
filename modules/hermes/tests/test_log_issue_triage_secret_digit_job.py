@@ -68,6 +68,17 @@ class SecretDigitJobTest(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertIn("123456789012", captured["title"])
 
+    def test_cron_publication_blocks_secret_after_keyword_job_name(self):
+        # A job named exactly a filter keyword must not mask the keyword
+        # branch in schedule text (review round 3, L1).
+        finding = self._finding(
+            job_name="token",
+            schedule={"display": "token: hunter2secretvalue daily", "kind": "cron"},
+        )
+        result, captured, _ = self._publish(finding)
+        self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("body", captured)
+
     def test_cron_publication_blocks_phone_prefixed_by_job_id_in_schedule(self):
         finding = self._finding(schedule={"display": "call 1234567890123 daily", "kind": "cron"})
         result, captured, _ = self._publish(finding)
