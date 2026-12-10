@@ -58,6 +58,10 @@ class CuaDeviceWindowsPipePatchTest(unittest.TestCase):
         self.assertEqual(convert("/tmp"), "/tmp")
         self.assertEqual(convert("C:/already/native"), "C:/already/native")
 
+    def test_dockerfile_import_smokes_patched_module(self):
+        dockerfile = (HERE.parent / "Dockerfile").read_text()
+        self.assertIn("import tools.computer_use.cua_backend_device", dockerfile)
+
     def test_patch_is_idempotent_and_fails_loudly_on_drift(self):
         mod = load_patch_module()
         once = mod.patch_source(FIXTURE.read_text())

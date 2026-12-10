@@ -102,7 +102,8 @@ RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp/auth/co
 # build on upstream drift.
 COPY patches/patch-cua-device-windows-pipe.py /tmp/patch-cua-device-windows-pipe.py
 RUN python3 /tmp/patch-cua-device-windows-pipe.py /opt/hermes/tools/computer_use/cua_backend_device.py \
-    && rm /tmp/patch-cua-device-windows-pipe.py
+    && rm /tmp/patch-cua-device-windows-pipe.py \
+    && cd /opt/hermes && /opt/hermes/.venv/bin/python -c "import tools.computer_use.cua_backend_device"
 COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/
 COPY scripts/ /opt/hermes-defaults/scripts/
