@@ -213,7 +213,7 @@ def weak_spans(line):
     def joinable(a, b):
         gap = line[a[1]:b[0]]
         return bool(gap) and gap.count(",") <= 1 and gap.count("/") <= 1 and all(
-            ch.isspace() or ch in ',_/()[]{}"\'‘’“”' for ch in gap)
+            ch.isspace() or ch in ',_/()[]{}"*`\'‘’“”' for ch in gap)
 
     def bridge_cand(k):
         txt = toks[k][2].rstrip(".").casefold()
@@ -267,10 +267,21 @@ def weak_spans(line):
                 break
             j += 1
         run = toks[i:j + 1]
+        start_idx = i
         i = j + 1
-        # Trim 1-letter edge tokens (initials at the edges carry no name
-        # weight); middle initials stay.
-        while len(run) >= 2 and len(run[0][2].rstrip(".")) < 2:
+        # Trim 1-letter edge tokens (middle initials stay), except a lone
+        # leading initial before a full token (initial+surname names);
+        # 2+ leading initials are acronym fragments (U.S. Bank) and trim.
+        lead = 0
+        while lead < len(run) and len(run[lead][2].rstrip(".")) < 2:
+            lead += 1
+        if lead >= 2:
+            run = run[lead:]
+        elif (lead == 1 and start_idx > 0
+              and len(toks[start_idx - 1][2].rstrip(".")) < 2
+              and toks[start_idx - 1][1] == run[0][0]):
+            # Second half of an adjacent acronym fragment (U.S. Bank):
+            # the run started mid-acronym, so its initial is not a name.
             run = run[1:]
         while len(run) >= 2 and len(run[-1][2].rstrip(".")) < 2:
             run = run[:-1]
@@ -294,9 +305,11 @@ def weak_spans(line):
                     run_start = k
             elif run_start is not None:
                 a, b = run_start, k
-                while b - a >= 2 and (len(words[a]) < 2 or (
+                while b - a >= 2 and (
                         run[a][2][0].islower()
-                        and run[a][2].rstrip(".").casefold() in PARTICLES)):
+                        and run[a][2].rstrip(".").casefold() in PARTICLES):
+                    a += 1
+                while b - a >= 2 and a > 0 and len(words[a]) < 2:
                     a += 1
                 while b - a >= 2 and (len(words[b - 1]) < 2 or (
                         run[b - 1][2][0].islower()

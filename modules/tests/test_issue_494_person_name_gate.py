@@ -154,7 +154,7 @@ class TestIssue494(unittest.TestCase):
         failures = []
         john_smith = "John " + "Smith"
         cases = [
-            (f"payee A. {john_smith} paid", [john_smith]),
+            (f"payee A. {john_smith} paid", [f"A. {john_smith}"]),
             (f"payee {john_smith} B paid", [john_smith]),
             (f"payee {ALLOWLISTED_NAME.rsplit(' ', 1)[0]} A Smith paid", []),
             (f"payee {ALLOWLISTED_NAME}. The account was credited", []),
@@ -405,6 +405,28 @@ class TestIssue494(unittest.TestCase):
                 failures.append("round11 snippet leaks surname after bracket")
         return failures
 
+    def _round12_failures(self):
+        failures = []
+        surname = ALLOWLISTED_NAME.rsplit(" ", 1)[1]
+        cases = [
+            "payee S. " + "Rajesh paid",
+            "payee M " + "Kumar paid",
+            f"payment to W. {surname} confirmed",
+            "payee Ó " + "Briain paid",
+            "payee James `Bob` Carter paid",
+            "payee James *Bob* Carter paid",
+            "payee James **Bob** Carter paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round12 no person-name for {line[:36]!r}")
+        code, _r, _c = scan.scan_diff(
+            _diff("payee S. " + "Rajesh paid"), mode="block", enforce=True, key="k")
+        if code != 1:
+            failures.append(f"round12 initial+surname diff not blocked (exit {code})")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -518,6 +540,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round9_failures())
         failures.extend(self._round10_failures())
         failures.extend(self._round11_failures())
+        failures.extend(self._round12_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
