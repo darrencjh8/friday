@@ -134,6 +134,13 @@ TECH_WORDS = set(
     "DEFAULT CUSTOM SYSTEM GLOBAL PUBLIC PRIVATE INTERNAL EXTERNAL ACTIVE PENDING FAILED "
     "SUCCESS ERROR WARNING DEBUG INFO NULL TRUE FALSE SELECT INSERT UPDATE DELETE FROM "
     "WHERE ORDER LIMIT JOIN CASE WHEN THEN ELSE EOF SQL IP UTF MVP".split())
+# Lowercase patronymic/particle name tokens that may bridge two nameish
+# tokens (bin/bte/van/de la ...; a/l, s/o slash-initial pairs handled in
+# weak_spans). Bridges never start or end a run.
+PARTICLES = {
+    "bin", "bte", "binti", "ibn", "van", "von", "der", "den", "ten", "ter",
+    "de", "del", "della", "di", "da", "la", "le", "al", "el", "zu", "zum",
+    "zur", "am", "im", "auf"}
 
 
 def _luhn(text):
@@ -193,16 +200,55 @@ def weak_spans(line):
         return bool(gap) and gap.count(",") <= 1 and all(
             ch.isspace() or ch == "," for ch in gap)
 
+    def bridge_cand(k):
+        txt = toks[k][2].rstrip(".").casefold()
+        if txt in PARTICLES:
+            return True
+        if len(txt) != 1:
+            return False
+        for nb in (k - 1, k + 1):
+            if not (0 <= nb < len(toks)):
+                continue
+            if len(toks[nb][2].rstrip(".")) != 1:
+                continue
+            gap = (line[toks[nb][1]:toks[k][0]] if nb < k
+                   else line[toks[k][1]:toks[nb][0]])
+            if gap == "/":
+                return True
+        return False
+
+    # Bridge tokens (particles, slash-initial pairs) count only when the
+    # nearest non-bridge tokens on both sides are nameish.
+    bridges = set()
+    for k in range(len(toks)):
+        if not bridge_cand(k):
+            continue
+        p = k - 1
+        while p >= 0 and bridge_cand(p):
+            p -= 1
+        n = k + 1
+        while n < len(toks) and bridge_cand(n):
+            n += 1
+        if (p >= 0 and n < len(toks) and nameish(toks[p][2])
+                and nameish(toks[n][2])):
+            bridges.add(k)
+
     i = 0
     while i < len(toks):
         if not nameish(toks[i][2]):
             i += 1
             continue
         j = i
-        while (j + 1 < len(toks)
-               and joinable(toks[j], toks[j + 1])
-               and nameish(toks[j + 1][2])
-               and not (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2)):
+        while j + 1 < len(toks):
+            if toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2:
+                break
+            gap_ok = joinable(toks[j], toks[j + 1]) or (
+                j in bridges and j + 1 in bridges
+                and line[toks[j][1]:toks[j + 1][0]] == "/")
+            if not gap_ok:
+                break
+            if not (nameish(toks[j + 1][2]) or j + 1 in bridges):
+                break
             j += 1
         run = toks[i:j + 1]
         i = j + 1
@@ -214,12 +260,17 @@ def weak_spans(line):
             run = run[:-1]
         if len(run) < 2:
             continue
+        if sum(1 for t in run if nameish(t[2])) < 2:
+            continue
         if all(t[2].rstrip(".").isupper() for t in run):
             continue
         words = [t[2].rstrip(".").casefold() for t in run]
         covered = [False] * len(words)
         for value in synth:
-            vt = [t.rstrip(".").casefold() for t in value.split(" ")]
+            vt = [m.group().rstrip(".").casefold()
+                  for m in TOKEN_RE.finditer(value)]
+            if not vt:
+                continue
             for k in range(len(words) - len(vt) + 1):
                 if words[k:k + len(vt)] == vt:
                     for x in range(k, k + len(vt)):
@@ -231,9 +282,9 @@ def weak_spans(line):
                     run_start = k
             elif run_start is not None:
                 a, b = run_start, k
-                while b - a >= 2 and len(words[a]) < 2:
+                while b - a >= 2 and (len(words[a]) < 2 or run[a][2][0].islower()):
                     a += 1
-                while b - a >= 2 and len(words[b - 1]) < 2:
+                while b - a >= 2 and (len(words[b - 1]) < 2 or run[b - 1][2][0].islower()):
                     b -= 1
                 if b - a >= 2:
                     out.append((run[a][0], run[b - 1][1], "person-name"))

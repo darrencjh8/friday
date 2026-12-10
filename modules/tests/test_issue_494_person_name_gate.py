@@ -214,6 +214,35 @@ class TestIssue494(unittest.TestCase):
             failures.append("allowlisted name with caps surname still candidate")
         return failures
 
+    def _round6_failures(self):
+        failures = []
+        first, last = REALISH.split(" ")
+        cases = [
+            "account holder Ahmad " + "bin Ali confirmed",
+            "Siti " + "bte Abdullah paid",
+            "Ludwig " + "van Beethoven paid",
+            "Juan " + "de la Cruz paid",
+            f"holder {first} a/l {last} paid",
+            f"holder {first} s/o {last} paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round6 no person-name for {line[:36]!r}")
+        _s, weak = scan.candidates_for_line("bin Ali paid")
+        if any(w[2] == "person-name" for w in weak):
+            failures.append("leading particle alone joined a person-name run")
+        real_synth = scan.synthetic_values
+        try:
+            scan.synthetic_values = lambda: {f"{last}, {first}"}
+            line = f"Holder: {last}, {first.upper()} paid"
+            _s, weak = scan.candidates_for_line(line)
+            if any(w[2] == "person-name" for w in weak):
+                failures.append("comma-stored allowlist value caps variant still candidate")
+        finally:
+            scan.synthetic_values = real_synth
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -321,6 +350,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round3_failures())
         failures.extend(self._round4_failures())
         failures.extend(self._round5_failures())
+        failures.extend(self._round6_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
