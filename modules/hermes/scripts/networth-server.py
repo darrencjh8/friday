@@ -2236,6 +2236,8 @@ def apply_settings_update(config, payload, known_keys=None):
         key, of = payload.get("key"), payload.get("of")
         if not isinstance(key, str) or not key or len(key) > 200:
             raise ValueError("key required")
+        if key == "pp:Loan" and "of" in payload:
+            raise ValueError("pp:Loan sources are derived (#490); edit not accepted")
         extra = set(payload) - {"action", "key", "of", "note", "why"}
         if extra:
             raise ValueError("unknown field: %s" % sorted(extra)[0])
