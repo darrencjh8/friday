@@ -588,10 +588,11 @@ def _publish_cron_failure(args):
     # ID would otherwise trip the digit-run branch. Mask standalone
     # occurrences in scan copies only — the published title/body stay
     # verbatim. An occurrence flanked by a digit-group separator, or
-    # adjoining a digit across whitespace/a colon, is part of a longer
-    # number (e.g. a phone in schedule text) and stays visible to the
-    # filter. job_name joins the mask set only when digit-only: a
-    # keyword-named job must stay visible so `token: <value>` in schedule
+    # adjoining a digit across any run of whitespace/colon/digit-group
+    # separators, is part of a longer number (e.g. a phone in schedule
+    # text) and stays visible to the filter. job_name joins the mask set
+    # only when digit-only: a keyword-named job must stay visible so
+    # `token: <value>` in schedule
     # text still trips the filter.
     job_id = str(finding.get("job_id", ""))
     job_name = str(finding.get("job_name", ""))
@@ -600,14 +601,42 @@ def _publish_cron_failure(args):
         mask_ids.add(job_name)
 
     def _masked(text):
+        # A longer number may join digits to the ID across any run of
+        # whitespace/colon/digit-group separators (single or combined,
+        # e.g. "345  <id>", "<id> -345", "345- <id>"); Python lookbehinds
+        # are fixed-width, so scan separator runs by hand either side.
+        def _in_longer_number(start, end):
+            if start > 0 and text[start - 1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./:-":
+                return True
+            if end < len(text) and text[end] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./-":
+                return True
+            left = start
+            while left > 0 and (text[left - 1].isspace() or text[left - 1] in ":./+-"):
+                left -= 1
+            if left < start and left > 0 and text[left - 1].isdigit():
+                return True
+            right = end
+            while right < len(text) and (text[right].isspace() or text[right] in ":./+-"):
+                right += 1
+            return right > end and right < len(text) and text[right].isdigit()
+
         for structured_id in sorted(mask_ids, key=len, reverse=True):
-            if structured_id:
-                text = re.sub(
-                    rf"(?<![A-Za-z0-9_+./:-])(?<!\d\s)"
-                    rf"{re.escape(structured_id)}"
-                    rf"(?![A-Za-z0-9_+./-])(?![:\s]*\d)",
-                    "structured-id", text,
-                )
+            if not structured_id:
+                continue
+            pieces, pos = [], 0
+            while True:
+                idx = text.find(structured_id, pos)
+                if idx < 0:
+                    pieces.append(text[pos:])
+                    break
+                end = idx + len(structured_id)
+                if _in_longer_number(idx, end):
+                    pieces.append(text[pos:end])
+                else:
+                    pieces.append(text[pos:idx])
+                    pieces.append("structured-id")
+                pos = end
+            text = "".join(pieces)
         return text
 
     if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):

@@ -93,12 +93,25 @@ class SecretDigitJobTest(unittest.TestCase):
             f"call {JOB_ID}+345 daily",
             f"call {JOB_ID} 345 daily",
             f"call 345 {JOB_ID} daily",
+            f"call 345  {JOB_ID} daily",
+            f"call {JOB_ID} -345 daily",
+            f"call 345- {JOB_ID} daily",
+            f"call {JOB_ID}: -345 daily",
+            f"call 345: {JOB_ID} daily",
         ):
             with self.subTest(display=display):
                 finding = self._finding(schedule={"display": display, "kind": "cron"})
                 result, captured, _ = self._publish(finding)
                 self.assertEqual(result["status"], "blocked")
                 self.assertNotIn("body", captured)
+
+    def test_cron_publication_blocks_phone_in_detail_across_tab(self):
+        # Detail is published verbatim (schedule is JSON-escaped), so a
+        # literal tab separator reaches _masked as whitespace.
+        finding = self._finding(detail=f"call 345\t{JOB_ID} daily")
+        result, captured, _ = self._publish(finding)
+        self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("body", captured)
 
 
 if __name__ == "__main__":
