@@ -1846,10 +1846,22 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         b = sum(by_key[k]["sgd"] for k in b_keys if k in by_key)
         diff = a - b
         tolerance = max(50.0, 0.01 * max(abs(a), abs(b)))
+        ok = abs(diff) <= tolerance and not missing
+        expected = None
+        if not ok and not missing:
+            if any(k.startswith("pp-portfolio:") for k in a_keys + b_keys):
+                expected = "market"
+            else:
+                def curs(keys):
+                    return {cur for k in keys if k in by_key
+                            for cur in (by_key[k].get("values") or {})}
+                ca, cb = curs(a_keys), curs(b_keys)
+                if ca and cb and ca.isdisjoint(cb):
+                    expected = "fx"
         checks.append({"label": c.get("label", ""), "a": a, "b": b,
                        "a_keys": a_keys, "b_keys": b_keys,
-                       "diff": diff, "ok": abs(diff) <= tolerance
-                       and not missing, "missing": missing})
+                       "diff": diff, "ok": ok, "missing": missing,
+                       "drift": expected == "market", "expected": expected})
     covered = {(tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
                for c in checks}
     for c in compare_mirrors(rows, config.get("mirrors")):
@@ -2032,7 +2044,11 @@ def compare_mirrors(rows, mirrors):
     portfolios (keys starting "pp-portfolio:") with nothing missing is
     price drift: info and the check carry drift True, but ok stays False
     so the monthly mirror review still judges it. Returns the comparisons
-    as checks.
+    as checks. Out-of-tolerance mirrors with nothing missing also carry
+    `expected`: "market" when any target is a pp-portfolio (prices moved),
+    else "fx" for a cross-currency copy beyond its 3% allowance, else None
+    (a real mismatch: same-currency cash/balance copies). Market wins over
+    fx when both apply; ok or missing mirrors always carry expected None.
     """
     by_key = {r["key"]: r for r in rows}
     checks = []
@@ -2056,6 +2072,7 @@ def compare_mirrors(rows, mirrors):
         missing = [k for k in m["of"] if k not in by_key]
         info = dict(m, missing=missing, currency=None, value=None,
                     target=None, diff=None, fx=False, drift=False,
+                    expected=None,
                     ok=False if missing else None)
         if targets:
             for t in targets:
@@ -2084,14 +2101,22 @@ def compare_mirrors(rows, mirrors):
             drift = (not ok and not missing and bool(targets)
                      and all(k.startswith("pp-portfolio:")
                              for k in m["of"]))
+            expected = None
+            if not ok and not missing and targets:
+                if any(k.startswith("pp-portfolio:") for k in m["of"]):
+                    expected = "market"
+                elif fx:
+                    expected = "fx"
             info.update(currency=cur, value=round(a, 2), target=round(b, 2),
-                        diff=round(diff, 2), ok=ok, fx=fx, drift=drift)
+                        diff=round(diff, 2), ok=ok, fx=fx, drift=drift,
+                        expected=expected)
             checks.append({"label": "Mirror: %s" % r["name"],
                            "a": r["sgd"],
                            "b": sum(t["sgd"] for t in targets),
                            "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"] - sum(t["sgd"] for t in targets),
-                           "ok": ok, "missing": missing, "drift": drift})
+                           "ok": ok, "missing": missing, "drift": drift,
+                           "expected": expected})
         elif key == "pp:Loan" and any((r.get("values") or {}).values()):
             # Derived set empty while PP Loan is nonzero (#490): stay red
             # instead of silently dropping the check.
@@ -2099,12 +2124,13 @@ def compare_mirrors(rows, mirrors):
             checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
                            "b": 0.0, "a_keys": [key], "b_keys": [],
                            "diff": r["sgd"], "ok": False,
-                           "missing": [], "drift": False})
+                           "missing": [], "drift": False, "expected": None})
         elif missing:
             checks.append({"label": "Mirror: %s" % r["name"], "a": r["sgd"],
                            "b": 0.0, "a_keys": [key], "b_keys": m["of"],
                            "diff": r["sgd"], "ok": False,
-                           "missing": missing, "drift": False})
+                           "missing": missing, "drift": False,
+                           "expected": None})
         r["mirror"] = info
     return checks
 

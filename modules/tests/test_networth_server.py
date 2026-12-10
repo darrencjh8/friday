@@ -5,6 +5,8 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -272,6 +274,8 @@ class ModelTests(unittest.TestCase):
         loans = [c for c in model["checks"] if "Loan" in c["label"]]
         self.assertEqual(len(loans), 1, model["checks"])
         self.assertFalse(loans[0]["ok"], loans)
+        self.assertIsNone(loans[0]["expected"])
+        self.assertFalse(loans[0]["drift"])
 
     def test_rows_keep_not_counted_with_freshness(self):
         rows = self.rows
@@ -2877,6 +2881,9 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertFalse(checks[0]["ok"])
         self.assertEqual(checks[0]["b_keys"], [])
         self.assertEqual(checks[0]["diff"], -60000.0)
+        self.assertIsNone(checks[0]["expected"])
+        self.assertFalse(checks[0]["drift"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
 
     def test_networth_loan_490_empty_zero_sgd_stays_red(self):
         m = load_module()
@@ -2893,8 +2900,10 @@ class MirrorCompareTests(unittest.TestCase):
         checks = m.compare_mirrors(rows, {"pp:Old": ["pp:Nope"]})
         self.assertFalse(rows[0]["mirror"]["ok"])
         self.assertFalse(rows[0]["mirror"]["drift"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
         self.assertEqual([(c["ok"], c["missing"], c["drift"]) for c in checks],
                          [(False, ["pp:Nope"], False)])
+        self.assertIsNone(checks[0]["expected"])
 
     def test_pp_portfolio_mirror_out_of_tolerance_is_drift(self):
         m = load_module()
@@ -2905,8 +2914,10 @@ class MirrorCompareTests(unittest.TestCase):
                                           ["pp-portfolio:Broker"]})
         self.assertFalse(rows[0]["mirror"]["ok"])   # 250 of 10250 is 2.4%
         self.assertTrue(rows[0]["mirror"]["drift"])
+        self.assertEqual(rows[0]["mirror"]["expected"], "market")
         self.assertEqual([(c["ok"], c["drift"]) for c in checks],
                          [(False, True)])
+        self.assertEqual(checks[0]["expected"], "market")
 
     def test_pp_portfolio_mirror_in_tolerance_is_not_drift(self):
         m = load_module()
@@ -2917,8 +2928,10 @@ class MirrorCompareTests(unittest.TestCase):
                                           ["pp-portfolio:Broker"]})
         self.assertTrue(rows[0]["mirror"]["ok"])    # 50 of 10050 is 0.5%
         self.assertFalse(rows[0]["mirror"]["drift"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
         self.assertEqual([(c["ok"], c["drift"]) for c in checks],
                          [(True, False)])
+        self.assertIsNone(checks[0]["expected"])
 
     def test_mixed_portfolio_and_deposit_mirror_stays_hard(self):
         m = load_module()
@@ -2930,8 +2943,31 @@ class MirrorCompareTests(unittest.TestCase):
             rows, {"actual:S:Broker": ["pp-portfolio:Broker", "pp:Cash"]})
         self.assertFalse(rows[0]["mirror"]["ok"])   # 500 of 10000 is 5%
         self.assertFalse(rows[0]["mirror"]["drift"])
+        self.assertEqual(rows[0]["mirror"]["expected"], "market")
         self.assertEqual([(c["ok"], c["drift"]) for c in checks],
                          [(False, False)])
+        self.assertEqual(checks[0]["expected"], "market")
+
+    def test_fx_only_mirror_expected_fx(self):
+        m = load_module()
+        rows = [self.row("actual:S:Debts", {"SGD": -7500.0}, -7500.0, False),
+                self.row("actual:M:Loan", {"MYR": -26000.0}, -7150.0)]
+        checks = m.compare_mirrors(rows, {"actual:S:Debts": ["actual:M:Loan"]})
+        self.assertFalse(rows[0]["mirror"]["ok"])   # 350 on 7150: 4.9%, beyond 3% fx tolerance
+        self.assertTrue(rows[0]["mirror"]["fx"])
+        self.assertEqual(rows[0]["mirror"]["expected"], "fx")
+        self.assertFalse(rows[0]["mirror"]["drift"])
+        self.assertEqual(checks[0]["expected"], "fx")
+
+    def test_same_currency_cash_expected_none(self):
+        m = load_module()
+        rows = [self.row("actual:S:Cash", {"SGD": 10000.0}, 10000.0, False),
+                self.row("pp:Cash", {"SGD": 9000.0}, 9000.0)]
+        checks = m.compare_mirrors(rows, {"actual:S:Cash": ["pp:Cash"]})
+        self.assertFalse(rows[0]["mirror"]["ok"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
+        self.assertFalse(rows[0]["mirror"]["drift"])
+        self.assertIsNone(checks[0]["expected"])
 
     def test_scheme_setting(self):
         m = load_module()
@@ -3098,3 +3134,132 @@ class EcbFxTests(unittest.TestCase):
         self.assertIsNone(self.m.get_ecb_rates(dt.date(2026, 12, 8)))
         self.assertIsNone(self.m.get_ecb_rates(dt.date(2026, 12, 8)))
         self.assertEqual(len(calls), 3)  # failure not cached: retried
+
+
+class ExpectedDriftConfigTests(unittest.TestCase):
+    """build_model config checks carry the same expected category."""
+
+    def setUp(self):
+        self.m = load_module()
+
+    def check(self, a, b, status=None):
+        cfg = dict(CONFIG, checks=[{"label": "x", "a": a, "b": b}])
+        model, _ = self.m.build_model(cfg, actual_data(),
+                                      status or PP_STATUS, TODAY)
+        return model["checks"][0]
+
+    def test_config_check_pp_portfolio_expected_market(self):
+        c = self.check(["actual:Main:Bank"], ["pp-portfolio:Broker A"])
+        self.assertFalse(c["ok"])
+        self.assertEqual(c["expected"], "market")
+        self.assertTrue(c["drift"])
+
+    def test_config_check_fx_expected_fx(self):
+        status = json.loads(json.dumps(PP_STATUS))
+        status["accounts"].append(
+            {"name": "Dollar", "currency": "USD", "balance": 500.0,
+             "last_transaction_date": "2026-03-10"})
+        c = self.check(["actual:Main:Bank"], ["pp:Dollar"], status)
+        self.assertFalse(c["ok"])   # SGD 1300 vs USD 500 (S$650)
+        self.assertEqual(c["expected"], "fx")
+        self.assertFalse(c["drift"])
+
+    def test_config_check_ok_pp_expected_none(self):
+        c = self.check(["pp-portfolio:Broker A"], ["pp-portfolio:Broker A"])
+        self.assertTrue(c["ok"])
+        self.assertIsNone(c["expected"])
+        self.assertFalse(c["drift"])
+
+    def test_config_check_missing_pp_expected_none(self):
+        c = self.check(["actual:Main:Bank"], ["pp-portfolio:Gone"])
+        self.assertFalse(c["ok"])
+        self.assertEqual(c["missing"], ["pp-portfolio:Gone"])
+        self.assertIsNone(c["expected"])
+        self.assertFalse(c["drift"])
+
+    def test_config_check_same_currency_cash_expected_none(self):
+        c = self.check(["actual:Main:Bank"], ["pp:Pension"])
+        self.assertFalse(c["ok"])
+        self.assertIsNone(c["expected"])
+        self.assertFalse(c["drift"])
+
+    def test_loans_mismatch_stays_real_expected_none(self):
+        # #495 round-3 L1: mismatched SGD Loans (config + mirror) must stay
+        # real mismatches — never expected fx/market.
+        status = json.loads(json.dumps(PP_STATUS))
+        status["accounts"].append(
+            {"name": "Loan", "currency": "SGD", "balance": -6000.0,
+             "last_transaction_date": "2026-03-10"})
+        c = self.check(["actual:Main:Loan"], ["pp:Loan"], status)
+        self.assertFalse(c["ok"])   # Actual -5000 vs PP Loan -6000
+        self.assertIsNone(c["expected"])
+        self.assertFalse(c["drift"])
+        def row(key, values, sgd, counted=True):
+            return {"key": key, "name": key.split(":")[-1], "values": values,
+                    "sgd": sgd, "counted": counted}
+        rows = [row("actual:Main:Loan", {"SGD": -5000.0}, -5000.0, False),
+                row("pp:Loan", {"SGD": -6000.0}, -6000.0)]
+        checks = load_module().compare_mirrors(
+            rows, {"actual:Main:Loan": ["pp:Loan"]})
+        self.assertFalse(rows[0]["mirror"]["ok"])
+        self.assertIsNone(rows[0]["mirror"]["expected"])
+        self.assertIsNone(checks[0]["expected"])
+        self.assertFalse(checks[0]["drift"])
+
+
+APP_JS = Path(__file__).parents[1] / "hermes" / "webui" / "networth" / "app.js"
+
+
+def js_function(src, start_marker, end_marker):
+    start = src.index(start_marker)
+    return src[start:src.index(end_marker, start)]
+
+
+class ExpectedDriftJsTests(unittest.TestCase):
+    """Gateable static checks on app.js (no JS harness in repo)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = APP_JS.read_text(encoding="utf-8")
+
+    def test_js_mismatches_excludes_expected_and_keeps_covered_narrow(self):
+        fn = js_function(self.src, "function mismatches(",
+                         "function mismatchItem")
+        self.assertIn("function expectedOf", self.src)
+        self.assertIn("!expectedOf(r.mirror)", fn)
+        self.assertIn("!expectedOf(c)", fn)
+        covered_line = [ln for ln in fn.splitlines()
+                        if "const covered" in ln][0]
+        self.assertIn("bad.map", covered_line)
+        self.assertNotIn("expected", covered_line)
+
+    def test_js_row_sites_use_expected(self):
+        notice = js_function(self.src, "function mirrorNotice(",
+                             "function accountItem")
+        self.assertIn("expectedOf(m)", notice)
+        self.assertIn("m.ok === false && !expectedOf(m)", notice)
+        item = js_function(self.src, "function accountItem(",
+                           "async function viewAccount")
+        self.assertIn("expectedOf(r.mirror)", item)
+        self.assertNotIn("!r.mirror.drift", item)
+
+    def test_js_checks_page_groups_expected(self):
+        self.assertIn("Expected drift (FX / market movement)", self.src)
+        self.assertIn("expectedOf(c)", self.src)
+        self.assertIn('"exchange-rate drift"', self.src)
+
+    def test_js_template_backticks_balance(self):
+        # Ungated structural guard (round-1 M1/C1): an odd count of
+        # unescaped backticks means a template literal closed early and
+        # markup landed in JS code context — node --check territory, but
+        # this runs even where node is absent.
+        import re
+        unescaped = len(re.findall(r"(?<!\\)`", self.src))
+        self.assertEqual(unescaped % 2, 0,
+                         "unbalanced template literals in app.js")
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
+    def test_js_syntax_parses(self):
+        result = subprocess.run(["node", "--check", str(APP_JS)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
