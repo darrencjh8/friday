@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -30,6 +31,8 @@ LANIP = "192.168." + "77.9"
 SGPHONE = "+65 " + "8123 4567"
 NRIC = "S" + "1234567" + "A"
 CAPSNAME = "CANARY" + " PERSON"
+PERSONNAME = "Mari " + "Loan"
+THREETOKEN = "Three " + "Token Name"
 TAILNET = "canaryhost" + ".tailnet.ts.net"
 SUFFIX_LINE = "payment from account ending 4242 balance SGD 1,234.56 jevreal"
 
@@ -66,7 +69,9 @@ class FakeJev:
         if FakeJev.error is not None:
             raise FakeJev.error
         state = payload.get("state", "")
-        if "jevreal" in state:
+        if "jevfplow" in state:
+            choice, conf, probs = "false_positive", 0.49, {"false_positive": 0.49, "real_pii": 0.15, "uncertain": 0.36}
+        elif "jevreal" in state:
             choice, conf, probs = "real_pii", 0.97, {"real_pii": 0.97, "false_positive": 0.02, "uncertain": 0.01}
         elif "jevfp" in state:
             choice, conf, probs = "false_positive", 0.97, {"false_positive": 0.97, "real_pii": 0.02, "uncertain": 0.01}
@@ -235,6 +240,69 @@ class JevPiiScanTest(unittest.TestCase):
         code, _r, counts = scan.scan_diff(diff, mode="block", enforce=True, key="k", max_weak=0)
         self.assertEqual(code, 1)
         self.assertGreaterEqual(counts.get("jev_overflow", 0), 1)
+
+    # ---- person-name gate (#494) ---------------------------------------
+    def test_person_name_candidate_generated(self):
+        line = f"new loan account ({PERSONNAME}) inflated"
+        _, weak = scan.candidates_for_line(line)
+        spans = [line[s:e] for s, e, t in weak if t == "person-name"]
+        self.assertEqual(spans, [PERSONNAME])
+
+    def test_person_name_maximal_allowlist_drop(self):
+        original = scan.synthetic_values
+        scan.synthetic_values = lambda: {THREETOKEN}
+        self.addCleanup(setattr, scan, "synthetic_values", original)
+        _, weak = scan.candidates_for_line(f"payee {THREETOKEN} paid")
+        self.assertEqual([w for w in weak if w[2] == "person-name"], [])
+
+    def test_person_name_blocks_on_lowconf_and_uncertain(self):
+        for line in (f"new loan account ({PERSONNAME}) inflated jevfplow",
+                     f"new loan account ({PERSONNAME}) inflated"):
+            code, _r, _c = scan.scan_diff(self._diff(line), mode="block", enforce=True, key="k")
+            self.assertEqual(code, 1, line)
+
+    def test_person_name_confident_fp_and_error_pass(self):
+        code, _r, _c = scan.scan_diff(
+            self._diff(f"new loan account ({PERSONNAME}) inflated jevfp"),
+            mode="block", enforce=True, key="k")
+        self.assertEqual(code, 0)
+        FakeJev.error = RuntimeError("boom")
+        code, _r, _c = scan.scan_diff(
+            self._diff(f"new loan account ({PERSONNAME}) inflated jevfplow"),
+            mode="block", enforce=True, key="k")
+        self.assertEqual(code, 0)
+
+    def test_person_name_raw_mode_not_inverted(self):
+        line = f"new loan account ({PERSONNAME}) inflated jevfplow"
+        records, _o, _c = scan.scan_items([("f.txt", "t.md", 3, line, None)], mode="raw", key="k")
+        self.assertEqual([r for r in records if r["type"] == "person-name"], [])
+        line = f"new loan account ({PERSONNAME}) inflated jevreal"
+        records, _o, _c = scan.scan_items([("f.txt", "t.md", 3, line, None)], mode="raw", key="k")
+        self.assertTrue(any(r["tier"] == "weak" and r["type"] == "person-name" for r in records))
+
+    def test_person_name_no_key_passes(self):
+        code, _r, counts = scan.scan_diff(
+            self._diff(f"new loan account ({PERSONNAME}) inflated"),
+            mode="block", enforce=True, key="")
+        self.assertEqual(code, 0)
+        self.assertEqual(counts.get("jev_overflow", 0), 0)
+
+    def test_person_name_allowlist_file_excluded(self):
+        diff = ("diff --git a/scripts/pii-scan-allowlist.json b/scripts/pii-scan-allowlist.json\n"
+                "--- a/scripts/pii-scan-allowlist.json\n"
+                "+++ b/scripts/pii-scan-allowlist.json\n"
+                f"@@ -0,0 +1 @@\n+\"value\": \"{PERSONNAME}\" jevfplow\n")
+        code, _r, _c = scan.scan_diff(diff, mode="block", enforce=True, key="k")
+        self.assertEqual(code, 0)
+
+    def test_wiring_block_mode_enforced(self):
+        workflow = open(os.path.join(ROOT, ".github/workflows/secrets-scan.yml"),
+                        encoding="utf-8").read()
+        segment = workflow.split("jev-pii-diff:", 1)[1].split("\n    # Report mode", 1)[0]
+        self.assertIn("--mode block", segment)
+        self.assertRegex(segment, r'JEV_PII_ENFORCE:\s*"?1"?')
+        hook = open(os.path.join(ROOT, "scripts/hooks/pre-push"), encoding="utf-8").read()
+        self.assertIn('JEV_PII_ENFORCE="${JEV_PII_ENFORCE:-1}"', hook)
 
     # ---- github mode ------------------------------------------------------
     def _fake_gh(self, title, body, comments=None):

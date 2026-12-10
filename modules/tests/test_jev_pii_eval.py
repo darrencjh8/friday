@@ -104,9 +104,11 @@ class JevPiiEvalTest(unittest.TestCase):
             _sha, allow = self._repo(tmp)
             candidates, buckets = ev.build_candidates(tmp, allow)
         labelled = [c for c in candidates if not c["labelled_real"] and c["file"] == "lines.txt"]
-        self.assertEqual([c["span"][2] for c in labelled], ["account-suffix"])
+        self.assertEqual([c["span"][2] for c in labelled], ["account-suffix", "person-name"])
         self.assertEqual(buckets["unlabelled_discarded"], 1)
-        self.assertGreaterEqual(buckets["no_weak_candidate"], 1)
+        # The name line now yields a person-name candidate (#494), so no
+        # reconstructable line lacks a weak candidate.
+        self.assertEqual(buckets["no_weak_candidate"], 0)
 
     def test_cache_reset_and_canary_types(self):
         entries = json.load(open(os.path.join(ROOT, "scripts", "pii-scan-allowlist.json")))["entries"]
@@ -179,7 +181,10 @@ class JevPiiEvalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _sha, allow = self._repo(tmp)
             candidates, _b = ev.build_candidates(tmp, allow)
-            expected = sum(1 for c in candidates if not c["labelled_real"])
+            # Person-name false candidates score "real" under the inverted
+            # judge rule (#494), so they are not valid negatives.
+            expected = sum(1 for c in candidates
+                           if not c["labelled_real"] and c["type"] != "person-name")
             urllib.request.urlopen = fake
             try:
                 rep = ev.run_eval("k", allowlist_path=allow, repo=tmp)

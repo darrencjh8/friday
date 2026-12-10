@@ -124,6 +124,7 @@ NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
 TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
+PERSON_RE = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b")
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
     "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
@@ -164,6 +165,8 @@ def weak_spans(line):
     for m in CAPS_RE.finditer(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
+    for m in PERSON_RE.finditer(line):
+        out.append((m.start(), m.end(), "person-name"))
     synth = synthetic_values()
     seen, uniq = set(), []
     for span in out:
@@ -281,6 +284,10 @@ def is_confident_real(v):
     return bool(v) and v["choice"] == "real_pii" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
 
 
+def is_confident_false_positive(v):
+    return bool(v) and v["choice"] == "false_positive" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+
+
 def max_weak_env():
     try:
         return int(os.environ.get("JEV_PII_MAX_CHUNKS", "200"))
@@ -300,6 +307,11 @@ def scan_items(items, mode="raw", key="", max_weak=None):
             records.append({"tier": "strong", "type": label, "span": line[s:e],
                             "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
         for w in weak:
+            # The allowlist file declares values; it never introduces them
+            # (history mode excludes it by pathspec). Without this skip an
+            # allowlist-only PR could not merge its own escape (#494).
+            if w[2] == "person-name" and file == "scripts/pii-scan-allowlist.json":
+                continue
             weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": line,
                                "span": w, "strong": strong, "weak_all": weak_spans(line)})
     counts["strong"] = len(records)
@@ -324,7 +336,21 @@ def scan_items(items, mode="raw", key="", max_weak=None):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         for c, v in ex.map(judge, todo):
-            if is_confident_real(v):
+            if c["span"][2] == "person-name" and mode == "diff":
+                # Inverted rule (#494): a Title-case name blocks a diff
+                # unless JEV confidently confirms false_positive. A None
+                # verdict (JEV error) fails open, like every other path.
+                if v is None:
+                    counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
+                elif is_confident_false_positive(v):
+                    counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
+                else:
+                    s, e, typ = c["span"]
+                    records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
+                                    "commit": c["commit"], "file": c["file"], "line": c["line"],
+                                    "verdict": "real_pii"})
+                    counts["weak_real"] = counts.get("weak_real", 0) + 1
+            elif is_confident_real(v):
                 s, e, typ = c["span"]
                 records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
                                 "commit": c["commit"], "file": c["file"], "line": c["line"],
