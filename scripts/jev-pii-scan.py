@@ -138,8 +138,9 @@ TECH_WORDS = set(
 # tokens (bin/bte/van/de la ...; a/l, s/o slash-initial pairs handled in
 # weak_spans). Bridges never start or end a run.
 PARTICLES = {
-    "bin", "bte", "binti", "ibn", "van", "von", "der", "den", "ten", "ter",
-    "de", "del", "della", "di", "da", "la", "le", "al", "el", "zu", "zum",
+    "bin", "bte", "binti", "binte", "ben", "ibn", "van", "von", "der", "den",
+    "ten", "ter", "de", "del", "della", "dela", "delos", "delas", "di", "da",
+    "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
     "zur", "am", "im", "auf"}
 
 
@@ -175,6 +176,9 @@ def weak_spans(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
+    synth_toks = [[m.group().rstrip(".").casefold()
+                   for m in TOKEN_RE.finditer(v)] for v in synth]
+    synth_toks = [t for t in synth_toks if t]
     # Person-name: runs of >=2 consecutive capital-initial tokens (any
     # whitespace, or a single comma, apart). Token scan (not a Title regex) so McDonald, O'Brien,
     # Smith-Jones and non-Latin-1 names stay one span; first/last token
@@ -198,7 +202,7 @@ def weak_spans(line):
     def joinable(a, b):
         gap = line[a[1]:b[0]]
         return bool(gap) and gap.count(",") <= 1 and all(
-            ch.isspace() or ch == "," for ch in gap)
+            ch.isspace() or ch in ",_" for ch in gap)
 
     def bridge_cand(k):
         txt = toks[k][2].rstrip(".").casefold()
@@ -266,11 +270,7 @@ def weak_spans(line):
             continue
         words = [t[2].rstrip(".").casefold() for t in run]
         covered = [False] * len(words)
-        for value in synth:
-            vt = [m.group().rstrip(".").casefold()
-                  for m in TOKEN_RE.finditer(value)]
-            if not vt:
-                continue
+        for vt in synth_toks:
             for k in range(len(words) - len(vt) + 1):
                 if words[k:k + len(vt)] == vt:
                     for x in range(k, k + len(vt)):

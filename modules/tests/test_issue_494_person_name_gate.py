@@ -243,6 +243,23 @@ class TestIssue494(unittest.TestCase):
             scan.synthetic_values = real_synth
         return failures
 
+    def _round7_failures(self):
+        failures = []
+        cases = [
+            "Juan " + "de los Reyes paid",
+            "Maria " + "dos Santos paid",
+            "Siti " + "binte Abdullah paid",
+            "Mohammed " + "ben Ali paid",
+            "Ana " + "dela Cruz paid",
+            f"payee {REALISH.replace(' ', '_')} paid",
+            f"payee_{REALISH.replace(' ', '_')} paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round7 no person-name for {line[:36]!r}")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -351,6 +368,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round4_failures())
         failures.extend(self._round5_failures())
         failures.extend(self._round6_failures())
+        failures.extend(self._round7_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
