@@ -156,7 +156,8 @@ class TestIssue494(unittest.TestCase):
         cases = [
             (f"payee A. {john_smith} paid", [f"A. {john_smith}"]),
             (f"payee {john_smith} B paid", [john_smith]),
-            (f"payee {ALLOWLISTED_NAME.rsplit(' ', 1)[0]} A Smith paid", []),
+            (f"payee {ALLOWLISTED_NAME.rsplit(' ', 1)[0]} A Smith paid",
+             [f"A {john_smith.split(' ')[1]}"]),
             (f"payee {ALLOWLISTED_NAME}. The account was credited", []),
         ]
         for line, expected in cases:
@@ -450,6 +451,28 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"round13 caps-surname diff not blocked (exit {code})")
         return failures
 
+    def _round14_failures(self):
+        failures = []
+        first, last = REALISH.split(" ")
+        cases = [
+            f"holder {first} a / l {last} confirmed",
+            f"holder {first} s / o {last} confirmed",
+            "Mohammed " + "al-bakri paid",
+            "Juan " + "de-la-cruz paid",
+            "Fatima " + "al-zahra paid",
+            "Mary " + "o'Brien paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round14 no person-name for {line[:36]!r}")
+        line = f"payee {ALLOWLISTED_NAME} S. Rajesh paid"
+        _s, weak = scan.candidates_for_line(line)
+        texts = [line[s:e] for s, e, t in weak if t == "person-name"]
+        if "S. Rajesh" not in texts:
+            failures.append(f"round14 sub-run initial+surname dropped: {texts}")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -565,6 +588,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round11_failures())
         failures.extend(self._round12_failures())
         failures.extend(self._round13_failures())
+        failures.extend(self._round14_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

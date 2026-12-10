@@ -206,8 +206,9 @@ def weak_spans(line):
             return True
         parts = re.split(r"[-'’]", letters)
         first = parts[0].casefold() if parts else ""
-        return len(parts) > 1 and (first in PARTICLES or first in {"d", "l"}) and all(
-            p and (p[:1].isupper() or p.casefold() in PARTICLES)
+        return len(parts) > 1 and (first in PARTICLES or first in {"d", "l", "o"}) and all(
+            p and (p[:1].isupper() or p[:1].islower()
+                   or p.casefold() in PARTICLES)
             for p in parts[1:])
 
     def joinable(a, b):
@@ -228,7 +229,7 @@ def weak_spans(line):
                 continue
             gap = (line[toks[nb][1]:toks[k][0]] if nb < k
                    else line[toks[k][1]:toks[nb][0]])
-            if gap == "/":
+            if gap.strip() == "/":
                 return True
         return False
 
@@ -260,7 +261,7 @@ def weak_spans(line):
                 break
             gap_ok = joinable(toks[j], toks[j + 1]) or (
                 j in bridges and j + 1 in bridges
-                and line[toks[j][1]:toks[j + 1][0]] == "/")
+                and line[toks[j][1]:toks[j + 1][0]].strip() == "/")
             if not gap_ok:
                 break
             if not (nameish(toks[j + 1][2]) or j + 1 in bridges):
@@ -313,7 +314,9 @@ def weak_spans(line):
                         run[a][2][0].islower()
                         and run[a][2].rstrip(".").casefold() in PARTICLES):
                     a += 1
-                while b - a >= 2 and a > 0 and len(words[a]) < 2:
+                while (b - a >= 2 and a > 0 and len(words[a]) < 2
+                       and len(words[a - 1]) < 2
+                       and run[a - 1][1] == run[a][0]):
                     a += 1
                 while b - a >= 2 and (len(words[b - 1]) < 2 or (
                         run[b - 1][2][0].islower()
