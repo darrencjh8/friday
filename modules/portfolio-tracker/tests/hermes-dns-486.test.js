@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 describe("hermes extra_hosts (#486)", () => {
     it("hermes-dns-486.extra_hosts: tracker services resolve hermes on prod", () => {
-        const compose = readFileSync(resolve(here, "../../docker-compose.yml"), "utf8");
+        const compose = readFileSync(resolve(here, "../../docker-compose.server-lan.yml"), "utf8");
         const blocks = {};
         let current = null;
         for (const line of compose.split("\n")) {
@@ -19,9 +19,9 @@ describe("hermes extra_hosts (#486)", () => {
             }
             if (current) blocks[current].push(line);
         }
-        for (const svc of ["portfolio-tracker", "expense-tracker"]) {
+        for (const svc of ["portfolio-tracker", "expense-tracker", "actual-api"]) {
             const body = (blocks[svc] || []).join("\n");
-            expect(body, svc).toMatch(/extra_hosts:\s*\n\s*- "hermes:/);
+            expect(body, svc).toContain('"hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"');
         }
     });
 });

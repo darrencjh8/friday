@@ -16,12 +16,18 @@ services:
     expense-tracker:
         ports:
             - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8080:8080"
+        extra_hosts:
+            - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
     portfolio-tracker:
         ports:
             - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8081:8081"
+        extra_hosts:
+            - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
     actual-api:
         ports:
             - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:3000:3000"
+        extra_hosts:
+            - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
     whisper:
         ports:
             - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8000:8000"

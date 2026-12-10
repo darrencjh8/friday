@@ -100,6 +100,29 @@ class ServerLanOverrideTests(unittest.TestCase):
         result = self.config(SERVER_LAN_HOST="", LAPTOP_LAN_HOST="")
         self.assertNotEqual(0, result.returncode)
 
+    def test_trackers_resolve_hermes_on_the_laptop(self):
+        result = self.config(SERVER_LAN_HOST="198.51.100.10", LAPTOP_LAN_HOST="198.51.100.20")
+        self.assertEqual(0, result.returncode, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        for name in ("expense-tracker", "portfolio-tracker", "actual-api"):
+            self.assertIn("hermes=198.51.100.20", services[name].get("extra_hosts") or [], name)
+
+    def test_base_topology_has_no_hermes_extra_hosts(self):
+        # Placement invariant (#486 round2 M1): the hermes entry lives only in
+        # this override; base compose must resolve the local hermes service.
+        result = subprocess.run(
+            ["docker", "compose", "-f", "docker-compose.yml", "config", "--format=json"],
+            cwd=MODULES,
+            env={**os.environ, "SERVER_LAN_HOST": "198.51.100.10", "LAPTOP_LAN_HOST": "198.51.100.20"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        for name in ("expense-tracker", "portfolio-tracker", "actual-api"):
+            hosts = services[name].get("extra_hosts") or []
+            self.assertFalse(any(h.startswith("hermes") for h in hosts), name)
+
 
 class DeployAlwaysRaisesLanServicesTests(unittest.TestCase):
     """deploy.sh adds the override's services to every `up` while it is active."""
