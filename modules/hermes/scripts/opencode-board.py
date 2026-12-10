@@ -20,7 +20,7 @@ no_agent cron (every 10 minutes) is the pipe:
   last handled comment — is re-picked in the same run, with those comments in
   the session prompt (capped). Per-issue tracking lives under the reserved
   "_followup" state key; at most 2 automatic re-pickups per withholding cycle,
-  then a stop comment until a human comments. The 24h orphan reaper stays as
+  then a stop comment until a human comments. The 6h orphan reaper stays as
   the backstop, anchored on the tracking timestamp when present so a nudge
   comment never pushes recovery out.
 
@@ -87,9 +87,9 @@ REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED")
 DEFAULT_STUCK_AFTER_MINUTES = 90
 
 # An in-progress issue with no live session untouched this long is orphaned
-# and re-readied. The 24h default bounds retries to about one per day per
+# and re-readied. The 6h default bounds retries to roughly four per day per
 # issue. Override per cron with OPENCODE_BOARD_ORPHAN_HOURS.
-DEFAULT_ORPHAN_AFTER_HOURS = 24
+DEFAULT_ORPHAN_AFTER_HOURS = 6
 
 # Follow-up re-pickup limits: at most this many automatic re-pickups per
 # withholding cycle, and the follow-up section of the prompt is the last few

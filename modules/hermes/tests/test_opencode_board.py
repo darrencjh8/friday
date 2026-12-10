@@ -528,9 +528,9 @@ class OpencodeBoardTest(unittest.TestCase):
     def test_orphan_after_hours_env_fallback(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OPENCODE_BOARD_ORPHAN_HOURS", None)
-            self.assertEqual(board._orphan_after_hours(), 24)
+            self.assertEqual(board._orphan_after_hours(), 6)
         with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "abc"}):
-            self.assertEqual(board._orphan_after_hours(), 24)
+            self.assertEqual(board._orphan_after_hours(), 6)
         with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "0"}):
             self.assertEqual(board._orphan_after_hours(), 1)
         with patch.dict(os.environ, {"OPENCODE_BOARD_ORPHAN_HOURS": "-5"}):

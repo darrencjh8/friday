@@ -1,3 +1,5 @@
+NOTE: Threshold changed 24h -> 6h on 2026-12-10, see friday PR #496. The decision text below is the historical record and is unchanged.
+
 QUESTIONS
 q: Reap threshold (how untouched must an orphan be)? | a: 24h, env-tunable via OPENCODE_BOARD_ORPHAN_HOURS (Darren's daily bound, 2026-12-09)
 q: Board comment on reap, or silent label flip? | assumption: one comment, mirroring the pickup comment — audit trail, and the comment itself bumps updatedAt, reinforcing the daily bound
