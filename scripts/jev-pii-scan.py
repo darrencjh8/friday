@@ -187,20 +187,25 @@ def weak_spans(line):
             continue
         j = i
         while (j + 1 < len(toks) and toks[j + 1][0] == toks[j][1] + 1
-               and line[toks[j][1]] == " " and titleish(toks[j + 1][2])):
+               and line[toks[j][1]] == " " and titleish(toks[j + 1][2])
+               and not (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2)):
             j += 1
         run = toks[i:j + 1]
         i = j + 1
+        # Trim 1-letter edge tokens (initials at the edges carry no name
+        # weight); middle initials stay.
+        while len(run) >= 2 and len(run[0][2].rstrip(".")) < 2:
+            run = run[1:]
+        while len(run) >= 2 and len(run[-1][2].rstrip(".")) < 2:
+            run = run[:-1]
         if len(run) < 2:
             continue
         if all(t[2].rstrip(".").isupper() for t in run):
             continue
-        if len(run[0][2].rstrip(".")) < 2 or len(run[-1][2].rstrip(".")) < 2:
-            continue
-        words = [t[2] for t in run]
+        words = [t[2].rstrip(".") for t in run]
         covered = [False] * len(words)
         for value in synth:
-            vt = value.split(" ")
+            vt = [t.rstrip(".") for t in value.split(" ")]
             for k in range(len(words) - len(vt) + 1):
                 if words[k:k + len(vt)] == vt:
                     for x in range(k, k + len(vt)):
@@ -211,8 +216,13 @@ def weak_spans(line):
                 if run_start is None:
                     run_start = k
             elif run_start is not None:
-                if k - run_start >= 2:
-                    out.append((run[run_start][0], run[k - 1][1], "person-name"))
+                a, b = run_start, k
+                while b - a >= 2 and len(words[a]) < 2:
+                    a += 1
+                while b - a >= 2 and len(words[b - 1]) < 2:
+                    b -= 1
+                if b - a >= 2:
+                    out.append((run[a][0], run[b - 1][1], "person-name"))
                 run_start = None
     seen, uniq = set(), []
     for span in out:

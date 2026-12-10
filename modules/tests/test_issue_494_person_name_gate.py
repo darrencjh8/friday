@@ -149,6 +149,27 @@ class TestIssue494(unittest.TestCase):
             failures.append("maximal span swallows allowlisted value with adjacent word")
         return failures
 
+    def _round3_failures(self):
+        failures = []
+        john_smith = "John " + "Smith"
+        cases = [
+            (f"payee A. {john_smith} paid", [john_smith]),
+            (f"payee {john_smith} B paid", [john_smith]),
+            (f"payee {ALLOWLISTED_NAME.rsplit(' ', 1)[0]} A Smith paid", []),
+            (f"payee {ALLOWLISTED_NAME}. The account was credited", []),
+        ]
+        for line, expected in cases:
+            _s, weak = scan.candidates_for_line(line)
+            texts = [line[s:e] for s, e, t in weak if t == "person-name"]
+            if texts != expected:
+                failures.append(f"round3 spans for {line[:40]!r}: {texts} != {expected}")
+        line = f"payee {REALISH}. Next step today"
+        _s, weak = scan.candidates_for_line(line)
+        texts = [line[s:e] for s, e, t in weak if t == "person-name"]
+        if any("Next" in t for t in texts) or not any(t.rstrip(".") == REALISH for t in texts):
+            failures.append(f"sentence-period run spans wrong: {texts}")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -253,6 +274,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._judge_failures(ev))
         failures.extend(self._round2_failures())
         failures.extend(self._name_form_failures())
+        failures.extend(self._round3_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
