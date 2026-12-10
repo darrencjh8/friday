@@ -79,6 +79,15 @@ export class Config {
         this.syncTargetsFile = env.PORTFOLIO_SYNC_TARGETS_FILE || "";
         this.wikiDir = env.WIKI_DIR || "";
 
+        // Loan-account adjudication (#482): JEV classifies undecided
+        // off-budget accounts by name; decisions persist locally. All
+        // optional: no JEV key -> every undecided account asks in Dots;
+        // no Telegram token -> /loan/answer fails closed (403).
+        this.jevApiKey = env.JEV_API_KEY || "";
+        this.notifyUrl = env.NOTIFY_URL || "";
+        this.telegramBotToken = env.TELEGRAM_BOT_TOKEN || "";
+        this.loanDecisionsPath = "data/loan-decisions.json";
+
         // Data paths
         this.dedupDbPath = env.DEDUP_DB_PATH || "data/dedup.db";
         this.processingDbPath = env.PROCESSING_DB_PATH || "data/processing.db";

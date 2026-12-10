@@ -39,6 +39,18 @@ class OfferCardTap(unittest.TestCase):
         adapter = tap("learn_tssdh96w", object())
         self.assertEqual(adapter.handle_message.await_args.args[0].text, "/remember_tssdh96w")
 
+    def test_loan_answered_by_the_plugin_never_reaches_the_agent(self):
+        # #482: a loan tap while Friday is mid-turn must run the plugin hook,
+        # or /loan_<id> steers the turn and nobody can sign the answer.
+        adapter = tap("loan_abc12345", None)
+        event = adapter.gateway_runner._hm_pre_gateway_dispatch_hook.await_args.args[0]
+        self.assertEqual(event.text, "/loan_abc12345")
+        adapter.handle_message.assert_not_awaited()
+
+    def test_loan_the_plugin_lets_through_still_goes_to_the_agent(self):
+        adapter = tap("loan_abc12345", object())
+        self.assertEqual(adapter.handle_message.await_args.args[0].text, "/loan_abc12345")
+
     def test_buy_goes_to_the_agent(self):
         adapter = tap("muse_12", None)
         adapter.gateway_runner._hm_pre_gateway_dispatch_hook.assert_not_awaited()
