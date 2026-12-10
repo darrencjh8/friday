@@ -427,6 +427,29 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"round12 initial+surname diff not blocked (exit {code})")
         return failures
 
+    def _round13_failures(self):
+        failures = []
+        cases = [
+            "payee S. " + "Rajesh".upper() + " paid",
+            "payee M. " + "Palaniappan".upper() + " paid",
+            "payee S. K. " + "Rajesh paid",
+            "payee J. K. " + "Rowling paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round13 no person-name for {line[:36]!r}")
+        code, _r, _c = scan.scan_diff(
+            _diff("payee S. K. " + "Rajesh paid"), mode="block", enforce=True, key="k")
+        if code != 1:
+            failures.append(f"round13 double-initial diff not blocked (exit {code})")
+        code, _r, _c = scan.scan_diff(
+            _diff("payee S. " + "Rajesh".upper() + " paid"),
+            mode="block", enforce=True, key="k")
+        if code != 1:
+            failures.append(f"round13 caps-surname diff not blocked (exit {code})")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -541,6 +564,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round10_failures())
         failures.extend(self._round11_failures())
         failures.extend(self._round12_failures())
+        failures.extend(self._round13_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

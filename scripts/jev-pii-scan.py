@@ -275,7 +275,10 @@ def weak_spans(line):
         lead = 0
         while lead < len(run) and len(run[lead][2].rstrip(".")) < 2:
             lead += 1
-        if lead >= 2:
+        if lead >= 2 and all(
+                line[run[k][1]:run[k + 1][0]] == "" for k in range(lead - 1)):
+            # Adjacent leading initials are an acronym fragment; spaced
+            # ones (S. K. Rajesh) are a name and stay.
             run = run[lead:]
         elif (lead == 1 and start_idx > 0
               and len(toks[start_idx - 1][2].rstrip(".")) < 2
@@ -289,7 +292,8 @@ def weak_spans(line):
             continue
         if sum(1 for t in run if nameish(t[2])) < 2:
             continue
-        if all(t[2].rstrip(".").isupper() for t in run):
+        if all(t[2].rstrip(".").isupper() for t in run) and sum(
+                1 for t in run if len(t[2].rstrip(".")) >= 2) >= 2:
             continue
         words = [t[2].rstrip(".").casefold() for t in run]
         covered = [False] * len(words)
