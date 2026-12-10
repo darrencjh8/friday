@@ -605,33 +605,33 @@ def _publish_cron_failure(args):
         # whitespace/colon/digit-group separators (single or combined,
         # e.g. "345  <id>", "<id> -345", "345- <id>", "(345) <id>"); Python
         # lookbehinds are fixed-width, so scan separator runs either side.
+        # Beyond the run, only legitimate boundaries may neighbour a masked
+        # ID (word char, backtick/quote as in title/body/JSON, start/end) —
+        # any other punctuation (em-dash, #, =, ...) means longer number.
         def _in_longer_number(start, end):
             if start > 0 and text[start - 1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./:-":
                 return True
             if end < len(text) and text[end] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./-":
                 return True
-            return bool(
-                re.search(r"\d[\s:./+\-_(),;\[\]]*\Z", text[:start])
-                or re.search(r"\A[\s:./+\-_(),;\[\]]*\d", text[end:])
-            )
+            if re.search(r"\d[\s:./+\-_(),;\[\]]*\Z", text[:start]) or re.search(r"\A[\s:./+\-_(),;\[\]]*\d", text[end:]):
+                return True
+            left = start
+            while left > 0 and (text[left - 1].isspace() or text[left - 1] in ":./+-_(),;[]"):
+                left -= 1
+            if left > 0 and not (text[left - 1].isalpha() or text[left - 1] in "`'\""):
+                return True
+            right = end
+            while right < len(text) and (text[right].isspace() or text[right] in ":./+-_(),;[]"):
+                right += 1
+            return right < len(text) and not (text[right].isalpha() or text[right] in "`'\"")
 
         for structured_id in sorted(mask_ids, key=len, reverse=True):
-            if not structured_id:
-                continue
-            pieces, pos = [], 0
-            while True:
-                idx = text.find(structured_id, pos)
-                if idx < 0:
-                    pieces.append(text[pos:])
-                    break
-                end = idx + len(structured_id)
-                if _in_longer_number(idx, end):
-                    pieces.append(text[pos:end])
-                else:
-                    pieces.append(text[pos:idx])
-                    pieces.append("structured-id")
-                pos = end
-            text = "".join(pieces)
+            if structured_id:
+                text = re.sub(
+                    re.escape(structured_id),
+                    lambda m: m.group(0) if _in_longer_number(m.start(), m.end()) else "structured-id",
+                    text,
+                )
         return text
 
     if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):
