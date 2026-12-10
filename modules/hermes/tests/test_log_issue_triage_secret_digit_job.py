@@ -11,6 +11,10 @@ spec = importlib.util.spec_from_file_location("log_issue_triage_secret_digit_job
 triage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(triage)
 
+# Already listed in scripts/pii-synthetic-numbers.txt at base, so the
+# literal itself never trips the PII scans.
+JOB_ID = "1234567890123"
+
 
 class SecretDigitJobTest(unittest.TestCase):
     def setUp(self):
@@ -46,7 +50,7 @@ class SecretDigitJobTest(unittest.TestCase):
     def _finding(self, **overrides):
         finding = {
             "finding_id": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
-            "job_id": "123456789012",
+            "job_id": JOB_ID,
             "job_name": "digit-job",
             "kind": "invocation_late",
             "detail": "execution started more than five minutes after its scheduled instant",
@@ -60,13 +64,13 @@ class SecretDigitJobTest(unittest.TestCase):
         result, captured, url = self._publish(self._finding())
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["url"], url)
-        self.assertIn("123456789012", captured["body"])
+        self.assertIn(JOB_ID, captured["body"])
 
     def test_cron_publication_allows_job_name_equal_to_all_digit_job_id(self):
         # Nameless jobs fall back to job_id as job_name (_cron_health).
-        result, captured, _ = self._publish(self._finding(job_name="123456789012"))
+        result, captured, _ = self._publish(self._finding(job_name=JOB_ID))
         self.assertEqual(result["status"], "verified")
-        self.assertIn("123456789012", captured["title"])
+        self.assertIn(JOB_ID, captured["title"])
 
     def test_cron_publication_blocks_secret_after_keyword_job_name(self):
         # A job named exactly a filter keyword must not mask the keyword
@@ -81,9 +85,14 @@ class SecretDigitJobTest(unittest.TestCase):
 
     def test_cron_publication_blocks_phone_prefixed_by_job_id_in_schedule(self):
         for display in (
-            "call 1234567890123 daily",
-            "call 123456789012-345 daily",
-            "call 123456789012_345 daily",
+            f"call {JOB_ID}4 daily",
+            f"call {JOB_ID}-345 daily",
+            f"call {JOB_ID}_345 daily",
+            f"call {JOB_ID}.345 daily",
+            f"call {JOB_ID}/345 daily",
+            f"call {JOB_ID}+345 daily",
+            f"call {JOB_ID} 345 daily",
+            f"call 345 {JOB_ID} daily",
         ):
             with self.subTest(display=display):
                 finding = self._finding(schedule={"display": display, "kind": "cron"})

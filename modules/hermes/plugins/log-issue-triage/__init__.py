@@ -585,23 +585,27 @@ def _publish_cron_failure(args):
         f"Scheduler health finding ID: `{finding_id}`\n"
     )
     # Structured IDs are system-generated hex, not secrets; an all-digit job
-    # ID would otherwise trip the digit-run branch. Mask bounded occurrences
-    # in scan copies only — the published title/body stay verbatim. Bounds
-    # include `-`/`_` so a longer run that merely starts with an ID (e.g. a
-    # hyphen-grouped phone in schedule text) stays visible to the filter.
-    # job_name joins the mask set only when digit-only (or equal to job_id): a keyword-named job must stay
-    # visible so `token: <value>` in schedule text still trips the filter.
+    # ID would otherwise trip the digit-run branch. Mask standalone
+    # occurrences in scan copies only — the published title/body stay
+    # verbatim. An occurrence flanked by a digit-group separator, or
+    # adjoining a digit across whitespace/a colon, is part of a longer
+    # number (e.g. a phone in schedule text) and stays visible to the
+    # filter. job_name joins the mask set only when digit-only: a
+    # keyword-named job must stay visible so `token: <value>` in schedule
+    # text still trips the filter.
     job_id = str(finding.get("job_id", ""))
     job_name = str(finding.get("job_name", ""))
     mask_ids = {job_id, finding_id}
-    if job_name.isdigit() or job_name == job_id:
+    if job_name.isdigit():
         mask_ids.add(job_name)
 
     def _masked(text):
         for structured_id in sorted(mask_ids, key=len, reverse=True):
             if structured_id:
                 text = re.sub(
-                    rf"(?<![A-Za-z0-9_-]){re.escape(structured_id)}(?![A-Za-z0-9_-])",
+                    rf"(?<![A-Za-z0-9_+./:-])(?<!\d\s)"
+                    rf"{re.escape(structured_id)}"
+                    rf"(?![A-Za-z0-9_+./-])(?![:\s]*\d)",
                     "structured-id", text,
                 )
         return text
