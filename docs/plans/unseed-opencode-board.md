@@ -31,11 +31,18 @@ existing paused job stays paused and inert.
    block: prime an empty jobs.json, try extracting the
    `# Seed opencode-board:` block; a seeded `opencode-board` job is a
    failure, a missing block (extraction fails cleanly) with no such job is
-   a pass. At base this fails named; after the change it passes.
+   a pass. Also assert the string `"name": "opencode-board"` is absent from
+   `50-seed-defaults`, so deleting only the marker comment cannot pass.
+   At base this fails named; after the change it passes.
 2. GREEN: delete only the seed comment + heredoc block (lines 2604-2648) from
-   `modules/hermes/50-seed-defaults`. No other seed job touched.
-3. Run the full seed test suite and `test_opencode_board.py`; both green.
-   The script test proves the kept pickup script is unchanged in behavior.
+   `modules/hermes/50-seed-defaults`. No other seed job touched. Docs drift
+   follows the seed: remove the `opencode-board` row from `design.md`
+   (section 6.4 cron table) and from `SETUP.md` (cron jobs table), and change
+   the expected seeded-job count in `scripts/check-docs-drift.sh` check 5
+   from 26 to 25.
+3. Run the full seed test suite, `test_opencode_board.py`, and
+   `bash scripts/check-docs-drift.sh`; all green. The script test proves the
+   kept pickup script is unchanged in behavior.
 4. Ship via PR through CI (dev-loop gates); CI deploy carries the seed
    change to the container entrypoint. No production commands by hand.
 
@@ -43,8 +50,11 @@ existing paused job stays paused and inert.
 
 - Rollout: merge PR, CI green, deploy via Actions. Next container start
   simply never seeds opencode-board; existing paused job untouched.
-- Rollback: revert the PR (restores the seed block); Hermes job remains
-  paused until explicitly resumed, so no double-pickup window either way.
+- Rollback: revert the PR (restores the seed block). Safe only where the
+  existing paused job is present: it stays paused until explicitly resumed.
+  On a fresh volume the restored seed creates the job enabled, which would
+  race the Paseo listener — after a revert on a fresh volume, pause or
+  delete the newly seeded Hermes job immediately.
 
 ## Risks
 
