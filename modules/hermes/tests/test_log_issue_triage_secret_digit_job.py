@@ -146,6 +146,21 @@ class SecretDigitJobTest(unittest.TestCase):
                 self.assertEqual(result["status"], "blocked")
                 self.assertNotIn("body", captured)
 
+    def test_cron_publication_blocks_phone_with_quoted_word_after_job_id(self):
+        # R11-M1: a quote after one word token (ext" 345) stopped the old
+        # neighbour scan and masked the ID, hiding the longer digit run.
+        for display in (
+            'call ' + JOB_ID + ' ext" 345 daily',
+            "call " + JOB_ID + " 'ext' 345 daily",
+            'call ' + JOB_ID + ' `ext` 345 daily',
+        ):
+            with self.subTest(display=display):
+                finding = self._finding(schedule={"display": display, "kind": "cron"})
+                result, captured, _ = self._publish(finding)
+                self.assertEqual(result["status"], "blocked")
+                self.assertNotIn("body", captured)
+
+
 
 if __name__ == "__main__":
     unittest.main()

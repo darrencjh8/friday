@@ -600,82 +600,47 @@ def _publish_cron_failure(args):
     if job_name.isdigit():
         mask_ids.add(job_name)
 
+    # Mask the structured IDs (system-generated hex, not secrets) inside
+    # known generated template fragments only, and leave free-form
+    # evidence (schedule display/detail text) verbatim: a fragmented
+    # longer digit run joining digits to a coincidental ID there must stay
+    # visible to the filter. The scan copies only feed the secret check;
+    # the published title/body stay verbatim.
+    #
+    # ponytail: a fragment list replaces the old neighbour-scan heuristic
+    # (~60 lines), which needed a new separator class every review round;
+    # if a generated template line moves, add its new fragment here.
+    _fragments = [
+        f"[cron] {finding['job_name']}:",
+        f"- Job: `{finding['job_name']}` (`{finding['job_id']}`)",
+        f"Scheduler health finding ID: `{finding_id}`",
+    ]
+
     def _masked(text):
-        # A longer number may join digits to the ID across any run of
-        # whitespace/colon/digit-group separators (single or combined,
-        # e.g. "345  <id>", "<id> -345", "345- <id>", "(345) <id>"); Python
-        # lookbehinds are fixed-width, so scan separator runs either side.
-        # Schedule text reaches the scan copy JSON-escaped (\t, \n, \",
-        # \u2014), so decode those escapes first or the escape letter
-        # glues the digit run and hides it from the filter. Beyond the
-        # separator run a digit may still follow up to two word tokens
-        # ("345 ext foo <id>", "<id> x 345"); exotic punctuation (em-dash,
-        # #, =, ...) there also means a longer number. Only a word,
-        # quote/backtick boundary, or text edge may neighbour a masked ID.
-        text = re.sub(
-            r"\\(?:u([0-9a-fA-F]{4})|(.))",
-            lambda m: chr(int(m.group(1), 16)) if m.group(1) else {
-                "t": "\t", "n": "\n", "r": "\r", '"': '"', "\\": "\\",
-                "/": "/", "b": "\b", "f": "\f",
-            }.get(m.group(2), m.group(0)),
-            text,
-            flags=re.DOTALL,
-        )
-        _SEPS = r"[\s:./+\-_(),;\[\]]"
-        _FULL = r"[\s:./+\-_(),;\[\]`'\"]"
-
-        def _side_longer(near, rev):
-            # `near` is neighbour text oriented nearest-first (left side is
-            # passed reversed). Scan past the separator run and at most two
-            # word tokens: a digit there, or non-separator punctuation other
-            # than JSON braces, means the ID is part of a longer number. A
-            # quote/backtick in the separator after a token is a generated
-            # template field (or JSON string) boundary, so stop there; the
-            # two-token bound alone would reach the Observed timestamp.
-            s = re.sub(r"\A" + _SEPS + r"+", "", near)
-            if not s:
-                return False
-            boundary = s[0] in "\"'`"
-            if boundary:
-                s = re.sub(r"\A" + _FULL + r"+", "", s)
-                if not s:
-                    return False
-            for _ in range(2):
-                if not s:
-                    return False
-                if s[0].isdigit():
-                    tok = re.match(r"\d+", s).group(0)
-                    if rev:
-                        tok = tok[::-1]
-                    return tok not in mask_ids if boundary else True
-                if not (s[0].isalpha() or s[0] == "_"):
-                    return s[0] not in "{}"
-                rest = re.sub(r"\A[A-Za-z0-9_]+", "", s)
-                sep_match = re.match(_FULL + r"+", rest)
-                sep = sep_match.group(0) if sep_match else ""
-                if any(q in sep for q in "\"'`"):
-                    return False
-                s = rest[len(sep):]
-                boundary = True
-            if s and s[0].isdigit():
-                tok = re.match(r"\d+", s).group(0)
-                return (tok[::-1] if rev else tok) not in mask_ids
-            return False
-
-        def _in_longer_number(start, end):
-            if start > 0 and text[start - 1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./:-":
-                return True
-            if end < len(text) and text[end] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./-":
-                return True
-            return _side_longer(text[:start][::-1], True) or _side_longer(text[end:], False)
-
+        # Re-encode runs of JSON whitespace escapes in free-form schedule
+        # display text as spaces: the template publishes the schedule as a
+        # JSON blob (e.g. `"display": "call 345\t<id> daily"`), where the
+        # backslash-t/n escapes hide a digit-group separator from the
+        # filter. Mask the structured IDs inside known generated template
+        # fragments only (system-generated hex, not secrets), and leave
+        # free-form evidence (schedule display/detail text) otherwise
+        # verbatim: a fragmented longer digit run joining digits to a
+        # coincidental ID there must stay visible to the filter. The scan
+        # copies only feed the secret check; the published title/body stay
+        # verbatim.
+        #
+        # ponytail: a fragment list replaces the old neighbour-scan heuristic
+        # (~60 lines), which needed a new separator class every review round;
+        # if a generated template line moves, add its new fragment here.
+        text = re.sub(r"(?:\\[tn])+",
+                      lambda m: " " * sum(1 for c in m.group(0)[1::2] if c in "tn"),
+                      text)
         for structured_id in sorted(mask_ids, key=len, reverse=True):
-            if structured_id:
-                text = re.sub(
-                    re.escape(structured_id),
-                    lambda m: m.group(0) if _in_longer_number(m.start(), m.end()) else "structured-id",
-                    text,
-                )
+            if not structured_id:
+                continue
+            for fragment in _fragments:
+                if structured_id in fragment:
+                    text = text.replace(fragment, fragment.replace(structured_id, "structured-id"), 1)
         return text
 
     if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):
