@@ -473,6 +473,45 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"round14 sub-run initial+surname dropped: {texts}")
         return failures
 
+    def _round15_failures(self):
+        failures = []
+        cases = [
+            "payee J.K. " + "Rowling paid",
+            "payee A.J. " + "Smith paid",
+            "payee A." + "Smith paid",
+            "payee J. R. " + "Smith paid",
+            "payee Sian " + "ferch Dafydd paid",
+            "payee Sian " + "merch Dafydd paid",
+            "payee Dafydd " + "map Gwilym paid",
+            "U." + "S. Bank account opened today",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round15 no person-name for {line[:36]!r}")
+        _s, weak = scan.candidates_for_line("payee Smith, J. R. paid")
+        if "person-name" not in {w[2] for w in weak}:
+            failures.append("round15 surname-first trailing initials missed")
+        code, _r, _c = scan.scan_diff(
+            _diff("payee J.K. " + "Rowling paid"), mode="block", enforce=True, key="k")
+        if code != 1:
+            failures.append(f"round15 adjacent-initials diff not blocked (exit {code})")
+        for line, full, frag in (
+            ("payee Mary St. " + "John paid", "Mary St. John", "John"),
+            ("payee John St. " + "Clair paid", "John St. Clair", "Clair"),
+            (f"payee {REALISH} - Jones paid", f"{REALISH} - Jones", "Jones"),
+        ):
+            _s, weak = scan.candidates_for_line(line)
+            spans = [w for w in weak if w[2] == "person-name"]
+            texts = [line[s:e] for s, e, _t in spans]
+            if full not in texts:
+                failures.append(f"round15 span truncated for {line[:30]!r}: {texts}")
+            elif spans:
+                snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+                if frag in snippet:
+                    failures.append(f"round15 snippet leaks {frag}")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -495,7 +534,7 @@ class TestIssue494(unittest.TestCase):
             snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
             if "Brien" in snippet:
                 failures.append("diff snippet leaks partial surname fragment")
-        for junk in ("U." + "S. Bank account opened today", "Plan A B rollout"):
+        for junk in ("Plan A B rollout",):
             _s, weak = scan.candidates_for_line(junk)
             if any(t == "person-name" for _s2, _e2, t in weak):
                 failures.append(f"junk person-name candidate for {junk!r}")
@@ -589,6 +628,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round12_failures())
         failures.extend(self._round13_failures())
         failures.extend(self._round14_failures())
+        failures.extend(self._round15_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

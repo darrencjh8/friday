@@ -144,7 +144,7 @@ PARTICLES = {
     "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
     "zur", "am", "im", "auf", "y", "e", "bint", "und", "delle", "ap", "of",
     "du", "des", "af", "av", "vom", "ab", "aan", "bij", "bar", "degli", "dei",
-    "bat", "née", "nee"}
+    "bat", "née", "nee", "ferch", "merch", "map"}
 
 
 def _luhn(text):
@@ -213,8 +213,9 @@ def weak_spans(line):
 
     def joinable(a, b):
         gap = line[a[1]:b[0]]
-        return bool(gap) and gap.count(",") <= 1 and gap.count("/") <= 1 and all(
-            ch.isspace() or ch in ',_/()[]{}"*`\'‘’“”' for ch in gap)
+        return gap.strip() == "-" or (
+            bool(gap) and gap.count(",") <= 1 and gap.count("/") <= 1 and all(
+                ch.isspace() or ch in ',_/()[]{}"*`\'‘’“”' for ch in gap))
 
     def bridge_cand(k):
         txt = toks[k][2].rstrip(".").casefold()
@@ -257,11 +258,14 @@ def weak_spans(line):
             continue
         j = i
         while j + 1 < len(toks):
-            if toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2:
+            if (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2
+                    and toks[j][2].rstrip(".").casefold() not in {"st", "ste"}):
                 break
             gap_ok = joinable(toks[j], toks[j + 1]) or (
                 j in bridges and j + 1 in bridges
-                and line[toks[j][1]:toks[j + 1][0]].strip() == "/")
+                and line[toks[j][1]:toks[j + 1][0]].strip() == "/") or (
+                toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) == 1
+                and toks[j + 1][0] == toks[j][1])
             if not gap_ok:
                 break
             if not (nameish(toks[j + 1][2]) or j + 1 in bridges):
@@ -270,24 +274,24 @@ def weak_spans(line):
         run = toks[i:j + 1]
         start_idx = i
         i = j + 1
-        # Trim 1-letter edge tokens (middle initials stay), except a lone
-        # leading initial before a full token (initial+surname names);
-        # 2+ leading initials are acronym fragments (U.S. Bank) and trim.
+        # Leading initials stay (initial+surname names, spaced or adjacent
+        # dotted); only a run starting mid-acronym has its initial trimmed
+        # by the guard below. Trailing initials trim unless after a comma.
         lead = 0
         while lead < len(run) and len(run[lead][2].rstrip(".")) < 2:
             lead += 1
-        if lead >= 2 and all(
-                line[run[k][1]:run[k + 1][0]] == "" for k in range(lead - 1)):
-            # Adjacent leading initials are an acronym fragment; spaced
-            # ones (S. K. Rajesh) are a name and stay.
-            run = run[lead:]
-        elif (lead == 1 and start_idx > 0
+        if (lead == 1 and start_idx > 0
               and len(toks[start_idx - 1][2].rstrip(".")) < 2
               and toks[start_idx - 1][1] == run[0][0]):
             # Second half of an adjacent acronym fragment (U.S. Bank):
             # the run started mid-acronym, so its initial is not a name.
             run = run[1:]
         while len(run) >= 2 and len(run[-1][2].rstrip(".")) < 2:
+            # Surname-first trailing initials after a comma (Smith, J. R.)
+            # are given names, not edge initials; keep them.
+            if ("," in line[run[-2][1]:run[-1][0]]
+                    and any(len(t[2].rstrip(".")) >= 2 for t in run[:-1])):
+                break
             run = run[:-1]
         if len(run) < 2:
             continue
@@ -318,9 +322,14 @@ def weak_spans(line):
                        and len(words[a - 1]) < 2
                        and run[a - 1][1] == run[a][0]):
                     a += 1
-                while b - a >= 2 and (len(words[b - 1]) < 2 or (
+                while b - a >= 2 and (
                         run[b - 1][2][0].islower()
-                        and run[b - 1][2].rstrip(".").casefold() in PARTICLES)):
+                        and run[b - 1][2].rstrip(".").casefold() in PARTICLES):
+                    b -= 1
+                while (b - a >= 2 and len(words[b - 1]) < 2
+                       and ("," not in line[run[b - 2][1]:run[b - 1][0]]
+                            or not any(len(words[x]) >= 2
+                                       for x in range(a, b - 1)))):
                     b -= 1
                 if b - a >= 2:
                     out.append((run[a][0], run[b - 1][1], "person-name"))
