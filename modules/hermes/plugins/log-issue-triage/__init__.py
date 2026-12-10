@@ -56,7 +56,7 @@ _SECRET_RE = re.compile(
     r"(?:cloud[_-]?secret[_-]?access[_-]?key|password|passwd|pin|otp|secret(?:[_-]?access[_-]?key)?|client[_-]?secret|private[_-]?key|token|api[_-]?key|authorization|cookie|session)\s*[:=]\s*[^\s,;}]+|"
     r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|"
     r"(?i:\b(?:account|acct|account[_ -]?id|acct[_ -]?id|customer|customer[_ -]?id|member|member[_ -]?id|reference|ref)\s*(?:number|no\.?|id)?(?![A-Za-z])\s*(?:is\s*)?(?=(?:[:=#-]\s*)?[A-Z0-9_-]*\d|[:=#]\s*[A-Z0-9])(?:[:=#-]\s*)?[A-Z0-9][A-Z0-9_-]{0,31}\b)|"
-    r"(?<!\d)(?!\d{4}[\s./-]\d{1,2}[\s./-]\d{1,2}(?:T|\b))(?:\+\d{1,3}[\s./-]?)?(?:\(\d{2,4}\)[\s./-]?)?(?:\d{3,4}(?:[\s./-]\d{2,4}){1,3}|\d{7,12})(?!\d)|(?<!\d)\d{10,15}(?!\d)|\b(?:\d[ -]?){13,19}\b|"
+    r"(?<![A-Za-z0-9])(?!\d{4}[\s./-]\d{1,2}[\s./-]\d{1,2}(?:T|\b))(?:\+\d{1,3}[\s./-]?)?(?:\(\d{2,4}\)[\s./-]?)?(?:\d{3,4}(?:[\s./-]\d{2,4}){1,3}|\d{7,12})(?![A-Za-z0-9])|(?<![A-Za-z0-9])\d{10,15}(?![A-Za-z0-9])|\b(?:\d[ -]?){13,19}\b|"
     r"gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
     r"\b\d{6,12}:[A-Za-z0-9_-]{30,}|https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+|"
     r"\bntn_[A-Za-z0-9]+|"
@@ -584,7 +584,54 @@ def _publish_cron_failure(args):
         f"- Detail: {finding['detail']}\n\n"
         f"Scheduler health finding ID: `{finding_id}`\n"
     )
-    if _SECRET_RE.search(title) or _SECRET_RE.search(body):
+    # Structured IDs are system-generated hex, not secrets; an all-digit job
+    # ID would otherwise trip the digit-run branch. Mask standalone
+    # occurrences in scan copies only — the published title/body stay
+    # verbatim. An occurrence flanked by a digit-group separator, or
+    # adjoining a digit across any run of whitespace/colon/digit-group
+    # separators, is part of a longer number (e.g. a phone in schedule
+    # text) and stays visible to the filter. job_name joins the mask set
+    # only when digit-only: a keyword-named job must stay visible so
+    # `token: <value>` in schedule
+    # text still trips the filter.
+    job_id = str(finding.get("job_id", ""))
+    job_name = str(finding.get("job_name", ""))
+    mask_ids = {job_id, finding_id}
+    if job_name.isdigit():
+        mask_ids.add(job_name)
+
+    # Mask the structured IDs (system-generated hex, not secrets) inside
+    # known generated template fragments only, and leave free-form
+    # evidence (schedule display/detail text) verbatim: a fragmented
+    # longer digit run joining digits to a coincidental ID there must stay
+    # visible to the filter. The scan copies only feed the secret check;
+    # the published title/body stay verbatim.
+    #
+    # ponytail: a fragment list replaces the old neighbour-scan heuristic
+    # (~60 lines), which needed a new separator class every review round;
+    # if a generated template line moves, add its new fragment here.
+    _fragments = [
+        f"[cron] {finding['job_name']}:",
+        f"- Job: `{finding['job_name']}` (`{finding['job_id']}`)",
+        f"Scheduler health finding ID: `{finding_id}`",
+    ]
+
+    def _masked(text):
+        # Re-encode runs of JSON whitespace escapes in free-form schedule
+        # display text as spaces (e.g. `"display": "call 345\t<id>"`),
+        # then mask IDs inside the generated fragments above only.
+        text = re.sub(r"(?:\\[tn])+",
+                      lambda m: " " * sum(1 for c in m.group(0)[1::2] if c in "tn"),
+                      text)
+        for structured_id in sorted(mask_ids, key=len, reverse=True):
+            if not structured_id:
+                continue
+            for fragment in _fragments:
+                if structured_id in fragment:
+                    text = text.replace(fragment, fragment.replace(structured_id, "structured-id"), 1)
+        return text
+
+    if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):
         return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
     marker_search = _run([
         "gh", "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
@@ -616,7 +663,11 @@ def _publish_cron_failure(args):
         issue = json.loads(verify["stdout"])
     except (TypeError, ValueError):
         return {"status": "published_unverified", "url": url}
-    if issue.get("title") != title or issue.get("body") != body or issue.get("url") != url:
+    # _run redacts matched runs in gh stdout, so an all-digit ID read back
+    # from GitHub arrives as [REDACTED]; accept the redacted form of body too.
+    redacted_body = _SECRET_RE.sub("[REDACTED]", body)
+    redacted_title = _SECRET_RE.sub("[REDACTED]", title)
+    if issue.get("title") not in (title, redacted_title) or issue.get("body") not in (body, redacted_body) or issue.get("url") != url:
         return {"status": "published_unverified", "url": url}
     return {"status": "verified", "repository": repo, "number": int(number), "url": url}
 
