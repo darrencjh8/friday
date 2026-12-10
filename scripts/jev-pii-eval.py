@@ -202,7 +202,7 @@ def judge_candidate(cand, key):
         outcome = "fp" if scan.is_confident_false_positive(v) else "real"
     elif scan.is_confident_real(v):
         outcome = "real"
-    elif v["choice"] == "false_positive" and v["confidence"] >= scan.MIN_CONF and v["margin"] >= scan.MIN_MARGIN:
+    elif scan.is_confident_false_positive(v):
         outcome = "fp"
     else:
         outcome = "uncertain"

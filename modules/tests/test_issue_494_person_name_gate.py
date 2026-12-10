@@ -293,6 +293,45 @@ class TestIssue494(unittest.TestCase):
             failures.append(f"round8 no NFD span: {texts}")
         return failures
 
+    def _round9_failures(self):
+        failures = []
+        cases = [
+            "Fatima " + "bint Muhammad paid",
+            "Hans " + "von und zu Guttenberg paid",
+            "Maria " + "delle Grazie paid",
+            "Rhys " + "ap Thomas paid",
+            "Marie " + "d'Artagnan paid",
+            "Jean " + "l'Hospital paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round9 no person-name for {line[:36]!r}")
+        line = "payee Marie " + "d'Artagnan paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [w for w in weak if w[2] == "person-name"]
+        if spans:
+            snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+            if "Artagnan" in snippet:
+                failures.append("round9 snippet leaks d' surname fragment")
+        real_ws = scan.weak_spans
+        calls = []
+
+        def counting_ws(text):
+            calls.append(text)
+            return real_ws(text)
+
+        perf_line = f"{REALISH} paid John Smith paid Jane Doe paid"
+        try:
+            scan.weak_spans = counting_ws
+            scan.scan_items([(None, "a.md", 1, perf_line, None)],
+                            mode="raw", key="")
+        finally:
+            scan.weak_spans = real_ws
+        if len(calls) > 2:
+            failures.append(f"round9 weak_spans called {len(calls)}x for one line")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -403,6 +442,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round6_failures())
         failures.extend(self._round7_failures())
         failures.extend(self._round8_failures())
+        failures.extend(self._round9_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

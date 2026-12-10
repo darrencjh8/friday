@@ -142,7 +142,7 @@ PARTICLES = {
     "bin", "bte", "binti", "binte", "ben", "ibn", "van", "von", "der", "den",
     "ten", "ter", "de", "del", "della", "dela", "delos", "delas", "di", "da",
     "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
-    "zur", "am", "im", "auf", "y", "e"}
+    "zur", "am", "im", "auf", "y", "e", "bint", "und", "delle", "ap"}
 
 
 def _luhn(text):
@@ -202,8 +202,9 @@ def weak_spans(line):
                 len(letters) >= 2 and letters.isupper()
                 and letters not in TECH_WORDS):
             return True
-        parts = letters.split("-")
-        return len(parts) > 1 and parts[0].casefold() in PARTICLES and all(
+        parts = re.split(r"[-'’]", letters)
+        first = parts[0].casefold() if parts else ""
+        return len(parts) > 1 and (first in PARTICLES or first in {"d", "l"}) and all(
             p and (p[:1].isupper() or p.casefold() in PARTICLES)
             for p in parts[1:])
 
@@ -230,20 +231,21 @@ def weak_spans(line):
         return False
 
     # Bridge tokens (particles, slash-initial pairs) count only when the
-    # nearest non-bridge tokens on both sides are nameish.
+    # nearest non-bridge tokens on both sides are nameish. Computed per
+    # maximal candidate run so long particle chains stay linear.
+    cand = [bridge_cand(k) for k in range(len(toks))]
     bridges = set()
-    for k in range(len(toks)):
-        if not bridge_cand(k):
+    k = 0
+    while k < len(toks):
+        if not cand[k]:
+            k += 1
             continue
-        p = k - 1
-        while p >= 0 and bridge_cand(p):
-            p -= 1
-        n = k + 1
-        while n < len(toks) and bridge_cand(n):
-            n += 1
-        if (p >= 0 and n < len(toks) and nameish(toks[p][2])
-                and nameish(toks[n][2])):
-            bridges.add(k)
+        a = k
+        while k < len(toks) and cand[k]:
+            k += 1
+        if (a > 0 and k < len(toks) and nameish(toks[a - 1][2])
+                and nameish(toks[k][2])):
+            bridges.update(range(a, k))
 
     i = 0
     while i < len(toks):
@@ -417,12 +419,16 @@ def jev_verdict(state, key):
     return {"choice": choice, "confidence": conf, "margin": margin}
 
 
+def _confident(v, choice):
+    return bool(v) and v["choice"] == choice and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+
+
 def is_confident_real(v):
-    return bool(v) and v["choice"] == "real_pii" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+    return _confident(v, "real_pii")
 
 
 def is_confident_false_positive(v):
-    return bool(v) and v["choice"] == "false_positive" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+    return _confident(v, "false_positive")
 
 
 def max_weak_env():
@@ -443,6 +449,7 @@ def scan_items(items, mode="raw", key="", max_weak=None):
         for s, e, label in strong:
             records.append({"tier": "strong", "type": label, "span": line[s:e],
                             "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
+        weak_all = weak_spans(line)
         for w in weak:
             # The allowlist file declares values; it never introduces them
             # (history mode excludes it by pathspec). Without this skip an
@@ -450,7 +457,7 @@ def scan_items(items, mode="raw", key="", max_weak=None):
             if w[2] == "person-name" and file == "scripts/pii-scan-allowlist.json":
                 continue
             weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": line,
-                               "span": w, "strong": strong, "weak_all": weak_spans(line)})
+                               "span": w, "strong": strong, "weak_all": weak_all})
     counts["strong"] = len(records)
     overflow = []
     if not key:
