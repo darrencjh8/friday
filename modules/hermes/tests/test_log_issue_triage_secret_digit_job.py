@@ -114,6 +114,9 @@ class SecretDigitJobTest(unittest.TestCase):
             f"call 345 ext {JOB_ID} daily",
             f"call 345 x {JOB_ID} daily",
             f"call {JOB_ID} ext 345 daily",
+            f"call 345 ext foo {JOB_ID} daily",
+            f"call {JOB_ID} ext foo 345 daily",
+            f"call 345 — ext {JOB_ID} daily",
         ):
             with self.subTest(display=display):
                 finding = self._finding(schedule={"display": display, "kind": "cron"})
@@ -133,6 +136,9 @@ class SecretDigitJobTest(unittest.TestCase):
             f'call 345"{JOB_ID} daily',
             f"call 345 ext {JOB_ID} daily",
             f"call {JOB_ID} ext 345 daily",
+            f"call 345 ext foo {JOB_ID} daily",
+            f"call {JOB_ID} ext foo 345 daily",
+            f"call 345 — ext {JOB_ID} daily",
         ):
             with self.subTest(detail=detail):
                 finding = self._finding(detail=detail)
