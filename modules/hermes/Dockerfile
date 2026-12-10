@@ -96,6 +96,13 @@ RUN python3 /tmp/patch-telegram-reply-context.py /opt/hermes/plugins/platforms/t
 COPY patches/patch-mcp-refresh-error-reason.py /tmp/patch-mcp-refresh-error-reason.py
 RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp/auth/coordinator.py \
     && rm /tmp/patch-mcp-refresh-error-reason.py
+# Windows device computer_use: named-pipe endpoint instead of a Unix socket path, which
+# cua-driver.exe rejects (upstream #166200/#166384, fix backported from PR #166262; remove
+# this patch at the first pin bump whose upstream already contains the fix). Fails the
+# build on upstream drift.
+COPY patches/patch-cua-device-windows-pipe.py /tmp/patch-cua-device-windows-pipe.py
+RUN python3 /tmp/patch-cua-device-windows-pipe.py /opt/hermes/tools/computer_use/cua_backend_device.py \
+    && rm /tmp/patch-cua-device-windows-pipe.py
 COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/
 COPY scripts/ /opt/hermes-defaults/scripts/
