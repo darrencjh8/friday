@@ -2757,6 +2757,31 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertEqual(len(checks), 3)
         self.assertEqual([c["ok"] for c in checks], [False, False, True])
 
+    def test_networth_loan_490_dynamic_pp_loan_sources(self):
+        # pp:Loan mirror sources derive from Darren SGD off-budget negative
+        # Actual rows at compare time; the stale config list is ignored (#490).
+        m = load_module()
+
+        def loan(key, sgd):
+            r = self.row(key, {"SGD": sgd}, sgd)
+            r.update({"source": "Actual", "offbudget": True, "balance": sgd})
+            return r
+
+        rows = [self.row("pp:Loan", {"SGD": -60727.03}, -60727.03, False),
+                loan("actual:Darren SGD:Mari Loan", -44400.0),
+                loan("actual:Darren SGD:Trust Loan", -6729.66),
+                loan("actual:Darren SGD:GXS Flexi Loan", -2551.32),
+                loan("actual:Darren SGD:Malaysia Debts", -7046.05),
+                self.row("actual:Darren MYR:PTPTN", {"MYR": -22729.89}, -7108.0)]
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": [
+            "actual:Darren SGD:GXS Flexi Loan", "actual:Darren SGD:Trust Loan",
+            "actual:Darren MYR:PTPTN"]}})
+        self.assertEqual(len(checks), 1)
+        self.assertTrue(checks[0]["ok"], checks)
+        self.assertEqual(checks[0]["diff"], 0.0)
+        self.assertNotIn("actual:Darren MYR:PTPTN", checks[0]["b_keys"])
+        self.assertIn("actual:Darren SGD:Mari Loan", checks[0]["b_keys"])
+
     def test_missing_target_is_flagged(self):
         m = load_module()
         rows = [self.row("pp:Old", {"SGD": 5.0}, 5.0, False)]
