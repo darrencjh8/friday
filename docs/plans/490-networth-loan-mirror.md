@@ -18,15 +18,15 @@ dynamic, no per-account fixes.
 All fixtures/prose here use synthetic names and round amounts (round-1 H1,
 #487 control): no real account name or balance token in tracked files.
 
-## Fact-check (base 9807bc1, corrected round 1)
+## Fact-check (base b785382, corrected rounds 1-2)
 
 - `default_group` (~477): Actual + offbudget + negative -> "Loans"
   (dynamic grouping exists; not the bug).
 - Two fixed-list surfaces, both verified live in
   `/opt/data/networth/config.json` (hermes container, 2026-12-10):
-  - `mirrors["pp:Loan"].of` = [GXS Flexi Loan, Trust Loan, PTPTN (MYR)]
-  - `checks[]` entry label "Loans (Actual vs PP Loan)", a=[GXS Flexi Loan,
-    Trust Loan, Malaysia Debts] (Darren SGD), b=["pp:Loan"] — orientation
+  - `mirrors["pp:Loan"].of` = [SGD loan A, SGD loan B, MYR loan]
+  - `checks[]` entry label "Loans (Actual vs PP Loan)", a=[SGD loan A,
+    SGD loan B, SGD loan C], b=["pp:Loan"] — orientation
     matches the live five-figure diff.
 - `compare_mirrors` (~1991) sums `m["of"]` verbatim; build_model config
   checks (~1827-1837) sum config a/b lists before compare_mirrors (~1840),
@@ -34,7 +34,7 @@ All fixtures/prose here use synthetic names and round amounts (round-1 H1,
 - Real rows carry `source/budget/currency/offbudget/balance` (~317-320);
   budget names are config-resident (operations.md), never literals in code.
 - RED test reproduces prod mismatch shape with synthetic fixtures:
-  pp:Loan -60000 vs stale-list target -16000 -> diff -44000, ok=False.
+  pp:Loan -60000 vs stale-list target -29000 -> diff -31000, ok=False.
 
 ## Change
 
@@ -55,6 +55,9 @@ All fixtures/prose here use synthetic names and round amounts (round-1 H1,
    contains "pp:Loan", replace the Actual-side list (the side that is not
    pp:Loan) with `loan_mirror_sources(rows)`. Existing dedupe then
    collapses mirror+config Loans checks when identical.
+4. `apply_settings_update` mirror action: reject `of` edits for key
+   "pp:Loan" with ValueError (sources are derived, #490) so a settings-UI
+   edit fails loudly instead of being silently ignored at read.
 
 Stale config lists left in place (ignored for pp:Loan paths). No other
 mirrors/checks change.
@@ -68,24 +71,31 @@ mirrors/checks change.
   balance) with synthetic budget names.
 - Predicate clauses (M2): add rows — positive-balance SGD offbudget
   (excluded), negative on-budget SGD (excluded), negative MYR offbudget
+  (excluded), non-Actual source with SGD/negative/offbudget fields
   (excluded) — assert none in b_keys.
 - Empty-set (M4): pp:Loan row only (no qualifying Actual rows) asserts
   ok=False check appended with b_keys=[].
 - build_model (M1): config check named "Loans (Actual vs PP Loan)" with
   stale a-list produces exactly one green Loans check after derivation
-  (dedupe with mirror check).
+  (dedupe with mirror check); reversed orientation (pp:Loan in a-list)
+  derives b-side identically; integrated build_model with empty derived
+  set keeps one red Loans check (no silent vanish).
+- Settings reject (L3): apply_settings_update mirror action on pp:Loan
+  with `of` raises ValueError.
 - `python3 modules/tests/test_issue_487_pii_loan_name.py` green (H1
-  control); full `test_networth_server.py` suite green.
+  control); full suite green.
 - Post-deploy verification: browse Networth Data & checks — Loans
   cross-check diff ~0/ok, copies-don't-match drops by one.
 
-Test command: `python3 -m unittest discover -s modules/tests -p test_networth_server.py`
-plus the 487 control file. RED control via dev-loop repro at base
-(recorded, synthetic fixture updated in the same commit as this revision).
+Test command: `python3 -m unittest discover -s modules/tests -p 'test_*.py'`
+(full modules/tests discover, as CI runs it). RED control via dev-loop
+repro at base (recorded, synthetic fixture updated in the same commit as
+this revision).
 
 ## Rollout
 
 Merge → CI/CD deploy updates networth server in hermes container → next
-Networth read shows both Loans checks green with no config edits. New SGD
+Networth read shows one deduplicated green Loans check with no config
+edits. New SGD
 loan accounts participate automatically (subject to documented proxy
 divergence classes in Q2).
