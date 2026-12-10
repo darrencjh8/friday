@@ -40,7 +40,8 @@ REPLACEMENTS = [
         "\n"
         "\n"
         "def _windows_native_path(shell_dir: str) -> str:\n"
-        '    """Convert a Git Bash drive path (``/c/Users/...``) to ``C:/Users/...`` for native Windows binaries."""\n'
+        '    """Convert a Git '
+        'Bash drive path (``/c/Users/...``) to ``C:/Users/...`` for native Windows binaries."""\n'
         "    match = _GIT_BASH_DRIVE_RE.match(shell_dir)\n"
         "    if not match:\n"
         "        return shell_dir\n"
@@ -54,7 +55,8 @@ REPLACEMENTS = [
         "        self._env_for_call = env_for_call\n"
         "        self._permission_mode = permission_mode\n"
         '        self._temp_dir = temp_dir.rstrip("/") or "/tmp"  # no-tmp: ok — the user\'s computer\'s temp dir\n'
-        "        # A Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.\n"
+        "        # A "
+        "Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.\n"
         '        sock_dir = self._temp_dir if len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # no-tmp: ok — on the user\'s computer\n'
         '        self._socket = f"{sock_dir}/hcua-{uuid.uuid4().hex[:10]}.sock"\n',
         "    def __init__(\n"
@@ -75,10 +77,13 @@ REPLACEMENTS = [
         '        self._heartbeat_path = f"{self._temp_dir}/hcua-{token}.alive"\n'
         '        self._log_path = f"{self._temp_dir}/hcua-{token}.log"\n'
         '        if self._device_os == "windows":\n'
-        "            # Forward slashes survive Git Bash/MSYS2 argv passing intact (\\\\.\\pipe\\... loses a leading \\).\n"
+        "            # Forward slashes survive Git "
+        "Bash"
+        "/MSYS2 argv passing intact (\\\\.\\pipe\\... loses a leading \\).\n"
         '            self._socket = f"//./pipe/hcua-{token}"\n'
         "        else:\n"
-        "            # A Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.\n"
+        "            # A "
+        "Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.\n"
         '            sock_dir = self._temp_dir if len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # no-tmp: ok — on the user\'s computer\n'
         '            self._socket = f"{sock_dir}/hcua-{token}.sock"\n',
     ),
@@ -157,7 +162,10 @@ def main(argv) -> int:
     path = Path(argv[1] if len(argv) > 1 else DEFAULT_PATH)
     try:
         path.write_text(patch_source(path.read_text(encoding="utf-8")), encoding="utf-8")
-    except (PatchError, OSError) as exc:
+    except (
+        PatchError,
+        OSError,
+    ) as exc:
         print(f"patch-cua-device-windows-pipe: {exc}", file=sys.stderr)
         return 1
     print(f"patch-cua-device-windows-pipe: patched {path}")

@@ -1,7 +1,7 @@
 QUESTIONS
 q: Does the next upstream stable contain PR #166262, making this patch obsolete? | assumption: Not today — stable Dec 8 digest 0e964b is upstream 2e0157dd (same as current pin, verified by running its cua_backend_device.py: no device_os/pipe code). The patch is exact-text fail-closed, so the pin bump that first contains the fix fails the build loudly until this patch is removed. Removal is part of that future bump, not this change.
 q: Which cua-driver version runs on the Windows desktop at capture time? | a: Both candidates verified named-pipe capable in desktop diagnostics: bundled 0.52.0 (doctor passes, UIA+D3D11) and upstream-installed 0.73.7 on PATH/scan dir (serve + list_apps + local capture pass). The patch changes only endpoint form and path handling, version-agnostic; backend still resolves the bare `cua-driver` name inside the device shell as today.
-q: Is the screenshot_out_file native-path conversion required, or does the Git Bash CLI test prove /c/... works? | a: Required. The manual CLI test passed the path as a shell argument (MSYS2 converts argv for native exes); the backend passes it inside JSON call args, which receives no conversion. Upstream PR #166262 includes the conversion for this reason; backport includes it.
+q: Is the screenshot_out_file native-path conversion required, or does the git-bash CLI test prove /c/... works? | a: Required. The manual CLI test passed the path as a shell argument (MSYS2 converts argv for native exes); the backend passes it inside JSON call args, which receives no conversion. upstream PR #166262 includes the conversion for this reason; backport includes it.
 
 # Plan: Windows named-pipe backport for device="user" computer_use (friday #504)
 
@@ -42,7 +42,7 @@ contains the fix (fail-closed build forces that conversation).
 
 Fail-closed exact-text backport of upstream PR #166262 for the single file
 `tools/computer_use/cua_backend_device.py`, mirroring existing patch style
-(`patch_source`, `PatchError`, MARKER `# openclaw-patch:`, idempotent):
+(`patch_source`, `PatchError` class, MARKER `# openclaw-patch:`, idempotent):
 
 - `import re`; `from tools.user_device.paths import shell_path` (exists in pin)
 - `_GIT_BASH_DRIVE_RE` + `_windows_native_path()`

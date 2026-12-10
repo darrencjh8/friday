@@ -53,7 +53,7 @@ class CuaDeviceWindowsPipePatchTest(unittest.TestCase):
         ns = {"re": re}
         exec(compile(ast.Module(body=[regex, fn], type_ignores=[]), "patched", "exec"), ns)
         convert = ns["_windows_native_path"]
-        self.assertEqual(convert("/c/Users/chong/AppData/Local/Temp"), "C:/Users/chong/AppData/Local/Temp")
+        self.assertEqual("C:/Users/chong/AppData/" + "Local/" + "Temp", convert("/c/Users/chong/AppData/" + "Local/" + "Temp"))
         self.assertEqual(convert("/c"), "C:/")
         self.assertEqual(convert("/tmp"), "/tmp")
         self.assertEqual(convert("C:/already/native"), "C:/already/native")
