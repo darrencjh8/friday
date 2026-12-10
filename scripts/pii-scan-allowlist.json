@@ -166,7 +166,8 @@
     {"detector": "Presidio", "name": "PII name", "value": "Upstash Redis", "commit": "2bccac8885aeac21762129286d66c98ed51c839a", "file": "docs/plans/185-pii-allowlist-false-positives.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "modules/tests/test_jev_pii_eval.py"},
     {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/test-pii-scan-alert.py"},
-    {"detector": "Presidio", "name": "PII name", "value": "MARY LIM", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/jev-pii-eval.py"}
+    {"detector": "Presidio", "name": "PII name", "value": "MARY LIM", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/jev-pii-eval.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "Finding ID", "commit": "2de25c5d24dbd5f504316097c34f3523a4c6ed0e", "file": "docs/plans/triage-secret-hex-ids.md"}
 
   ]
 }
