@@ -82,9 +82,14 @@ has the same failure mode until a human edits the wiki JSON.
      `ToolRegistry` and the answer route, so sync and answer cannot diverge.
      Concurrent sync + answer writes are last-write-wins on whole file;
      a lost pending offer is re-minted next sync (visible, not silent).
-     `decide()` records a user answer; `offerFor(accountId, name, suggestion)`
-     reuses a live (<7d) pending offer for that account or mints a new one:
-     offer id = 8 chars `[a-z0-9]` from crypto random (lowercase in message
+     `decide()` records a user answer and removes that account's pending
+     offer. `offerFor(accountId, name, suggestion)` returns `{offer, created}`:
+     reuses a live (<7d) pending offer only when accountId *and* name both
+     match (rename mints fresh, replacing the account's old offer), else
+     mints. Pending record carries `sent:false`; a successful send flips it
+     true via `markSent(offerId)`, a failed send leaves it false so the next
+     sync resends the *same* offer instead of minting a duplicate card
+     (round-2 L1). Offer id = 8 chars `[a-z0-9]` from crypto random (lowercase in message
      text; stored and HMACed uppercased, matching expense-tracker
      `ID_RE = ^[A-Z0-9]{1,16}$` — finding M4).
    - `signLoanAnswer(action, id, token)` / `verifyLoanAnswer(...)`: HMAC keyed
@@ -106,14 +111,16 @@ has the same failure mode until a human edits the wiki JSON.
    persistence, or offer send, leaving the store untouched. Then per
    candidate: sign = balance<0 / ==0 / >0 as JEV evidence; decided (same
    id+name) → include iff loan; undecided → JEV classify; confident →
-   persist `source: jev`, include iff loan; unsure → `offerFor` + send Dots
-   offer, exclude this run, collect name into `target.pending_accounts`.
+   persist `source: jev`, include iff loan; unsure → `offerFor`, send Dots
+   offer iff `created || !offer.sent`, `markSent` on success, exclude this
+   run, collect name into `target.pending_accounts`.
    Sum balances of included accounts exactly as today (safe-integer checks
    retained). Result keeps the no-identifiers rule: pending account *names*
    only (owner's own names in owner's own sync report).
-3. `sync-targets.js`: `actual_account_ids` no longer required; if present it
-   must still be a valid string array (back-compat), but is not copied to the
-   target. Loans target metric/budget unchanged.
+3. `sync-targets.js`: delete the `actual_account_ids` validation and copy
+   entirely (round-2 L2). The key becomes just another ignored extra field:
+   old wiki JSON (with IDs, any shape) and new JSON (without) both validate.
+   Loans target metric/budget unchanged.
 4. `config.js`: `jevApiKey` (env `JEV_API_KEY`, optional), `notifyUrl` (env
    `NOTIFY_URL`, optional), `telegramBotToken` (env `TELEGRAM_BOT_TOKEN`,
    optional — unset disables `/loan/answer` with 403, finding H1),
@@ -152,11 +159,16 @@ has the same failure mode until a human edits the wiki JSON.
 ## Surfaces for pending accounts (finding M2)
 
 - `portfolio-sync.sh` summary: append pending account names to the loan
-  target line (e.g. `Loan balance ... pending: Mari Loan`).
-- `mcp-server.js` `formatSyncResult`: include pending names for the loan
-  target alongside errors.
-Both covered by tests (shell summary asserted in the loan test file via the
-rendered format function where runnable; formatSyncResult unit test).
+  target line (e.g. `Loan balance ... pending: Mari Loan`) in the heredoc
+  `PARSE_PROG` (lines 35-51).
+- `mcp-server.js` `formatSyncResult`: pending lines go into the `pre` /
+  legErrs path that survives the `analysis.message_body` early return
+  (`mcp-server.js:174-178`) — *not* the `lines` array at `:42-46`, which the
+  normal path discards (round-2 M1, the #627 silent-drop class).
+Tests: MCP fixture *includes* `analysis.message_body`, asserts pending name
+present and body intact; shell test extracts `PARSE_PROG` from
+`portfolio-sync.sh`, executes it on fixture JSON with `pending_accounts`,
+asserts the pending name is printed.
 
 ## Tests (RED first, named test: `loan-jev-482`)
 
@@ -172,15 +184,19 @@ fetch and stubbed Actual fetch, covering:
 - JEV unavailable/no key → pending path, no throw;
 - renamed account (same id, new name) → re-classified;
 - duplicate/unsure account reuses existing pending offer (no second send);
+  failed first send (`sent:false`) → next sync resends same offer id, and a
+  user answer removes the pending offer so a later tap gets expired (L1);
 - balance fetch failure → loan leg safe error, store file byte-identical
   (untouched), no JEV call made (M3);
 - corrupt decisions file → loan leg fails closed, file untouched (M6);
 - `POST /loan/answer` happy path persists user decision (shared signature
   vector with the Python plugin); bad signature → 403; unset token → 403;
   expired → 404;
-- `loadSyncTargets` accepts JSON with and without `actual_account_ids`;
-  rejects non-array ids;
-- `formatSyncResult` renders pending names (M2).
+- `loadSyncTargets` accepts JSON with, without, and with malformed
+  `actual_account_ids` (key ignored entirely, L2);
+- `formatSyncResult` renders pending names with `analysis.message_body`
+  present (name in output, body intact — M1); shell `PARSE_PROG` executed
+  on fixture JSON prints pending names (M1).
 
 Existing `loan-sync-147.test.js` / `loan-loader.test.mjs` /
 `loan-repro-147.test.js` updated to the new contract (no hardcoded IDs):
