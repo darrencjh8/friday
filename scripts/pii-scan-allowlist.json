@@ -165,7 +165,8 @@
     {"detector": "Presidio", "name": "PII name", "value": "Chrome Daemon", "commit": "8a182bcce1e0618e145986edd478ab2087fc5935", "file": ".agents/skills/full-deploy/SKILL.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Upstash Redis", "commit": "2bccac8885aeac21762129286d66c98ed51c839a", "file": "docs/plans/185-pii-allowlist-false-positives.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "modules/tests/test_jev_pii_eval.py"},
-    {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/test-pii-scan-alert.py"}
+    {"detector": "Presidio", "name": "PII name", "value": "Wei Ling Tan", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/test-pii-scan-alert.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "MARY LIM", "commit": "c0b5811ae37df70761c25bebf8f2b74dc04f4e87", "file": "scripts/jev-pii-eval.py"}
 
   ]
 }
