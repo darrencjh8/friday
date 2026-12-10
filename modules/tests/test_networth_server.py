@@ -765,9 +765,9 @@ class ForecastUpdateTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
 
-    def test_edit_token_is_the_router_key(self):
-        # One key everywhere: the router manager key; the old reminders
-        # token is only a fallback while it is still set.
+    def test_edit_token_is_the_reminders_token(self):
+        # One key everywhere: the router manager key by hash; the reminders
+        # token is the fallback. The legacy shared password is ignored.
         names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN",
                  "NETWORTH_EDIT_TOKEN")
         saved = {k: os.environ.pop(k, None) for k in names}
@@ -780,7 +780,7 @@ class ForecastUpdateTests(unittest.TestCase):
         self.addCleanup(restore)
         os.environ["CODEX_ROUTER_AUTH_PASSWORD"] = "router-key"
         os.environ["REMINDERS_EDIT_TOKEN"] = "old-token"
-        self.assertEqual(load_module().EDIT_TOKEN, "router-key")
+        self.assertEqual(load_module().EDIT_TOKEN, "old-token")
         del os.environ["CODEX_ROUTER_AUTH_PASSWORD"]
         self.assertEqual(load_module().EDIT_TOKEN, "old-token")
         del os.environ["REMINDERS_EDIT_TOKEN"]

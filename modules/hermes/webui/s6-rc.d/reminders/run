@@ -11,8 +11,6 @@ export REMINDERS_SNAPSHOT=/opt/data/reminders/reminders.json
 # Explicit exports (not with-contenv forwarding) so the edit token and
 # habits path survive s6-setuidgid; empty token disables editing.
 export REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
-# Older shared edit password, still accepted while set.
-export CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
 # SHA-256 of the router manager key (the key itself never enters the
 # container); the pages accept that key as the edit key.
 export ROUTER_KEY_SHA256=${ROUTER_KEY_SHA256:-}

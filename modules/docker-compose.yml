@@ -17,7 +17,6 @@ x-codex-router-color: &codex-router-color
         org.opencontainers.image.revision: ${CODEX_ROUTER_REVISION:-unknown}
     image: modules-codex-router:local
     environment:
-        - CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD}
         # The manager's write key (hop edits), also what the front asks home
         # network callers for. Unset, the router keeps its generated key in
         # /app/state/master_key and the front refuses the home network.
@@ -370,10 +369,8 @@ services:
             - REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
             # Edit key for the reminders and net worth pages: the router
             # manager key (LITELLM_MASTER_KEY). Hermes gets only its SHA-256,
-            # which deploy.sh derives, never the key. The older shared
-            # password below is still accepted while set.
+            # which deploy.sh derives, never the key.
             - ROUTER_KEY_SHA256=${ROUTER_KEY_SHA256:-}
-            - CODEX_ROUTER_AUTH_PASSWORD=${CODEX_ROUTER_AUTH_PASSWORD:-}
             - GTASKS_CLIENT_SECRET=${GTASKS_CLIENT_SECRET:-}
             - GTASKS_REDIRECT_URI=${GTASKS_REDIRECT_URI:-http://localhost:9090/callback}
             - XDG_CONFIG_HOME=/opt/data/.config

@@ -779,7 +779,7 @@ class EditKeyTests(unittest.TestCase):
         self.assertFalse(module.edit_key_ok("wrong"))
         self.assertFalse(module.edit_key_ok(module.ROUTER_KEY_SHA256))
 
-    def test_router_key_wins_then_reminders_token(self):
+    def test_reminders_token_ignores_legacy_shared_password(self):
         import os
         names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN")
         saved = {k: os.environ.pop(k, None) for k in names}
@@ -796,8 +796,5 @@ class EditKeyTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         module, server = load_server(Path(tmp.name) / "r.json")
         server.server_close()
-        self.assertEqual(module.EDIT_TOKEN, "router-key")
-        del os.environ["CODEX_ROUTER_AUTH_PASSWORD"]
-        module, server = load_server(Path(tmp.name) / "r.json")
-        server.server_close()
         self.assertEqual(module.EDIT_TOKEN, "old-token")
+        self.assertFalse(module.edit_key_ok("router-key"))

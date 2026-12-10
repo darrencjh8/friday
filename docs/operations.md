@@ -230,9 +230,8 @@ manager, the reminders page and the net worth app). The hermes container
 never holds that key: deploy.sh passes only its SHA-256 as
 `ROUTER_KEY_SHA256`, and the `reminders` and `networth` s6 run files
 re-export it, so the agent there cannot use it to change router hops. The
-older shared passwords (`CODEX_ROUTER_AUTH_PASSWORD`, else
-`REMINDERS_EDIT_TOKEN`) are still accepted while set. With none of them
-set, editing is disabled.
+`REMINDERS_EDIT_TOKEN` is still accepted as a fallback while set. With
+neither set, editing is disabled.
 
 Edits rewrite the wiki table atomically and take effect from the next
 08:15 cron run. Removing a habit stops future task creation only —

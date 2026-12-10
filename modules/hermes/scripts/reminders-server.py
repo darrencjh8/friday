@@ -8,7 +8,7 @@ GET /api/habits lists the live daily-habits wiki table. POST
 /api/habits ({"action": "add"|"edit"|"remove"}) rewrites that table
 atomically
 and requires `Authorization: Bearer <edit key>`, the router manager key
-(checked against $ROUTER_KEY_SHA256) or the older shared password; with
+(checked against $ROUTER_KEY_SHA256) or $REMINDERS_EDIT_TOKEN; with
 neither set, editing is disabled (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
 ($NETWORTH_UPSTREAM, in the same container) with the prefix stripped,
 method, body, `Content-Type` and `Authorization` forwarded, so it shares
@@ -35,10 +35,9 @@ HABITS = os.environ.get(
     "/opt/data/home/wiki/entities/accounts/daily-habits.md")
 # The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
 # container never holds that key: deploy passes only its SHA-256 as
-# ROUTER_KEY_SHA256. The older shared passwords still work while set.
+# ROUTER_KEY_SHA256.
 ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
-EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
-              or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
+EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
 
 
 def editing_enabled():
@@ -46,8 +45,8 @@ def editing_enabled():
 
 
 def edit_key_ok(token):
-    """True when token is the router manager key (by hash) or the older
-    shared edit password. Constant-time compares; never logs the token."""
+    """True when token is the router manager key (by hash) or
+    REMINDERS_EDIT_TOKEN. Constant-time compares; never logs the token."""
     if not token or not token.isascii():
         return False
     ok = False

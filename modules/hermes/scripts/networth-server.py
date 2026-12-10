@@ -35,7 +35,7 @@ GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer edit key: the
                            router manager key, checked against
-                           $ROUTER_KEY_SHA256, or the older shared password)
+                           $ROUTER_KEY_SHA256, or $REMINDERS_EDIT_TOKEN)
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
@@ -133,10 +133,9 @@ ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
     "NETWORTH_ALLOWED_CLIENTS", "").split(",") if ip.strip()}
 # The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
 # container never holds that key: deploy passes only its SHA-256 as
-# ROUTER_KEY_SHA256. The older shared passwords still work while set.
+# ROUTER_KEY_SHA256.
 ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
-EDIT_TOKEN = (os.environ.get("CODEX_ROUTER_AUTH_PASSWORD")
-              or os.environ.get("REMINDERS_EDIT_TOKEN", ""))
+EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
 
 
 def editing_enabled():
@@ -144,8 +143,8 @@ def editing_enabled():
 
 
 def edit_key_ok(token):
-    """True when token is the router manager key (by hash) or the older
-    shared edit password. Constant-time compares; never logs the token."""
+    """True when token is the router manager key (by hash) or
+    REMINDERS_EDIT_TOKEN. Constant-time compares; never logs the token."""
     if not token or not token.isascii():
         return False
     ok = False
