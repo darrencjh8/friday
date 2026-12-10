@@ -1,66 +1,91 @@
 QUESTIONS
-q: Why does the pp:Loan cross-check miss new loan accounts if grouping is dynamic? | a: Grouping is dynamic (default_group: Actual + offbudget + negative -> Loans), but the pp:Loan mirror's source list is a fixed config list in networth config state (GXS Flexi Loan, Trust Loan, PTPTN MYR — verified live 2026-12-10). compare_mirrors sums exactly that list, so Mari Loan never enters the Actual side (prod diff -44,338 reproduced in RED test)
-q: Dynamic derivation predicate? | a: Actual rows from the Darren SGD budget that are off-budget with negative balance — the same set the PP sync sums (JEV-decided loans live in portfolio-tracker state on prod, not readable here; offbudget+negative in SGD is the networth-side equivalent and matches default_group Loans without its config-override surface). PTPTN (MYR budget) drops out; its SGD mirror Malaysia Debts is in the set, so the comparison becomes exact instead of FX-approximate
-q: Scope: special-case pp:Loan or generalize mirrors? | a: Special-case pp:Loan in compare_mirrors only. Generic group-query mirrors are a bigger schema change; one named special case with a comment is the ponytail floor. All other mirrors keep config lists.
-q: What if the dynamic set is empty or pp:Loan row absent? | a: Empty set -> targets empty, existing missing/empty handling applies (ok=False only via missing list; targets empty and missing empty yields no check append — same as a config mirror with all targets absent except missing tracking). Absent pp:Loan row -> loop skips as today via by_key.get
+q: Why does the Loans cross-check miss new loan accounts if grouping is dynamic? | a: Grouping is dynamic (default_group: Actual + offbudget + negative -> Loans), but both cross-check surfaces use fixed config lists: the pp:Loan mirror `of` list and the config `checks` entry "Loans (Actual vs PP Loan)" a-list (both verified live in networth config state 2026-12-10, neither includes the new loan account). compare/build_model sum exactly those lists, so new accounts never enter either Actual side (round-1 M1)
+q: Dynamic derivation predicate? | a: Row-field predicate, no budget-name literal: source=="Actual" and currency=="SGD" and offbudget and balance<0 (round-1 M3; real rows carry source/budget/currency/offbudget/balance). This is a recorded proxy for the PP sync's JEV-decided set, NOT identical by construction (round-1 M2): divergence classes are (1) pending negative account — PP excludes until answered, proxy includes (transient false red), (2) decided not-loan with negative balance — PP excludes permanently, proxy includes (permanent false red), (3) decided loan with positive balance — PP includes, proxy excludes. Current prod set matches exactly (live diff ~0 after deploy proves current set only). Owner acceptance: proxy + documented divergence, per explicit no-per-account-fixes requirement; counted net-worth totals are unaffected either way (diagnostic check only)
+q: Scope: special-case pp:Loan or generalize? | a: One shared helper `loan_mirror_sources(rows)` used by both compare_mirrors (pp:Loan mirror) and build_model's config-check computation (checks involving pp:Loan). No generic group-query mirror schema. All other mirrors/checks keep config lists.
+q: Empty derived set? | a: pp:Loan row present + derived empty => ok=False check appended (b=0.0, diff=pp sgd, b_keys=[]) and mirror info ok=False — never a silent vanish (round-1 M4). Config-check side: derived empty replaces a-list with [] so the same check computes b=0/false rather than disappearing.
 
 # Plan: dynamic pp:Loan mirror sources in Networth (#490)
 
 ## Problem
 
 Networth Data & checks cross-check "Loans (Actual vs PP Loan)" mismatches
-by +44,400 after #485 fixed the PP sync: PP side is correct (-60,727.03),
-Networth's Actual side aggregates a fixed config mirror list
-(GXS/Trust/PTPTN) that predates Mari Loan. Every future loan account
-recreates the mismatch until someone hand-edits the mirror config. Owner
-requirement: dynamic, no per-account fixes.
+by the full amount of the newest loan account after #485 fixed the PP
+sync: PP side is correct, Networth's Actual side aggregates fixed config
+lists that predate that account. Every future loan account recreates the
+mismatch until someone hand-edits two config lists. Owner requirement:
+dynamic, no per-account fixes.
 
-## Fact-check (base 9807bc1)
+All fixtures/prose here use synthetic names and round amounts (round-1 H1,
+#487 control): no real account name or balance token in tracked files.
 
-- `modules/hermes/scripts/networth-server.py` `default_group` (line ~477):
-  Actual + offbudget + balance<0 -> "Loans" (dynamic grouping exists).
-- `compare_mirrors` (~1991): for mirror key `pp:Loan`, targets come from
-  config `mirrors["pp:Loan"]["of"]` verbatim. Live config
-  (/opt/data/networth/config.json in hermes container):
-  `{"of": ["actual:Darren SGD:GXS Flexi Loan", "actual:Darren SGD:Trust
-  Loan", "actual:Darren MYR:PTPTN"], "why": "Written by the PP sync..."}`.
-- Rows carry key/source/offbudget/balance/sgd/values; Actual keys are
-  `actual:<Budget>:<Name>` (budgets "Darren SGD"/"Darren MYR").
-- RED test reproduces prod exactly: pp:Loan -60727.03 vs stale-list target
-  -16388.98 -> diff -44338.05, ok=False.
-- Stale config list itself is left in place (harmless once derivation
-  overrides it for pp:Loan); no config migration needed.
+## Fact-check (base 9807bc1, corrected round 1)
+
+- `default_group` (~477): Actual + offbudget + negative -> "Loans"
+  (dynamic grouping exists; not the bug).
+- Two fixed-list surfaces, both verified live in
+  `/opt/data/networth/config.json` (hermes container, 2026-12-10):
+  - `mirrors["pp:Loan"].of` = [GXS Flexi Loan, Trust Loan, PTPTN (MYR)]
+  - `checks[]` entry label "Loans (Actual vs PP Loan)", a=[GXS Flexi Loan,
+    Trust Loan, Malaysia Debts] (Darren SGD), b=["pp:Loan"] — orientation
+    matches the live +44,400-style diff.
+- `compare_mirrors` (~1991) sums `m["of"]` verbatim; build_model config
+  checks (~1827-1837) sum config a/b lists before compare_mirrors (~1840),
+  deduped after (~1838-1843).
+- Real rows carry `source/budget/currency/offbudget/balance` (~317-320);
+  budget names are config-resident (operations.md), never literals in code.
+- RED test reproduces prod mismatch shape with synthetic fixtures:
+  pp:Loan -60000 vs stale-list target -16000 -> diff -44000, ok=False.
 
 ## Change
 
-`modules/hermes/scripts/networth-server.py`, in `compare_mirrors`, when
-`key == "pp:Loan"`: replace `m["of"]` with derived sources:
+`modules/hermes/scripts/networth-server.py`:
 
-```python
-m["of"] = [r["key"] for r in rows
-           if r["key"].startswith("actual:Darren SGD:")
-           and r.get("offbudget") and (r.get("balance") or 0) < 0]
-```
+1. Helper (near compare_mirrors):
+   ```python
+   def loan_mirror_sources(rows):
+       return [r["key"] for r in rows
+               if r.get("source") == "Actual" and r.get("currency") == "SGD"
+               and r.get("offbudget") and (r.get("balance") or 0) < 0]
+   ```
+2. `compare_mirrors`: when `key == "pp:Loan"`, override `m["of"]` with
+   `loan_mirror_sources(rows)`. If derived is empty and the pp:Loan row is
+   present with nonzero sgd, append an ok=False check
+   (`b=0.0, diff=r["sgd"], b_keys=[]`) and set info ok=False (M4).
+3. `build_model` config-check computation: for checks whose a- or b-list
+   contains "pp:Loan", replace the Actual-side list (the side that is not
+   pp:Loan) with `loan_mirror_sources(rows)`. Existing dedupe then
+   collapses mirror+config Loans checks when identical.
 
-(with a comment naming #490 and why the config list is bypassed for this
-key). Nothing else changes: currency/FX/tolerance logic downstream is
-unchanged; with all-SGD targets the comparison runs in SGD exactly.
-`mirrored_by` markings follow the derived list automatically.
+Stale config lists left in place (ignored for pp:Loan paths). No other
+mirrors/checks change.
 
 ## Tests
 
-- RED recorded: `MirrorCompareTests.test_networth_loan_490_dynamic_pp_loan_sources`
-  in `modules/tests/test_networth_server.py` — stale config list incl.
-  PTPTN present, Mari/Trust/GXS/Malaysia-Debts rows present; asserts
-  ok=True, diff=0.0, Mari in b_keys, PTPTN not in b_keys. Fails at base
-  (diff -44338.05), passes after.
-- Full `test_networth_server.py` suite green (other mirrors untouched).
-- Post-deploy verification: browse Networth Data & checks — "Loans (Actual
-  vs PP Loan)" diff ~0/ok, copies-don't-match drops by one.
+- RED (recorded at base): `test_networth_loan_490_dynamic_pp_loan_sources`
+  — synthetic round amounts, stale config list incl. an MYR loan row;
+  asserts ok=True, diff=0.0, new-loan key in b_keys, MYR key absent.
+  Updated fixture uses field-complete rows (source/currency/offbudget/
+  balance) with synthetic budget names.
+- Predicate clauses (M2): add rows — positive-balance SGD offbudget
+  (excluded), negative on-budget SGD (excluded), negative MYR offbudget
+  (excluded) — assert none in b_keys.
+- Empty-set (M4): pp:Loan row only (no qualifying Actual rows) asserts
+  ok=False check appended with b_keys=[].
+- build_model (M1): config check named "Loans (Actual vs PP Loan)" with
+  stale a-list produces exactly one green Loans check after derivation
+  (dedupe with mirror check).
+- `python3 modules/tests/test_issue_487_pii_loan_name.py` green (H1
+  control); full `test_networth_server.py` suite green.
+- Post-deploy verification: browse Networth Data & checks — Loans
+  cross-check diff ~0/ok, copies-don't-match drops by one.
 
-Test command: `python3 -m unittest discover -s modules/tests -p test_networth_server.py`.
+Test command: `python3 -m unittest discover -s modules/tests -p test_networth_server.py`
+plus the 487 control file. RED control via dev-loop repro at base
+(recorded, synthetic fixture updated in the same commit as this revision).
 
 ## Rollout
 
-Merge → CI/CD deploy updates the hermes container's networth server →
-next Networth read shows the cross-check green with no config edits.
+Merge → CI/CD deploy updates networth server in hermes container → next
+Networth read shows both Loans checks green with no config edits. New SGD
+loan accounts participate automatically (subject to documented proxy
+divergence classes in Q2).
