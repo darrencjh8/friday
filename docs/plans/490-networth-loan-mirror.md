@@ -27,7 +27,7 @@ All fixtures/prose here use synthetic names and round amounts (round-1 H1,
   - `mirrors["pp:Loan"].of` = [GXS Flexi Loan, Trust Loan, PTPTN (MYR)]
   - `checks[]` entry label "Loans (Actual vs PP Loan)", a=[GXS Flexi Loan,
     Trust Loan, Malaysia Debts] (Darren SGD), b=["pp:Loan"] — orientation
-    matches the live +44,400-style diff.
+    matches the live five-figure diff.
 - `compare_mirrors` (~1991) sums `m["of"]` verbatim; build_model config
   checks (~1827-1837) sum config a/b lists before compare_mirrors (~1840),
   deduped after (~1838-1843).
