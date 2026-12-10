@@ -2616,6 +2616,31 @@ state="$(job_deliver_state "skills-merge-proposals")"
 [ "$state" = "telegram|False|1" ] && ok "skills-merge-proposals keeps telegram" \
     || nope "skills-merge-proposals keeps telegram" "got: $state"
 
+# opencode-board must NOT be seeded: pickup moved to the Paseo schedule
+# friday-persona-opencode-listener, which runs opencode-board.py directly.
+# A seeded enabled job on a fresh jobs.json would double-pickup ready issues.
+echo "--- opencode-board (must not be seeded) ---"
+prime_seed_jobs
+export SEED_JOBS_PRIMED=0
+opencode_board_snippet=""
+if opencode_board_snippet=$(extract_seed_block '# Seed opencode-board:') && [ -n "$opencode_board_snippet" ]; then
+    run_seed_python "$opencode_board_snippet" >/dev/null 2>&1 || true
+fi
+mkdir -p "$TMPDIR/cron"
+[ -f "$TMPDIR/cron/jobs.json" ] || echo '{"jobs": []}' > "$TMPDIR/cron/jobs.json"
+opencode_board_count=$(python3 -c "
+import json
+with open('$TMPDIR/cron/jobs.json') as f:
+    data = json.load(f)
+jobs = data.get('jobs', data) if isinstance(data, dict) else data
+print(sum(1 for j in jobs if isinstance(j, dict) and j.get('name') == 'opencode-board'))
+")
+[ "$opencode_board_count" = "0" ] && ok "opencode-board is not seeded" \
+    || nope "opencode-board is not seeded" "seed created $opencode_board_count job(s)"
+grep -q '"name": "opencode-board"' "$SEED_SCRIPT" \
+    && nope "seed file carries no opencode-board job" "found seeded job name in 50-seed-defaults" \
+    || ok "seed file carries no opencode-board job"
+
 echo ""
 echo "========================================="
 echo -e " Results: ${GREEN}$pass passed${NC}, ${RED}$fail failed${NC}"
