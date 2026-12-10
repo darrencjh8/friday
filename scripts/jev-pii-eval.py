@@ -42,7 +42,7 @@ def _load(name, filename):
 
 scan = _load("jev_pii_scan", "jev-pii-scan.py")
 TYPES = ("account-suffix", "balance-amount", "sg-phone", "nric-shape",
-         "card-luhn", "tailnet-host", "caps-name")
+         "card-luhn", "tailnet-host", "caps-name", "person-name")
 
 
 class EvalRefused(RuntimeError):
@@ -75,6 +75,7 @@ def canaries():
     card = _luhn_grouped()
     phone = "+65 " + "8123 4567"
     nric = "S" + "1234567" + "A"
+    holder = "Wei " + "Ling Tan"
     raw = [
         ("account-suffix", True, "Your DBS account ending 4242 was credited this morning."),
         ("account-suffix", False, "Fixture example: account ending 4242 belongs to nobody."),
@@ -90,6 +91,8 @@ def canaries():
         ("tailnet-host", False, "Fixture host office-laptop.tailnet.ts.net (example)."),
         ("caps-name", True, "account holder MARY LIM confirmed the transfer."),
         ("caps-name", False, "Fixture product FILTER VIEW example."),
+        ("person-name", True, f"account holder {holder} confirmed the transfer."),
+        ("person-name", False, "Fixture product Example Product example."),
     ]
     return [{"type": t, "labelled_real": real, "line": line} for t, real, line in raw]
 
@@ -193,9 +196,13 @@ def judge_candidate(cand, key):
     latency = time.monotonic() - t0
     if v is None:
         outcome = "error"
+    elif cand["type"] == "person-name":
+        # Mirror the production diff rule (#494): predicted real (blocks)
+        # unless JEV confidently confirms false_positive.
+        outcome = "fp" if scan.is_confident_false_positive(v) else "real"
     elif scan.is_confident_real(v):
         outcome = "real"
-    elif v["choice"] == "false_positive" and v["confidence"] >= scan.MIN_CONF and v["margin"] >= scan.MIN_MARGIN:
+    elif scan.is_confident_false_positive(v):
         outcome = "fp"
     else:
         outcome = "uncertain"

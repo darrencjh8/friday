@@ -1,14 +1,17 @@
 #!/bin/sh
 # Pre-push PII gate (#475): check-no-pii (local list when present), then
-# JEV diff scan in block mode. STRONG hits block always; WEAK
-# confident-real blocks only with JEV_PII_ENFORCE=1 in the environment.
-# JEV_API_KEY unset -> deterministic checks only (fail-open for JEV).
+# JEV diff scan in block mode. STRONG hits block always; WEAK verdicts
+# block by default — set JEV_PII_ENFORCE=0 to downgrade WEAK to advice.
+# Person-name candidates block unless JEV confidently confirms
+# false_positive (#494). JEV_API_KEY unset -> deterministic checks only
+# (fail-open for JEV).
 #
 # Install (works in linked worktrees):
 #   ln -s "$PWD/scripts/hooks/pre-push" "$(git rev-parse --git-common-dir)/hooks/pre-push"
 set -eu
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
+export JEV_PII_ENFORCE="${JEV_PII_ENFORCE:-1}"
 PY=.venv/bin/python
 [ -x "$PY" ] || PY=python3
 "$PY" scripts/check-no-pii.py

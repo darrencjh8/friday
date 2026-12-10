@@ -7,6 +7,8 @@ Modes:
   diff     unified diff on stdin, added lines only. Report mode (default)
            exits 0; block mode exits 1 on STRONG hits, on cap overflow,
            and (only with JEV_PII_ENFORCE=1) on confident-real WEAK hits.
+           Person-name candidates invert in diff mode: they block unless
+           JEV confidently confirms false_positive (#494).
   github   fetch one issue/PR/comment/review body via gh, scan title+body.
            Default: deduped warning comment (types/locations, no values).
            JEV_PII_ENFORCE=1: redact local spans in place after re-GET
@@ -34,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -124,6 +127,7 @@ NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
 TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
+TOKEN_RE = re.compile(r"(?:[^\W\d_]|[̀-ͯ])+(?:['’\-](?:[^\W\d_]|[̀-ͯ])+)*\.?")  # combining marks U+0300-U+036F branch
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
     "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
@@ -131,6 +135,16 @@ TECH_WORDS = set(
     "DEFAULT CUSTOM SYSTEM GLOBAL PUBLIC PRIVATE INTERNAL EXTERNAL ACTIVE PENDING FAILED "
     "SUCCESS ERROR WARNING DEBUG INFO NULL TRUE FALSE SELECT INSERT UPDATE DELETE FROM "
     "WHERE ORDER LIMIT JOIN CASE WHEN THEN ELSE EOF SQL IP UTF MVP".split())
+# Lowercase patronymic/particle name tokens that may bridge two nameish
+# tokens (bin/bte/van/de la ...; a/l, s/o slash-initial pairs handled in
+# weak_spans). Bridges never start or end a run.
+PARTICLES = {
+    "bin", "bte", "binti", "binte", "ben", "ibn", "van", "von", "der", "den",
+    "ten", "ter", "de", "del", "della", "dela", "delos", "delas", "di", "da",
+    "la", "le", "al", "el", "los", "las", "dos", "das", "do", "zu", "zum",
+    "zur", "am", "im", "auf", "y", "e", "bint", "und", "delle", "ap", "of",
+    "du", "des", "af", "av", "vom", "ab", "aan", "bij", "bar", "degli", "dei",
+    "bat", "née", "nee", "ferch", "merch", "map"}
 
 
 def _luhn(text):
@@ -165,10 +179,169 @@ def weak_spans(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
     synth = synthetic_values()
+    synth_toks = [[unicodedata.normalize("NFC", m.group()).rstrip(".").casefold()
+                   for m in TOKEN_RE.finditer(v)] for v in synth]
+    synth_toks = [t for t in synth_toks if t]
+    # Person-name: runs of >=2 consecutive capital-initial tokens (any
+    # whitespace, or a single comma, apart). Token scan (not a Title regex) so McDonald, O'Brien,
+    # Smith-Jones and non-Latin-1 names stay one span; first/last token
+    # need >=2 letters (middle initials allowed), all-caps runs belong to
+    # caps-name. A maximal run may swallow an allowlisted value with an
+    # adjacent Title word; emit only uncovered token sub-runs then.
+    toks = [(m.start(), m.end(), unicodedata.normalize("NFC", m.group()))
+            for m in TOKEN_RE.finditer(line)]
+
+    def titleish(text):
+        letters = text.rstrip(".")
+        return letters[0].isupper() and not (len(letters) > 1 and letters.isupper())
+
+    def nameish(text):
+        # Titleish, or an all-caps token (mixed Title/caps names); pure
+        # all-caps runs are diverted to caps-name below. Hyphenated
+        # article surnames (al-Bakri, de-la-Cruz) count via first segment.
+        letters = text.rstrip(".")
+        if titleish(text) or (
+                len(letters) >= 2 and letters.isupper()
+                and letters not in TECH_WORDS):
+            return True
+        parts = re.split(r"[-'’]", letters)
+        first = parts[0].casefold() if parts else ""
+        return len(parts) > 1 and (first in PARTICLES or first in {"d", "l", "o"}) and all(
+            p and (p[:1].isupper() or p[:1].islower()
+                   or p.casefold() in PARTICLES)
+            for p in parts[1:])
+
+    def joinable(a, b):
+        gap = line[a[1]:b[0]]
+        return gap.strip() == "-" or (
+            bool(gap) and gap.count(",") <= 1 and gap.count("/") <= 1 and all(
+                ch.isspace() or ch in ',_/()[]{}"*`\'‘’“”' for ch in gap))
+
+    def bridge_cand(k):
+        txt = toks[k][2].rstrip(".").casefold()
+        if txt in PARTICLES:
+            return True
+        if len(txt) != 1:
+            return False
+        for nb in (k - 1, k + 1):
+            if not (0 <= nb < len(toks)):
+                continue
+            if len(toks[nb][2].rstrip(".")) != 1:
+                continue
+            gap = (line[toks[nb][1]:toks[k][0]] if nb < k
+                   else line[toks[k][1]:toks[nb][0]])
+            if gap.strip() == "/":
+                return True
+        return False
+
+    # Bridge tokens (particles, slash-initial pairs) count only when the
+    # nearest non-bridge tokens on both sides are nameish. Computed per
+    # maximal candidate run so long particle chains stay linear.
+    cand = [bridge_cand(k) for k in range(len(toks))]
+    bridges = set()
+    k = 0
+    while k < len(toks):
+        if not cand[k]:
+            k += 1
+            continue
+        a = k
+        while k < len(toks) and cand[k]:
+            k += 1
+        if (a > 0 and k < len(toks) and nameish(toks[a - 1][2])
+                and nameish(toks[k][2])):
+            bridges.update(range(a, k))
+
+    i = 0
+    while i < len(toks):
+        if not nameish(toks[i][2]):
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(toks):
+            if (toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) >= 2
+                    and toks[j][2].rstrip(".").casefold() not in {"st", "ste"}):
+                break
+            gap_ok = joinable(toks[j], toks[j + 1]) or (
+                j in bridges and j + 1 in bridges
+                and line[toks[j][1]:toks[j + 1][0]].strip() == "/") or (
+                toks[j][2].endswith(".") and len(toks[j][2].rstrip(".")) == 1
+                and toks[j + 1][0] == toks[j][1])
+            if not gap_ok:
+                break
+            if not (nameish(toks[j + 1][2]) or j + 1 in bridges):
+                break
+            j += 1
+        run = toks[i:j + 1]
+        start_idx = i
+        i = j + 1
+        # Leading initials stay (initial+surname names, spaced or adjacent
+        # dotted); only a run starting mid-acronym has its initial trimmed
+        # by the guard below. Trailing initials trim unless after a comma.
+        lead = 0
+        while lead < len(run) and len(run[lead][2].rstrip(".")) < 2:
+            lead += 1
+        if (lead == 1 and start_idx > 0
+              and len(toks[start_idx - 1][2].rstrip(".")) < 2
+              and toks[start_idx - 1][1] == run[0][0]):
+            # Second half of an adjacent acronym fragment (U.S. Bank):
+            # the run started mid-acronym, so its initial is not a name.
+            run = run[1:]
+        while len(run) >= 2 and len(run[-1][2].rstrip(".")) < 2:
+            # Surname-first trailing initials after a comma (Smith, J. R.)
+            # are given names, not edge initials; keep them.
+            if ("," in line[run[-2][1]:run[-1][0]]
+                    and any(len(t[2].rstrip(".")) >= 2 for t in run[:-1])):
+                break
+            run = run[:-1]
+        if len(run) < 2:
+            continue
+        if sum(1 for t in run if nameish(t[2])) < 2:
+            continue
+        if all(t[2].rstrip(".").isupper() for t in run) and sum(
+                1 for t in run if len(t[2].rstrip(".")) >= 2) >= 2:
+            continue
+        words = [t[2].rstrip(".").casefold() for t in run]
+        covered = [False] * len(words)
+        for vt in synth_toks:
+            for k in range(len(words) - len(vt) + 1):
+                if words[k:k + len(vt)] == vt:
+                    for x in range(k, k + len(vt)):
+                        covered[x] = True
+        run_start = None
+        for k in range(len(words) + 1):
+            if k < len(words) and not covered[k]:
+                if run_start is None:
+                    run_start = k
+            elif run_start is not None:
+                a, b = run_start, k
+                while b - a >= 2 and (
+                        run[a][2][0].islower()
+                        and run[a][2].rstrip(".").casefold() in PARTICLES):
+                    a += 1
+                while (b - a >= 2 and a > 0 and len(words[a]) < 2
+                       and len(words[a - 1]) < 2
+                       and run[a - 1][1] == run[a][0]):
+                    a += 1
+                while b - a >= 2 and (
+                        run[b - 1][2][0].islower()
+                        and run[b - 1][2].rstrip(".").casefold() in PARTICLES):
+                    b -= 1
+                while (b - a >= 2 and len(words[b - 1]) < 2
+                       and ("," not in line[run[b - 2][1]:run[b - 1][0]]
+                            or not any(len(words[x]) >= 2
+                                       for x in range(a, b - 1)))):
+                    b -= 1
+                if b - a >= 2:
+                    out.append((run[a][0], run[b - 1][1], "person-name"))
+                run_start = None
     seen, uniq = set(), []
+    persons = [s for s in out if s[2] == "person-name"]
     for span in out:
         text = line[span[0]:span[1]]
         if text in synth or span in seen:
+            continue
+        # A mixed Title/caps person span supersedes its caps-name sub-span.
+        if span[2] == "caps-name" and any(_overlaps(span, p) for p in persons):
             continue
         seen.add(span)
         uniq.append(span)
@@ -277,8 +450,16 @@ def jev_verdict(state, key):
     return {"choice": choice, "confidence": conf, "margin": margin}
 
 
+def _confident(v, choice):
+    return bool(v) and v["choice"] == choice and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+
+
 def is_confident_real(v):
-    return bool(v) and v["choice"] == "real_pii" and v["confidence"] >= MIN_CONF and v["margin"] >= MIN_MARGIN
+    return _confident(v, "real_pii")
+
+
+def is_confident_false_positive(v):
+    return _confident(v, "false_positive")
 
 
 def max_weak_env():
@@ -299,15 +480,26 @@ def scan_items(items, mode="raw", key="", max_weak=None):
         for s, e, label in strong:
             records.append({"tier": "strong", "type": label, "span": line[s:e],
                             "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
+        weak_all = weak_spans(line)
         for w in weak:
+            # The allowlist file declares values; it never introduces them
+            # (history mode excludes it by pathspec). Without this skip an
+            # allowlist-only PR could not merge its own escape (#494).
+            if w[2] == "person-name" and file == "scripts/pii-scan-allowlist.json":
+                continue
             weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": line,
-                               "span": w, "strong": strong, "weak_all": weak_spans(line)})
+                               "span": w, "strong": strong, "weak_all": weak_all})
     counts["strong"] = len(records)
     overflow = []
     if not key:
         counts["weak_no_key"] = len(weak_cands)
         return records, overflow, counts
-    todo, extra = weak_cands[:max_weak], weak_cands[max_weak:]
+    # Judge non-person-name candidates first: person-name is high-volume
+    # (Title-case prose), and the shared cap must not starve the older,
+    # sharper types. Overflow still counts (and blocks in diff mode).
+    ordered = ([c for c in weak_cands if c["span"][2] != "person-name"]
+               + [c for c in weak_cands if c["span"][2] == "person-name"])
+    todo, extra = ordered[:max_weak], ordered[max_weak:]
     for c in extra:
         s, e, typ = c["span"]
         overflow.append({"tier": "overflow", "type": typ, "span": c["text"][s:e],
@@ -324,7 +516,17 @@ def scan_items(items, mode="raw", key="", max_weak=None):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         for c, v in ex.map(judge, todo):
-            if is_confident_real(v):
+            # Inverted rule for person-name in diff mode (#494): blocks
+            # unless JEV confidently confirms false_positive. A None
+            # verdict (JEV error) fails open, like every other path.
+            person_diff = c["span"][2] == "person-name" and mode == "diff"
+            if person_diff and v is not None and is_confident_false_positive(v):
+                counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
+                continue
+            if person_diff and v is None:
+                counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
+                continue
+            if person_diff or is_confident_real(v):
                 s, e, typ = c["span"]
                 records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
                                 "commit": c["commit"], "file": c["file"], "line": c["line"],
