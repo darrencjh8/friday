@@ -159,7 +159,7 @@ has the same failure mode until a human edits the wiki JSON.
 ## Surfaces for pending accounts (finding M2)
 
 - `portfolio-sync.sh` summary: append pending account names to the loan
-  target line (e.g. `Loan balance ... pending: New Loan`) in the heredoc
+  target line (e.g. `Loan balance ... pending: a new account`) in the heredoc
   `PARSE_PROG` (lines 35-51).
 - `mcp-server.js` `formatSyncResult`: pending lines go into the `pre` /
   legErrs path that survives the `analysis.message_body` early return
@@ -230,7 +230,7 @@ unittest files above. RED control: `loan-jev-482` fails at base
   surfaces, never silent.
   ponytail: name+sign only as evidence; if a name like "Malaysia Debts" is
   judged unsure, criteria text covers mirror-debt accounts explicitly.
-- Wiki page edits (loans-debts table row for New Loan, JSON cleanup) are
+- Wiki page edits (loans-debts table row for the new loan account, JSON cleanup) are
   Hermes writes via its API with owner approval, out of this PR. Local-state
   decisions are the machine truth for the sum; the board-issue handoff (named
   in the plugin reply) is how Hermes learns of a new loan (finding M5).
