@@ -603,22 +603,17 @@ def _publish_cron_failure(args):
     def _masked(text):
         # A longer number may join digits to the ID across any run of
         # whitespace/colon/digit-group separators (single or combined,
-        # e.g. "345  <id>", "<id> -345", "345- <id>"); Python lookbehinds
-        # are fixed-width, so scan separator runs by hand either side.
+        # e.g. "345  <id>", "<id> -345", "345- <id>", "(345) <id>"); Python
+        # lookbehinds are fixed-width, so scan separator runs either side.
         def _in_longer_number(start, end):
             if start > 0 and text[start - 1] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./:-":
                 return True
             if end < len(text) and text[end] in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+./-":
                 return True
-            left = start
-            while left > 0 and (text[left - 1].isspace() or text[left - 1] in ":./+-"):
-                left -= 1
-            if left < start and left > 0 and text[left - 1].isdigit():
-                return True
-            right = end
-            while right < len(text) and (text[right].isspace() or text[right] in ":./+-"):
-                right += 1
-            return right > end and right < len(text) and text[right].isdigit()
+            return bool(
+                re.search(r"\d[\s:./+\-_(),;\[\]]*\Z", text[:start])
+                or re.search(r"\A[\s:./+\-_(),;\[\]]*\d", text[end:])
+            )
 
         for structured_id in sorted(mask_ids, key=len, reverse=True):
             if not structured_id:
