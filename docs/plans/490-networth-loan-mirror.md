@@ -55,9 +55,12 @@ All fixtures/prose here use synthetic names and round amounts (round-1 H1,
    contains "pp:Loan", replace the Actual-side list (the side that is not
    pp:Loan) with `loan_mirror_sources(rows)`. Existing dedupe then
    collapses mirror+config Loans checks when identical.
-4. `apply_settings_update` mirror action: reject `of` edits for key
-   "pp:Loan" with ValueError (sources are derived, #490) so a settings-UI
-   edit fails loudly instead of being silently ignored at read.
+4. `apply_settings_update` mirror action: when key is "pp:Loan" and
+   `"of" in payload` (any value — list, null, or note-string; the UI sends
+   `of: null` when the last chip is removed), raise ValueError (sources
+   are derived, #490) so a settings-UI edit fails loudly instead of being
+   silently ignored or popping the mirror entry. Note/why-only payloads
+   (no `of` key, as the UI note-save sends) stay allowed.
 
 Stale config lists left in place (ignored for pp:Loan paths). No other
 mirrors/checks change.
@@ -80,8 +83,9 @@ mirrors/checks change.
   (dedupe with mirror check); reversed orientation (pp:Loan in a-list)
   derives b-side identically; integrated build_model with empty derived
   set keeps one red Loans check (no silent vanish).
-- Settings reject (L3): apply_settings_update mirror action on pp:Loan
-  with `of` raises ValueError.
+- Settings reject (L3, round-2 M1): apply_settings_update mirror action
+  on pp:Loan raises ValueError for list-form AND null-form `of` payloads;
+  note-only payload (no `of` key) succeeds.
 - `python3 modules/tests/test_issue_487_pii_loan_name.py` green (H1
   control); full suite green.
 - Post-deploy verification: browse Networth Data & checks — Loans
