@@ -1,0 +1,55 @@
+QUESTIONS
+q: Does removing the seed block delete or re-enable the existing paused Hermes opencode-board job? | a: No. The seed block (50-seed-defaults lines 2604-2648) only appends a job when missing and only migrates script/no_agent/deliver keys when present; it never touches enabled. Removing the block leaves the existing jobs.json entry exactly as-is: paused and inert.
+q: Does the Paseo pickup path depend on the seed? | a: No. The Paseo schedule friday-persona-opencode-listener runs the existing container script /opt/data/scripts/opencode-board.py via docker exec. The script file and its tests stay untouched.
+q: What changes on a fresh Hermes volume after unseeding? | a: No opencode-board job is created. That is the goal: the Paseo schedule owns board pickup, so a fresh install must not resurrect a second poller that would double-pickup ready issues.
+
+# Plan: unseed Hermes opencode-board cron
+
+## Problem (verified)
+
+- `modules/hermes/50-seed-defaults` lines 2604-2648 seed the `opencode-board`
+  cron job (every 10m, `opencode-board.py`, `no_agent`, deliver `dots`) into
+  `/opt/data/cron/jobs.json` on container start when absent, with
+  `enabled: true`.
+- Board pickup migrated to Paseo: schedule `friday-persona-opencode-listener`
+  (`7d79c3c4`, every 5m) runs the same deterministic script and imports
+  workers into Paseo. The Hermes cron `8449ae52c2ec` is paused.
+- The paused state survives reseeds while the job exists (seed never touches
+  `enabled` on existing jobs), but a fresh `jobs.json` (new volume, wiped
+  state) would be reseeded enabled and race the Paseo listener.
+
+## Goal
+
+Fresh Hermes installs never create the `opencode-board` cron job. Nothing
+else changes: the pickup script stays (Paseo runs it), its tests stay, the
+existing paused job stays paused and inert.
+
+## Approach
+
+1. RED first: append one test to
+   `modules/hermes/tests/test-50-seed-defaults.sh` before the final Results
+   block: prime an empty jobs.json, try extracting the
+   `# Seed opencode-board:` block; a seeded `opencode-board` job is a
+   failure, a missing block (extraction fails cleanly) with no such job is
+   a pass. At base this fails named; after the change it passes.
+2. GREEN: delete only the seed comment + heredoc block (lines 2604-2648) from
+   `modules/hermes/50-seed-defaults`. No other seed job touched.
+3. Run the full seed test suite and `test_opencode_board.py`; both green.
+   The script test proves the kept pickup script is unchanged in behavior.
+4. Ship via PR through CI (dev-loop gates); CI deploy carries the seed
+   change to the container entrypoint. No production commands by hand.
+
+## Rollout / rollback
+
+- Rollout: merge PR, CI green, deploy via Actions. Next container start
+  simply never seeds opencode-board; existing paused job untouched.
+- Rollback: revert the PR (restores the seed block); Hermes job remains
+  paused until explicitly resumed, so no double-pickup window either way.
+
+## Risks
+
+- Fresh-volume Hermes has no board pickup until Paseo schedule runs —
+  intended: Paseo owns pickup now, and it runs on the laptop host
+  independent of the Hermes container lifecycle.
+- Accidental deletion beyond the block would break other seeded jobs; the
+  diff is bounded to the one block and the full seed suite guards it.
