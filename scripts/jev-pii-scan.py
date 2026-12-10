@@ -7,6 +7,8 @@ Modes:
   diff     unified diff on stdin, added lines only. Report mode (default)
            exits 0; block mode exits 1 on STRONG hits, on cap overflow,
            and (only with JEV_PII_ENFORCE=1) on confident-real WEAK hits.
+           Person-name candidates invert in diff mode: they block unless
+           JEV confidently confirms false_positive (#494).
   github   fetch one issue/PR/comment/review body via gh, scan title+body.
            Default: deduped warning comment (types/locations, no values).
            JEV_PII_ENFORCE=1: redact local spans in place after re-GET
@@ -124,7 +126,7 @@ NRIC_RE = re.compile(r"\b[STFGM][0-9]{7}[A-Z]\b")
 CARD_RE = re.compile(r"\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{13,19}\b")
 TAILNET_RE = re.compile(r"(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.ts\.net\b")
 CAPS_RE = re.compile(r"\b([A-Z]{2,}(?: [A-Z]{2,}){1,3})\b")
-PERSON_RE = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b")
+PERSON_RE = re.compile(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]*\.?(?: [A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]*\.?)+\b")
 TECH_WORDS = set(
     "API CLI CI CD HTTP HTTPS JSON YAML TOML HTML CSS SGD MYR USD DBS OCBC POSB UOB HSBC "
     "URL UUID LAN VPN DNS SSH TLS SSL AWS GCP LLM OCR PDF CSV XML TODO FIXME README LICENSE "
@@ -165,9 +167,30 @@ def weak_spans(line):
     for m in CAPS_RE.finditer(line):
         if not any(w in TECH_WORDS for w in m.group(1).split()):
             out.append((m.start(1), m.end(1), "caps-name"))
-    for m in PERSON_RE.finditer(line):
-        out.append((m.start(), m.end(), "person-name"))
     synth = synthetic_values()
+    for m in PERSON_RE.finditer(line):
+        # A maximal span may swallow an allowlisted value with an adjacent
+        # Title word ("Account <allowlisted>"); emit only the uncovered
+        # token sub-runs so the shipped entry still drops its own span.
+        tokens = m.group().split(" ")
+        covered = [False] * len(tokens)
+        for value in synth:
+            vt = value.split(" ")
+            for i in range(len(tokens) - len(vt) + 1):
+                if tokens[i:i + len(vt)] == vt:
+                    for j in range(i, i + len(vt)):
+                        covered[j] = True
+        run_start = None
+        for i in range(len(tokens) + 1):
+            if i < len(tokens) and not covered[i]:
+                if run_start is None:
+                    run_start = i
+            elif run_start is not None:
+                if i - run_start >= 2:
+                    start = m.start() + sum(len(t) + 1 for t in tokens[:run_start])
+                    end = m.start() + sum(len(t) + 1 for t in tokens[:i]) - 1
+                    out.append((start, end, "person-name"))
+                run_start = None
     seen, uniq = set(), []
     for span in out:
         text = line[span[0]:span[1]]
@@ -319,7 +342,12 @@ def scan_items(items, mode="raw", key="", max_weak=None):
     if not key:
         counts["weak_no_key"] = len(weak_cands)
         return records, overflow, counts
-    todo, extra = weak_cands[:max_weak], weak_cands[max_weak:]
+    # Judge non-person-name candidates first: person-name is high-volume
+    # (Title-case prose), and the shared cap must not starve the older,
+    # sharper types. Overflow still counts (and blocks in diff mode).
+    ordered = ([c for c in weak_cands if c["span"][2] != "person-name"]
+               + [c for c in weak_cands if c["span"][2] == "person-name"])
+    todo, extra = ordered[:max_weak], ordered[max_weak:]
     for c in extra:
         s, e, typ = c["span"]
         overflow.append({"tier": "overflow", "type": typ, "span": c["text"][s:e],
@@ -336,21 +364,17 @@ def scan_items(items, mode="raw", key="", max_weak=None):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
         for c, v in ex.map(judge, todo):
-            if c["span"][2] == "person-name" and mode == "diff":
-                # Inverted rule (#494): a Title-case name blocks a diff
-                # unless JEV confidently confirms false_positive. A None
-                # verdict (JEV error) fails open, like every other path.
-                if v is None:
-                    counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
-                elif is_confident_false_positive(v):
-                    counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
-                else:
-                    s, e, typ = c["span"]
-                    records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
-                                    "commit": c["commit"], "file": c["file"], "line": c["line"],
-                                    "verdict": "real_pii"})
-                    counts["weak_real"] = counts.get("weak_real", 0) + 1
-            elif is_confident_real(v):
+            # Inverted rule for person-name in diff mode (#494): blocks
+            # unless JEV confidently confirms false_positive. A None
+            # verdict (JEV error) fails open, like every other path.
+            person_diff = c["span"][2] == "person-name" and mode == "diff"
+            if person_diff and v is not None and is_confident_false_positive(v):
+                counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
+                continue
+            if person_diff and v is None:
+                counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
+                continue
+            if person_diff or is_confident_real(v):
                 s, e, typ = c["span"]
                 records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
                                 "commit": c["commit"], "file": c["file"], "line": c["line"],

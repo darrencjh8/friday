@@ -60,6 +60,10 @@ class FakeJev:
             choice, conf, probs = (
                 "false_positive", 0.49,
                 {"false_positive": 0.49, "real_pii": 0.15, "uncertain": 0.36})
+        elif "jevreal" in state:
+            choice, conf, probs = (
+                "real_pii", 0.97,
+                {"real_pii": 0.97, "false_positive": 0.02, "uncertain": 0.01})
         elif "jevfp" in state:
             choice, conf, probs = (
                 "false_positive", 0.94,
@@ -117,6 +121,33 @@ class TestIssue494(unittest.TestCase):
             if any(w[2] == "person-name" for w in head_weak):
                 failures.append("head-script (.pr) copy still yields candidate despite entry")
         return failures[0] if failures else None
+
+    def _round2_failures(self):
+        failures = []
+        accents = "Jos" + "é Garc" + "ía"
+        initial = "John " + "A. Smith"
+        bare_initial = "John " + "A Smith"
+        for name in (accents, initial, bare_initial):
+            _s, weak = scan.candidates_for_line(f"account holder {name} confirmed")
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"no person-name candidate for {name!r}")
+        # Cap composition (#494 M1): non-person candidates judge first.
+        items = [
+            (None, "a.md", 1, f"new loan account ({REALISH}) inflated jevreal", None),
+            (None, "b.md", 1, f"payment from account ending 4242 jevreal", None),
+            (None, "c.md", 1, f"another ({REALISH}) inflated jevreal", None),
+        ]
+        records, overflow, _c = scan.scan_items(items, mode="raw", key="k", max_weak=2)
+        judged_types = {r["type"] for r in records}
+        if "account-suffix" not in judged_types:
+            failures.append("cap starved account-suffix behind person-name candidates")
+        # Adjacent Title word must not defeat an allowlisted value (#494 L1).
+        adj_line = f"Account {ALLOWLISTED_NAME} paid"
+        _s, weak = scan.candidates_for_line(adj_line)
+        spans = [adj_line[s:e] for s, e, t in weak if t == "person-name"]
+        if any(ALLOWLISTED_NAME in sp for sp in spans):
+            failures.append("maximal span swallows allowlisted value with adjacent word")
+        return failures
 
     def _judge_failures(self, ev):
         failures = []
@@ -192,6 +223,7 @@ class TestIssue494(unittest.TestCase):
         ev = importlib.util.module_from_spec(ev_spec)
         ev_spec.loader.exec_module(ev)
         failures.extend(self._judge_failures(ev))
+        failures.extend(self._round2_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))

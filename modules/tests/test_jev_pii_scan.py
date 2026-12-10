@@ -287,6 +287,12 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(counts.get("jev_overflow", 0), 0)
 
+    def test_person_name_report_mode_exit_zero(self):
+        code, _r, _c = scan.scan_diff(
+            self._diff(f"new loan account ({PERSONNAME}) inflated jevfplow"),
+            mode="report", enforce=True, key="k")
+        self.assertEqual(code, 0)
+
     def test_person_name_allowlist_file_excluded(self):
         diff = ("diff --git a/scripts/pii-scan-allowlist.json b/scripts/pii-scan-allowlist.json\n"
                 "--- a/scripts/pii-scan-allowlist.json\n"
