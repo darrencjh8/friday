@@ -618,20 +618,8 @@ def _publish_cron_failure(args):
 
     def _masked(text):
         # Re-encode runs of JSON whitespace escapes in free-form schedule
-        # display text as spaces: the template publishes the schedule as a
-        # JSON blob (e.g. `"display": "call 345\t<id> daily"`), where the
-        # backslash-t/n escapes hide a digit-group separator from the
-        # filter. Mask the structured IDs inside known generated template
-        # fragments only (system-generated hex, not secrets), and leave
-        # free-form evidence (schedule display/detail text) otherwise
-        # verbatim: a fragmented longer digit run joining digits to a
-        # coincidental ID there must stay visible to the filter. The scan
-        # copies only feed the secret check; the published title/body stay
-        # verbatim.
-        #
-        # ponytail: a fragment list replaces the old neighbour-scan heuristic
-        # (~60 lines), which needed a new separator class every review round;
-        # if a generated template line moves, add its new fragment here.
+        # display text as spaces (e.g. `"display": "call 345\t<id>"`),
+        # then mask IDs inside the generated fragments above only.
         text = re.sub(r"(?:\\[tn])+",
                       lambda m: " " * sum(1 for c in m.group(0)[1::2] if c in "tn"),
                       text)
