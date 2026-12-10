@@ -1,9 +1,9 @@
-"""Answer expense-tracker learning offers from tappable Telegram commands (#723).
+"""Answer expense-tracker learning offers and portfolio loan offers (#482) from tappable commands (#723).
 
 The model must never hold the call that turns an offer into a fact. A
-/remember_<id> or /forget_<id> message from the home chat is handled here,
-before the model sees it, by calling the tracker with an HMAC the model cannot
-compute (it has no access to the bot token).
+/remember_<id>, /forget_<id>, /loan_<id> or /notloan_<id> message from the
+home chat is handled here, before the model sees it, by calling the tracker
+with an HMAC the model cannot compute (it has no access to the bot token).
 
 The wiki is the knowledge authority (#783), and the tracker only reads it.
 Chat commands never write it: a mapping change needs an agent:hermes board
@@ -25,8 +25,10 @@ import urllib.request
 
 logger = logging.getLogger(__name__)
 
-_COMMAND_RE = re.compile(r"^/(remember|forget)_([a-z0-9]{1,16})(@[A-Za-z0-9_]+)?\s*$")
+_COMMAND_RE = re.compile(r"^/(remember|forget|loan|notloan)_([a-z0-9]{1,16})(@[A-Za-z0-9_]+)?\s*$")
 _DEFAULT_URL = "http://expense-tracker:8080/learning/answer"
+_LOAN_DEFAULT_URL = "http://portfolio-tracker:8081/loan/answer"
+_LOAN_ACTIONS = ("loan", "notloan")
 _TIMEOUT_SECONDS = 15
 _EXPIRED = "This offer has expired or was already answered."
 _FAILED = "Something went wrong."
@@ -42,14 +44,35 @@ def sign(action: str, offer_id: str, token: str) -> str:
     return hmac.new(_command_key(token).encode(), message, hashlib.sha256).hexdigest()
 
 
+def _loan_command_key(token: str) -> str:
+    return hmac.new(token.encode(), b"loan-command", hashlib.sha256).hexdigest()
+
+
+def sign_loan(action: str, offer_id: str, token: str) -> str:
+    """Hex HMAC-SHA256 over ``action:ID``, matching portfolio-tracker's loan-accounts.js (#482).
+
+    Pinned vector: sign_loan("loan", "abc12345", "test-token") ==
+    b8c7e3e4d8976c97c688b3851d4ed7ce0f287169ddbdd8bf652226aaee1f7e57.
+    """
+    message = f"{action}:{offer_id.upper()}".encode()
+    return hmac.new(_loan_command_key(token).encode(), message, hashlib.sha256).hexdigest()
+
+
 def _call_tracker(action: str, offer_id: str, token: str) -> tuple[int, dict]:
-    url = os.environ.get("LEARNING_ANSWER_URL") or _DEFAULT_URL
+    if action in _LOAN_ACTIONS:
+        url = os.environ.get("LOAN_ANSWER_URL") or _LOAN_DEFAULT_URL
+        signature_header = "X-Loan-Signature"
+        signature = sign_loan(action, offer_id, token)
+    else:
+        url = os.environ.get("LEARNING_ANSWER_URL") or _DEFAULT_URL
+        signature_header = "X-Learning-Signature"
+        signature = sign(action, offer_id, token)
     request = urllib.request.Request(
         url,
         data=json.dumps({"id": offer_id.upper(), "action": action}).encode(),
         headers={
             "Content-Type": "application/json",
-            "X-Learning-Signature": sign(action, offer_id, token),
+            signature_header: signature,
         },
         method="POST",
     )
@@ -68,6 +91,13 @@ def _reply_text(status: int, body: dict) -> str:
         return _EXPIRED
     if status != 200 or not body.get("ok"):
         return _FAILED
+    if body.get("result") in ("loan", "not-loan"):
+        counted = body["result"] == "loan"
+        return (
+            f'{"Counted as a loan" if counted else "Not counted as a loan"}: "{body.get("name", "")}" '
+            "from the next sync; wiki not updated: requires an agent:hermes board issue "
+            "with source, what was checked live, and when"
+        )
     descriptor, payee = body.get("descriptor", ""), body.get("payee", "")
     category = f', category {body["category"]}' if body.get("category") else ""
     if body.get("result") == "remembered":

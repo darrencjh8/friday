@@ -45,18 +45,9 @@ function validate(doc) {
             metric: item.metric,
             portfolio_account_id: item.portfolio_account_id,
         };
-        if (item.metric === "account_balances") {
-            const ids = item.actual_account_ids;
-            if (
-                !Array.isArray(ids) ||
-                ids.length === 0 ||
-                new Set(ids).size !== ids.length ||
-                ids.some((id) => typeof id !== "string" || !id)
-            ) {
-                invalid();
-            }
-            target.actual_account_ids = [...ids];
-        }
+        // ponytail: actual_account_ids is ignored entirely (#482) — loan
+        // accounts are classified by name at sync time, so old wiki JSON
+        // with the key (any shape) and new JSON without it both validate.
         return target;
     });
     if (keys.size !== Object.keys(REQUIRED).length || Object.keys(REQUIRED).some((key) => !keys.has(key))) {

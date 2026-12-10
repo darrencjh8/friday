@@ -54,8 +54,14 @@ function setup({
         ACTUAL_PRIMARY_BUDGET_FILE: "primary",
         ACTUAL_SECONDARY_BUDGET_FILE: "secondary",
         ONEDRIVE_CLIENT_ID: "test",
+        JEV_API_KEY: "test",
+        HERMES_WEBHOOK_SECRET: "test",
+        NOTIFY_URL: "http://hermes.test/webhooks/notify",
         PORTFOLIO_SYNC_TARGETS_FILE: targets === null ? join(tmpdir(), "missing-sync-targets.md") : mappingFile(targets),
     });
+    const storeDir = mkdtempSync(join(tmpdir(), "loan-decisions-147-"));
+    dirs.push(storeDir);
+    config.loanDecisionsPath = join(storeDir, "loan-decisions.json");
     const current = Object.fromEntries(Object.entries(currencies).map(([id]) => [id, id === "pp-loan" ? -325 : 0]));
     const bridge = {
         pull: vi.fn().mockResolvedValue({ status: "ok" }),
@@ -71,8 +77,19 @@ function setup({
         queryTaxonomies: vi.fn().mockResolvedValue({ taxonomies: [] }),
         getStatus: vi.fn().mockResolvedValue({ summary: { currencies: {}, equity_currencies: {} } }),
     };
-    vi.stubGlobal("fetch", vi.fn(async (url) => {
-        const { pathname, searchParams } = new URL(url);
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+        const { pathname, searchParams, host } = new URL(url);
+        if (host === "api.typesafe.ai") {
+            const body = JSON.parse(opts.body);
+            const answers = {};
+            for (const [key, q] of Object.entries(body.questions || {})) {
+                answers[key] = q.type === "choice"
+                    ? { choice: "LOAN", confidence: 0.95, probabilities: { LOAN: 0.95, "NOT A LOAN": 0.04, "NONE OF THESE": 0.01 } }
+                    : { noul: 0.9 };
+            }
+            return { ok: true, status: 200, json: async () => ({ answers }) };
+        }
+        if (host === "hermes.test") return { ok: true, status: 200, json: async () => ({}) };
         const budget = searchParams.get("budget_id");
         const failBudget = failSecondaryBudget && budget === "secondary";
         if (pathname === "/budget-12m") {
@@ -81,8 +98,8 @@ function setup({
         }
         if (pathname === "/accounts") {
             return { ok: true, status: 200, json: async () => accounts ?? [
-                { id: "a", offbudget: true }, { id: "b", offbudget: true }, { id: "c", offbudget: true },
-                { id: "other", offbudget: true, currency: "MYR" },
+                { id: "a", name: "Loan A", offbudget: true }, { id: "b", name: "Loan B", offbudget: true }, { id: "c", name: "Loan C", offbudget: true },
+                { id: "other", name: "Other", offbudget: true, currency: "MYR" },
             ] };
         }
         if (pathname.startsWith("/accounts/balance/")) {
@@ -138,16 +155,12 @@ it("aborts sync-all without flex, updates, or push when pull fails", async () =>
     expect(bridge.push).not.toHaveBeenCalled();
 }, 20000);
 
-it("syncs a loan source list with more than three accounts", async () => {
-    const targets = defaultTargets().map((item) => item.key === "loans_primary"
-        ? { ...item, actual_account_ids: ["a", "b", "c", "d"] }
-        : item);
+it("sums every classified loan account, however many there are", async () => {
     const { registry } = setup({
-        targets,
         balances: { a: -200, b: -150, c: 25, d: -100 },
         accounts: [
-            { id: "a", offbudget: true }, { id: "b", offbudget: true },
-            { id: "c", offbudget: true }, { id: "d", offbudget: true },
+            { id: "a", name: "Loan A", offbudget: true }, { id: "b", name: "Loan B", offbudget: true },
+            { id: "c", name: "Loan C", offbudget: true }, { id: "d", name: "Loan D", offbudget: true },
         ],
     });
     const result = await registry._computeSyncAll();
@@ -177,10 +190,6 @@ it.each([
     ["a mapping missing an existing target", defaultTargets().filter((item) => item.key !== "warchest_primary")],
     ["duplicate non-loan destinations", defaultTargets().map((item) => item.key === "warchest_primary" ? { ...item, portfolio_account_id: "pp-emergency" } : item)],
     ["an unknown metric", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, metric: "unexpected_total" } : item)],
-    ["an empty loan source list", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: [] } : item)],
-    ["duplicate loan source ids", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", "a", "c", "d"] } : item)],
-    ["a non-string loan source id", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", 123, "c", "d"] } : item)],
-    ["an empty loan source id", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, actual_account_ids: ["a", "", "c", "d"] } : item)],
     ["a secondary-budget loan mapping", defaultTargets().map((item) => item.key === "loans_primary" ? { ...item, budget: "secondary" } : item)],
 ])("fails closed when sync mapping has %s", async (_label, targets) => {
     const { registry, bridge } = setup({ targets });
@@ -211,13 +220,15 @@ it("skips only a loan destination that collides with an existing target", async 
 }, 20000);
 
 it.each([
-    ["a missing account", [{ id: "a", offbudget: true }, { id: "b", offbudget: true }]],
-    ["a non-SGD account", [{ id: "a", offbudget: true }, { id: "b", offbudget: true }, { id: "c", offbudget: true, currency: "MYR" }]],
-    ["an on-budget account", [{ id: "a", offbudget: false }, { id: "b", offbudget: true }, { id: "c", offbudget: true }]],
-])("keeps the other targets syncing when a loan source is %s", async (_label, accounts) => {
+    ["a non-SGD account", [{ id: "a", name: "Loan A", offbudget: true }, { id: "b", name: "Loan B", offbudget: true }, { id: "c", name: "Loan C", offbudget: true, currency: "MYR" }]],
+    ["an on-budget account", [{ id: "a", name: "Loan A", offbudget: false }, { id: "b", name: "Loan B", offbudget: true }, { id: "c", name: "Loan C", offbudget: true }]],
+    ["a closed account", [{ id: "a", name: "Loan A", offbudget: true }, { id: "b", name: "Loan B", offbudget: true }, { id: "c", name: "Loan C", offbudget: true, closed: true }]],
+])("excludes %s from the loan sum and keeps the other targets syncing", async (_label, accounts) => {
     const { registry, bridge } = setup({ accounts });
     const result = await registry._computeSyncAll();
-    expect(target(result)).toMatchObject({ status: "error", delta: 0, error: "Required SGD off-budget loan account is invalid or missing" });
+    // Only the two eligible loans count (-200 + -150; on-budget case drops "a").
+    expect(target(result).amount).toBe(_label.startsWith("an on-budget") ? -1.25 : -3.5);
+    expect(target(result).status).toBe("updated");
     expect(target(result, "Emergency Funds - SGD").status).toBe("updated");
     expect(bridge.push).toHaveBeenCalled();
 }, 20000);

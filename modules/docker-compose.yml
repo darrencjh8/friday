@@ -215,6 +215,11 @@ services:
             - PP_OFFSET_MAP=${PP_OFFSET_MAP:-}
             # Signs Hermes email-intake's /process/portfolio requests (#783).
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET}
+            # Loan-account adjudication (#482): JEV key for name classification,
+            # Hermes webhook base for Dots offers, bot token to verify answers.
+            - JEV_API_KEY=${JEV_API_KEY:-}
+            - NOTIFY_URL=${NOTIFY_URL}
+            - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
             # No IPv6 route in the container; see issue #553.
             - NODE_OPTIONS=--no-network-family-autoselection
         mem_limit: 512m

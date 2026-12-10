@@ -165,7 +165,16 @@ export function formatSyncResult(raw) {
         abortErrs.push(`❌ Sync aborted: ${raw.error}`);
     }
 
-    const pre = [...legErrs, ...abortErrs];
+    // Pending loan confirmations (#482) ride in `pre`, not `lines`: the
+    // message_body early return below discards `lines` on the normal path.
+    const pendingErrs = [];
+    for (const t of raw.sync_targets || []) {
+        if (t.pending_accounts?.length) {
+            pendingErrs.push(`⏳ ${t.name}: awaiting loan confirmation for ${t.pending_accounts.join(", ")} (excluded from the loan total until answered in Dots)`);
+        }
+    }
+
+    const pre = [...legErrs, ...abortErrs, ...pendingErrs];
 
     // Pre-computed analysis block (the authoritative portfolio display)
     // Return it directly — analysis.message_body already includes its own sync header.

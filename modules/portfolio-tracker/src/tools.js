@@ -15,6 +15,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname } from "path";
 import { PpJavaBridge } from "./java_bridge.js";
 import { loadSyncTargets } from "./sync-targets.js";
+import { LoanAccountStore, classifyLoanAccount, sendLoanOffer } from "./loan-accounts.js";
 
 /** Keys whose values must never be written to logs. */
 const SECRET_KEYS = new Set(["password", "passwd", "pwd"]);
@@ -518,6 +519,21 @@ export class ToolRegistry {
         this._currentPdfBytes = Buffer.alloc(0);
         this._currentRawEmail = Buffer.alloc(0);
         this._sheetsClient = null;
+        this._loanStore = null;
+    }
+
+    /** Shared loan-decision store (#482); index.js injects the one instance the answer route also uses. */
+    setLoanStore(store) {
+        this._loanStore = store;
+    }
+
+    _loanStoreInstance() {
+        if (!this._loanStore) {
+            this._loanStore = new LoanAccountStore(
+                this._config.loanDecisionsPath || "data/loan-decisions.json",
+            );
+        }
+        return this._loanStore;
     }
 
     /**
@@ -1229,8 +1245,9 @@ export class ToolRegistry {
                         });
                         continue;
                     }
-                    // The signed sum of configured off-budget SGD accounts.
-                    // Identifiers never appear in the result or in errors.
+                    // The signed sum of off-budget SGD accounts classified as
+                    // loans by name (#482). Identifiers never appear in the
+                    // result or in errors; pending account names may.
                     try {
                         if (!this._ppBridge) {
                             throw new Error("Portfolio bridge unavailable");
@@ -1264,32 +1281,87 @@ export class ToolRegistry {
                                 "Actual Budget loan account list is invalid",
                             );
                         }
-                        let cents = 0;
-                        for (const id of spec.actual_account_ids) {
-                            const source = accounts.find(
-                                (item) => item.id === id,
-                            );
-                            if (
-                                !source ||
-                                source.offbudget !== true ||
-                                source.closed ||
-                                (source.currency != null &&
-                                    source.currency !== "SGD")
-                            ) {
-                                throw new Error(
-                                    "Required SGD off-budget loan account is invalid or missing",
-                                );
-                            }
+                        // Fetch and validate every candidate balance first:
+                        // any failure aborts the leg before classification or
+                        // persistence, leaving the decision store untouched.
+                        const candidates = accounts.filter(
+                            (item) =>
+                                item &&
+                                typeof item.id === "string" &&
+                                typeof item.name === "string" &&
+                                item.name &&
+                                item.offbudget === true &&
+                                !item.closed &&
+                                (item.currency == null || item.currency === "SGD"),
+                        );
+                        const balancesById = new Map();
+                        for (const source of candidates) {
                             const balance = await getActual(
-                                `/accounts/balance/${encodeURIComponent(id)}`,
+                                `/accounts/balance/${encodeURIComponent(source.id)}`,
                             );
-                            if (
-                                !Number.isSafeInteger(balance.balance) ||
-                                !Number.isSafeInteger(cents + balance.balance)
-                            ) {
+                            if (!Number.isSafeInteger(balance.balance)) {
                                 throw new Error("Loan balance is invalid");
                             }
-                            cents += balance.balance;
+                            balancesById.set(source.id, balance.balance);
+                        }
+                        const store = this._loanStoreInstance();
+                        let cents = 0;
+                        const pendingAccounts = [];
+                        for (const source of candidates) {
+                            const balanceCents = balancesById.get(source.id);
+                            let loan;
+                            const decided = store.decisionFor(source.id, source.name);
+                            if (decided) {
+                                loan = decided.loan;
+                            } else {
+                                const verdict = await classifyLoanAccount(
+                                    {
+                                        name: source.name,
+                                        negative: balanceCents < 0,
+                                        zero: balanceCents === 0,
+                                    },
+                                    { apiKey: this._config.jevApiKey },
+                                );
+                                if (verdict.loan !== null) {
+                                    store.recordDecision(
+                                        source.id,
+                                        source.name,
+                                        verdict.loan,
+                                        "jev",
+                                        verdict.confidence,
+                                    );
+                                    loan = verdict.loan;
+                                } else {
+                                    const { offer } = store.offerFor(
+                                        source.id,
+                                        source.name,
+                                        verdict.suggestion,
+                                    );
+                                    if (
+                                        !offer.sent &&
+                                        this._config.notifyUrl &&
+                                        this._config.hermesWebhookSecret
+                                    ) {
+                                        const sent = await sendLoanOffer({
+                                            url: new URL("learning-offer", this._config.notifyUrl).href,
+                                            secret: this._config.hermesWebhookSecret,
+                                            offer,
+                                        });
+                                        if (sent) store.markSent(offer.id);
+                                    }
+                                    pendingAccounts.push(source.name);
+                                    loan = false;
+                                }
+                            }
+                            if (loan) {
+                                if (!Number.isSafeInteger(cents + balanceCents)) {
+                                    throw new Error("Loan balance is invalid");
+                                }
+                                cents += balanceCents;
+                            }
+                        }
+                        if (pendingAccounts.length) {
+                            target.pending_accounts = pendingAccounts;
                         }
                         const amount = cents / 100;
                         if (Math.round(amount * 100) !== cents) {
@@ -1304,7 +1376,7 @@ export class ToolRegistry {
                             "Loan destination is missing or not SGD",
                             "Actual Budget loan read failed",
                             "Actual Budget loan account list is invalid",
-                            "Required SGD off-budget loan account is invalid or missing",
+                            "Loan account store is corrupt",
                             "Loan balance is invalid",
                         ];
                         results.push({
