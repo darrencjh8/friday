@@ -585,13 +585,23 @@ def _publish_cron_failure(args):
         f"Scheduler health finding ID: `{finding_id}`\n"
     )
     # Structured IDs are system-generated hex, not secrets; an all-digit job
-    # ID would otherwise trip the digit-run branch. Scan a masked copy only —
-    # the published body stays verbatim.
-    scan_body = body
-    for structured_id in (str(finding.get("job_id", "")), finding_id):
-        if structured_id:
-            scan_body = scan_body.replace(structured_id, "structured-id")
-    if _SECRET_RE.search(title) or _SECRET_RE.search(scan_body):
+    # ID would otherwise trip the digit-run branch. Mask bounded occurrences
+    # of job_id/finding_id/job_name in scan copies only — the published
+    # title/body stay verbatim. Bounds keep a longer run that merely starts
+    # with an ID (e.g. a phone in schedule text) visible to the filter.
+    def _masked(text):
+        for structured_id in sorted(
+            {str(finding.get("job_id", "")), finding_id, str(finding.get("job_name", ""))},
+            key=len, reverse=True,
+        ):
+            if structured_id:
+                text = re.sub(
+                    rf"(?<![A-Za-z0-9]){re.escape(structured_id)}(?![A-Za-z0-9])",
+                    "structured-id", text,
+                )
+        return text
+
+    if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):
         return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
     marker_search = _run([
         "gh", "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
@@ -626,7 +636,8 @@ def _publish_cron_failure(args):
     # _run redacts matched runs in gh stdout, so an all-digit ID read back
     # from GitHub arrives as [REDACTED]; accept the redacted form of body too.
     redacted_body = _SECRET_RE.sub("[REDACTED]", body)
-    if issue.get("title") != title or issue.get("body") not in (body, redacted_body) or issue.get("url") != url:
+    redacted_title = _SECRET_RE.sub("[REDACTED]", title)
+    if issue.get("title") not in (title, redacted_title) or issue.get("body") not in (body, redacted_body) or issue.get("url") != url:
         return {"status": "published_unverified", "url": url}
     return {"status": "verified", "repository": repo, "number": int(number), "url": url}
 
