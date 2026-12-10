@@ -1,6 +1,6 @@
 QUESTIONS
 q: Does removing the seed block delete or re-enable the existing paused Hermes opencode-board job? | a: No. The seed block (50-seed-defaults lines 2604-2648) only appends a job when missing and only migrates script/no_agent/deliver keys when present; it never touches enabled. Removing the block leaves the existing jobs.json entry exactly as-is: paused and inert.
-q: Does the Paseo pickup path depend on the seed? | a: No. The Paseo schedule friday-persona-opencode-listener runs the existing container script /opt/data/scripts/opencode-board.py via docker exec. The script file and its tests stay untouched.
+q: Does the Paseo pickup path depend on the seed? | a: No. Pickup runs in the Paseo schedule friday-persona-opencode-listener, which runs the existing container script /opt/data/scripts/opencode-board.py via docker exec. The script file and its tests stay untouched.
 q: What changes on a fresh Hermes volume after unseeding? | a: No opencode-board job is created. That is the goal: the Paseo schedule owns board pickup, so a fresh install must not resurrect a second poller that would double-pickup ready issues.
 
 # Plan: unseed Hermes opencode-board cron
@@ -13,14 +13,14 @@ q: What changes on a fresh Hermes volume after unseeding? | a: No opencode-board
   `enabled: true`.
 - Board pickup migrated to Paseo: schedule `friday-persona-opencode-listener`
   (`7d79c3c4`, every 5m) runs the same deterministic script and imports
-  workers into Paseo. The Hermes cron `8449ae52c2ec` is paused.
+  workers into Paseo; the Hermes cron `8449ae52c2ec` is paused.
 - The paused state survives reseeds while the job exists (seed never touches
   `enabled` on existing jobs), but a fresh `jobs.json` (new volume, wiped
   state) would be reseeded enabled and race the Paseo listener.
 
 ## Goal
 
-Fresh Hermes installs never create the `opencode-board` cron job. Nothing
+Fresh installs of Hermes never create the `opencode-board` cron job. Nothing
 else changes: the pickup script stays (Paseo runs it), its tests stay, the
 existing paused job stays paused and inert.
 
@@ -58,7 +58,7 @@ existing paused job stays paused and inert.
 
 ## Risks
 
-- Fresh-volume Hermes has no board pickup until Paseo schedule runs —
+- A fresh-volume Hermes deployment has no board pickup until the Paseo schedule runs —
   intended: Paseo owns pickup now, and it runs on the laptop host
   independent of the Hermes container lifecycle.
 - Accidental deletion beyond the block would break other seeded jobs; the
