@@ -239,6 +239,23 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(loans[0]["ok"], loans)
         self.assertIn("actual:Main:Loan", loans[0]["b_keys"])
 
+    def test_loans_check_companions_preserved_490(self):
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans+Bank", "a": ["actual:Main:Loan", "actual:Main:Bank"],
+                            "b": ["pp:Loan", "pp:Cash mirror"]}],
+                   mirrors={})
+        model, _ = self.m.build_model(cfg, actual_data(), status, TODAY)
+        loans = [c for c in model["checks"] if c["label"] == "Loans+Bank"]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertIn("actual:Main:Bank", loans[0]["a_keys"])
+        self.assertTrue(loans[0]["ok"], loans)
+        self.assertEqual(loans[0]["diff"], 0.0)
+
     def test_loans_check_empty_derived_stays_red_490(self):
         import copy
         status = copy.deepcopy(PP_STATUS)
@@ -2860,6 +2877,15 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertFalse(checks[0]["ok"])
         self.assertEqual(checks[0]["b_keys"], [])
         self.assertEqual(checks[0]["diff"], -60000.0)
+
+    def test_networth_loan_490_empty_zero_sgd_stays_red(self):
+        m = load_module()
+        rows = [self.row("pp:Loan", {"XXX": -60000.0}, 0.0, False)]
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}})
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0]["ok"])
+        self.assertEqual(checks[0]["b_keys"], [])
+        self.assertFalse(rows[0]["mirror"]["ok"])
 
     def test_missing_target_is_flagged(self):
         m = load_module()
