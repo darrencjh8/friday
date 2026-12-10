@@ -11,7 +11,7 @@ q: Non-frontend drift consumers (monthly mirror review prompt + skill)? | a: The
 
 The home "copies don't match" count mixes real mismatches with expected
 FX and market-movement drift, so real problems hide among noise (the
-Mari Loan gap in #490 was invisible in a count of 7). Live enumeration
+a loan-account gap in #490 was invisible in a count of 7). Live enumeration
 2026-12-10: counted 6 = mirror rows CPF (real), IBKR (mixed
 pp-portfolio targets, drift=False today because drift requires ALL
 targets pp-portfolio), Crypto.com (fx + pp-portfolio), plus config

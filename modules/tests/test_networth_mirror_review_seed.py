@@ -109,8 +109,18 @@ class NetworthMirrorReviewSeedTest(unittest.TestCase):
                 "Never reply [SILENT] after a failed step",
                 "`complete` is false",
                 "`errors`",
+                "diff/ok/fx/drift/expected",
+                "`expected` is \"market\" or \"fx\"",
+                "do not ask for evidence",
             ):
                 self.assertIn(fragment, prompt)
+
+    def test_skill_keys_expected_not_drift_only(self):
+        skill = (Path(__file__).resolve().parents[1] / "hermes" / "skills"
+                 / "networth-mirrors" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`expected`", skill)
+        self.assertIn("non-expected mismatch only", skill)
+        self.assertNotIn("(non-drift mismatch only)", skill)
 
     def test_slack_deliver_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
