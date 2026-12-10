@@ -1,6 +1,6 @@
 QUESTIONS
 q: Which IP should the hermes hostname resolve to on prod, and where does the entry live? | a: 192.168.68.69 today, via the existing LAPTOP_LAN_HOST env (required-when-set, deploy.yml server-lan topology) — NOT a new HERMES_HOST_IP and NOT in base docker-compose.yml (which defines a local hermes service; an unconditional /etc/hosts entry there would override Docker DNS in server-local topology). Entry goes in docker-compose.server-lan.yml, mirroring hermes-sync's existing pattern (round-1 H1)
-q: Which services need the entry? | a: expense-tracker, portfolio-tracker, actual-api. All hold NOTIFY_URL=http://hermes:8644/... (docker-compose.yml expense env, portfolio env #485, actual-api env :168 with version-check.js notifyOnce). All three verified ENOTFOUND for hermes on prod modules_default (round-1 M1)
+q: Which services need the entry? | a: expense-tracker, portfolio-tracker, actual-api. All hold NOTIFY_URL=http://hermes:8644/... (docker-compose.yml expense env, portfolio env #485, actual-api env :168 with version-check.js notifyOnce). ENOTFOUND verified live for portfolio+expense on prod modules_default; actual-api inferred (same network + same NOTIFY_URL pattern, round-2 L2)
 q: What happens to stuck pending offers after deploy? | a: Loan offers resend automatically (sent=false, tools.js sends iff !sent). Expense-tracker learning offers do NOT resend while live (already_offered, 7-day TTL learning.js:54) — they expire silently; only new expense offers deliver normally after the fix (round-1 L1). Verified loan state in prod: 8 pending, all sent:false
 
 # Plan: compose extra_hosts for hermes on prod (#486)
@@ -61,8 +61,15 @@ topology; each container's `/etc/hosts` gains the hermes line.
   (`ServerLanOverrideTests`, existing rendered-config harness): with
   `SERVER_LAN_HOST` + `LAPTOP_LAN_HOST=198.51.100.20` set, assert rendered
   `extra_hosts` for expense-tracker, portfolio-tracker, actual-api equals
-  `hermes:198.51.100.20`. Existing `test_missing_addresses_fail_loudly`
+  `hermes=198.51.100.20` (compose JSON rendered form, cf.
+  test_hermes_sync.py:372 — round-2 L1). Placement invariant (round-2 M1):
+  base-only render (single `-f docker-compose.yml`) asserts the three
+  services carry NO hermes extra_hosts entry, so the round-1 H1 misrouting
+  cannot silently recur. Existing `test_missing_addresses_fail_loudly`
   already covers the `:?` guards.
+- Implementation order: update the JS test first and re-record RED against
+  base before touching compose (round-2 L2); the tests gate's mutation
+  command replays the same JS test.
 - Existing `compose-config` CI job renders compose files (YAML validity).
 - Post-deploy verification (manual, not in PR): trigger
   finance-portfolio-sync via Hermes; the 8 pending loan offers resend
