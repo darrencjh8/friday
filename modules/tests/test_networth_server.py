@@ -3248,6 +3248,11 @@ class ExpectedDriftJsTests(unittest.TestCase):
         self.assertIn("expectedOf(c)", self.src)
         self.assertIn('"exchange-rate drift"', self.src)
 
+    def test_group_stamp_uses_counted_rows_only(self):
+        fn = js_function(self.src, "function groupStamp(",
+                         "function lineChart")
+        self.assertIn("r.counted", fn)
+
     def test_js_template_backticks_balance(self):
         # Ungated structural guard (round-1 M1/C1): an odd count of
         # unescaped backticks means a template literal closed early and
