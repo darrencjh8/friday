@@ -1,3 +1,4 @@
+QUESTIONS
 q: When JEV confidently classifies a new account, include it automatically or always confirm in Dots? | a: Auto-include confident loan; persist decision; ask in Dots only when unsure (owner decision 2026-12-10)
 q: Where do loan/not-loan decisions persist? | a: Portfolio-tracker local state file (data/loan-decisions.json) plus one wiki-proposals.jsonl line per decision for Hermes to fold into the wiki later; sync never writes the wiki (owner decision 2026-12-10)
 q: Keep hardcoded actual_account_ids from wiki JSON as seed, or drop? | a: Drop. JEV decides every SGD off-budget account; decisions persist locally so later runs do not re-ask. Old JSON with IDs still validates, IDs ignored, so deploy and wiki edit can land in either order (owner decision 2026-12-10)
