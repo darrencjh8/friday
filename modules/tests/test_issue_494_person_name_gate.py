@@ -365,6 +365,46 @@ class TestIssue494(unittest.TestCase):
                 failures.append("round10 snippet leaks slash surname")
         return failures
 
+    def _round11_failures(self):
+        failures = []
+        jim = "Jim "
+        smith = "Smith"
+        cases = [
+            "payee Sarah " + "bat Abraham paid",
+            "payee Miriam " + "bat Yaakov paid",
+            f"payee James ({jim.strip()}) {smith} paid",
+            f"payee James '{jim.strip()}' {smith} paid",
+            f'payee James "{jim.strip()}" {smith} paid',
+            f"payee James [{jim.strip()}] {smith} paid",
+            f"payee {REALISH} née {smith} paid",
+            f"payee {REALISH} nee {smith} paid",
+        ]
+        for line in cases:
+            _s, weak = scan.candidates_for_line(line)
+            if "person-name" not in {w[2] for w in weak}:
+                failures.append(f"round11 no person-name for {line[:36]!r}")
+        _s, weak = scan.candidates_for_line("bat Abraham paid")
+        if any(w[2] == "person-name" for w in weak):
+            failures.append("leading bat alone joined a person-name run")
+        line = f"payee {REALISH} née {smith} paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [w for w in weak if w[2] == "person-name"]
+        texts = [line[s:e] for s, e, _t in spans]
+        if f"{REALISH} née {smith}" not in texts:
+            failures.append(f"round11 née span truncated: {texts}")
+        elif spans:
+            snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+            if smith in snippet:
+                failures.append("round11 snippet leaks maiden surname")
+        line = f"payee James ({jim.strip()}) {smith} paid"
+        _s, weak = scan.candidates_for_line(line)
+        spans = [w for w in weak if w[2] == "person-name"]
+        if spans:
+            snippet = scan.build_snippet(line, spans[0], _s, weak, mode="diff")
+            if smith in snippet:
+                failures.append("round11 snippet leaks surname after bracket")
+        return failures
+
     def _name_form_failures(self):
         failures = []
         probes = [
@@ -477,6 +517,7 @@ class TestIssue494(unittest.TestCase):
         failures.extend(self._round8_failures())
         failures.extend(self._round9_failures())
         failures.extend(self._round10_failures())
+        failures.extend(self._round11_failures())
         if failures:
             print("FAIL: test_issue_494_person_name_gate.TestIssue494."
                   "test_person_name_gate " + "; ".join(failures))
