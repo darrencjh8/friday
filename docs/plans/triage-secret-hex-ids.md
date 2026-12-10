@@ -18,7 +18,7 @@ q: How does the fix reach the running Hermes container? | a: Assumption: normal 
   digit-run branch matches the leading `8962846` of the job ID. Reconstructed
   body tested against the live plugin: only wiki-repo-docs matches.
 - Blocked publish → `[CRON_FAILURE]` → execution row `failed` → repeat every
-  run while the finding persists. Finding ID is deterministic
+  run while the finding persists. The finding identifier is deterministic
   (`fd431cec89e7abb6e3cd06510423a287`), so it blocks identically every run.
 
 ## Goal
