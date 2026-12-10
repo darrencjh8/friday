@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 
 describe("hermes extra_hosts (#486)", () => {
-    it("tracker services resolve hermes on prod", () => {
+    it("hermes-dns-486.extra_hosts: tracker services resolve hermes on prod", () => {
         const compose = readFileSync(resolve(here, "../../docker-compose.yml"), "utf8");
         const blocks = {};
         let current = null;
