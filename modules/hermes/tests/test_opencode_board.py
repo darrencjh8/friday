@@ -239,6 +239,8 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("never wait for user input", task)
         self.assertIn("plan-approve --author-comment", task)
         self.assertIn("init --autonomous", task)
+        self.assertIn("explicit assumptions", task)
+        self.assertIn("BLOCKED:", task)
 
     def test_oversize_bundle_trims_lists_instead_of_dying(self):
         big = {"cron": [{"name": f"job-{i:03d}", "enabled": True} for i in range(200)]}
