@@ -115,7 +115,8 @@ def build_candidates(repo, allowlist_path):
     reconstructed candidates stratified round-robin by type."""
     reset_caches()
     buckets = {"unreconstructable": 0, "strong_excluded": 0,
-               "no_weak_candidate": 0, "unlabelled_discarded": 0, "type_mismatch": 0}
+               "no_weak_candidate": 0, "unlabelled_discarded": 0, "type_mismatch": 0,
+               "eval_script_skipped": 0}
     labelled = []
     try:
         with open(allowlist_path) as fh:
@@ -125,6 +126,12 @@ def build_candidates(repo, allowlist_path):
     cache, seen_labelled, seen_discarded = {}, set(), set()
     for entry in entries:
         value, commit, file = entry.get("value", ""), entry.get("commit", ""), entry.get("file", "")
+        # ponytail: this script's own lines are labelled as canaries below;
+        # reconstructing its allowlist entries would duplicate them with the
+        # opposite label. Bucketed so the skip stays visible (#491).
+        if file == "scripts/jev-pii-eval.py":
+            buckets["eval_script_skipped"] += 1
+            continue
         if (commit, file) not in cache:
             cache[(commit, file)] = _git_show(repo, commit, file)
         text = cache[(commit, file)]
