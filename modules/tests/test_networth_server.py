@@ -205,6 +205,74 @@ class ModelTests(unittest.TestCase):
         self.assertAlmostEqual(g["Retirement"], 40000.0)
         self.assertNotIn("Other assets", g)
 
+    def test_loans_check_derives_sources_490(self):
+        # Config check + mirror both stale-listed; derivation makes one
+        # green Loans check (dedupe), no configuration edit needed (#490).
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans (Actual vs PP Loan)",
+                            "a": ["actual:Main:Nope"], "b": ["pp:Loan"]}],
+                   mirrors={"pp:Loan": {"of": ["actual:Main:Nope"]}})
+        model, _ = self.m.build_model(cfg, actual_data(), status, TODAY)
+        loans = [c for c in model["checks"] if "Loan" in c["label"]]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertTrue(loans[0]["ok"], loans)
+        self.assertEqual(loans[0]["diff"], 0.0)
+
+    def test_loans_check_reversed_orientation_490(self):
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans reversed", "a": ["pp:Loan"],
+                            "b": ["actual:Main:Nope"]}],
+                   mirrors={})
+        model, _ = self.m.build_model(cfg, actual_data(), status, TODAY)
+        loans = [c for c in model["checks"] if "Loans" in c["label"]]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertTrue(loans[0]["ok"], loans)
+        self.assertIn("actual:Main:Loan", loans[0]["b_keys"])
+
+    def test_loans_check_companions_preserved_490(self):
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans+Bank", "a": ["actual:Main:Loan", "actual:Main:Bank"],
+                            "b": ["pp:Loan", "pp:Cash mirror"]}],
+                   mirrors={})
+        model, _ = self.m.build_model(cfg, actual_data(), status, TODAY)
+        loans = [c for c in model["checks"] if c["label"] == "Loans+Bank"]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertIn("actual:Main:Bank", loans[0]["a_keys"])
+        self.assertTrue(loans[0]["ok"], loans)
+        self.assertEqual(loans[0]["diff"], 0.0)
+
+    def test_loans_check_empty_derived_stays_red_490(self):
+        import copy
+        status = copy.deepcopy(PP_STATUS)
+        status["accounts"] = status["accounts"] + [
+            {"name": "Loan", "currency": "SGD", "balance": -5000.0,
+             "last_transaction_date": "2026-03-10"}]
+        accounts = [a for a in ACCOUNTS if a.get("name") != "Loan"]
+        data = [("Main", "SGD", accounts, TXNS, {"p1": "Grocer"})]
+        cfg = dict(CONFIG,
+                   checks=[{"label": "Loans (Actual vs PP Loan)",
+                            "a": ["actual:Main:Nope"], "b": ["pp:Loan"]}],
+                   mirrors={"pp:Loan": {"of": ["actual:Main:Nope"]}})
+        model, _ = self.m.build_model(cfg, data, status, TODAY)
+        loans = [c for c in model["checks"] if "Loan" in c["label"]]
+        self.assertEqual(len(loans), 1, model["checks"])
+        self.assertFalse(loans[0]["ok"], loans)
+
     def test_rows_keep_not_counted_with_freshness(self):
         rows = self.rows
         self.assertFalse(rows["pp:Cash mirror"]["counted"])
@@ -2724,6 +2792,17 @@ class CategoriesPageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.apply_settings_update({}, dict(bad, action="mirror"))
 
+    def test_pp_loan_mirror_of_edits_rejected_490(self):
+        m = load_module()
+        for payload in ({"key": "pp:Loan", "of": ["actual:Main:Loan"]},
+                        {"key": "pp:Loan", "of": None},
+                        {"key": "pp:Loan", "of": "a note"}):
+            with self.assertRaises(ValueError):
+                m.apply_settings_update({}, dict(payload, action="mirror"))
+        new = m.apply_settings_update(
+            {}, {"action": "mirror", "key": "pp:Loan", "note": "derived"})
+        self.assertEqual(new["mirrors"]["pp:Loan"], {"note": "derived"})
+
 
 class MirrorCompareTests(unittest.TestCase):
     """Mirrors are compared with the accounts they copy."""
@@ -2756,6 +2835,57 @@ class MirrorCompareTests(unittest.TestCase):
         self.assertEqual(by["actual:M:EPF"]["mirrored_by"], ["pp:EPF"])
         self.assertEqual(len(checks), 3)
         self.assertEqual([c["ok"] for c in checks], [False, False, True])
+
+    def test_networth_loan_490_dynamic_pp_loan_sources(self):
+        # pp:Loan mirror sources derive from SGD off-budget negative Actual
+        # rows at compare time; the stale config list is ignored (#490).
+        # Synthetic names/amounts only (#487 control).
+        m = load_module()
+
+        def loan(key, sgd, currency="SGD", offbudget=True):
+            r = self.row(key, {currency: sgd}, sgd)
+            r.update({"source": "Actual", "currency": currency,
+                      "offbudget": offbudget, "balance": sgd})
+            return r
+
+        rows = [self.row("pp:Loan", {"SGD": -60000.0}, -60000.0, False),
+                loan("actual:Main SGD:New Loan", -44000.0),
+                loan("actual:Main SGD:Bank Loan", -7000.0),
+                loan("actual:Main SGD:Flexi Loan", -2000.0),
+                loan("actual:Main SGD:Mirror Debts", -7000.0),
+                loan("actual:Main MYR:Study Loan", -20000.0, "MYR"),
+                loan("actual:Main SGD:Positive Pot", 500.0),
+                loan("actual:Main SGD:On Budget Card", -900.0, offbudget=False),
+                dict(loan("pp:Fake Loan", -999.0), source="PP")]
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": [
+            "actual:Main SGD:Flexi Loan", "actual:Main SGD:Bank Loan",
+            "actual:Main MYR:Study Loan"]}})
+        self.assertEqual(len(checks), 1)
+        self.assertTrue(checks[0]["ok"], checks)
+        self.assertEqual(checks[0]["diff"], 0.0)
+        self.assertIn("actual:Main SGD:New Loan", checks[0]["b_keys"])
+        for excluded in ("actual:Main MYR:Study Loan",
+                         "actual:Main SGD:Positive Pot",
+                         "actual:Main SGD:On Budget Card", "pp:Fake Loan"):
+            self.assertNotIn(excluded, checks[0]["b_keys"])
+
+    def test_networth_loan_490_empty_sources_stays_red(self):
+        m = load_module()
+        rows = [self.row("pp:Loan", {"SGD": -60000.0}, -60000.0, False)]
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}})
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0]["ok"])
+        self.assertEqual(checks[0]["b_keys"], [])
+        self.assertEqual(checks[0]["diff"], -60000.0)
+
+    def test_networth_loan_490_empty_zero_sgd_stays_red(self):
+        m = load_module()
+        rows = [self.row("pp:Loan", {"XXX": -60000.0}, 0.0, False)]
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}})
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0]["ok"])
+        self.assertEqual(checks[0]["b_keys"], [])
+        self.assertFalse(rows[0]["mirror"]["ok"])
 
     def test_missing_target_is_flagged(self):
         m = load_module()
