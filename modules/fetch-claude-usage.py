@@ -134,3 +134,9 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# Touch: triggers a router-only production deploy (deploy.yml change
+# detection maps this helper to the codex-router component) so codex-router
+# main f99e210 (meta key-refetch + legacy fragment heal, #613) reaches prod;
+# the sync cron that normally dispatches this has not fired since 09:51Z.
