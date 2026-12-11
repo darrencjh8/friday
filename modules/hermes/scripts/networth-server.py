@@ -3329,13 +3329,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if remaining <= 0:
             return
         deadline = time.monotonic() + 2.0
+        prev_timeout = self.connection.gettimeout()
         try:
             while remaining > 0:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break
                 self.connection.settimeout(left)
-                chunk = self.rfile.read(min(remaining, 8192))
+                # read1: at most one raw recv per call, so the deadline
+                # is re-checked per chunk. read(n) would loop internally
+                # and a trickling client re-arms the per-recv timeout,
+                # bypassing the deadline indefinitely.
+                chunk = self.rfile.read1(min(remaining, 8192))
                 if not chunk:
                     break
                 remaining -= len(chunk)
@@ -3343,7 +3348,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
         finally:
             try:
-                self.connection.settimeout(None)
+                self.connection.settimeout(prev_timeout)
             except OSError:
                 pass
 

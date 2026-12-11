@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -1218,6 +1219,27 @@ class NewRoutesTests(unittest.TestCase):
                 self.assertEqual(status, 403)
         finally:
             self.m.client_allowed = allowed
+
+    def test_post_error_path_stalled_body_does_not_hang(self):
+        # Drain is deadline-bounded: a client that sends headers with a
+        # large Content-Length but no body must still get the error
+        # response promptly, not pin the handler.
+        self.use_config({"budgets": []})
+        with socket.create_connection(
+                ("127.0.0.1", self.server.server_port), timeout=10) as s:
+            s.sendall(b"POST /api/networth HTTP/1.1\r\nHost: x\r\n"
+                      b"Content-Length: 16384\r\n"
+                      b"Content-Type: application/json\r\n"
+                      b"Connection: close\r\n\r\n")
+            start = time.monotonic()
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = s.recv(4096)
+                self.assertTrue(chunk, "connection closed without response")
+                data += chunk
+            elapsed = time.monotonic() - start
+        self.assertIn(b" 405 ", data.split(b"\r\n", 1)[0])
+        self.assertLess(elapsed, 8)
 
     def test_post_forecast_round_trip(self):
         path = self.use_config(
