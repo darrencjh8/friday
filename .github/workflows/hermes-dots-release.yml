@@ -73,14 +73,14 @@ jobs:
             echo "No previous release found: releasing."
             exit 0
           fi
-          # Only Android inputs count: a desktop/ or web/ change ships in
+          # Only the app inputs count: a desktop/ or web/ change ships in
           # the Windows release (hermes-dots-desktop.yml), never in an APK.
           if git diff --quiet "$last" HEAD -- app gradle gradle.properties build.gradle.kts settings.gradle.kts gradlew persona-media.version; then
             echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "No Android change since $last: skipping."
+            echo "Skipping: no app change since $last."
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "Android changed since $last: releasing."
+            echo "Releasing: app changed since $last."
           fi
 
       - name: Head commit
