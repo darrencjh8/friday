@@ -1186,7 +1186,9 @@ class NewRoutesTests(unittest.TestCase):
         # and the client intermittently loses the response. Looping
         # with a body makes the race likely if draining regresses.
         self.use_config({"budgets": []})
-        body = json.dumps({"x": "y" * 4096}).encode()
+        # Peer-stage body is already buffered server-side: oversize the
+        # 8 KiB rfile buffer so unread bytes sit in the kernel at close.
+        body = json.dumps({"x": "y" * 12000}).encode()
         cases = [
             ("/api/networth", "test-token", 405),
             ("/api/forecast", None, 401),
@@ -1196,11 +1198,26 @@ class NewRoutesTests(unittest.TestCase):
             for _ in range(25):
                 status, _ = self.post(path, token=token, raw=body)
                 self.assertEqual(status, expected, path)
+        # Body read, then parse blows past ValueError (RecursionError):
+        # the 500 path must not re-drain the consumed stream (it would
+        # block waiting for bytes the client will never send).
+        status, _ = self.post("/api/forecast", raw=b"[" * 16000)
+        self.assertEqual(status, 500)
         self.m.EDIT_TOKEN = ""
         for _ in range(25):
             status, _ = self.post("/api/forecast", token="test-token",
                                   raw=body)
             self.assertEqual(status, 403)
+        # Forbidden-client 403 is the remaining pre-auth drain site.
+        self.m.EDIT_TOKEN = "test-token"
+        allowed = self.m.client_allowed
+        self.m.client_allowed = lambda *a, **kw: False
+        try:
+            for _ in range(10):
+                status, _ = self.post("/api/forecast", raw=body)
+                self.assertEqual(status, 403)
+        finally:
+            self.m.client_allowed = allowed
 
     def test_post_forecast_round_trip(self):
         path = self.use_config(

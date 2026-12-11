@@ -3315,22 +3315,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Discard up to MAX_BODY bytes of request body before an error
         # response and close. Closing a socket with unread receive data
         # sends RST, which can destroy the response before the client
-        # reads it (#497). ponytail: bounded drain only — a body larger
-        # than MAX_BODY still closes with unread data; draining without
-        # bound would let a client stall the handler indefinitely.
+        # reads it (#497). ponytail: bounded by bytes and by a 2s total
+        # deadline — a larger body still closes with unread data, and
+        # a client that never sends its body must not pin the handler.
+        # Marks the body consumed so the exception path never re-drains
+        # an already-read stream (which would block forever).
+        self._body_consumed = True
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return
         remaining = min(length, MAX_BODY)
+        if remaining <= 0:
+            return
+        deadline = time.monotonic() + 2.0
         try:
             while remaining > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.connection.settimeout(left)
                 chunk = self.rfile.read(min(remaining, 8192))
                 if not chunk:
                     break
                 remaining -= len(chunk)
         except OSError:
             pass
+        finally:
+            try:
+                self.connection.settimeout(None)
+            except OSError:
+                pass
 
     def _shell(self):
         body = _web_file("index.html")
@@ -3444,7 +3459,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
-        body_consumed = False
+        self._body_consumed = False
         try:
             # Error returns below drain (up to MAX_BODY) then close —
             # an unread body would be parsed as the next request line
@@ -3495,12 +3510,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._drain_body()
                 self._json({"error": "body too large"}, 413)
                 return
+            raw = self.rfile.read(length)
+            # Consumed the moment the read returns: a parse failure
+            # (incl. RecursionError, not ValueError) must not make the
+            # exception path drain an already-read stream (#521 review).
+            self._body_consumed = True
             try:
-                payload = json.loads(self.rfile.read(length))
+                payload = json.loads(raw)
             except ValueError:
                 self._json({"error": "malformed JSON"}, 400)
                 return
-            body_consumed = True
             if not isinstance(payload, dict):
                 self._json({"error": "object expected"}, 400)
                 return
@@ -3552,7 +3571,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001 - never crash the server
             traceback.print_exc()
             try:
-                if not body_consumed:
+                if not getattr(self, "_body_consumed", True):
                     self.close_connection = True
                     self._drain_body()
                 self._json({"error": str(e)}, 500)
