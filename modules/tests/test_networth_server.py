@@ -1180,6 +1180,28 @@ class NewRoutesTests(unittest.TestCase):
         status, _ = self.post("/api/networth", {"annual_contribution": 1})
         self.assertEqual(status, 405)
 
+    def test_post_error_paths_drain_body_looped(self):
+        # Regression (#497): error returns before the body is read must
+        # drain it, or closing the socket with unread data sends RST
+        # and the client intermittently loses the response. Looping
+        # with a body makes the race likely if draining regresses.
+        self.use_config({"budgets": []})
+        body = json.dumps({"x": "y" * 4096}).encode()
+        cases = [
+            ("/api/networth", "test-token", 405),
+            ("/api/forecast", None, 401),
+            ("/api/forecast", "wrong", 403),
+        ]
+        for path, token, expected in cases:
+            for _ in range(25):
+                status, _ = self.post(path, token=token, raw=body)
+                self.assertEqual(status, expected, path)
+        self.m.EDIT_TOKEN = ""
+        for _ in range(25):
+            status, _ = self.post("/api/forecast", token="test-token",
+                                  raw=body)
+            self.assertEqual(status, 403)
+
     def test_post_forecast_round_trip(self):
         path = self.use_config(
             {"budgets": [{"id": "My SGD"}],

@@ -3311,6 +3311,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _json(self, obj, status=200):
         self._send(json.dumps(obj), "application/json", status)
 
+    def _drain_body(self):
+        # Discard up to MAX_BODY bytes of request body before an error
+        # response and close. Closing a socket with unread receive data
+        # sends RST, which can destroy the response before the client
+        # reads it (#497). ponytail: bounded drain only — a body larger
+        # than MAX_BODY still closes with unread data; draining without
+        # bound would let a client stall the handler indefinitely.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        remaining = min(length, MAX_BODY)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 8192))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
     def _shell(self):
         body = _web_file("index.html")
         if body is None:
@@ -3423,15 +3444,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        body_consumed = False
         try:
-            # Error returns below never read the request body, so the
-            # connection must close — otherwise the unread body would be
-            # parsed as the next request line on this keep-alive
-            # connection. Restored once auth passes and the body is read.
+            # Error returns below drain (up to MAX_BODY) then close —
+            # an unread body would be parsed as the next request line
+            # on this keep-alive connection, and closing with unread
+            # data sends RST that can destroy the response (#497).
+            # Keep-alive is restored once auth passes and body is read.
             keep_alive = self.close_connection
             self.close_connection = True
             if not client_allowed(self.client_address[0], ALLOWED_CLIENTS,
                                   default_gateway()):
+                self._drain_body()
                 self._send("forbidden", "text/plain", 403)
                 return
             u = urllib.parse.urlparse(self.path)
@@ -3440,19 +3464,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.startswith("/networth"):
                 path = path[len("/networth"):] or "/"
             if path not in ("/api/forecast", "/api/settings"):
+                self._drain_body()
                 self._send("method not allowed", "text/plain", 405)
                 return
             # Auth before the body is read; fail closed when unset.
             if not editing_enabled():
+                self._drain_body()
                 self._json({"error": "editing disabled"}, 403)
                 return
             header = self.headers.get("Authorization", "")
             if not header.startswith("Bearer "):
+                self._drain_body()
                 self._json({"error": "token required"}, 401)
                 return
             token = header[len("Bearer "):]
             if not edit_key_ok(token):
                 sys.stderr.write("networth 403 /api/forecast: bad token\n")
+                self._drain_body()
                 self._json({"error": "wrong token"}, 403)
                 return
             self.close_connection = keep_alive
@@ -3464,6 +3492,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if length < 0 or length > MAX_BODY:
                 self.close_connection = True
+                self._drain_body()
                 self._json({"error": "body too large"}, 413)
                 return
             try:
@@ -3471,6 +3500,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 self._json({"error": "malformed JSON"}, 400)
                 return
+            body_consumed = True
             if not isinstance(payload, dict):
                 self._json({"error": "object expected"}, 400)
                 return
@@ -3522,6 +3552,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001 - never crash the server
             traceback.print_exc()
             try:
+                if not body_consumed:
+                    self.close_connection = True
+                    self._drain_body()
                 self._json({"error": str(e)}, 500)
             except Exception:
                 pass
