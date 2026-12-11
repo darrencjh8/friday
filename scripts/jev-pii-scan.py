@@ -352,6 +352,62 @@ def _overlaps(a, b):
     return a[0] < b[1] and b[0] < a[1]
 
 
+# A git identity trailer names a co-author or signer, the same identity the
+# public author field shows; it is not a leak, so its names are not sent to
+# JEV. Strong spans on it are still reported. Same pattern as pii-scan-names.py.
+TRAILER_RE = re.compile(r"(?i)(?:co-authored-by|signed-off-by):\s")
+# A string literal, single- or double-quoted, on one line. Adjacent literals
+# joined by "+" or by whitespace alone (Python's implicit concatenation) are
+# read as one string, so a value split in two ("Ada " + "Vole") is still seen.
+LITERAL_RE = re.compile(r"""(["'])((?:\\.|(?!\1)[^\\\n])*)\1""")
+CONCAT_GAP_RE = re.compile(r"\s*\+?\s*")
+
+
+def join_concatenated_literals(line):
+    """Return (joined_line, seams) with adjacent literals merged, else None.
+
+    seams are the indexes in joined_line where a later literal's text starts;
+    a span that crosses one exists only because the halves were joined.
+    """
+    if line.count('"') + line.count("'") < 4:
+        return None
+    parts, seams, pos = [], [], 0
+    matches = list(LITERAL_RE.finditer(line))
+    i = 0
+    while i < len(matches):
+        j = i
+        while (j + 1 < len(matches)
+               and CONCAT_GAP_RE.fullmatch(line[matches[j].end():matches[j + 1].start()])):
+            j += 1
+        if j > i:
+            first = matches[i]
+            parts.append(line[pos:first.start()])
+            out_len = sum(len(p) for p in parts)
+            quote = first.group(1)
+            joined = quote
+            for k in range(i, j + 1):
+                if k > i:
+                    seams.append(out_len + len(joined))
+                joined += matches[k].group(2)
+            parts.append(joined + quote)
+            pos = matches[j].end()
+        i = j + 1
+    if not seams:
+        return None
+    parts.append(line[pos:])
+    return "".join(parts), seams
+
+
+def _crosses(span, seams):
+    return any(span[0] < seam < span[1] for seam in seams)
+
+
+def _squash(text):
+    """Compare spans across the original and joined line: quotes, plus signs
+    and whitespace runs collapse to one space."""
+    return re.sub(r"""[\s"'+]+""", " ", text).strip()
+
+
 def candidates_for_line(line):
     """Return (strong_spans, weak_spans); STRONG precedence drops overlaps."""
     strong = [(s, e, label) for s, e, label in strong_matcher()(line)]
@@ -470,25 +526,46 @@ def max_weak_env():
 
 
 # ---- core scan ---------------------------------------------------------------
-def scan_items(items, mode="raw", key="", max_weak=None):
-    """items: (commit, file, lineno, line). Returns (records, overflow, counts)."""
+def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
+    """items: (commit, file, lineno, line). Returns (records, overflow, counts).
+
+    join_literals also scans each line with adjacent string literals joined
+    (history mode only, so the pre-push and PR gates are unchanged).
+    """
     if max_weak is None:
         max_weak = max_weak_env()
     records, weak_cands, counts = [], [], {}
     for commit, file, lineno, line, *_ in items:
-        strong, weak = candidates_for_line(line)
-        for s, e, label in strong:
-            records.append({"tier": "strong", "type": label, "span": line[s:e],
-                            "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
-        weak_all = weak_spans(line)
-        for w in weak:
-            # The allowlist file declares values; it never introduces them
-            # (history mode excludes it by pathspec). Without this skip an
-            # allowlist-only PR could not merge its own escape (#494).
-            if w[2] == "person-name" and file == "scripts/pii-scan-allowlist.json":
+        # History commit-message lines have a commit and no file.
+        trailer = commit is not None and file is None and bool(TRAILER_RE.match(line))
+        texts = [(line, None)]
+        joined = join_concatenated_literals(line) if join_literals else None
+        if joined is not None:
+            texts.append(joined)
+        seen = set()
+        for text, seams in texts:
+            strong, weak = candidates_for_line(text)
+            if seams is not None:
+                # Joined text: keep only what the join itself revealed and
+                # the original line did not already yield.
+                strong = [sp for sp in strong if _crosses(sp, seams) and _squash(text[sp[0]:sp[1]]) not in seen]
+                weak = [sp for sp in weak if _crosses(sp, seams) and _squash(text[sp[0]:sp[1]]) not in seen]
+            else:
+                seen = {_squash(text[sp[0]:sp[1]]) for sp in strong + weak}
+            for s, e, label in strong:
+                records.append({"tier": "strong", "type": label, "span": text[s:e],
+                                "commit": commit, "file": file, "line": lineno, "verdict": "strong"})
+            if trailer:
                 continue
-            weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": line,
-                               "span": w, "strong": strong, "weak_all": weak_all})
+            weak_all = weak_spans(text)
+            for w in weak:
+                # The allowlist file declares values; it never introduces them
+                # (history mode excludes it by pathspec). Without this skip an
+                # allowlist-only PR could not merge its own escape (#494).
+                if w[2] == "person-name" and file == "scripts/pii-scan-allowlist.json":
+                    continue
+                weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": text,
+                                   "span": w, "strong": strong, "weak_all": weak_all})
     counts["strong"] = len(records)
     overflow = []
     if not key:
@@ -634,7 +711,7 @@ def history_records(key="", full=False, cwd=None):
             lineno += 1
         elif line.startswith(" ") or line == "":
             lineno += 1  # context line (history uses -U0; harmless there)
-    records, overflow, counts = scan_items(items, mode="raw", key=key)
+    records, overflow, counts = scan_items(items, mode="raw", key=key, join_literals=True)
     alert_recs = []
     for r in records:
         if r["tier"] == "strong":

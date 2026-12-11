@@ -10,6 +10,11 @@ Env: SMTP_USERNAME, SMTP_PASSWORD, PII_SCAN_EMAIL_TO, FULL_HISTORY ("true" to
 report every commit; otherwise only commits from the last 2 days), and
 PII_SCAN_ALLOWLIST (default: scripts/pii-scan-allowlist.json).
 Exit: 0 scan handled, 1 failed.
+
+The email body lists findings only. Candidates that JEV never judged (its
+per-run cap) go whole into an attached unchecked-candidates.txt behind a count
+line, and card-shaped numbers failing the card checksum are counted, not
+listed.
 """
 from __future__ import annotations
 
@@ -32,6 +37,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOWLIST_PATH = os.path.join(HERE, "pii-scan-allowlist.json")
 ALLOWLIST_KEYS = {"detector", "name", "value", "commit", "file"}
 HEX40 = re.compile(r"[0-9a-f]{40}")
+# An allowlist entry with commit "*" covers every commit, but only for the
+# scanner's own tests and eval fixtures, whose synthetic values are rewritten
+# often. Anywhere else an entry stays pinned to one commit.
+ANY_COMMIT = "*"
+SCANNER_TEST_FILES = {
+    "scripts/test-pii-scan-alert.py",
+    "scripts/test-check-no-pii.py",
+    "scripts/jev-pii-eval.py",
+    "modules/tests/test_jev_pii_scan.py",
+    "modules/tests/test_jev_pii_eval.py",
+    "modules/tests/test_issue_487_pii_loan_name.py",
+    "modules/tests/test_issue_494_person_name_gate.py",
+    "modules/tests/test_pii_scan_email_noise.py",
+}
+# Candidates that JEV never judged because the per-run cap was reached go in
+# an attachment behind one count line, so the body lists only findings.
+OVERFLOW_NAME = "PII unscanned overflow"
+OVERFLOW_ATTACHMENT = "unchecked-candidates.txt"
+CARD_NAME = "PII card"
 
 # JEV adjudication (issue #205): same SystemOne contract as
 # scripts/jev_drift_audit.py, with its calibrated gates. Only the names in
@@ -121,7 +145,10 @@ def load_allowlist(path: str | None = None) -> set[tuple]:
         for key in ("detector", "value", "commit", "file"):
             if not isinstance(entry[key], str) or not entry[key]:
                 raise AllowlistError("an allowlist entry has an empty or non-string field")
-        if not HEX40.fullmatch(entry["commit"]):
+        if entry["commit"] == ANY_COMMIT:
+            if entry["file"] not in SCANNER_TEST_FILES:
+                raise AllowlistError("an any-commit allowlist entry names a file outside the scanner's tests")
+        elif not HEX40.fullmatch(entry["commit"]):
             raise AllowlistError("an allowlist entry has a commit that is not a full SHA")
         allowed.add(tuple(entry[key] for key in ("detector", "name", "value", "commit", "file")))
     return allowed
@@ -133,8 +160,26 @@ def recent_commits() -> set[str]:
     return set(log.stdout.split())
 
 
-def collect(lines, recent: set[str] | None, allowed: set[tuple]) -> dict[tuple[str, str], list[str]]:
-    """Map (detector, value) to its locations; recent=None keeps every commit."""
+def luhn_ok(value: str) -> bool:
+    """True when value's digits are 13-19 long and pass the card checksum."""
+    digits = [int(c) for c in value if c.isdigit()]
+    if not 13 <= len(digits) <= 19:
+        return False
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        if i % 2:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        total += d
+    return total % 10 == 0
+
+
+def collect(lines, recent: set[str] | None, allowed: set[tuple],
+            skipped: dict[str, int] | None = None) -> dict[tuple[str, str], list[str]]:
+    """Map (detector, value) to its locations; recent=None keeps every commit.
+
+    skipped, when given, counts what was left out for a reason the email
+    states: "card_checksum" for card-shaped numbers no real card could have.
+    """
     found: dict[tuple[str, str], list[str]] = {}
     for line in lines:
         hit = json.loads(line)
@@ -142,7 +187,7 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple]) -> dict[tuple[s
         raw = hit["Raw"]
         extra_name = (hit.get("ExtraData") or {}).get("name")
         exact = (hit["DetectorName"], extra_name, raw, git["commit"], git.get("file"))
-        if exact in allowed:
+        if exact in allowed or (*exact[:3], ANY_COMMIT, exact[4]) in allowed:
             continue
         # A hit with no file comes from commit metadata. The committer's own
         # address is the author-email job's concern; a commit message hit is not.
@@ -151,6 +196,12 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple]) -> dict[tuple[s
         if recent is not None and git["commit"] not in recent:
             continue
         name = (hit.get("ExtraData") or {}).get("name") or hit["DetectorName"]
+        # Every real card number passes the Luhn checksum; one that fails is
+        # a made-up or truncated number, so it is counted, not listed.
+        if name == CARD_NAME and not luhn_ok(raw):
+            if skipped is not None:
+                skipped["card_checksum"] = skipped.get("card_checksum", 0) + 1
+            continue
         where = git.get("file") or "(commit message)"
         found.setdefault((name, raw), []).append(f"{git['commit'][:12]} {where}:{git.get('line', 0)}")
     return found
@@ -161,6 +212,48 @@ def render(found: dict[tuple[str, str], list[str]]) -> str:
     for (name, raw), locations in sorted(found.items()):
         entries.append("\n".join([f"[{name}] {raw}", *(f"  {location}" for location in locations)]))
     return "\n\n".join(entries) + "\n"
+
+
+def split_overflow(found):
+    """Split findings into (listed, overflow): overflow is what JEV never judged."""
+    listed = {k: v for k, v in found.items() if k[0] != OVERFLOW_NAME}
+    rest = {k: v for k, v in found.items() if k[0] == OVERFLOW_NAME}
+    return listed, rest
+
+
+def compose(found, suppressed: int, skipped: dict[str, int], user: str, to: str) -> EmailMessage | None:
+    """Build the alert email, or None when there is nothing to send.
+
+    The body lists findings. Overflow candidates, which nobody has judged,
+    go whole into an attachment behind a count, so none is lost.
+    """
+    listed, unchecked = split_overflow(found)
+    if not listed and not unchecked:
+        return None
+    message = EmailMessage()
+    if listed:
+        message["Subject"] = "friday: scheduled scan found PII or secrets"
+        content = render(listed)
+    else:
+        message["Subject"] = "friday: scheduled scan left candidates unchecked"
+        content = "No confirmed findings.\n"
+    notes = []
+    if unchecked:
+        count = sum(len(locations) for locations in unchecked.values())
+        notes.append(f"{count} candidate(s) were not checked by JEV because the per-run cap was reached. "
+                     f"They are listed in the attached {OVERFLOW_ATTACHMENT}.")
+    if skipped.get("card_checksum"):
+        notes.append(f"Left out {skipped['card_checksum']} card-shaped number(s) that fail the card checksum.")
+    if suppressed:
+        notes.append(f"JEV adjudication suppressed {suppressed} finding(s) as false positives.")
+    if notes:
+        content += "\n" + "\n".join(notes) + "\n"
+    message["From"] = user
+    message["To"] = to
+    message.set_content(content)
+    if unchecked:
+        message.add_attachment(render(unchecked), filename=OVERFLOW_ATTACHMENT)
+    return message
 
 
 def redact_uri(value: str) -> str | None:
@@ -256,18 +349,12 @@ def main(argv: list[str]) -> int:
             raise ValueError
         recent = None if os.environ.get("FULL_HISTORY") == "true" else recent_commits()
         allowed = load_allowlist()
+        skipped: dict[str, int] = {}
         with fileinput.input(files=argv[1:], encoding="utf-8") as lines:
-            found = collect(lines, recent, allowed)
+            found = collect(lines, recent, allowed, skipped)
         found, suppressed = adjudicate(found, os.environ.get("JEV_API_KEY", ""))
-        if found:
-            message = EmailMessage()
-            message["Subject"] = "friday: scheduled scan found PII or secrets"
-            message["From"] = user
-            message["To"] = to
-            content = render(found)
-            if suppressed:
-                content += f"\nJEV adjudication suppressed {suppressed} finding(s) as false positives.\n"
-            message.set_content(content)
+        message = compose(found, suppressed, skipped, user, to)
+        if message is not None:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context(), timeout=30) as smtp:
                 smtp.login(user, password)
                 smtp.send_message(message)

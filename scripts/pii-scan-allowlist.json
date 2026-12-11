@@ -171,7 +171,10 @@
     {"detector": "Presidio", "name": "PII name", "value": "The Paseo", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
     {"detector": "Presidio", "name": "PII name", "value": "The Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Fresh Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
-    {"detector": "Presidio", "name": "PII name", "value": "Fresh-volume Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"}
+    {"detector": "Presidio", "name": "PII name", "value": "Fresh-volume Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "Cua Driver", "commit": "4656a9928ce0edd49a9fd4e218c37d9c920aed2d", "file": "docs/hermes-cua-windows-pipe-plan.md"},
+    {"detector": "Presidio", "name": "PII name", "value": "Ling Tan", "commit": "*", "file": "modules/tests/test_issue_494_person_name_gate.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "Ling Tan", "commit": "*", "file": "scripts/jev-pii-eval.py"}
 
   ]
 }
