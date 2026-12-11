@@ -1,0 +1,34 @@
+#!/bin/bash
+# gh as the opencode bot: mint a short-lived installation token, then run gh
+# with it. Pushes and PRs made this way are authored by the bot App, never by
+# the owner's ambient login. Usage: opencode-gh <gh args...>
+# Env overrides: OPENCODE_BOT_APP_ID, OPENCODE_BOT_INSTALLATION_ID,
+# OPENCODE_BOT_KEY_FILE (default ~/.config/opencode-bot/private-key.pem),
+# OPENCODE_BOT_TOKEN_SCRIPT, OPENCODE_REAL_GH.
+#
+# The real gh is resolved from absolute locations, never a bare PATH lookup:
+# friday-os OpenCode sessions put bin/opencode/gh first on PATH, and that
+# wrapper execs this script — a bare `gh` here would recurse into it forever.
+set -eu
+MINT="${OPENCODE_BOT_TOKEN_SCRIPT:-$HOME/bin/opencode-bot-token.sh}"
+TOKEN=$(
+    OPENCODE_BOT_APP_ID="${OPENCODE_BOT_APP_ID:-6115111}" \
+    OPENCODE_BOT_INSTALLATION_ID="${OPENCODE_BOT_INSTALLATION_ID:-190432609}" \
+    OPENCODE_BOT_KEY_FILE="${OPENCODE_BOT_KEY_FILE:-$HOME/.config/opencode-bot/private-key.pem}" \
+    OPENCODE_BOT_ENV_FILE=/nonexistent \
+    bash "$MINT"
+)
+REAL_GH="${OPENCODE_REAL_GH:-}"
+if [ -z "$REAL_GH" ]; then
+    for candidate in /usr/bin/gh /usr/local/bin/gh "${HOME:-}/.local/bin/gh"; do
+        if [ -x "$candidate" ]; then
+            REAL_GH="$candidate"
+            break
+        fi
+    done
+fi
+if [ -z "$REAL_GH" ] || [ ! -x "$REAL_GH" ]; then
+    echo "opencode-gh: real gh not found; set OPENCODE_REAL_GH" >&2
+    exit 1
+fi
+exec env GH_TOKEN="$TOKEN" GITHUB_TOKEN="$TOKEN" GH_PAGER=cat "$REAL_GH" "$@"
