@@ -116,7 +116,7 @@ Use the `llm-wiki` skill and follow its workflow and the wiki's `SCHEMA.md`.
 The account pages live under `entities/accounts/` (start from its
 `index.md`; investments, loans and portfolio sync targets have their own
 pages). Propose what this skill learns for `entities/accounts/networth-mirrors.md`,
-linked from the accounts hub. Do not write to the wiki from chat, including `raw/`; raise a `darrencjh8/friday-persona` issue labelled `agent:hermes` and `status:ready` instead.
+linked from the accounts hub. Do not write to the wiki from chat, including `raw/`; raise a `darrencjh8/friday-os` issue labelled `agent:hermes` and `status:ready` instead.
 
 **Before asking**, read that page and the related account pages for each
 mismatched account: how the owner keeps it, which statement is the real

@@ -39,9 +39,9 @@ class MuseRequestsTest(unittest.TestCase):
 
     def test_new_request_prints_one_card_line(self):
         run = gh([{"number": 12, "title": "USB-C cable, NRIC needed"}])
-        self.assertEqual(self.tick(run), "USB-C cable, NRIC needed (friday-persona#12). Tap /buy_12 or /skip_12.\n")
+        self.assertEqual(self.tick(run), "USB-C cable, NRIC needed (friday-os#12). Tap /buy_12 or /skip_12.\n")
         argv = run.calls[0]
-        self.assertEqual(argv[argv.index("--repo") + 1], "darrencjh8/friday-persona")
+        self.assertEqual(argv[argv.index("--repo") + 1], "darrencjh8/friday-os")
         self.assertEqual(argv[argv.index("--label") + 1], "request:purchase")
         self.assertEqual(argv[argv.index("--state") + 1], "open")
 

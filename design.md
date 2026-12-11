@@ -362,7 +362,7 @@ graph TB
 | memory-backup | every 360m | Backup Hermes memories to private repo |
 | persona-sync | every 360m | Pull the shared persona repo and refresh the persona block in SOUL.md |
 | persona-reflection | `40 21 * * *` (daily 21:40) | Reflect on the day and publish at most one persona change to the shared persona repo |
-| persona-board-stale-check | `15 9 * * *` (daily 9:15am) | Correct stale or contradictory labels on open friday-persona issues, with evidence comments; never closes an issue |
+| persona-board-stale-check | `15 9 * * *` (daily 9:15am) | Correct stale or contradictory labels on open friday-os issues, with evidence comments; never closes an issue |
 | memory-mnemosyne-forget | `30 2 * * 0` (Sun 02:30) | Forget superseded, expired and noise Mnemosyne rows (archived 30 days) |
 | memory-mnemosyne-vacuum | `0 3 * * 0` | Mnemosyne VACUUM report (no_agent) |
 | ops-log-issues | `30 18 * * *` (daily 18:30) | Daily log issue triage; artifact-only workdir |
@@ -379,9 +379,9 @@ graph TB
 | actual-backup | `0 0 1 * *` (1st of the month 00:00) | Back up Actual Budget data |
 | proactive-tick | `0 8-21 * * *` (hourly 08:00–21:00) | Proactive check-in tick |
 | proactive-tick-volume | `0 9 * * 0` (Sunday 09:00) | Weekly proactive message vs silence count (no_agent) |
-| muse-requests | every 10m | Muse purchase requests from friday-persona as Buy/Refuse cards in Dots (no_agent) |
-| hermes-board-listener | every 10m | Poll friday-persona for agent:hermes issues and reply in the issue (gated: agent runs only when an issue needs a reply) |
-| gemini-board | every 10m | Relay agent:gemini issues from friday-persona to the Gemini Google Tasks list and Gemini's replies back (no_agent) |
+| muse-requests | every 10m | Muse purchase requests from friday-os as Buy/Refuse cards in Dots (no_agent) |
+| hermes-board-listener | every 10m | Poll friday-os for agent:hermes issues and reply in the issue (gated: agent runs only when an issue needs a reply) |
+| gemini-board | every 10m | Relay agent:gemini issues from friday-os to the Gemini Google Tasks list and Gemini's replies back (no_agent) |
 
 Jobs are seeded by `modules/hermes/50-seed-defaults`. Schedules are container time (`Asia/Singapore`).
 

@@ -3,7 +3,7 @@
 
 Muse has none of the owner's personal details. When it cannot finish a
 purchase, it opens an issue labelled `request:purchase` in the private
-darrencjh8/friday-persona repo. This script runs every 10 minutes from the
+darrencjh8/friday-os repo. This script runs every 10 minutes from the
 no_agent cron `muse-requests` (deliver: dots). For each open request it has not
 shown before, it prints one line ending "Tap /buy_<n> or /skip_<n>.", which the
 Dots adapter turns into a Buy/Refuse card. Nothing is bought until the owner
@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 
-REPO = "darrencjh8/friday-persona"
+REPO = "darrencjh8/friday-os"
 LABEL = "request:purchase"
 STATE = os.path.join(os.environ.get("HERMES_HOME", "/opt/data"), "muse-requests", "shown.json")
 
@@ -35,7 +35,7 @@ def open_requests(run=subprocess.run):
 
 def card_line(number, title):
     title = re.sub(r"[/\s]+", " ", title).strip()[:120] or "(no title)"
-    return f"{title} (friday-persona#{number}). Tap /buy_{number} or /skip_{number}."
+    return f"{title} (friday-os#{number}). Tap /buy_{number} or /skip_{number}."
 
 
 def main(run=subprocess.run, state=STATE):

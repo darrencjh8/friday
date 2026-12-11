@@ -32,7 +32,7 @@ class SecretHexIdTest(unittest.TestCase):
             "schedule": {"display": "every day 3:30am", "expr": "30 3 * * *", "kind": "cron"},
         }
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        url = "https://github.com/darrencjh8/friday-persona/issues/999"
+        url = "https://github.com/darrencjh8/friday-os/issues/999"
         captured = {}
 
         def fake_run(args, **kwargs):

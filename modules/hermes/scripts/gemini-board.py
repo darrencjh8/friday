@@ -4,7 +4,7 @@
 Tasks in Gemini cannot reach GitHub: a custom GitHub app never finishes
 Google's account linking. It can read and edit Google Tasks, so this
 no_agent cron (every 10 minutes) is the pipe between the board (issues in the
-private darrencjh8/friday-persona repo, see BOARD.md there) and the "Gemini"
+private darrencjh8/friday-os repo, see BOARD.md there) and the "Gemini"
 task list:
 
 - Each open issue labelled agent:gemini + status:ready, opened by a board agent
@@ -35,7 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-REPO = "darrencjh8/friday-persona"
+REPO = "darrencjh8/friday-os"
 LABEL = "agent:gemini"
 TASK_LIST = os.environ.get("GEMINI_BOARD_LIST", "Gemini")
 AGENTS = {"darrencjh8", "app/friday-museai", "app/friday-claude",
@@ -130,7 +130,7 @@ def deliver_reply(run, issue, task):
         relabel(run, number, add=["needs-darren", "status:in-review"],
                 remove=[name for name in ("status:in-progress", "status:ready") if name in issue["labels"]])
         first = text.splitlines()[0][:150] if text else "see the issue"
-        return f"Gemini needs you on friday-persona#{number}: {first}"
+        return f"Gemini needs you on friday-os#{number}: {first}"
     relabel(run, number, add=["status:done"],
             remove=[name for name in ("status:in-progress", "status:ready") if name in issue["labels"]])
     gh(run, "issue", "close", str(number), "--repo", REPO)

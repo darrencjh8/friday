@@ -301,7 +301,7 @@ with open('$TMPDIR/cron/jobs.json') as f:
     data = json.load(f)
 print(data.get('jobs', [])[0].get('prompt', 'ABSENT'))
 ")
-for needle in "Hermes reply:" "friday-persona" "agent:hermes" "[SILENT]" "[CRON_FAILURE]"; do
+for needle in "Hermes reply:" "friday-os" "agent:hermes" "[SILENT]" "[CRON_FAILURE]"; do
     case "$hb_prompt" in
         *"$needle"*) ok "prompt contains $needle" ;;
         *) nope "prompt contains $needle" "missing from prompt" ;;
@@ -321,7 +321,7 @@ esac
 # issues over the repository REST endpoints, recognises its own REST login
 # (with the [bot] suffix) for dedupe, does not alert on a failure a later
 # command recovered, and still alerts on one it did not.
-for needle in "gh api repos/darrencjh8/friday-persona/issues/<n>/comments" \
+for needle in "gh api repos/darrencjh8/friday-os/issues/<n>/comments" \
               "friday-hermes-agent[bot]" \
               "re-read the comments before posting again" \
               "A failed command is not a failed step when another command then completed that same step" \

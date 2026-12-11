@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-run gate for the hermes-board-listener cron job.
 
-Lists open issues labelled agent:hermes on friday-persona and prints one line
+Lists open issues labelled agent:hermes on friday-os and prints one line
 per issue that still needs a reply. The cron injects stdout into the job
 prompt; empty stdout skips the agent run entirely, so a quiet tick costs no
 tokens.
@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 
-REPO = "darrencjh8/friday-persona"
+REPO = "darrencjh8/friday-os"
 LABEL = "agent:hermes"
 HERMES = "friday-hermes-agent"
 REPLY_PREFIX = "Hermes reply:"
@@ -52,7 +52,7 @@ def needs_reply(run, number):
 
 def gate_line(number, title):
     title = re.sub(r"[/\s]+", " ", str(title or "")).strip()[:120] or "(no title)"
-    return f"friday-persona#{number}: {title}"
+    return f"friday-os#{number}: {title}"
 
 
 def main(run=subprocess.run):

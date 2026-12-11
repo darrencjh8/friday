@@ -3,7 +3,7 @@
 
 Muse (agent:friday) hands production-data or coding follow-ups to opencode
 (the laptop `opencode serve`, driven here the same way the opencode-host skill
-drives it) through issues in the private darrencjh8/friday-persona repo. This
+drives it) through issues in the private darrencjh8/friday-os repo. This
 no_agent cron (every 10 minutes) is the pipe:
 
 - Each open issue labelled agent:opencode + status:ready, opened by a board
@@ -61,7 +61,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-REPO = "darrencjh8/friday-persona"
+REPO = "darrencjh8/friday-os"
 LABEL = "agent:opencode"
 AGENTS = {"darrencjh8", "app/friday-museai", "app/friday-claude",
           "app/friday-hermes-agent", "app/friday-opencode",
@@ -72,7 +72,7 @@ STATE_PATH = os.environ.get("OPENCODE_BOARD_STATE",
 BUNDLE_DIR = os.environ.get("OPENCODE_BOARD_BUNDLES",
                            "/opt/data/opencode-board/bundles")
 BUNDLE_MAX = 6000
-REPOS = ("friday", "codex-router", "hermes-dots")
+REPOS = ("friday-os", "friday", "codex-router", "hermes-dots")
 SOURCES = ("router", "cron", "actual-balances")
 REPO_TRAILER = re.compile(r"(?im)^repo:\s*([A-Za-z0-9_./-]+)\s*$")
 DATA_TRAILER = re.compile(r"(?im)^prod-data:\s*([A-Za-z0-9_,\s-]+)\s*$")
@@ -335,8 +335,8 @@ def _tracking_drop(state, number):
 
 def pick_repo(body):
     match = REPO_TRAILER.search(str(body or ""))
-    repo = match.group(1).strip() if match else "friday"
-    return repo if repo in REPOS else "friday"
+    repo = match.group(1).strip() if match else "friday-os"
+    return repo if repo in REPOS else "friday-os"
 
 
 def pick_sources(body):
@@ -410,7 +410,7 @@ def build_bundle(names, fetch=None):
 def session_task(issue, bundle, followups=()):
     title = re.sub(r"\s+", " ", str(issue.get("title") or "")).strip()[:200]
     body = str(issue.get("body") or "").strip()
-    task = f"friday-persona#{issue['number']}: {title}\n\n{body}"
+    task = f"friday-os#{issue['number']}: {title}\n\n{body}"
     task += f"\n\nprod-data: {json.dumps(bundle, ensure_ascii=False)}"
     if followups:
         lines = []
@@ -632,7 +632,7 @@ def deliver_reply(run, issue, reply):
         gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
            f"Opencode reply withheld (personal-information gate: {', '.join(hits)}). "
            f"Rephrase without personal details and end with a REPLY: line.{dropped}\n{MARKER}")
-        return f"Opencode reply on friday-persona#{number} needs a rephrase ({', '.join(hits)})"
+        return f"Opencode reply on friday-os#{number} needs a rephrase ({', '.join(hits)})"
     if not (reply or "").strip():
         # A finished session with nothing to say is not a done deal: keep
         # the issue open exactly as it is (no done, no close) and let the
@@ -640,7 +640,7 @@ def deliver_reply(run, issue, reply):
         # the #151 close-reopen loop on empty relays.
         gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
            f"Opencode reply: empty — the session finished with no REPLY: line and no text.{dropped}\n\n_Relayed from the laptop opencode server by Hermes's opencode-board bridge._\n{MARKER}")
-        return f"Opencode reply on friday-persona#{number} was empty; needs a fresh attempt"
+        return f"Opencode reply on friday-os#{number} was empty; needs a fresh attempt"
     text = reply or "(The opencode session finished without a REPLY: line.)"
     if BLOCKED_RE.search(reply or ""):
         # A blocked session stays open: the owner (or the next handoff) must
@@ -653,7 +653,7 @@ def deliver_reply(run, issue, reply):
                 remove=[name for name in ("status:in-progress", "status:ready")
                         if name in issue["labels"]])
         first = text.splitlines()[0][:150] if text else "see the issue"
-        return f"Opencode is blocked on friday-persona#{number}: {first}"
+        return f"Opencode is blocked on friday-os#{number}: {first}"
     if approval:
         text += f"\n\nOpencode approved at {approval}"
     gh(run, "issue", "comment", str(number), "--repo", REPO, "--body",
@@ -755,7 +755,7 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                 age = entry_age_minutes(entry, now)
                 if (age is not None and age > _stuck_after_minutes()
                         and not entry.get("alerted")):
-                    text = (f"Opencode session stuck on friday-persona#{number}: "
+                    text = (f"Opencode session stuck on friday-os#{number}: "
                             f"session {entry['session']} started "
                             f"{int(age)} min ago with no reply.")
                     notify(text)
@@ -817,7 +817,7 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                        "Opencode bridge: automatic retries stopped after repeated withheld "
                        "replies. This needs the owner or Muse to edit the issue body, "
                        f"then a human comment here re-arms it.\n{MARKER}")
-                    lines.append(f"Opencode stopped auto-retrying friday-persona#{number} "
+                    lines.append(f"Opencode stopped auto-retrying friday-os#{number} "
                                  "after repeated withheld replies")
                     if persist:
                         save_state(state)
