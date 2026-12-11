@@ -11,7 +11,8 @@
 # exactly as in the hermes-dots workflow this copies.
 # Variable: DEFAULT_GATEWAY_URL (pre-filled address on the pairing screen).
 #
-# Runs daily at 06:00 SGT, plus manual dispatch. The schedule was added
+# Runs daily at 06:00 SGT, plus manual dispatch, and releases only when
+# Android inputs (app/, Gradle files, persona-media.version) changed. The schedule was added
 # only after it was removed from the hermes-dots workflow (hermes-dots
 # #104), so the two can never both be live at once. A manual dispatch
 # with `force: true` publishes even with no new commits since the last
@@ -54,8 +55,9 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+          FORCE: ${{ inputs.force }}
         run: |
-          if [ "${{ inputs.force }}" = "true" ]; then
+          if [ "$FORCE" = "true" ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
             echo "Forced run: releasing even with no new commits."
             exit 0
@@ -71,14 +73,14 @@ jobs:
             echo "No previous release found: releasing."
             exit 0
           fi
-          tag_commit=$(git rev-list -n 1 "$last")
-          head_commit=$(git rev-parse HEAD)
-          if [ "$tag_commit" = "$head_commit" ]; then
+          # Only the app inputs count: a desktop/ or web/ change ships in
+          # the Windows release (hermes-dots-desktop.yml), never in an APK.
+          if git diff --quiet "$last" HEAD -- app gradle gradle.properties build.gradle.kts settings.gradle.kts gradlew persona-media.version; then
             echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "No new commits since $last ($tag_commit): skipping."
+            echo "Skipping: no app change since $last."
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
-            echo "New commits since $last: releasing."
+            echo "Releasing: app changed since $last."
           fi
 
       - name: Head commit

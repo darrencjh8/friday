@@ -88,6 +88,16 @@ class TestDesktopVersion(unittest.TestCase):
         script = "".join(s.get("run", "") for s in workflow["jobs"]["release"]["steps"])
         self.assertIn("--latest=false", script)
 
+    def test_release_notes_list_changes_since_the_last_desktop_release(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        script = "".join(s.get("run", "") for s in workflow["jobs"]["release"]["steps"])
+        self.assertIn("--generate-notes", script)
+        self.assertIn('--notes-start-tag "$LAST"', script)
+        self.assertEqual(run_check(["desktop-v0.1.3", "v0.2.0.9"])["last"], "desktop-v0.1.3")
+
+    def test_schedule_releases_on_persona_media_bump(self):
+        self.assertEqual(run_check(["desktop-v0.1.3"], change="persona-media.version")["release"], "true")
+
 
 if __name__ == "__main__":
     unittest.main()
