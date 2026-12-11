@@ -11,9 +11,10 @@ report every commit; otherwise only commits from the last 2 days), and
 PII_SCAN_ALLOWLIST (default: scripts/pii-scan-allowlist.json).
 Exit: 0 scan handled, 1 failed.
 
-The email body lists findings only. Candidates JEV never judged (its per-run
-cap) go whole into an attached unchecked-candidates.txt behind a count line,
-and card-shaped numbers failing the card checksum are counted, not listed.
+The email body lists findings only. Candidates that JEV never judged (its
+per-run cap) go whole into an attached unchecked-candidates.txt behind a count
+line, and card-shaped numbers failing the card checksum are counted, not
+listed.
 """
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ SCANNER_TEST_FILES = {
     "modules/tests/test_issue_494_person_name_gate.py",
     "modules/tests/test_pii_scan_email_noise.py",
 }
-# Candidates JEV never judged because the per-run cap was reached. They go in
+# Candidates that JEV never judged because the per-run cap was reached go in
 # an attachment behind one count line, so the body lists only findings.
 OVERFLOW_NAME = "PII unscanned overflow"
 OVERFLOW_ATTACHMENT = "unchecked-candidates.txt"
