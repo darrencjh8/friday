@@ -6,7 +6,8 @@
 # Releases are tagged desktop-vX.Y.Z and never marked "latest": the Android
 # updater reads /releases/latest, which must stay an APK release.
 #
-# Runs daily at 06:30 SGT and releases only when desktop/ or web/ changed
+# Runs daily at 06:30 SGT and releases only when desktop/, web/ or
+# persona-media.version changed
 # since the last desktop release. Manual dispatch builds any `ref`;
 # `release: true` also publishes it. A pull request touching this file
 # builds main without publishing.
@@ -53,6 +54,7 @@ jobs:
       sha: ${{ steps.check.outputs.sha }}
       release: ${{ steps.check.outputs.release }}
       version: ${{ steps.check.outputs.version }}
+      last: ${{ steps.check.outputs.last }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -80,14 +82,15 @@ jobs:
             version="${v%.*}.$(( ${v##*.} + 1 ))"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "last=$last" >> "$GITHUB_OUTPUT"
           release=false
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$RELEASE_INPUT" = "true" ]; then
             release=true
           elif [ "$EVENT" = "schedule" ]; then
-            if [ -z "$last" ] || ! git diff --quiet "$last" HEAD -- desktop web; then
+            if [ -z "$last" ] || ! git diff --quiet "$last" HEAD -- desktop web persona-media.version; then
               release=true
             else
-              echo "No desktop/ or web/ change since $last: skipping."
+              echo "No desktop/, web/ or persona-media change since $last: skipping."
             fi
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
@@ -244,8 +247,14 @@ jobs:
           GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
           VERSION: ${{ needs.check.outputs.version }}
           SHA: ${{ needs.check.outputs.sha }}
+          LAST: ${{ needs.check.outputs.last }}
         run: |
+          # The changelog covers changes since the last desktop release,
+          # never the interleaved Android tags.
+          start=()
+          [ -n "$LAST" ] && start=(--notes-start-tag "$LAST")
           gh release create "desktop-v$VERSION" dist/* \
+            --generate-notes "${start[@]}" \
             --repo darrencjh8/hermes-dots \
             --target "$SHA" \
             --latest=false \
