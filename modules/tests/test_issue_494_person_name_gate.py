@@ -32,7 +32,7 @@ spec = importlib.util.spec_from_file_location(
 scan = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scan)
 
-REALISH = "Mari " + "Loan"
+REALISH = "Orla Vance"  # made-up person-shaped name
 REALISH_LINE = f"new loan account ({REALISH}) silently inflated the balance jevfplow"
 UNCERTAIN_LINE = f"new loan account ({REALISH}) silently inflated the balance"
 FIXTURE_LINE = f"expect pending_accounts to equal [{REALISH}] jevfp"
