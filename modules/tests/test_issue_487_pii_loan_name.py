@@ -7,8 +7,12 @@ not be allowlisted: suppression would hide a real leak), and adds the two
 exact synthetic-fixture tuples from commit c0b5811 to
 scripts/pii-scan-allowlist.json so collect() stops reporting them.
 
-Neither flagged value is written literally in this file: the real name is
-assembled from parts, and the fixture tuples are read out of the allowlist.
+Neither flagged value is in this file, even split into parts: this repository
+is public, so a value rebuilt from parts is still a leak. The scrub check reads
+the real values from the git-ignored local pattern file
+(scripts/.pii-patterns.local.json, see scripts/pii_patterns.py) and is skipped
+where that file is absent, as in CI. The fixture tuples are read out of the
+allowlist.
 
 Run: python3 modules/tests/test_issue_487_pii_loan_name.py
 """
@@ -28,11 +32,10 @@ spec = importlib.util.spec_from_file_location(
 alert = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(alert)
 
-REAL_NAME = "Mari " + "Loan"
-REAL_NAME_SPLIT = "Mari" + "\\nLoan"
-# Old balance tokens, assembled from parts; matched with digit boundaries so
-# unrelated digit runs containing these digits as a substring do not trip.
-OLD_BALANCE_TOKENS = ["44" + ",400", "444" + "0000", "444" + "00"]
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import pii_patterns  # noqa: E402
+TEXT_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".json", ".yaml", ".yml",
+            ".md", ".txt", ".sh", ".toml", ".html", ""}
 FIXTURE_COMMIT = "c0b5811ae37df70761c25bebf8f2b74dc04f4e87"
 FIXTURE_FILES = {
     "modules/tests/test_jev_pii_eval.py",
@@ -57,14 +60,37 @@ def _finding(entry):
     })
 
 
-def _tracked_files_with_real_name():
+def _local_forbidden():
+    """Real values from the git-ignored local pattern file, or None if absent.
+    Add the #482 loan-account name and its old balance there to cover them."""
+    try:
+        values = pii_patterns.load()["forbidden"]
+    except pii_patterns.PatternsMissing:
+        return None
+    # Single words and very short numbers match too much unrelated text.
+    return [v for v in values
+            if pii_patterns.bucket(v) in ("name", "digits", "email")
+            or (pii_patterns.bucket(v) == "short" and len(v) >= 5)]
+
+
+def _value_patterns(value):
+    if value.isdigit():
+        return [r"(?<![0-9])" + re.escape(value) + r"(?![0-9])"]
+    words = value.split()
+    pats = [re.escape(value)]
+    if len(words) > 1:
+        pats.append(r"(?:\\n|\s)+".join(re.escape(w) for w in words))
+    return pats
+
+
+def _tracked_files_with(values):
     files = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True,
                            capture_output=True, text=True).stdout.split()
-    patterns = [re.escape(REAL_NAME), re.escape(REAL_NAME_SPLIT)] + [
-        r"(?<![0-9])" + re.escape(t) + r"(?![0-9])"
-        for t in OLD_BALANCE_TOKENS]
+    patterns = [p for v in values for p in _value_patterns(v)]
     hits = []
     for path in files:
+        if os.path.splitext(path)[1] not in TEXT_EXT:
+            continue
         try:
             with open(os.path.join(ROOT, path), encoding="utf-8",
                       errors="ignore") as handle:
@@ -77,15 +103,20 @@ def _tracked_files_with_real_name():
 
 
 class TestIssue487(unittest.TestCase):
+    def test_real_values_scrubbed_and_not_allowlisted(self):
+        forbidden = _local_forbidden()
+        if forbidden is None:
+            self.skipTest("local pattern file absent; real values are never "
+                          "committed, so this check runs only where it exists")
+        hits = _tracked_files_with(forbidden)
+        self.assertEqual(hits, [], "real value still in tracked files: "
+                         + ", ".join(hits))
+        self.assertFalse(any(e["value"] in forbidden for e in _entries()),
+                         "a real value must not be allowlisted")
+
     def test_pii_loan_name_scrubbed_and_fixture_allowlisted(self):
         failures = []
-        hits = _tracked_files_with_real_name()
-        if hits:
-            failures.append(
-                "real account name still in tracked files: " + ", ".join(hits))
         entries = _entries()
-        if any(e["value"] == REAL_NAME for e in entries):
-            failures.append("real account name must not be allowlisted")
         fixture = [e for e in entries
                    if e["commit"] == FIXTURE_COMMIT
                    and e["file"] in FIXTURE_FILES

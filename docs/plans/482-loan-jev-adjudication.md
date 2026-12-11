@@ -15,7 +15,7 @@ account IDs hardcoded in the private wiki page
 `entities/accounts/portfolio-sync-targets.md` (`loans_primary.actual_account_ids`,
 validated non-empty by `src/sync-targets.js`). A new loan account (added
 2026-12-09) was missing from the human loan list in
-`entities/accounts/loans-debts.md`, so the PP Loan balance inflated by ~S$40k:
+`entities/accounts/loans-debts.md`, so the summed loan balance was off by that account's balance:
 the debt exists in Actual but never entered the sum. Every future loan account
 has the same failure mode until a human edits the wiki JSON.
 
