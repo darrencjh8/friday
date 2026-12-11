@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -1179,6 +1180,66 @@ class NewRoutesTests(unittest.TestCase):
         self.use_config({"budgets": []})
         status, _ = self.post("/api/networth", {"annual_contribution": 1})
         self.assertEqual(status, 405)
+
+    def test_post_error_paths_drain_body_looped(self):
+        # Regression (#497): error returns before the body is read must
+        # drain it, or closing the socket with unread data sends RST
+        # and the client intermittently loses the response. Looping
+        # with a body makes the race likely if draining regresses.
+        self.use_config({"budgets": []})
+        # Peer-stage body is already buffered server-side: oversize the
+        # 8 KiB rfile buffer so unread bytes sit in the kernel at close.
+        body = json.dumps({"x": "y" * 12000}).encode()
+        cases = [
+            ("/api/networth", "test-token", 405),
+            ("/api/forecast", None, 401),
+            ("/api/forecast", "wrong", 403),
+        ]
+        for path, token, expected in cases:
+            for _ in range(25):
+                status, _ = self.post(path, token=token, raw=body)
+                self.assertEqual(status, expected, path)
+        # Body read, then parse blows past ValueError (RecursionError):
+        # the 500 path must not re-drain the consumed stream (it would
+        # block waiting for bytes the client will never send).
+        status, _ = self.post("/api/forecast", raw=b"[" * 16000)
+        self.assertEqual(status, 500)
+        self.m.EDIT_TOKEN = ""
+        for _ in range(25):
+            status, _ = self.post("/api/forecast", token="test-token",
+                                  raw=body)
+            self.assertEqual(status, 403)
+        # Forbidden-client 403 is the remaining pre-auth drain site.
+        self.m.EDIT_TOKEN = "test-token"
+        allowed = self.m.client_allowed
+        self.m.client_allowed = lambda *a, **kw: False
+        try:
+            for _ in range(10):
+                status, _ = self.post("/api/forecast", raw=body)
+                self.assertEqual(status, 403)
+        finally:
+            self.m.client_allowed = allowed
+
+    def test_post_error_path_stalled_body_does_not_hang(self):
+        # Drain is deadline-bounded: a client that sends headers with a
+        # large Content-Length but no body must still get the error
+        # response promptly, not pin the handler.
+        self.use_config({"budgets": []})
+        with socket.create_connection(
+                ("127.0.0.1", self.server.server_port), timeout=10) as s:
+            s.sendall(b"POST /api/networth HTTP/1.1\r\nHost: x\r\n"
+                      b"Content-Length: 16384\r\n"
+                      b"Content-Type: application/json\r\n"
+                      b"Connection: close\r\n\r\n")
+            start = time.monotonic()
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = s.recv(4096)
+                self.assertTrue(chunk, "connection closed without response")
+                data += chunk
+            elapsed = time.monotonic() - start
+        self.assertIn(b" 405 ", data.split(b"\r\n", 1)[0])
+        self.assertLess(elapsed, 8)
 
     def test_post_forecast_round_trip(self):
         path = self.use_config(

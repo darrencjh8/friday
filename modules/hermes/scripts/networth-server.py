@@ -3311,6 +3311,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _json(self, obj, status=200):
         self._send(json.dumps(obj), "application/json", status)
 
+    def _drain_body(self):
+        # Discard up to MAX_BODY bytes of request body before an error
+        # response and close. Closing a socket with unread receive data
+        # sends RST, which can destroy the response before the client
+        # reads it (#497). ponytail: bounded by bytes and by a 2s total
+        # deadline — a larger body still closes with unread data, and
+        # a client that never sends its body must not pin the handler.
+        # Marks the body consumed so the exception path never re-drains
+        # an already-read stream (which would block forever).
+        self._body_consumed = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        remaining = min(length, MAX_BODY)
+        if remaining <= 0:
+            return
+        deadline = time.monotonic() + 2.0
+        prev_timeout = self.connection.gettimeout()
+        try:
+            while remaining > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.connection.settimeout(left)
+                # read1: at most one raw recv per call, so the deadline
+                # is re-checked per chunk. read(n) would loop internally
+                # and a trickling client re-arms the per-recv timeout,
+                # bypassing the deadline indefinitely.
+                chunk = self.rfile.read1(min(remaining, 8192))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                self.connection.settimeout(prev_timeout)
+            except OSError:
+                pass
+
     def _shell(self):
         body = _web_file("index.html")
         if body is None:
@@ -3423,15 +3464,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        self._body_consumed = False
         try:
-            # Error returns below never read the request body, so the
-            # connection must close — otherwise the unread body would be
-            # parsed as the next request line on this keep-alive
-            # connection. Restored once auth passes and the body is read.
+            # Error returns below drain (up to MAX_BODY) then close —
+            # an unread body would be parsed as the next request line
+            # on this keep-alive connection, and closing with unread
+            # data sends RST that can destroy the response (#497).
+            # Keep-alive is restored once auth passes and body is read.
             keep_alive = self.close_connection
             self.close_connection = True
             if not client_allowed(self.client_address[0], ALLOWED_CLIENTS,
                                   default_gateway()):
+                self._drain_body()
                 self._send("forbidden", "text/plain", 403)
                 return
             u = urllib.parse.urlparse(self.path)
@@ -3440,19 +3484,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.startswith("/networth"):
                 path = path[len("/networth"):] or "/"
             if path not in ("/api/forecast", "/api/settings"):
+                self._drain_body()
                 self._send("method not allowed", "text/plain", 405)
                 return
             # Auth before the body is read; fail closed when unset.
             if not editing_enabled():
+                self._drain_body()
                 self._json({"error": "editing disabled"}, 403)
                 return
             header = self.headers.get("Authorization", "")
             if not header.startswith("Bearer "):
+                self._drain_body()
                 self._json({"error": "token required"}, 401)
                 return
             token = header[len("Bearer "):]
             if not edit_key_ok(token):
                 sys.stderr.write("networth 403 /api/forecast: bad token\n")
+                self._drain_body()
                 self._json({"error": "wrong token"}, 403)
                 return
             self.close_connection = keep_alive
@@ -3464,10 +3512,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if length < 0 or length > MAX_BODY:
                 self.close_connection = True
+                self._drain_body()
                 self._json({"error": "body too large"}, 413)
                 return
+            raw = self.rfile.read(length)
+            # Consumed the moment the read returns: a parse failure
+            # (incl. RecursionError, not ValueError) must not make the
+            # exception path drain an already-read stream (#521 review).
+            self._body_consumed = True
             try:
-                payload = json.loads(self.rfile.read(length))
+                payload = json.loads(raw)
             except ValueError:
                 self._json({"error": "malformed JSON"}, 400)
                 return
@@ -3522,6 +3576,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001 - never crash the server
             traceback.print_exc()
             try:
+                if not getattr(self, "_body_consumed", True):
+                    self.close_connection = True
+                    self._drain_body()
                 self._json({"error": str(e)}, 500)
             except Exception:
                 pass
