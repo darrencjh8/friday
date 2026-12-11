@@ -704,9 +704,21 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
     # A ready issue with a mapping is stale (sends finish by moving off
     # ready): drop the mapping without reposting and let the sends loop
     # start a fresh session with the current body in this same run.
+    # A mapping whose issue is no longer open leaked (closed elsewhere):
+    # sweep it and its follow-up tracking without reposting. Skipped when
+    # state was unreadable, and when the open list hit its limit of 50 and
+    # may merely have truncated the issue off the page.
     handled = set()
     for number, entry in sorted(((k, v) for k, v in state.items() if str(k).isdigit()),
                                 key=lambda kv: int(kv[0])):
+        if int(number) not in issues:
+            if state_readable and len(issues) < 50:
+                del state[number]
+                _tracking_drop(state, int(number))
+                handled.add(int(number))
+                if persist:
+                    save_state(state)
+            continue
         if number.isdigit() and int(number) in issues:
             if "status:ready" in issues[int(number)]["labels"]:
                 del state[number]

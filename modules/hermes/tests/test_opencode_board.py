@@ -152,6 +152,28 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("status:done", gh.made("edit")[0])
         self.assertEqual(len(gh.made("close")), 1)
 
+    def test_closed_issue_mapping_is_swept_without_reposting(self):
+        # Issue closed elsewhere (not in the open list): the mapping leaked
+        # on every run. Sweep it and its follow-up tracking, post nothing.
+        gh = FakeGh([])
+        sessions = FakeSessions({"ses_1": ("fixed it, tests green", True)})
+        state = {"7": "ses_1", "_followup": {"7": {"seen": 1}}}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
+        self.assertEqual(state, {})
+        self.assertEqual(gh.made("comment"), [])
+        self.assertEqual(gh.made("close"), [])
+        self.assertEqual(gh.made("edit"), [])
+
+    def test_closed_sweep_skipped_when_open_list_truncated(self):
+        # A full page (limit 50) may hide a still-open issue: keep its mapping.
+        gh = FakeGh([issue(n) for n in range(100, 150)])
+        sessions = FakeSessions({"ses_1": ("fixed it", True)})
+        state = {"7": "ses_1"}
+        with redirect_stdout(io.StringIO()):
+            board.main(run=gh, sessions=sessions, state=state, mint=lambda: None)
+        self.assertIn("7", state)
+
     def test_reply_keeps_evidence_above_the_reply_marker(self):
         # Opencode writes the evidence first and the short REPLY: summary last.
         # Relaying only the text after the marker dropped the evidence the
