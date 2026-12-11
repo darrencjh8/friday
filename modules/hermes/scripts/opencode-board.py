@@ -715,7 +715,6 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
             if state_readable and len(issues) < 50:
                 del state[number]
                 _tracking_drop(state, int(number))
-                handled.add(int(number))
                 if persist:
                     save_state(state)
             continue
@@ -765,6 +764,20 @@ def main(run=subprocess.run, sessions=None, state=None, fetch=None, mint=mint_bo
                     state[number] = entry
                     if persist:
                         save_state(state)
+
+    # Tracking-only follow-up state has no mapping to visit above (withheld
+    # delivery deleted it), so sweep closed issues' tracking here too, under
+    # the same guards as the mapping sweep.
+    if state_readable and len(issues) < 50:
+        tracked = state.get(FOLLOWUP_KEY)
+        if isinstance(tracked, dict):
+            swept = False
+            for key in list(tracked):
+                if str(key).isdigit() and int(key) not in issues:
+                    _tracking_drop(state, int(key))
+                    swept = True
+            if swept and persist:
+                save_state(state)
 
     # Re-pick follow-ups first: an in-progress issue with no live mapping and
     # new follow-up activity (withheld notice, or a marker-free AGENTS
