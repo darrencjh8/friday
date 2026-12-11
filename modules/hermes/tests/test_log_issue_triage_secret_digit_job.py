@@ -23,7 +23,7 @@ class SecretDigitJobTest(unittest.TestCase):
 
     def _publish(self, finding):
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        url = "https://github.com/darrencjh8/friday-persona/issues/1000"
+        url = "https://github.com/darrencjh8/friday-os/issues/1000"
         captured = {}
 
         def fake_run(args, **kwargs):

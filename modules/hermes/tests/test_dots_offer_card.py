@@ -54,7 +54,7 @@ class OfferCardTap(unittest.TestCase):
     def test_buy_goes_to_the_agent(self):
         adapter = tap("muse_12", None)
         adapter.gateway_runner._hm_pre_gateway_dispatch_hook.assert_not_awaited()
-        self.assertIn("friday-persona#12 is approved", adapter.handle_message.await_args.args[0].text)
+        self.assertIn("friday-os#12 is approved", adapter.handle_message.await_args.args[0].text)
 
 
 if __name__ == "__main__":
