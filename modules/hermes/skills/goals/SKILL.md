@@ -33,7 +33,7 @@ log: dated one-line notes of decisions and progress, newest first, at most 5
 
 ## Notify preferences
 
-What the user wants to hear about lives on the wiki page `concepts/notify-preferences.md`, one short plain bullet per rule under `## Rules` ("no dividend pings", "flag any trade over 5k", "quiet before 9am"), each ending with who said it and the date. `proactive-tick` passes that section to every run and follows it. Do not write to the wiki from chat. After he confirms a preference change, raise a `darrencjh8/friday-persona` issue labelled `agent:hermes` and `status:ready` naming that page and rule, with the source, what was checked live, and when. Show him the proposed rule and report the board request; only the board listener may write it and its `log.md` line. The old Mnemosyne slot (category `notify`, name `preferences`) is only a fallback for when the page has no rules; do not write to it.
+What the user wants to hear about lives on the wiki page `concepts/notify-preferences.md`, one short plain bullet per rule under `## Rules` ("no dividend pings", "flag any trade over 5k", "quiet before 9am"), each ending with who said it and the date. `proactive-tick` passes that section to every run and follows it. Do not write to the wiki from chat. After he confirms a preference change, raise a `darrencjh8/friday-os` issue labelled `agent:hermes` and `status:ready` naming that page and rule, with the source, what was checked live, and when. Show him the proposed rule and report the board request; only the board listener may write it and its `log.md` line. The old Mnemosyne slot (category `notify`, name `preferences`) is only a fallback for when the page has no rules; do not write to it.
 
 ## Approval
 

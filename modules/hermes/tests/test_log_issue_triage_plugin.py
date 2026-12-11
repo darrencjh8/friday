@@ -81,7 +81,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "GH_CONFIG_DIR": "/drifted", "TRIAGE_KEEP": "1"}
         with patch.dict(os.environ, env), patch.object(triage.subprocess, "run", return_value=completed) as run:
-            result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-persona"])
+            result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-os"])
             triage._run(["docker", "ps"])
         self.assertTrue(result["ok"])
         gh_env = run.call_args_list[0].kwargs["env"]
@@ -273,7 +273,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             "observed_at": "2026-10-09T00:00:00+00:00", "schedule": {"kind": "cron", "expr": "0 * * * *"},
         }
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        url = "https://github.com/darrencjh8/friday-persona/issues/913"
+        url = "https://github.com/darrencjh8/friday-os/issues/913"
         captured = {}
         def fake_run(args, **kwargs):
             if args[:3] == ["gh", "issue", "list"]:
@@ -292,7 +292,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
         self.assertEqual(result["status"], "verified")
         self.assertIn(finding["finding_id"], captured["body"])
-        self.assertEqual(captured["create"][4], "darrencjh8/friday-persona")
+        self.assertEqual(captured["create"][4], "darrencjh8/friday-os")
         self.assertEqual(captured["create"][-4:], ["--label", "agent:friday", "--label", "status:ready"])
 
         snapshot = {"component": "hermes", "collection_errors": ["docker log failure"], "truncated": True}
@@ -313,7 +313,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             "schedule": {"kind": "cron", "expr": "0 4 * * 1", "display": "every monday 4am"},
         }
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        url = "https://github.com/darrencjh8/friday-persona/issues/914"
+        url = "https://github.com/darrencjh8/friday-os/issues/914"
         captured = {}
 
         def fake_run(args, **kwargs):
@@ -556,7 +556,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             "command": "python -m unittest -v tests.test_regression", "stdout": "test_bug (...) ... FAIL\nRan 1 test in 0.01s\nFAILED (failures=1)",
             "public_stdout": "FAIL: test_bug (tests.test_regression.TestCase.test_bug)\nRan 1 test in 0.01s\nFAILED (failures=1)",
         }
-        url = "https://github.com/darrencjh8/friday-persona/issues/812"
+        url = "https://github.com/darrencjh8/friday-os/issues/812"
         issue_body = (
             "Sanitized evidence\n\nReproduction evidence ID: `proof` (revision `" + "a" * 40
             + "`, image `sha256:" + "b" * 64 + "`).\n\n"
@@ -578,11 +578,11 @@ class LogIssueTriagePluginTest(unittest.TestCase):
                 "title": "Defect", "body": "Sanitized evidence",
             })
         self.assertEqual(result, {
-            "status": "verified", "repository": "darrencjh8/friday-persona",
+            "status": "verified", "repository": "darrencjh8/friday-os",
             "number": 812, "url": url,
         })
         create = run.call_args_list[2].args[0]
-        self.assertEqual(create[:5], ["gh", "issue", "create", "--repo", "darrencjh8/friday-persona"])
+        self.assertEqual(create[:5], ["gh", "issue", "create", "--repo", "darrencjh8/friday-os"])
         self.assertEqual(create[-4:], ["--label", "agent:friday", "--label", "status:ready"])
         self.assertEqual(run.call_args_list[3].args[0][:3], ["gh", "issue", "view"])
 
@@ -639,7 +639,7 @@ class ActualApiCoverageTest(unittest.TestCase):
         self.assertRegex(collect, r"ALLOWED_COMPONENTS = \{[^}]*\"actual-api\"")
         seed = (PLUGIN_PATH.parents[2] / "50-seed-defaults").read_text(encoding="utf-8")
         self.assertIn("expense-tracker/portfolio-tracker/actual-api code is `darrencjh8/friday`", seed)
-        self.assertIn("File every issue in the private `darrencjh8/friday-persona`", seed)
+        self.assertIn("File every issue in the private `darrencjh8/friday-os`", seed)
 
 
 if __name__ == "__main__":

@@ -223,16 +223,16 @@ _HIDDEN_TOOLS = frozenset({"clarify"})
 # learning-commands plugin to answer before the model sees them; a portfolio-tracker loan offer
 # ("Tap /loan_<id> or /notloan_<id>", #482) takes the same route. A Muse purchase request from the
 # muse-requests cron ("Tap /buy_<n> or /skip_<n>") tells the agent, as the owner, to buy or refuse
-# issue <n> in friday-persona. The card id carries the kind and id, so a tap still works after a
+# issue <n> in friday-os. The card id carries the kind and id, so a tap still works after a
 # gateway restart.
 _OFFER_RE = re.compile(r" ?Tap /(remember|buy|loan)_([a-z0-9]{1,16}) or /(?:forget|skip|notloan)_\2\.?")
 _OFFERS = {  # verb -> card prefix, title, Approve label, Refuse label, Approve text, Refuse text
     "remember": ("learn_", "Remember this mapping?", "Remember", "Forget", "/remember_{}", "/forget_{}"),
     "loan": ("loan_", "Is this a loan account?", "Loan", "Not a loan", "/loan_{}", "/notloan_{}"),
     "buy": ("muse_", "Muse asks Friday to buy", "Buy", "Refuse",
-            "Muse's purchase request darrencjh8/friday-persona#{} is approved. Buy it with the shopping skill "
+            "Muse's purchase request darrencjh8/friday-os#{} is approved. Buy it with the shopping skill "
             "(Requests from Muse).",
-            "Muse's purchase request darrencjh8/friday-persona#{} is refused. Comment that the owner refused "
+            "Muse's purchase request darrencjh8/friday-os#{} is refused. Comment that the owner refused "
             "it and close the issue; buy nothing."),
 }
 _OFFER_KIND = {prefix: verb for verb, (prefix, *_rest) in _OFFERS.items()}

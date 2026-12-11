@@ -114,7 +114,7 @@ class OpencodeBoardTest(unittest.TestCase):
         gh, sessions = FakeGh([issue(7, title="Fix  test")]), FakeSessions()
         self.assertEqual(run(gh, sessions), "")
         repo, task = sessions.started[0]
-        self.assertEqual(repo, "friday")
+        self.assertEqual(repo, "friday-os")
         self.assertIn("Fix test", task)
         self.assertIn("<!-- agent:opencode -->", task)
         self.assertIn("hermes-wiki", task)
@@ -134,7 +134,7 @@ class OpencodeBoardTest(unittest.TestCase):
         gh = FakeGh([issue(7, body="Do it.\nrepo: /etc/passwd")])
         sessions = FakeSessions()
         run(gh, sessions)
-        self.assertEqual(sessions.started[0][0], "friday")
+        self.assertEqual(sessions.started[0][0], "friday-os")
 
     def test_issue_from_outside_the_board_is_not_started(self):
         gh, sessions = FakeGh([issue(8, author="stranger")]), FakeSessions()
@@ -212,7 +212,7 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("withheld", body)
         self.assertNotIn("8123", body)
         self.assertEqual(gh.made("close"), [])
-        self.assertIn("friday-persona#7", out)
+        self.assertIn("friday-os#7", out)
 
     def test_done_reply_clears_mapping(self):
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
@@ -238,7 +238,7 @@ class OpencodeBoardTest(unittest.TestCase):
         edit = gh.made("edit")[0]
         self.assertIn("needs-darren", edit)
         self.assertIn("status:in-review", edit)
-        self.assertIn("friday-persona#7", out.getvalue())
+        self.assertIn("friday-os#7", out.getvalue())
 
     def test_session_task_routes_code_changes_to_dev_loop(self):
         task = board.session_task({"number": 7, "title": "Fix it", "body": "Do it."}, {})
@@ -389,7 +389,7 @@ class OpencodeBoardTest(unittest.TestCase):
         self.assertIn("empty", body)
         self.assertEqual(gh.made("close"), [])
         self.assertEqual([e for e in gh.made("edit") if "status:done" in e], [])
-        self.assertIn("friday-persona#7", out.getvalue())
+        self.assertIn("friday-os#7", out.getvalue())
 
     def test_whitespace_only_reply_stays_open(self):
         gh = FakeGh([issue(7, labels=("agent:opencode", "status:in-progress"))])
@@ -426,10 +426,10 @@ class OpencodeBoardTest(unittest.TestCase):
         # would fail this match, so a leak cannot slip through a substring
         # check.
         self.assertRegex(notified[0],
-                         r"^Opencode session stuck on friday-persona#7: "
+                         r"^Opencode session stuck on friday-os#7: "
                          r"session ses_1 started \d+ min ago with no reply\.$")
         self.assertTrue(state["7"]["alerted"])
-        self.assertIn("friday-persona#7", out.getvalue())
+        self.assertIn("friday-os#7", out.getvalue())
         self.assertEqual(gh.made("comment"), [])
         self.assertEqual(gh.made("close"), [])
 

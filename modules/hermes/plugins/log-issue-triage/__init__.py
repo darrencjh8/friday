@@ -29,7 +29,7 @@ _COMPONENT_REPOS = {
 _COMPONENTS = tuple(_COMPONENT_REPOS)
 # Hermes only raises issues. They go to the private board repo for Muse to pick
 # up (friday-persona#4); code is still fetched from _COMPONENT_REPOS.
-_ISSUE_REPO = os.environ.get("TRIAGE_ISSUE_REPO") or "darrencjh8/friday-persona"
+_ISSUE_REPO = os.environ.get("TRIAGE_ISSUE_REPO") or "darrencjh8/friday-os"
 _ISSUE_LABELS = ["--label", "agent:friday", "--label", "status:ready"]
 _SNAPSHOT_ROOT = Path("/opt/data/log-issue-triage/snapshots")
 _STATE_ROOT = Path("/opt/data/log-issue-triage/state")

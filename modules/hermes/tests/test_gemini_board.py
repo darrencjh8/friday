@@ -66,7 +66,7 @@ class GeminiBoardTest(unittest.TestCase):
         self.assertEqual(title, "#49 Board test")
         self.assertTrue(notes.startswith("Do it."))
         self.assertIn("REPLY:", notes)
-        self.assertIn("https://github.com/darrencjh8/friday-persona/issues/49", notes)
+        self.assertIn("https://github.com/darrencjh8/friday-os/issues/49", notes)
         edit = gh.made("edit")[0]
         self.assertIn("status:in-progress", edit)
         self.assertEqual(edit[edit.index("--remove-label") + 1], "status:ready")
@@ -76,7 +76,7 @@ class GeminiBoardTest(unittest.TestCase):
         gh = FakeGh([])
         run(gh, FakeTasks())
         argv = gh.made("list")[0]
-        self.assertEqual(argv[argv.index("--repo") + 1], "darrencjh8/friday-persona")
+        self.assertEqual(argv[argv.index("--repo") + 1], "darrencjh8/friday-os")
         self.assertEqual(argv[argv.index("--label") + 1], "agent:gemini")
         self.assertEqual(argv[argv.index("--state") + 1], "open")
 
@@ -116,7 +116,7 @@ class GeminiBoardTest(unittest.TestCase):
         tasks = FakeTasks([{"id": "t1", "title": "#49 Task", "status": "completed",
                             "notes": "BLOCKED: which list should I use?"}])
         out = run(gh, tasks)
-        self.assertEqual(out, "Gemini needs you on friday-persona#49: which list should I use?\n")
+        self.assertEqual(out, "Gemini needs you on friday-os#49: which list should I use?\n")
         edit = gh.made("edit")[0]
         self.assertIn("needs-darren", edit)
         self.assertIn("status:in-review", edit)

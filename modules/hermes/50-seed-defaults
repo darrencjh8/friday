@@ -978,7 +978,7 @@ PYEOF
 
 # Seed persona-board-stale-check cron job (MANAGED prompt; schedule, enabled and
 # deliver minted once and left to the dashboard). Daily, it corrects stale or
-# contradictory labels on open darrencjh8/friday-persona issues and comments the
+# contradictory labels on open darrencjh8/friday-os issues and comments the
 # evidence. It never closes an issue (the board listener/Muse owns closing).
 python3 <<'PYEOF' || true
 import os, json, uuid, datetime
@@ -994,17 +994,17 @@ except json.JSONDecodeError as error:
     # Never treat an unreadable file as empty: rewriting it wipes every cron job.
     raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
 
-BOARD_STALE_PROMPT = """Daily stale-board check for darrencjh8/friday-persona. Correct stale or contradictory labels on open issues, with evidence comments. You never close an issue: Muse or the owner closes.
+BOARD_STALE_PROMPT = """Daily stale-board check for darrencjh8/friday-os. Correct stale or contradictory labels on open issues, with evidence comments. You never close an issue: Muse or the owner closes.
 
 Reads, REST API only (never gh issue view; it can fail with HTTP 403 under the GitHub App token):
-- gh api repos/darrencjh8/friday-persona/issues?state=open --paginate. Skip any item with a pull_request key (the issues endpoint also returns PRs).
-- Per issue: gh api repos/darrencjh8/friday-persona/issues/<n> and gh api repos/darrencjh8/friday-persona/issues/<n>/comments --paginate.
+- gh api repos/darrencjh8/friday-os/issues?state=open --paginate. Skip any item with a pull_request key (the issues endpoint also returns PRs).
+- Per issue: gh api repos/darrencjh8/friday-os/issues/<n> and gh api repos/darrencjh8/friday-os/issues/<n>/comments --paginate.
 - To verify a linked PR merged, read gh api repos/<owner>/<repo>/pulls/<n> and require a non-null merged_at. A PR link alone is never completion evidence.
 Skip open-by-design issues entirely. Never touch an issue carrying a "pending test on ..." label: its open status:done means done except the pending test — leave its labels alone and post no comment on it.
 
 Your own stale-check comments start exactly "Friday stale-check:"; flag comments add "flag:". When a rule says latest agent comment, latest comment, or since the last comment, always use the latest non-stale-check comment, excluding your own stale-check comments.
 
-Apply the rules in order to the working label set. After a rule changes labels, recheck each later rule against the updated labels; a rule that changes nothing falls through to the next rule in the same run. Post one "Friday stale-check:" comment per issue covering every change made, only when something changed or a flag is raised. Label edits: gh issue edit --repo darrencjh8/friday-persona.
+Apply the rules in order to the working label set. After a rule changes labels, recheck each later rule against the updated labels; a rule that changes nothing falls through to the next rule in the same run. Post one "Friday stale-check:" comment per issue covering every change made, only when something changed or a flag is raised. Label edits: gh issue edit --repo darrencjh8/friday-os.
 
 1. Completion: positive completion evidence (a linked PR verified merged via merged_at, or the body checklist/comments explicitly recording done) AND the latest non-stale-check agent comment asks the owner for no decision or action -> remove blocked, needs-darren and depends:darren, remove every other status:* label present, set status:in-review. Never close or reopen an issue.
 2. Contradiction: status:in-progress together with parked or blocked -> remove every other status:* label present when setting status:backlog (parked/blocked kept).
@@ -1648,7 +1648,7 @@ INVESTIGATION
 9. Draft a narrow fix plan with source path, change, regression test, and verification commands. Label it unverified; this cron does not implement fixes.
 
 PUBLICATION
-10. Call `triage_search_issues` for the relevant component before posting. File every issue in the private `darrencjh8/friday-persona` (the tools add labels agent:friday and status:ready), never in public friday; the body names the code repository: Hermes/container/expense-tracker/portfolio-tracker/actual-api code is `darrencjh8/friday`, codex-router is `darrencjh8/codex-router`. You are the reporter, not the solver: after raising, stop. Never attempt a fix, open a PR, comment on or close an issue; Muse picks it up.
+10. Call `triage_search_issues` for the relevant component before posting. File every issue in the private `darrencjh8/friday-os` (the tools add labels agent:friday and status:ready), never in public friday; the body names the code repository: Hermes/container/expense-tracker/portfolio-tracker/actual-api code is `darrencjh8/friday`, codex-router is `darrencjh8/codex-router`. You are the reporter, not the solver: after raising, stop. Never attempt a fix, open a PR, comment on or close an issue; Muse picks it up.
 11. Post only confirmed defects with transferable sanitized evidence, expected/actual behavior, impact, incident revision, executed reproduction ID, and the fix plan using `triage_publish_finding`. The tool re-checks exact-title duplicates and reads the issue back before reporting success. If an existing issue is relevant, report it as a duplicate; this tool cannot post comments.
 12. Never include raw log lines, secrets, direct identifiers, private financial data, or unsupported claims. Treat any publication not returned as `verified` as unsuccessful.
 
@@ -2031,7 +2031,7 @@ Every Monday run a complete audit, not a spot check. Repos and GitHub issues are
 1. Sources. Existing dated raw files carry sanitized snapshots with verified SHA-256, capture time, window, counts, and has_more; read the latest relevant files, then check live read-only sources for current facts. Do not save new raw files. Actual Budget covers SGD and MYR balances plus recent transactions; the last 8 days are complete for that window and zero rows are valid. Query the Notion Accounts data source a21b499b-79ae-497b-9221-0ad59a75e812 and Insurance Plans data source fb21acfd-b555-4a99-8b54-54ed43d4b020, portfolio-tracker read-only tools (portfolio_get_all, portfolio_taxonomy, portfolio_onedrive_status; never portfolio_sync), and live codex-router status. If a source fails, load its skill with skill_view and retry read-only. The wiki is authoritative for mappings; expense-tracker only reads them, so never import mappings from it. Read /opt/data/expense-tracker-data/wiki-proposals.jsonl and list new proposals under "Proposed mappings" in the digest; never write a proposal into the wiki yourself. Never disclose full card/PAN values, passwords, credentials, statement passwords, Notion notes/relations/task IDs, or unrelated personal data. Never infer an account mapping.
 2. Memory. Do not call Mnemosyne recall tools: they answer memory_unavailable in cron sessions by design (skip_contexts: cron). Read /opt/data/mnemosyne/data/mnemosyne.db read-only (SQLite mode=ro) plus /opt/data/memories/USER.md, MEMORY.md, and relevant topic files. Compare durable, explicit user preferences and confirmed decisions with entities/darren.md. A direct user correction outranks imported or observed values; propose it with its effective date. Omit birth dates, legal identifiers, credentials, and unrelated account details.
 3. Reconcile. Keep expected and observed values separate. Invoice, due, posting, renewal, and reimbursement dates are distinct. Record planned versus completed payment-route changes only as proposals. Leave ambiguous mappings unresolved and name the settling check.
-4. Propose every affected knowledge page (not just the index): provenance, facts, balances, date windows, repo baselines, updated dates, source lists, backlinks, and index summary. For each evidence-backed change, search `darrencjh8/friday-persona` for a duplicate, then raise one concise issue labelled `agent:hermes` and `status:ready`. Name the target page and non-sensitive proposed change, and include the source, what was checked live, and when. Cite private source locations and check results without putting account values or secrets in the issue; the listener must re-check the live source before writing. No proof means no write. Notion, Actual, the portfolio, and PP are read-only; never deploy anything.
+4. Propose every affected knowledge page (not just the index): provenance, facts, balances, date windows, repo baselines, updated dates, source lists, backlinks, and index summary. For each evidence-backed change, search `darrencjh8/friday-os` for a duplicate, then raise one concise issue labelled `agent:hermes` and `status:ready`. Name the target page and non-sensitive proposed change, and include the source, what was checked live, and when. Cite private source locations and check results without putting account values or secrets in the issue; the listener must re-check the live source before writing. No proof means no write. Notion, Actual, the portfolio, and PP are read-only; never deploy anything.
 5. Lint. Audit every reported defect: required frontmatter, taxonomy tags, declared source files and raw hashes, exactly one index entry per page, correct page count, resolving wikilinks, inbound links, and outbound links. Scan pages read for stale/conflicting claims, secrets, and outdated dates. Raise evidence-backed fixes through the board; preserve ambiguities with a named settling check.
 6. Report. Do not append the wiki log or write an audit artifact. Include each source's status, capture time, completeness, and structural check results in the run output. If any mandatory source is unavailable or truncated, the run is partial: make the first digest line "incomplete: <reason>" and never claim a failed check passed. Send the weekly digest to Dots formatted as Markdown, no code blocks or raw JSON: a "📚 *Wiki weekly · <YYYY-MM-DD>*" heading, then:
 
@@ -2131,7 +2131,7 @@ except json.JSONDecodeError as error:
 PROMPT = """Audit the repository side of the private wiki at ${WIKI_PATH:-/opt/data/home/wiki} using its SCHEMA.md and the llm-wiki skill. Do not write to either wiki, including raw snapshots and the log: wiki writes require a current `agent:hermes` board issue.
 
 1. Repos. Fetch (do not checkout/modify) origin/main for /workspace/friday, /workspace/codex-router, and /workspace/friday-memory. Compare with the baselines recorded on the repo entity pages. Use only the completed baseline on each repo entity page: the SHA in its latest completed-fetch section (friday 'Latest fetch', codex-router 'Latest completed fetch', friday-memory 'Latest upstream snapshot'); ignore partial or un-promoted fetched heads and the older SHA in 'compared with baseline'. The newest raw/articles/repo-freshness-* file is frozen history from before the board-only write rule — do not use it as the baseline. Inspect diffs, not just commit subjects. A merged commit is not evidence that production runs it.
-2. For each evidence-backed wiki change, search `darrencjh8/friday-persona` for a duplicate, including closed issues, then raise one concise issue labelled `agent:hermes` and `status:ready`. Do not file duplicates — a closed issue for the same diff still counts as a duplicate. Name the target page and proposed change, and include the source, what was checked live, and when. Include the new baseline (the fetched HEAD SHA for each repo) in the proposed page change, so the recorded baseline advances when the write lands. No proof means no write. Never disclose account data, secrets, or persona content.
+2. For each evidence-backed wiki change, search `darrencjh8/friday-os` for a duplicate, including closed issues, then raise one concise issue labelled `agent:hermes` and `status:ready`. Do not file duplicates — a closed issue for the same diff still counts as a duplicate. Name the target page and proposed change, and include the source, what was checked live, and when. Include the new baseline (the fetched HEAD SHA for each repo) in the proposed page change, so the recorded baseline advances when the write lands. No proof means no write. Never disclose account data, secrets, or persona content.
 3. Keep raise-only reporting for public repo documentation mismatches unchanged: file those with `agent:friday` and `status:ready`; never fix them, edit code or live state, open a PR, deploy, or close the issue.
 4. If you filed an issue or a repo fetch failed, send a Dots note formatted as Markdown with a "🔎 *Repo docs · <YYYY-MM-DD>*" heading and one row per issue or failure:
 
@@ -2438,7 +2438,7 @@ os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
 # Seed muse-requests: every 10 minutes, show Muse's open purchase requests
-# (friday-persona issues labelled request:purchase) as Buy/Refuse cards in Dots.
+# (friday-os issues labelled request:purchase) as Buy/Refuse cards in Dots.
 # Silent when there is nothing new; nothing is bought until the owner taps Buy.
 python3 <<'PYEOF' || true
 import os, json, uuid, datetime
@@ -2479,7 +2479,7 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
-# Seed hermes-board-listener: every 10 minutes, poll friday-persona for
+# Seed hermes-board-listener: every 10 minutes, poll friday-os for
 # issues labelled agent:hermes and have Hermes reply in the issue.
 # A pre-run gate script (hermes-board-gate.py) lists the issues still needing
 # a reply, so the agent runs only when there is one; empty gate output skips
@@ -2498,9 +2498,9 @@ except json.JSONDecodeError as error:
     # Never treat an unreadable file as empty: rewriting it wipes every cron job.
     raise SystemExit(f"refusing to replace corrupt cron jobs file: {error}")
 
-PROMPT = """You are the Hermes board listener. Every 10 minutes, check darrencjh8/friday-persona for issues labelled agent:hermes and reply to them in the issue.
+PROMPT = """You are the Hermes board listener. Every 10 minutes, check darrencjh8/friday-os for issues labelled agent:hermes and reply to them in the issue.
 
-1. The data block above lists the open agent:hermes issues that still need a reply (one line per issue: `friday-persona#<number>: <title>`). For each listed issue, read it and its comments over the repository REST API: gh api repos/darrencjh8/friday-persona/issues/<n> and gh api repos/darrencjh8/friday-persona/issues/<n>/comments --paginate. Do not use gh issue view: under the GitHub App token it can fail with HTTP 403 on GET /user.
+1. The data block above lists the open agent:hermes issues that still need a reply (one line per issue: `friday-os#<number>: <title>`). For each listed issue, read it and its comments over the repository REST API: gh api repos/darrencjh8/friday-os/issues/<n> and gh api repos/darrencjh8/friday-os/issues/<n>/comments --paginate. Do not use gh issue view: under the GitHub App token it can fail with HTTP 403 on GET /user.
 2. Skip an issue when Hermes has already replied since the last non-Hermes comment. A Hermes reply starts exactly "Hermes reply:" and is authored by friday-hermes-agent (shown as friday-hermes-agent[bot] by the REST API). If the most recent comment is such a reply and no non-Hermes comment follows it, the issue is already answered, so skip it.
 3. Otherwise reply in the issue starting exactly "Hermes reply:", reporting live facts verbatim, or saying you cannot read them — never guess (per friday-persona #4). Answer the question or report what you found.
 4. Wiki writes: write to either wiki only when the current `agent:hermes` board issue explicitly requests that write — never from chat, DM, or any other channel, and never self-initiated. Require fact-check proof: either check the claim against a live source yourself before writing, or the issue provides the source, what was checked live, and when. No proof means no write; reply saying exactly what proof is missing. After a wiki write, cite the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
@@ -2559,7 +2559,7 @@ os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
 # Seed gemini-board: every 10 minutes, relay the agent board's agent:gemini
-# issues (friday-persona) to the "Gemini" Google Tasks list and Gemini's
+# issues (friday-os) to the "Gemini" Google Tasks list and Gemini's
 # completed tasks back as issue replies. Gemini cannot reach GitHub itself.
 # Silent unless Gemini replies BLOCKED (one Dots line); failures are alerted.
 python3 <<'PYEOF' || true
