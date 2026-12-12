@@ -14,6 +14,7 @@ sys.path.append("/opt/hermes")
 import aiohttp  # noqa: E402
 from aiohttp import web  # noqa: E402
 from plugins.platforms.dots.adapter import DotsAdapter, _GatewayRunner  # noqa: E402
+from plugins.platforms.dots.pair_relay import PairRelay  # noqa: E402
 
 LOGGER = "plugins.platforms.dots.adapter"
 
@@ -24,7 +25,8 @@ def gateway():
     adapter = object.__new__(DotsAdapter)
     adapter._token = TOKEN
     adapter._agent_id = "b7dd404ef0fcd08f"
-    adapter._web_origins = set()
+    adapter._web_origins = {"http://tauri.localhost"}
+    adapter._pair_relay = PairRelay()
     adapter._update_repo = "owner/repo"
     adapter._web_tokens = SimpleNamespace(check=lambda _token: None)
     adapter.platform = SimpleNamespace(value="dots")
@@ -125,6 +127,40 @@ class NothingAboutTheServer(unittest.TestCase):
         rejected = [r for r in records if "unparsable" in r.getMessage()]
         self.assertEqual(1, len(rejected))
         self.assertIsNone(rejected[0].exc_info, "no traceback")
+
+
+
+class PairingRelay(unittest.TestCase):
+    """The relay the desktop app pairs through, at ``<relay address>/api/pair``."""
+
+    def exchange(self, origin):
+        path = "/dots/api/pair?id=" + "A" * 22
+        deposit = {"v": 1, "epk": "abc", "iv": "def", "ct": "ghi"}
+
+        async def run():
+            runner = _GatewayRunner(gateway()._app(), access_log=None)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}{path}"
+            try:
+                async with aiohttp.ClientSession() as client:
+                    async with client.post(url, json=deposit) as posted:
+                        post_status = posted.status
+                    async with client.get(url, headers={"Origin": origin}) as got:
+                        return post_status, got.status, got.headers.get("Access-Control-Allow-Origin"), await got.json()
+            finally:
+                await runner.cleanup()
+
+        return deposit, asyncio.run(run())
+
+    def test_the_phone_deposits_and_the_desktop_app_reads_it_across_origins(self):
+        deposit, (posted, status, allow, body) = self.exchange("http://tauri.localhost")
+        self.assertEqual((201, 200, "http://tauri.localhost", deposit), (posted, status, allow, body))
+
+    def test_an_unlisted_origin_gets_no_cors_grant(self):
+        _, (_, status, allow, _) = self.exchange("https://evil.example")
+        self.assertEqual((200, None), (status, allow))
 
 
 if __name__ == "__main__":

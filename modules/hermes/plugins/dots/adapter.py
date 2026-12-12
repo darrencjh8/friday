@@ -51,6 +51,7 @@ from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import MessageDeduplicator
 from hermes_constants import get_hermes_home
+from .pair_relay import MAX_BODY_BYTES as PAIR_MAX_BODY_BYTES, PairRelay
 from .release_proxy import ReleaseProxy, ReleaseProxyError
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,8 @@ OWNER = "owner"
 DEFAULT_BIND = "127.0.0.1:8787"
 WS_PATH = "/dots/ws"
 SEND_PATH = "/dots/send"
+# The client builds `<relay address>/api/pair`; its relay address is `https://<gateway host>/dots`.
+PAIR_PATH = "/dots/api/pair"
 # Web app: browsers cannot set an Authorization header on a WebSocket, so they offer two subprotocols,
 # ``dots.v1`` (echoed back) and ``dots.token.<web token>``. A refused web token still gets the upgrade,
 # then a close with WEB_UNAUTHORIZED: a browser cannot read the status of a refused handshake.
@@ -998,6 +1001,7 @@ class DotsAdapter(BasePlatformAdapter):
         self._token = _token(extra)
         self._update_repo = (_extra_or_secret(extra, "update_repo", "DOTS_UPDATE_REPO", "") or "").strip()
         self._web_origins = _web_origins(extra)
+        self._pair_relay = PairRelay()
         self._agent_id, self._agent_name = _agent_identity(extra)
         self._host, self._port = _parse_bind(_extra_or_secret(extra, "bind", "DOTS_BIND", DEFAULT_BIND))
         self._history = _History(get_hermes_home() / "platforms" / "dots" / "history.db")
@@ -1111,6 +1115,8 @@ class DotsAdapter(BasePlatformAdapter):
         app.router.add_get("/dots/desktop/latest", self._handle_desktop_latest)
         app.router.add_get("/dots/desktop/assets/{asset_id}", self._handle_desktop_asset)
         app.router.add_get("/dots/health", self._handle_health)
+        app.router.add_get(PAIR_PATH, self._handle_pair)
+        app.router.add_post(PAIR_PATH, self._handle_pair)
         return app
 
     @staticmethod
@@ -1130,6 +1136,26 @@ class DotsAdapter(BasePlatformAdapter):
             logger.warning("[%s] Refused %s %s from %s (%d)", self.name, request.method, request.path,
                            self._caller(request), response.status)
         return response
+
+    async def _handle_pair(self, request: "web.Request") -> "web.Response":
+        """Pairing relay (pair_relay.py): open to anyone, since it only ever holds ciphertext. A client
+        polling from an origin in DOTS_WEB_ORIGINS (the desktop app's ``http://tauri.localhost``) may
+        read the reply across origins."""
+        pair_id = request.query.get("id", "")
+        if request.method == "POST":
+            if (request.content_length or 0) > PAIR_MAX_BODY_BYTES:
+                status, body = 413, None
+            else:
+                status, body = self._pair_relay.post(pair_id, await request.content.read(PAIR_MAX_BODY_BYTES + 1)), None
+        else:
+            status, body = self._pair_relay.get(pair_id)
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Vary": "Origin"}
+        origin = _origin(request.headers.get("Origin"))
+        if origin and origin in self._web_origins:
+            headers["Access-Control-Allow-Origin"] = origin
+        if body is None:
+            return web.Response(status=status, headers=headers)
+        return web.Response(status=status, text=body, content_type="application/json", headers=headers)
 
     async def _handle_health(self, request: "web.Request") -> "web.Response":
         """Liveness for anyone; which profile answers (``agent_id``) only for a token holder."""
