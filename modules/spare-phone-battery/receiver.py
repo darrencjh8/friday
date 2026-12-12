@@ -65,7 +65,7 @@ def key_ok(header, secret, keys_file):
         return True
     try:
         hashes = json.loads(Path(keys_file).read_text()) if keys_file else []
-    except (OSError, ValueError):
+    except Exception:  # unreadable or not JSON: no paired keys, fail closed
         hashes = []
     digest = hashlib.sha256(token.encode()).hexdigest()
     return any(isinstance(h, str) and hmac.compare_digest(digest, h) for h in hashes)
