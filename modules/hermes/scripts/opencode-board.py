@@ -205,6 +205,7 @@ class Sessions:
     def start(self, repo, task):
         session = self._call("POST", "/session",
                              {"title": task.splitlines()[0][:80] if task else "board task",
+                              "model": self.host.MODEL,
                               "location": {"directory": self.host.directory(repo)}})
         self._call("POST", f"/session/{session['id']}/prompt", {"text": task})
         return session["id"]

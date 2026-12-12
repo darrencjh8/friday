@@ -34,6 +34,10 @@ class TestOpencodeHost(unittest.TestCase):
             oc.main(["start", "friday", "fix", "the", "bug"])
         self.assertEqual(("POST", "/session"), calls[0][:2])
         self.assertEqual({"directory": "/home/darren/workspace/friday"}, calls[0][2]["location"])
+        # A session with no model records null in Paseo, whose composer then
+        # falls back to the first catalog model (a DeepSeek label) even though
+        # the server default serves auto-thinking. Pin it at creation.
+        self.assertEqual({"id": "auto-thinking", "providerID": "local"}, calls[0][2]["model"])
         self.assertEqual(("POST", "/session/ses_1/prompt", {"text": "fix the bug"}), calls[1])
 
     def test_missing_password_stops_before_any_request(self):

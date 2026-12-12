@@ -20,6 +20,10 @@ import urllib.request
 URL = os.environ.get("OPENCODE_SERVER_URL", "http://host.docker.internal:4096").rstrip("/")
 # Repos are checked out here on the host; a bare name like `friday` means this folder.
 WORKSPACE = "/home/darren/workspace"
+# Pin at session creation: a model-less session records null in Paseo, whose
+# composer then falls back to the first catalog model. This is also the
+# server's default model, so behaviour is unchanged apart from the label.
+MODEL = {"id": "auto-thinking", "providerID": "local"}
 
 
 def call(method, path, body=None):
@@ -60,7 +64,7 @@ def latest(messages):
 
 def main(argv):
     if len(argv) >= 3 and argv[0] == "start":
-        session = call("POST", "/session", {"title": " ".join(argv[2:])[:80], "location": {"directory": directory(argv[1])}})
+        session = call("POST", "/session", {"title": " ".join(argv[2:])[:80], "model": MODEL, "location": {"directory": directory(argv[1])}})
         call("POST", f"/session/{session['id']}/prompt", {"text": " ".join(argv[2:])})
         print(f"started {session['id']} in {directory(argv[1])}; check it with: opencode-host read {session['id']}")
     elif len(argv) >= 3 and argv[0] == "send":
