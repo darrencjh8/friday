@@ -51,18 +51,12 @@ Other workflows:
 | expense-tracker | `127.0.0.1:8080` | 8080 | REST `/tools/*`, MCP `/mcp`, `/health` |
 | portfolio-tracker | `127.0.0.1:8081` | 8081 | REST `/tools/*` (plus `GET /tools`), MCP `/mcp`, `/health` |
 | actual-api | `127.0.0.1:3000` | 3000 | Actual Budget proxy, `/health` |
-| dots-web | `127.0.0.1:8789` | 8789 | Dots web app and its pairing relay |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
 | hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (Conduit), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
 | spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <LITELLM_MASTER_KEY>`, the router's master key); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
 `expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's master key, also the manager's write key for hop edits; a GitHub secret), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
-
-The `dots-web` image is built from `web/` in darrencjh8/hermes-dots at the commit pinned in
-`modules/hermes-dots.sha`; friday keeps no copy of the web app. To ship a hermes-dots change to the
-tailnet app, merge it in hermes-dots, then open a friday pull request that moves the pin to the new
-commit. The deploy rebuilds `dots-web` whenever the pin changes.
 
 ## Tailnet exposure (Tailscale serve)
 
@@ -92,20 +86,20 @@ none, so `deploy.sh` never touches `tailscale`):
 
 A host set up before #157 also has `--https=8443` (WebUI) and `--https=9119` (dashboard)
 entries; remove them with `tailscale serve --https=8443 off` and `tailscale serve --https=9119 off`.
+A host set up before the Dots web app was retired also has `--https=8789`; remove it with
+`tailscale serve --https=8789 off`.
 
 ```sh
 tailscale serve --bg --https=443 --set-path /router http://127.0.0.1:4100
 tailscale serve --bg --https=8642 http://127.0.0.1:8642
 tailscale serve --bg --https=8788 http://127.0.0.1:8788
-tailscale serve --bg --https=8789 http://127.0.0.1:8789
 tailscale serve --bg --https=9120 http://127.0.0.1:9120
 tailscale serve --bg --https=443 --set-path /reminders http://127.0.0.1:8300
 tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8300/networth
 ```
 
-Dots web app: the deploy secret `DOTS_WEB_ORIGINS` must be exactly
-`https://your-host.your-tailnet.ts.net:8789`, or the gateway refuses it. Pair from the phone app
-with *Connect a browser*. Both devices need to be on the tailnet.
+The Windows desktop app (Spotlight) connects to the Dots gateway from `http://tauri.localhost`;
+the deploy secret `DOTS_WEB_ORIGINS` must list that origin, or the gateway refuses it.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,

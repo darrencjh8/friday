@@ -1,6 +1,6 @@
 #!/bin/sh
 # Docker CLI for the module containers (expense-tracker, codex-router-a/b,
-# portfolio-tracker, actual-api, whisper, dots-web). Installed in the image as
+# portfolio-tracker, actual-api, whisper). Installed in the image as
 # `module-docker`; it takes the same arguments as `docker`.
 #
 # When Hermes runs on another machine than the modules (the laptop), the

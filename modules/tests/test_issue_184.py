@@ -117,7 +117,7 @@ class TestIssue184(unittest.TestCase):
         # check 6): mutate one documented value in a temp copy and the
         # guard must fail with a named FAIL line.
         probes = [
-            ("1-doc-service-list", "README.md", "dots-web", ""),
+            ("1-doc-service-list", "README.md", "expense-tracker, actual-api,", "expense-tracker,"),
             ("2-doc-mem-limit", "design.md", "4g", "3g"),
             ("2b-constitution-mem-limit",
              ".specify/memory/constitution.md", "no `mem_limit`", "1536m"),
@@ -133,7 +133,7 @@ class TestIssue184(unittest.TestCase):
             ("5f-doc-cron-skills", "design.md", "15 4 * * 0", "15 5 * * 0"),
             ("6a-doc-raw-mcp", "design.md", "28", "27"),
             ("6b-doc-learning-rest", "design.md", "32", "31"),
-            ("7-doc-test-job", "docs/testing.md", "dots-web", ""),
+            ("7-doc-test-job", "docs/testing.md", "image-gen", ""),
             ("8-doc-component", "README.md", "whisper", ""),
             ("9-deploy-override", ".github/workflows/deploy.yml",
              "modules/(docker-compose\\.yml|deploy\\.sh)$",

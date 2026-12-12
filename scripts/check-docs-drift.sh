@@ -24,7 +24,7 @@ has_name() { # has_name <line> <name>
 # Compose service list/count vs README.md, design.md, docs/repository-layout.md.
 services=$(awk '/^services:/{f=1; next} f && /^    [a-z][a-z0-9_-]*: *$/{print $1} f && /^[^ ]/{exit}' modules/docker-compose.yml | tr -d ':')
 n_services=$(printf '%s\n' "$services" | grep -c .)
-[ "$n_services" -eq 9 ] || fail "check 1: compose defines $n_services services, expected 9"
+[ "$n_services" -eq 8 ] || fail "check 1: compose defines $n_services services, expected 8"
 for doc in README.md design.md docs/repository-layout.md; do
     line=$(grep -m1 '├── docker-compose.yml' "$doc" || true)
     [ -n "$line" ] || { fail "check 1: $doc has no service list line"; continue; }
@@ -151,7 +151,6 @@ display_name() { # display_name <doc> <service>
         SETUP.md:expense-tracker) echo "Expense Tracker" ;;
         SETUP.md:portfolio-tracker) echo "Portfolio Tracker" ;;
         SETUP.md:actual-api) echo "Actual API" ;;
-        SETUP.md:dots-web) echo "Dots Web" ;;
         SETUP.md:codex-router) echo "Codex Router (front)" ;;
         SETUP.md:hermes) echo "Hermes" ;;
         SETUP.md:whisper) echo "Whisper" ;;
