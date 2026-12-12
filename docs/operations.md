@@ -100,8 +100,10 @@ tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8300/netw
 
 The Windows desktop app (Spotlight) connects to the Dots gateway from `http://tauri.localhost`;
 the deploy secret `DOTS_WEB_ORIGINS` must list that origin, or the gateway refuses it.
-To pair it, set its relay address (settings, Phone) to the gateway's public address plus `/dots`
-(for example `https://dots.example.com/dots`); the gateway serves the relay at `/dots/api/pair`.
+To pair it, set its relay address (settings, Phone) to the gateway's public address (for example
+`https://dots.example.com`). Both apps keep only that origin and use `<origin>/api/pair`, so the
+public route must forward `/api/pair` to the gateway as well as `/dots/`, and `DOTS_WEB_ORIGINS`
+must also list that origin: the phone sends it when it pairs the app.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,

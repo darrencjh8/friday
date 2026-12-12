@@ -33,7 +33,7 @@ Local addition: `release_proxy.py` and the `/dots/releases/*` routes relay the p
 `/dots/desktop/assets/{id}` serve the newest signed `desktop-v*` installer to the Windows app's
 Tauri updater (master or web token), as a Tauri manifest (204 when there is none).
 
-`pair_relay.py` and `/dots/api/pair` are the pairing relay the Windows app pairs through (it replaced
+`pair_relay.py` and `/api/pair` (at the root: the apps keep only the relay address's origin) are the pairing relay the Windows app pairs through (it replaced
 the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
 reads them once; deposits live 120 s at most, in memory, and are capped.
 
