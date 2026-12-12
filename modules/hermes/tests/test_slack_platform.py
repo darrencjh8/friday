@@ -204,7 +204,7 @@ class HermesSlackComposeTests(unittest.TestCase):
         )
 
     def test_api_server_is_reachable_through_a_loopback_only_publish(self) -> None:
-        """Conduit talks to the API server on 8642, served over the tailnet.
+        """Agents (the hermes-api skill) reach the API server on 8642 over the tailnet.
 
         The server defaults to binding 127.0.0.1 inside the container, which a
         published port cannot reach, so the bind must be widened. The host side

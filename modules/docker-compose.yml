@@ -17,9 +17,12 @@ x-codex-router-color: &codex-router-color
         org.opencontainers.image.revision: ${CODEX_ROUTER_REVISION:-unknown}
     image: modules-codex-router:local
     environment:
-        # The manager's write key (hop edits), also what the front asks home
-        # network callers for. Unset, the router keeps its generated key in
-        # /app/state/master_key and the front refuses the home network.
+        # The owner's one password (friday-os#97): the manager checks it for
+        # writes (hop edits, plans, device pairing).
+        - FRIDAY_PASSWORD=${FRIDAY_PASSWORD:-}
+        # The machine key: what the front asks home network callers for, and
+        # the router's key to LiteLLM. Unset, the router keeps its generated
+        # key in /app/state/master_key and the front refuses the home network.
         - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:-}
         - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
         # External provider keys: discovery skips a provider whose key is
@@ -306,7 +309,7 @@ services:
             portfolio-tracker:
                 condition: service_healthy
         ports:
-            # Hermes API server (Conduit). Host loopback only: Tailscale serve
+            # Hermes API server (the hermes-api skill). Host loopback only: Tailscale serve
             # terminates TLS on the tailnet and proxies to 127.0.0.1:8642.
             - "127.0.0.1:8642:8642"
             - "8644:8644"
@@ -348,11 +351,10 @@ services:
             # Parakeet voice server for stt-transcribe; empty means host.docker.internal:8765.
             - PARAKEET_URL=${PARAKEET_URL:-}
             - GTASKS_CLIENT_ID=${GTASKS_CLIENT_ID:-}
-            - REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
-            # Edit key for the reminders and net worth pages: the router
-            # manager key (LITELLM_MASTER_KEY). Hermes gets only its SHA-256,
-            # which deploy.sh derives, never the key.
-            - ROUTER_KEY_SHA256=${ROUTER_KEY_SHA256:-}
+            # Edit key for the reminders and net worth pages: the owner's
+            # password (FRIDAY_PASSWORD), checked by the SHA-256 deploy.sh
+            # derives.
+            - FRIDAY_PASSWORD_SHA256=${FRIDAY_PASSWORD_SHA256:-}
             - GTASKS_CLIENT_SECRET=${GTASKS_CLIENT_SECRET:-}
             - GTASKS_REDIRECT_URI=${GTASKS_REDIRECT_URI:-http://localhost:9090/callback}
             - XDG_CONFIG_HOME=/opt/data/.config
@@ -385,11 +387,12 @@ services:
             - SLACK_HOME_CHANNEL_NAME=${SLACK_HOME_CHANNEL_NAME}
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET}
             # Browser Webapp (v0.23) shares the dashboard's sign-in providers;
-            # basic auth covers the trusted tailnet. Values stay in darren-prod
-            # secrets. HERMES_DASHBOARD itself stays unset: the retired s6
-            # dashboard slot stays down (#157).
+            # basic auth covers the trusted tailnet; its password is the
+            # owner's one password. Values stay in darren-prod secrets.
+            # HERMES_DASHBOARD itself stays unset: the retired s6 dashboard
+            # slot stays down (#157).
             - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME}
-            - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD}
+            - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${FRIDAY_PASSWORD}
             # Real tailnet URL for webapp.public_url (resolved at boot); the
             # value lives in the darren-prod WEBAPP_PUBLIC_URL variable.
             - WEBAPP_PUBLIC_URL=${WEBAPP_PUBLIC_URL:-}
@@ -430,7 +433,8 @@ services:
             - IMAP_USERNAME=${IMAP_USERNAME}
             - IMAP_PASSWORD=${IMAP_PASSWORD}
             - EMAIL_INTAKE_MODE=${EMAIL_INTAKE_MODE:-shadow}
-            - DOTS_TOKEN=${DOTS_TOKEN:-}
+            # Gateway check for the phone app: the owner's one password.
+            - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
             - DOTS_UPDATE_REPO=${DOTS_UPDATE_REPO:-darrencjh8/hermes-dots}
             - DOTS_BIND=0.0.0.0:8788

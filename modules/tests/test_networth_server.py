@@ -3,6 +3,7 @@
 import datetime as dt
 import http.client
 import importlib.util
+import hashlib
 import json
 import os
 import shutil
@@ -838,11 +839,12 @@ class ForecastUpdateTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
 
-    def test_edit_token_is_the_reminders_token(self):
-        # One key everywhere: the router manager key by hash; the reminders
-        # token is the fallback. The legacy shared password is ignored.
+    def test_old_edit_tokens_are_ignored(self):
+        # One password everywhere (friday-os#97): only the owner's password,
+        # by hash. The old reminders token and router key hash are ignored.
+        import hashlib
         names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN",
-                 "NETWORTH_EDIT_TOKEN")
+                 "NETWORTH_EDIT_TOKEN", "ROUTER_KEY_SHA256", "FRIDAY_PASSWORD_SHA256")
         saved = {k: os.environ.pop(k, None) for k in names}
 
         def restore():
@@ -853,31 +855,27 @@ class ForecastUpdateTests(unittest.TestCase):
         self.addCleanup(restore)
         os.environ["CODEX_ROUTER_AUTH_PASSWORD"] = "router-key"
         os.environ["REMINDERS_EDIT_TOKEN"] = "old-token"
-        self.assertEqual(load_module().EDIT_TOKEN, "old-token")
-        del os.environ["CODEX_ROUTER_AUTH_PASSWORD"]
-        self.assertEqual(load_module().EDIT_TOKEN, "old-token")
-        del os.environ["REMINDERS_EDIT_TOKEN"]
-        os.environ["NETWORTH_EDIT_TOKEN"] = "other-token"
-        self.assertEqual(load_module().EDIT_TOKEN, "")
+        os.environ["ROUTER_KEY_SHA256"] = hashlib.sha256(b"old-token").hexdigest()
+        m = load_module()
+        self.assertFalse(m.editing_enabled())
+        self.assertFalse(m.edit_key_ok("old-token"))
+        os.environ["FRIDAY_PASSWORD_SHA256"] = hashlib.sha256(b"owner-password").hexdigest()
+        self.assertTrue(load_module().edit_key_ok("owner-password"))
 
-    def test_router_manager_key_by_hash(self):
+    def test_owner_password_by_hash(self):
         import hashlib
         m = load_module()
-        m.EDIT_TOKEN = "shared-password"
-        m.ROUTER_KEY_SHA256 = hashlib.sha256(b"manager-key").hexdigest()
+        m.FRIDAY_PASSWORD_SHA256 = hashlib.sha256(b"owner-password").hexdigest()
         self.assertTrue(m.editing_enabled())
-        self.assertTrue(m.edit_key_ok("manager-key"))
-        self.assertTrue(m.edit_key_ok("shared-password"))
-        self.assertFalse(m.edit_key_ok("manager-key "))
-        self.assertFalse(m.edit_key_ok(m.ROUTER_KEY_SHA256))
+        self.assertTrue(m.edit_key_ok("owner-password"))
+        self.assertFalse(m.edit_key_ok("owner-password "))
+        self.assertFalse(m.edit_key_ok(m.FRIDAY_PASSWORD_SHA256))
         self.assertFalse(m.edit_key_ok(""))
         self.assertFalse(m.edit_key_ok("kéy"))
-        m.EDIT_TOKEN = ""
-        self.assertTrue(m.editing_enabled())
-        self.assertFalse(m.edit_key_ok("shared-password"))
-        m.ROUTER_KEY_SHA256 = "not-a-hash"
-        self.assertFalse(m.edit_key_ok("manager-key"))
-        m.ROUTER_KEY_SHA256 = ""
+        m.FRIDAY_PASSWORD_SHA256 = "not-a-hash"
+        self.assertFalse(m.editing_enabled())
+        self.assertFalse(m.edit_key_ok("owner-password"))
+        m.FRIDAY_PASSWORD_SHA256 = ""
         self.assertFalse(m.editing_enabled())
 
     def test_apply_update_sets_only_supplied_keys(self):
@@ -1029,7 +1027,7 @@ class NewRoutesTests(unittest.TestCase):
             else:
                 json.dump(content, f)
         self.m.CONFIG = path
-        self.m.EDIT_TOKEN = "test-token"
+        self.m.FRIDAY_PASSWORD_SHA256 = hashlib.sha256(b"test-token").hexdigest()
         return path
 
     def post(self, path, body=None, token="test-token", raw=None):
@@ -1168,7 +1166,7 @@ class NewRoutesTests(unittest.TestCase):
                                  token="wrong")
         self.assertEqual(status, 403)
         self.assertEqual(body["error"], "wrong token")
-        self.m.EDIT_TOKEN = ""
+        self.m.FRIDAY_PASSWORD_SHA256 = ""
         status, body = self.post("/api/forecast",
                                  {"annual_contribution": 12000})
         self.assertEqual(status, 403)
@@ -1204,13 +1202,13 @@ class NewRoutesTests(unittest.TestCase):
         # block waiting for bytes the client will never send).
         status, _ = self.post("/api/forecast", raw=b"[" * 16000)
         self.assertEqual(status, 500)
-        self.m.EDIT_TOKEN = ""
+        self.m.FRIDAY_PASSWORD_SHA256 = ""
         for _ in range(25):
             status, _ = self.post("/api/forecast", token="test-token",
                                   raw=body)
             self.assertEqual(status, 403)
         # Forbidden-client 403 is the remaining pre-auth drain site.
-        self.m.EDIT_TOKEN = "test-token"
+        self.m.FRIDAY_PASSWORD_SHA256 = hashlib.sha256(b"test-token").hexdigest()
         allowed = self.m.client_allowed
         self.m.client_allowed = lambda *a, **kw: False
         try:

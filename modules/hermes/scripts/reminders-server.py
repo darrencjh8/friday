@@ -7,9 +7,8 @@ GET /api/reminders returns the snapshot JSON, GET /health answers ok.
 GET /api/habits lists the live daily-habits wiki table. POST
 /api/habits ({"action": "add"|"edit"|"remove"}) rewrites that table
 atomically
-and requires `Authorization: Bearer <edit key>`, the router manager key
-(checked against $ROUTER_KEY_SHA256) or $REMINDERS_EDIT_TOKEN; with
-neither set, editing is disabled (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
+and requires `Authorization: Bearer <edit key>`, the owner's password
+(checked against $FRIDAY_PASSWORD_SHA256); unset, editing is disabled (403, fail closed). GET /networth and /networth/* are forwarded to the net worth app
 ($NETWORTH_UPSTREAM, in the same container) with the prefix stripped,
 method, body, `Content-Type` and `Authorization` forwarded, so it shares
 this port instead of needing its own. Everything else is 404.
@@ -33,29 +32,23 @@ SNAPSHOT = os.environ.get("REMINDERS_SNAPSHOT",
 HABITS = os.environ.get(
     "REMINDERS_HABITS",
     "/opt/data/home/wiki/entities/accounts/daily-habits.md")
-# The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
-# container never holds that key: deploy passes only its SHA-256 as
-# ROUTER_KEY_SHA256.
-ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
-EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
+# The owner's edit key is the owner's one password (FRIDAY_PASSWORD). This
+# server never holds it: deploy passes only its SHA-256 as
+# FRIDAY_PASSWORD_SHA256.
+FRIDAY_PASSWORD_SHA256 = os.environ.get("FRIDAY_PASSWORD_SHA256", "").strip().lower()
 
 
 def editing_enabled():
-    return bool(ROUTER_KEY_SHA256 or EDIT_TOKEN)
+    return len(FRIDAY_PASSWORD_SHA256) == 64
 
 
 def edit_key_ok(token):
-    """True when token is the router manager key (by hash) or
-    REMINDERS_EDIT_TOKEN. Constant-time compares; never logs the token."""
-    if not token or not token.isascii():
+    """True when token is the owner's password, checked by hash in
+    constant time; never logs the token."""
+    if not token or not token.isascii() or not editing_enabled():
         return False
-    ok = False
-    if len(ROUTER_KEY_SHA256) == 64:
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        ok = hmac.compare_digest(digest, ROUTER_KEY_SHA256)
-    if EDIT_TOKEN and hmac.compare_digest(token, EDIT_TOKEN):
-        ok = True
-    return ok
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    return hmac.compare_digest(digest, FRIDAY_PASSWORD_SHA256)
 MAX_BODY = 16384
 NETWORTH_UPSTREAM = os.environ.get("NETWORTH_UPSTREAM",
                                    "http://127.0.0.1:8301")

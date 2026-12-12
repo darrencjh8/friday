@@ -8,12 +8,10 @@ export HOME=/opt/data
 export PYTHONUNBUFFERED=1
 export REMINDERS_PORT=8300
 export REMINDERS_SNAPSHOT=/opt/data/reminders/reminders.json
-# Explicit exports (not with-contenv forwarding) so the edit token and
-# habits path survive s6-setuidgid; empty token disables editing.
-export REMINDERS_EDIT_TOKEN=${REMINDERS_EDIT_TOKEN:-}
-# SHA-256 of the router manager key (the key itself never enters the
-# container); the pages accept that key as the edit key.
-export ROUTER_KEY_SHA256=${ROUTER_KEY_SHA256:-}
+# Explicit exports (not with-contenv forwarding) so the edit key hash and
+# habits path survive s6-setuidgid. SHA-256 of the owner's password; the
+# pages accept that password as the edit key, and empty disables editing.
+export FRIDAY_PASSWORD_SHA256=${FRIDAY_PASSWORD_SHA256:-}
 export REMINDERS_HABITS=${REMINDERS_HABITS:-/opt/data/home/wiki/entities/accounts/daily-habits.md}
 mkdir -p /opt/data/reminders
 exec s6-setuidgid hermes python3 /opt/hermes-defaults/scripts/reminders-server.py

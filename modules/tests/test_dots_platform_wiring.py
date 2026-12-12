@@ -33,7 +33,7 @@ class DotsPlatformWiringTest(unittest.TestCase):
 
     def test_token_and_web_origins_are_optional(self):
         env = hermes_service()["environment"]
-        for line in ("DOTS_TOKEN=${DOTS_TOKEN:-}", "DOTS_BIND=0.0.0.0:8788",
+        for line in ("DOTS_TOKEN=${FRIDAY_PASSWORD:-}", "DOTS_BIND=0.0.0.0:8788",
                      "DOTS_ALLOWED_USERS=owner", "DOTS_HOME_CHANNEL=owner"):
             self.assertIn(line, env)
         self.assertIn("DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}", env)
@@ -51,8 +51,10 @@ class DotsPlatformWiringTest(unittest.TestCase):
         self.assertIn('app.router.add_get("/dots/desktop/assets/{asset_id}", self._handle_desktop_asset)', adapter)
         self.assertIn("and self._authorized(request)", adapter)
 
-    def test_deploy_passes_the_token_secret(self):
-        self.assertIn("DOTS_TOKEN: ${{ secrets.DOTS_TOKEN }}", WORKFLOW.read_text(encoding="utf-8"))
+    def test_token_is_the_owner_password(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}", workflow)
+        self.assertNotIn("secrets.DOTS_TOKEN", workflow)
 
     def test_settings_reach_the_profile_secret_scope(self):
         block = SEED.read_text(encoding="utf-8").split("mirrored_exact = (", 1)[1].split("\n)", 1)[0]

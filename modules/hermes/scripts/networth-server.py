@@ -35,7 +35,7 @@ GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer edit key: the
                            router manager key, checked against
-                           $ROUTER_KEY_SHA256, or $REMINDERS_EDIT_TOKEN)
+                           $FRIDAY_PASSWORD_SHA256)
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
@@ -131,29 +131,23 @@ CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
 ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
     "NETWORTH_ALLOWED_CLIENTS", "").split(",") if ip.strip()}
-# The owner's edit key is the router manager key (LITELLM_MASTER_KEY). The
-# container never holds that key: deploy passes only its SHA-256 as
-# ROUTER_KEY_SHA256.
-ROUTER_KEY_SHA256 = os.environ.get("ROUTER_KEY_SHA256", "").strip().lower()
-EDIT_TOKEN = os.environ.get("REMINDERS_EDIT_TOKEN", "")
+# The owner's edit key is the owner's one password (FRIDAY_PASSWORD). This
+# server never holds it: deploy passes only its SHA-256 as
+# FRIDAY_PASSWORD_SHA256.
+FRIDAY_PASSWORD_SHA256 = os.environ.get("FRIDAY_PASSWORD_SHA256", "").strip().lower()
 
 
 def editing_enabled():
-    return bool(ROUTER_KEY_SHA256 or EDIT_TOKEN)
+    return len(FRIDAY_PASSWORD_SHA256) == 64
 
 
 def edit_key_ok(token):
-    """True when token is the router manager key (by hash) or
-    REMINDERS_EDIT_TOKEN. Constant-time compares; never logs the token."""
-    if not token or not token.isascii():
+    """True when token is the owner's password, checked by hash in
+    constant time; never logs the token."""
+    if not token or not token.isascii() or not editing_enabled():
         return False
-    ok = False
-    if len(ROUTER_KEY_SHA256) == 64:
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        ok = hmac.compare_digest(digest, ROUTER_KEY_SHA256)
-    if EDIT_TOKEN and hmac.compare_digest(token, EDIT_TOKEN):
-        ok = True
-    return ok
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    return hmac.compare_digest(digest, FRIDAY_PASSWORD_SHA256)
 MAX_BODY = 16384
 _CONFIG_LOCK = threading.Lock()
 HTTP_TIMEOUT = 180

@@ -152,7 +152,7 @@ $sources
 Latest:
 $(printf '%s\n' "$refused" | tail -5)
 
-If this is not your own devices with an old token, rotate DOTS_TOKEN, or close the public route on the server with: tailscale funnel --https=8443 off
+If this is not your own devices with an old token, change FRIDAY_PASSWORD, or close the public route on the server with: tailscale funnel --https=8443 off
 Full list on the laptop: docker logs --since 1h hermes 2>&1 | grep Refused"
 }
 

@@ -577,11 +577,13 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   echo "  [Webhook]"
   check_var "HERMES_WEBHOOK_SECRET" "$HERMES_ENV"
 
-  # Browser Webapp (v0.23): a non-loopback host refuses to serve without a
-  # sign-in provider, so the shared basic-auth pair is required.
+  # The owner's one password (friday-os#97): the Webapp sign-in, the Dots
+  # gateway, the reminders and net worth edit key and the router manager all
+  # check it. A non-loopback Webapp refuses to serve without a sign-in
+  # provider, so it is required.
   echo "  [Webapp]"
   check_var "HERMES_DASHBOARD_BASIC_AUTH_USERNAME" "$HERMES_ENV"
-  check_var "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" "$HERMES_ENV"
+  check_var "FRIDAY_PASSWORD" "$HERMES_ENV"
   check_var_optional "WEBAPP_PUBLIC_URL" "$HERMES_ENV"
 
   # GitHub App
@@ -606,7 +608,6 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   check_var_optional "FRIDAY_PAT" "$HERMES_ENV"
   check_var_optional "BRAVE_SEARCH_API_KEY" "$HERMES_ENV"
   check_var_optional "FIRECRAWL_API_KEY" "$HERMES_ENV"
-  check_var_optional "DOTS_TOKEN" "$HERMES_ENV"
   check_var_optional "DOTS_WEB_ORIGINS" "$HERMES_ENV"
   check_var_optional "NOTION_API_KEY" "$HERMES_ENV"
   check_var_optional "OPENCODE_SERVER_PASSWORD" "$HERMES_ENV"
@@ -731,9 +732,11 @@ done
 if should_deploy "codex-router" || should_deploy "all"; then
 echo ""
 echo "--- Codex Router ---"
-  # The manager's write key, also required from home-network callers of 4100
-  # (see the front's Caddyfile). Unset, the router keeps its generated key and
-  # the front refuses the home network.
+  # The manager checks the owner's password; LITELLM_MASTER_KEY is the
+  # machine key home-network callers of 4100 send (see the front's
+  # Caddyfile). Unset, the router keeps its generated key and the front
+  # refuses the home network.
+  check_var "FRIDAY_PASSWORD" ""
   check_var_optional "LITELLM_MASTER_KEY" ""
   echo "  [LLM Provider]"
   check_var_optional "LLM_PROVIDER" ""
@@ -919,11 +922,11 @@ docker network create hermes_shared --driver bridge 2>/dev/null || true
 
 export COMPOSE_DOCKER_CLI_BUILD=1 DOCKER_BUILDKIT=1
 
-# The owner pages (reminders, net worth) take the router manager key as their
-# edit key. Hermes must not hold that key, so it gets only the SHA-256.
-if [ -n "${LITELLM_MASTER_KEY:-}" ]; then
-  ROUTER_KEY_SHA256=$(printf '%s' "$LITELLM_MASTER_KEY" | sha256sum | cut -d' ' -f1)
-  export ROUTER_KEY_SHA256
+# The owner pages (reminders, net worth) take the owner's password as their
+# edit key, checked by its SHA-256 so the page servers never hold it.
+if [ -n "${FRIDAY_PASSWORD:-}" ]; then
+  FRIDAY_PASSWORD_SHA256=$(printf '%s' "$FRIDAY_PASSWORD" | sha256sum | cut -d' ' -f1)
+  export FRIDAY_PASSWORD_SHA256
 fi
 
 # ---- scoped fallback PAT secret ----
