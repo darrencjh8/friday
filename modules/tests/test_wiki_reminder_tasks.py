@@ -101,7 +101,7 @@ class WikiReminderTaskTests(unittest.TestCase):
         # L1: the gate sits after the 4a paragraph, before step 6.
         gate = due.index("Do not run step 6 until the 4a check table above is complete")
         self.assertGreater(gate, due.index("4a. Status comes from the live sources"))
-        self.assertLess(gate, due.index("6. Create Google Tasks"))
+        self.assertLess(gate, due.index("6. Create reminder tasks"))
 
 
 if __name__ == "__main__":

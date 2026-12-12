@@ -132,9 +132,9 @@ def read_slots(category):
 
 
 def notify_preferences():
-    """The Rules section of the wiki page concepts/notify-preferences.md (primary).
+    """The rules section of the wiki page concepts/notify-preferences.md (primary).
 
-    The Mnemosyne notify/preferences slot is read only when that section is
+    Mnemosyne's notify/preferences slot is read only when that section is
     empty or missing, never written, and never overrides the wiki (no-hardcode
     rule: concepts/no-hardcode.md).
     """

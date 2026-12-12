@@ -17,7 +17,7 @@ STATUS, RESET = "Status", "Not started"
 
 
 def data_source():
-    """The Monthly Bill data source ID, loaded at runtime from the wiki page
+    """The monthly bill data source ID, loaded at runtime from the wiki page
     entities/accounts/recurring-payments.md (no-hardcode, friday-os#93)."""
     page = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"),
                         "entities", "accounts", "recurring-payments.md")
@@ -25,7 +25,7 @@ def data_source():
         text = open(page, encoding="utf-8").read()
     except OSError as exc:
         raise SystemExit(f"cannot read wiki page {page}: {exc}")
-    match = re.search(r"Monthly Bill[^`\n]*`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`", text)
+    match = re.search(r"(?i)monthly bill[^`\n]*`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`", text)
     if not match:
         raise SystemExit(f"Monthly Bill data source ID not found in {page}")
     return match.group(1)
