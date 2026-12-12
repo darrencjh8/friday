@@ -52,6 +52,20 @@ class ReceiverTest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code
 
+    def test_a_paired_key_is_accepted_and_a_revoke_applies_at_once(self):
+        keys = Path(self.state.name) / "battery-keys.json"
+        self.server.shutdown()
+        self.server.server_close()
+        self.server = receiver.make_server(("127.0.0.1", 0), "", Path(self.state.name), self.sent.append, keys)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/battery"
+        self.assertEqual(self.post(80, secret="paired-key"), 401)  # no keys file yet
+        keys.write_text(json.dumps([hashlib.sha256(b"paired-key").hexdigest()]))
+        self.assertEqual(self.post(80, secret="paired-key"), 200)
+        self.assertEqual(self.post(80, secret=""), 401)  # an empty secret never matches
+        keys.write_text("[]")
+        self.assertEqual(self.post(80, secret="paired-key"), 401)
+
     def test_wrong_secret_is_refused_and_not_stored(self):
         self.assertEqual(self.post(10, secret="nope"), 401)
         self.assertFalse((Path(self.state.name) / "battery.json").exists())

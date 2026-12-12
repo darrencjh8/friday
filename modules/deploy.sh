@@ -738,6 +738,9 @@ echo "--- Codex Router ---"
   # refuses the home network.
   check_var "FRIDAY_PASSWORD" ""
   check_var_optional "LITELLM_MASTER_KEY" ""
+  # Device pairing (friday-os#97): Dots client certificates from Cloudflare.
+  check_var_optional "CF_ZONE_ID" ""
+  check_var_optional "CF_CLIENT_CERT_TOKEN" ""
   echo "  [LLM Provider]"
   check_var_optional "LLM_PROVIDER" ""
   check_var_optional "LLM_BASE_URL" ""

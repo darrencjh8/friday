@@ -4,7 +4,7 @@
 The spare-phone app (hermes-dots spare-phone/) POSTs its battery level here:
 
   POST /battery  JSON {device_id, level_pct, charging, temperature_c, timestamp}
-                 with header Authorization: Bearer <BATTERY_SECRET>
+                 with header Authorization: Bearer <device key>
   GET  /battery  the last report, or 404 before the first one
 
 Alert rule (Darren, 7 Dec 2026): when a report is below 25% and not charging,
@@ -14,7 +14,13 @@ there is no follow-up message.
 
 The alert is decided on each POST, so no cron is needed. State (the last
 report and the alert flag) lives in STATE_DIR, so a restart does not repeat
-an alert. Stdlib only. Keep it on the LAN: no TLS, the secret is the only auth.
+an alert. Stdlib only. Keep it on the LAN: no TLS, the key is the only auth.
+
+The phone's key comes from pairing on the router manager (friday-os#97): the
+router writes the SHA-256 of every paired battery key to BATTERY_KEYS, a JSON
+list, and this receiver re-reads it on each report, so a new pairing or a
+revoke applies at once. BATTERY_SECRET, the old shared key, is still accepted
+while set, until the spare phone is paired; then it is removed.
 """
 import hashlib
 import hmac
@@ -50,7 +56,22 @@ def notify(message, url, secret, urlopen=urllib.request.urlopen, now=time.time):
         return False
 
 
-def make_server(address, secret, state_dir, send):
+def key_ok(header, secret, keys_file):
+    """True for `Bearer <paired key>` (by hash, from keys_file) or `Bearer <secret>`."""
+    token = header[len("Bearer "):] if header.startswith("Bearer ") else ""
+    if not token:
+        return False
+    if secret and hmac.compare_digest(token, secret):
+        return True
+    try:
+        hashes = json.loads(Path(keys_file).read_text()) if keys_file else []
+    except Exception:  # unreadable or not JSON: no paired keys, fail closed
+        hashes = []
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    return any(isinstance(h, str) and hmac.compare_digest(digest, h) for h in hashes)
+
+
+def make_server(address, secret, state_dir, send, keys_file=None):
     """send(message) delivers an alert and returns True when it went out."""
     store = state_dir / "battery.json"
     flag = state_dir / "alerted"
@@ -79,7 +100,7 @@ def make_server(address, secret, state_dir, send):
         def do_POST(self):
             if self.path != "/battery":
                 return self._send(404, {"error": "not found"})
-            if not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {secret}"):
+            if not key_ok(self.headers.get("Authorization", ""), secret, keys_file):
                 return self._send(401, {"error": "unauthorized"})
             try:
                 report = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
@@ -104,8 +125,9 @@ def make_server(address, secret, state_dir, send):
 
 def main():
     secret = os.environ.get("BATTERY_SECRET", "")
-    if not secret:
-        sys.exit("BATTERY_SECRET is not set")
+    keys_file = os.environ.get("BATTERY_KEYS", "")
+    if not secret and not keys_file:
+        sys.exit("neither BATTERY_KEYS nor BATTERY_SECRET is set")
     notify_url = os.environ.get("NOTIFY_URL", "")
     webhook_secret = os.environ.get("HERMES_WEBHOOK_SECRET", "")
     state_dir = Path(os.environ.get("STATE_DIR", "/state"))
@@ -119,7 +141,7 @@ def main():
 
     port = int(os.environ.get("PORT", "8765"))
     print(f"listening on :{port}", flush=True)
-    make_server(("0.0.0.0", port), secret, state_dir, send).serve_forever()
+    make_server(("0.0.0.0", port), secret, state_dir, send, keys_file).serve_forever()
 
 
 if __name__ == "__main__":

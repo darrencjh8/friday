@@ -24,6 +24,23 @@ class TestRouterLanToken(unittest.TestCase):
         # The guard must come before the proxy, or caddy would never reach it first.
         self.assertLess(caddy.index("respond @lan_without_token"), caddy.index("reverse_proxy codex-router-a"))
 
+    def test_device_pairing_needs_the_key_on_the_lan_and_is_capped(self):
+        # Pairing goes through Cloudflare (loopback here), never the home network.
+        caddy = (ROOT / "modules/codex-router-front/Caddyfile").read_text(encoding="utf-8")
+        matcher = caddy[caddy.index("@lan_without_token {"):caddy.index("respond @lan_without_token")]
+        self.assertNotIn("path", matcher)
+        self.assertIn("request_body /manager/api/devices/pair {\n\t\tmax_size 16KB", caddy)
+
+    def test_paired_battery_keys_are_shared_read_only(self):
+        base = yaml.safe_load((ROOT / "modules/docker-compose.yml").read_text(encoding="utf-8"))
+        router = base["services"]["codex-router-a"]
+        self.assertIn("CODEX_ROUTER_BATTERY_KEYS=/app/device-keys/battery.json", router["environment"])
+        self.assertIn("/home/runner/data/device-keys:/app/device-keys", router["volumes"])
+        lan = yaml.safe_load((ROOT / "modules/docker-compose.server-lan.yml").read_text(encoding="utf-8"))
+        battery = lan["services"]["spare-phone-battery"]
+        self.assertIn("BATTERY_KEYS=/device-keys/battery.json", battery["environment"])
+        self.assertIn("/home/runner/data/device-keys:/device-keys:ro", battery["volumes"])
+
     def test_laptop_hermes_is_trusted_without_the_key(self):
         # Hermes on the laptop calls the router from the LAN with `api_key: local`,
         # so the front trusts that one address, and only on the server-lan layout.
