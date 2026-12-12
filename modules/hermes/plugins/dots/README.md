@@ -33,9 +33,13 @@ Local addition: `release_proxy.py` and the `/dots/releases/*` routes relay the p
 `/dots/desktop/assets/{id}` serve the newest signed `desktop-v*` installer to the Windows app's
 Tauri updater (master or web token), as a Tauri manifest (204 when there is none).
 
+`pair_relay.py` and `/dots/api/pair` are the pairing relay the Windows app pairs through (it replaced
+the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
+reads them once; deposits live 120 s at most, in memory, and are capped.
+
 It stays dormant until the `DOTS_TOKEN` deploy secret is set. Browsers are refused unless
-their origin is in the `DOTS_WEB_ORIGINS` deploy secret. `/dots/health` is the only route open without a
-token, and it names the answering profile (`agent_id`) only to a token holder. Every refused request is
+their origin is in the `DOTS_WEB_ORIGINS` deploy secret. `/dots/health` and the pairing relay (ciphertext only)
+are the only routes open without a token, and health names the answering profile (`agent_id`) only to a token holder. Every refused request is
 logged with the address Tailscale saw (the last `X-Forwarded-For` entry), so probing shows in the logs.
 No reply names the server software (`Server: dots`) or echoes a malformed request back, and a request
 aiohttp cannot parse logs one line rather than a traceback.

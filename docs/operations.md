@@ -100,6 +100,8 @@ tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8300/netw
 
 The Windows desktop app (Spotlight) connects to the Dots gateway from `http://tauri.localhost`;
 the deploy secret `DOTS_WEB_ORIGINS` must list that origin, or the gateway refuses it.
+To pair it, set its relay address (settings, Phone) to the gateway's public address plus `/dots`
+(for example `https://dots.example.com/dots`); the gateway serves the relay at `/dots/api/pair`.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,
