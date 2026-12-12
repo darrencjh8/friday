@@ -64,15 +64,19 @@ def mcp_call(base, tool, args=None):
         return text
 
 
+ACTUAL_MCP_URL = os.environ.get("ACTUAL_MCP_URL", "http://expense-tracker:8080/mcp")
+ACTUAL_API_URL = os.environ.get("ACTUAL_API_URL", "http://actual-api:3000")
+
+
 def actual(budget):
-    ctx = mcp_call("http://expense-tracker:8080/mcp", "fetch_context", {"budget_id": budget})
+    ctx = mcp_call(ACTUAL_MCP_URL, "fetch_context", {"budget_id": budget})
     if not isinstance(ctx, dict) or "accounts" not in ctx:
         raise RuntimeError(f"fetch_context returned no accounts: {str(ctx)[:200]}")
     payees = {p.get("id"): p.get("name") for p in ctx.get("payees") or []}
     accounts = {a.get("id"): a.get("name") for a in ctx["accounts"]}
     since = (datetime.date.today() - datetime.timedelta(days=TXN_DAYS)).isoformat()
     q = urllib.parse.urlencode({"budget_id": budget, "since_date": since})
-    txns, _ = http_json(f"http://actual-api:3000/transactions?{q}")
+    txns, _ = http_json(f"{ACTUAL_API_URL}/transactions?{q}")
     data = {
         "accounts": [{k: a.get(k) for k in ("name", "balance", "offbudget", "closed")} for a in ctx["accounts"]],
         "transactions": [{

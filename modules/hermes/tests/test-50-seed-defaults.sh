@@ -2616,8 +2616,8 @@ state="$(job_deliver_state "skills-merge-proposals")"
 [ "$state" = "telegram|False|1" ] && ok "skills-merge-proposals keeps telegram" \
     || nope "skills-merge-proposals keeps telegram" "got: $state"
 
-# opencode-board must NOT be seeded: pickup moved to the Paseo schedule
-# friday-persona-opencode-listener, which runs opencode-board.py directly.
+# opencode-board must NOT be seeded: pickup is the board-listener-opencode
+# Paseo schedule, which runs friday-os scripts/opencode-board.py on host.
 # A seeded enabled job on a fresh jobs.json would double-pickup ready issues.
 echo "--- opencode-board (must not be seeded) ---"
 prime_seed_jobs
