@@ -10,6 +10,10 @@
 # Without the signing values the build runs unsigned and no release is published,
 # exactly as in the hermes-dots workflow this copies.
 # Variable: DEFAULT_GATEWAY_URL (pre-filled address on the pairing screen).
+# Environment `darren-prod` additionally holds the R2 upload credentials for
+# the Android self-update host (modules/friday-updates): R2_ACCESS_KEY_ID,
+# R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID. Without them the R2 upload is
+# skipped with a warning and the GitHub release still publishes as before.
 #
 # Runs daily at 06:00 SGT, plus manual dispatch, and releases only when
 # Android inputs (app/, Gradle files, persona-media.version) changed. The schedule was added
@@ -98,6 +102,9 @@ jobs:
   release:
     needs: [check, test]
     if: needs.check.outputs.release == 'true'
+    # Environment secrets (R2 upload keys) live in `darren-prod`; repo secrets
+    # (signing, SUBMODULE_PAT) remain available alongside them.
+    environment: darren-prod
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -261,3 +268,38 @@ jobs:
             - Signature: ${{ env.SIGNING_STATUS }}
 
             Install it on your phone, then pair it with your gateway (see the README).
+
+      # Publish the same APK to the friday-updates R2 bucket for the app's
+      # silent self-update (modules/friday-updates). The APK goes first and
+      # latest.json last, so the phone never sees a manifest whose APK is
+      # not there yet. Skipped (with a warning) until Darren stores the
+      # R2 keys in environment `darren-prod`.
+      - name: Upload update to R2 (friday-updates)
+        if: env.SIGNING_STATUS == 'release key'
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::R2 secrets not set in environment darren-prod; skipping friday-updates upload."
+            exit 0
+          fi
+          apk="friday-${VERSION_NAME}.apk"
+          sha=$(cut -d' ' -f1 "dist/${apk}.sha256")
+          size=$(stat -c %s "dist/${apk}")
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg apk "$apk" \
+            --arg sha256 "$sha" \
+            --argjson size "$size" \
+            '{versionCode: $versionCode, versionName: $versionName, apk: $apk, sha256: $sha256, size: $size}' \
+            > dist/latest.json
+          export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+          export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+          export AWS_DEFAULT_REGION=auto
+          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp "dist/${apk}" "s3://friday-updates/android/${apk}" --endpoint-url "$endpoint"
+          aws s3 cp dist/latest.json s3://friday-updates/android/latest.json --content-type application/json --endpoint-url "$endpoint"
+          echo "Uploaded ${apk} and latest.json to friday-updates/android/"
