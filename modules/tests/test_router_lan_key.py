@@ -24,6 +24,13 @@ class TestRouterLanToken(unittest.TestCase):
         # The guard must come before the proxy, or caddy would never reach it first.
         self.assertLess(caddy.index("respond @lan_without_token"), caddy.index("reverse_proxy codex-router-a"))
 
+    def test_device_pairing_needs_the_key_on_the_lan_and_is_capped(self):
+        # Pairing goes through Cloudflare (loopback here), never the home network.
+        caddy = (ROOT / "modules/codex-router-front/Caddyfile").read_text(encoding="utf-8")
+        matcher = caddy[caddy.index("@lan_without_token {"):caddy.index("respond @lan_without_token")]
+        self.assertNotIn("path", matcher)
+        self.assertIn("request_body /manager/api/devices/pair {\n\t\tmax_size 16KB", caddy)
+
     def test_paired_battery_keys_are_shared_read_only(self):
         base = yaml.safe_load((ROOT / "modules/docker-compose.yml").read_text(encoding="utf-8"))
         router = base["services"]["codex-router-a"]

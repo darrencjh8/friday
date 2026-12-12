@@ -32,6 +32,12 @@
 		not header Authorization "Bearer {$LITELLM_MASTER_KEY}"
 	}
 	respond @lan_without_token "codex-router: send the router key as a Bearer token" 401
+	# Device pairing (friday-os#97) is reachable without a login through
+	# router.fridayos.fyi (an Access bypass on this path only; the router
+	# checks the one-time code), so cap what an anonymous caller can send.
+	request_body /manager/api/devices/pair {
+		max_size 16KB
+	}
 
 	reverse_proxy codex-router-a:4100 codex-router-b:4100 {
 		lb_policy first

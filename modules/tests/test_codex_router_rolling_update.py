@@ -286,10 +286,10 @@ class CodexRouterRollingUpdateTests(unittest.TestCase):
         self.assertEqual("}", lines[-1])
         proxy = [line for line in lines if line.startswith("reverse_proxy ")]
         self.assertEqual(1, len(proxy))
-        # Exactly one site block, the home-network token matcher and one nested
-        # proxy block, and no TLS automation in front of a listener the compose
-        # network already terminates.
-        self.assertEqual([":4100 {", "@lan_without_token {", proxy[0]], [line for line in lines if line.endswith("{")])
+        # Exactly one site block, the home-network token matcher, the pairing
+        # body cap and one nested proxy block, and no TLS automation in front
+        # of a listener the compose network already terminates.
+        self.assertEqual([":4100 {", "@lan_without_token {", "request_body /manager/api/devices/pair {", proxy[0]], [line for line in lines if line.endswith("{")])
         self.assertNotIn("auto_https", text)
         self.assertIn("codex-router-a:4100 codex-router-b:4100", proxy[0])
 
