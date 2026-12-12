@@ -76,7 +76,7 @@ jobs:
           SLACK_APP_TOKEN: ${{ secrets.SLACK_APP_TOKEN }}
           HERMES_WEBHOOK_SECRET: ${{ secrets.HERMES_WEBHOOK_SECRET }}
           HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${{ secrets.HERMES_DASHBOARD_BASIC_AUTH_USERNAME }}
-          HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${{ secrets.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD }}
+          FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}
           WEBAPP_PUBLIC_URL: ${{ vars.WEBAPP_PUBLIC_URL }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
           ACTUAL_BUDGET_PASSWORD: ${{ secrets.ACTUAL_BUDGET_PASSWORD }}
@@ -87,7 +87,6 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GTASKS_CLIENT_ID: ${{ secrets.GTASKS_CLIENT_ID }}
           GTASKS_CLIENT_SECRET: ${{ secrets.GTASKS_CLIENT_SECRET }}
-          REMINDERS_EDIT_TOKEN: ${{ secrets.REMINDERS_EDIT_TOKEN }}
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
           LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
           MODEL_API_KEY: ${{ secrets.MUSE_API_KEY }}
@@ -107,7 +106,6 @@ jobs:
           LLM_FINAL_FALLBACK_PROVIDER: ${{ vars.LLM_FINAL_FALLBACK_PROVIDER || 'deepseek' }}
           LLM_FINAL_FALLBACK_MODEL: ${{ vars.LLM_FINAL_FALLBACK_MODEL || 'deepseek-flash' }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          DOTS_TOKEN: ${{ secrets.DOTS_TOKEN }}
           DOTS_WEB_ORIGINS: ${{ secrets.DOTS_WEB_ORIGINS }}
           DOTS_FCM_SERVICE_ACCOUNT: ${{ secrets.DOTS_FCM_SERVICE_ACCOUNT }}
           NOTION_API_KEY: ${{ secrets.NOTION_API_TOKEN }}

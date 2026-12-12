@@ -1,6 +1,7 @@
 """Unit tests for reminders-server.py (stdlib only, ephemeral port)."""
 
 import importlib.util
+import hashlib
 import json
 import re
 import tempfile
@@ -172,7 +173,7 @@ class HabitsEditTests(unittest.TestCase):
             habits.write_text(doc)
         module, server = load_server(snap)
         module.HABITS = str(habits)
-        module.EDIT_TOKEN = token
+        module.FRIDAY_PASSWORD_SHA256 = hashlib.sha256(token.encode()).hexdigest() if token else ""
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.shutdown)
@@ -766,22 +767,25 @@ class NetworthProxyTests(unittest.TestCase):
 
 
 class EditKeyTests(unittest.TestCase):
-    def test_router_manager_key_by_hash(self):
+    def test_owner_password_by_hash(self):
         import hashlib
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         module, server = load_server(Path(tmp.name) / "r.json")
         server.server_close()
-        module.EDIT_TOKEN = ""
-        module.ROUTER_KEY_SHA256 = hashlib.sha256(b"manager-key").hexdigest()
+        module.FRIDAY_PASSWORD_SHA256 = hashlib.sha256(b"owner-password").hexdigest()
         self.assertTrue(module.editing_enabled())
-        self.assertTrue(module.edit_key_ok("manager-key"))
+        self.assertTrue(module.edit_key_ok("owner-password"))
         self.assertFalse(module.edit_key_ok("wrong"))
-        self.assertFalse(module.edit_key_ok(module.ROUTER_KEY_SHA256))
+        self.assertFalse(module.edit_key_ok(module.FRIDAY_PASSWORD_SHA256))
+        module.FRIDAY_PASSWORD_SHA256 = ""
+        self.assertFalse(module.editing_enabled())
+        self.assertFalse(module.edit_key_ok("owner-password"))
 
-    def test_reminders_token_ignores_legacy_shared_password(self):
+    def test_old_edit_tokens_are_ignored(self):
         import os
-        names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN")
+        names = ("CODEX_ROUTER_AUTH_PASSWORD", "REMINDERS_EDIT_TOKEN", "ROUTER_KEY_SHA256",
+                 "FRIDAY_PASSWORD_SHA256")
         saved = {k: os.environ.pop(k, None) for k in names}
 
         def restore():
@@ -790,11 +794,14 @@ class EditKeyTests(unittest.TestCase):
                 if v is not None:
                     os.environ[k] = v
         self.addCleanup(restore)
+        import hashlib
         os.environ["CODEX_ROUTER_AUTH_PASSWORD"] = "router-key"
         os.environ["REMINDERS_EDIT_TOKEN"] = "old-token"
+        os.environ["ROUTER_KEY_SHA256"] = hashlib.sha256(b"old-token").hexdigest()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         module, server = load_server(Path(tmp.name) / "r.json")
         server.server_close()
-        self.assertEqual(module.EDIT_TOKEN, "old-token")
+        self.assertFalse(module.editing_enabled())
         self.assertFalse(module.edit_key_ok("router-key"))
+        self.assertFalse(module.edit_key_ok("old-token"))

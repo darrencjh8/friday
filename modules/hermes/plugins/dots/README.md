@@ -37,7 +37,7 @@ Tauri updater (master or web token), as a Tauri manifest (204 when there is none
 the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
 reads them once; deposits live 120 s at most, in memory, and are capped.
 
-It stays dormant until the `DOTS_TOKEN` deploy secret is set. Browsers are refused unless
+It stays dormant until `DOTS_TOKEN` is set; deploy sets it to the owner's one password, the `FRIDAY_PASSWORD` secret. Browsers are refused unless
 their origin is in the `DOTS_WEB_ORIGINS` deploy secret. `/dots/health` and the pairing relay (ciphertext only)
 are the only routes open without a token, and health names the answering profile (`agent_id`) only to a token holder. Every refused request is
 logged with the address Tailscale saw (the last `X-Forwarded-For` entry), so probing shows in the logs.

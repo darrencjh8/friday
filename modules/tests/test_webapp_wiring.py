@@ -52,7 +52,7 @@ class WebappWiringTests(unittest.TestCase):
             environment,
         )
         self.assertIn(
-            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD}",
+            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${FRIDAY_PASSWORD}",
             environment,
         )
         self.assertIn("WEBAPP_PUBLIC_URL=${WEBAPP_PUBLIC_URL:-}", environment)
@@ -66,7 +66,8 @@ class WebappWiringTests(unittest.TestCase):
     def test_deploy_workflow_passes_webapp_wiring(self):
         text = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", text)
-        self.assertIn("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", text)
+        self.assertIn("FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}", text)
+        self.assertNotIn("secrets.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", text)
         self.assertIn("WEBAPP_PUBLIC_URL", text)
 
 

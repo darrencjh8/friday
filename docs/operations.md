@@ -52,11 +52,11 @@ Other workflows:
 | portfolio-tracker | `127.0.0.1:8081` | 8081 | REST `/tools/*` (plus `GET /tools`), MCP `/mcp`, `/health` |
 | actual-api | `127.0.0.1:3000` | 3000 | Actual Budget proxy, `/health` |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
-| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (Conduit), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
+| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (used by the `hermes-api` skill), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
 | spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <LITELLM_MASTER_KEY>`, the router's master key); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
-`expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's master key, also the manager's write key for hop edits; a GitHub secret), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
+`expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's machine key, a GitHub secret; the manager's write key is the owner's password, `FRIDAY_PASSWORD`), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
 
 ## Tailnet exposure (Tailscale serve)
 
@@ -64,7 +64,7 @@ Tailscale terminates TLS and proxies to host loopback, so nothing here is publis
 The tailnet host is `your-host.your-tailnet.ts.net`:
 
 - `https://your-host.your-tailnet.ts.net:8642` — Hermes API server (`127.0.0.1:8642`), the endpoint
-  mobile clients such as Conduit use; requests need `Authorization: Bearer <API_SERVER_KEY>`
+  the `hermes-api` skill uses; requests need `Authorization: Bearer <API_SERVER_KEY>`
 - `https://your-host.your-tailnet.ts.net:9120` — Hermes browser Webapp
   (`127.0.0.1:9120`), the full Desktop workspace in a browser tab; sign-in is
   the dashboard basic-auth pair (trusted tailnet only)
@@ -222,13 +222,11 @@ label names that fetch order, not which provider supplied a cached
 series (the cache records closes plus `fetched_at`, not the provider).
 
 Editing daily habits from the page requires the edit key. The edit key is
-the router manager key, `LITELLM_MASTER_KEY` (one key for the router
-manager, the reminders page and the net worth app). The hermes container
-never holds that key: deploy.sh passes only its SHA-256 as
-`ROUTER_KEY_SHA256`, and the `reminders` and `networth` s6 run files
-re-export it, so the agent there cannot use it to change router hops. The
-`REMINDERS_EDIT_TOKEN` is still accepted as a fallback while set. With
-neither set, editing is disabled.
+the owner's one password, `FRIDAY_PASSWORD` (friday-os#97: the same password
+signs in to the router manager, the Webapp and the Dots app). The page
+servers never hold it: deploy.sh passes only its SHA-256 as
+`FRIDAY_PASSWORD_SHA256`, and the `reminders` and `networth` s6 run files
+re-export it. Unset, editing is disabled.
 
 Edits rewrite the wiki table atomically and take effect from the next
 08:15 cron run. Removing a habit stops future task creation only —
