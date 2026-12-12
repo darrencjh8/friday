@@ -17,7 +17,7 @@ time; missing/wrong → `401` with no body. The password is the router manager
 password (one password for everything; tracked in friday-os #97). It is set
 as the Worker secret `ROUTER_PASSWORD` — never committed.
 
-## One-time setup (Darren)
+## One-time setup (owner)
 
 1. Cloudflare dashboard: enable R2 (may ask for a payment method; free tier
    is 10 GB), create the private bucket `friday-updates` (public dev URL off,

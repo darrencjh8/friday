@@ -1,5 +1,5 @@
 # friday-updates: private R2-backed Android update host for the Dots app.
-# Deploy (Darren, after enabling R2 and creating the bucket):
+# Deploy (owner, after enabling R2 and creating the bucket):
 #   wrangler secret put ROUTER_PASSWORD   # same value as the router manager password
 #   wrangler deploy
 # workers.dev and preview URLs stay off; the only route is the custom domain.

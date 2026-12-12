@@ -272,7 +272,7 @@ jobs:
       # Publish the same APK to the friday-updates R2 bucket for the app's
       # silent self-update (modules/friday-updates). The APK goes first and
       # latest.json last, so the phone never sees a manifest whose APK is
-      # not there yet. Skipped (with a warning) until Darren stores the
+      # not there yet. Skipped (with a warning) until the owner stores the
       # R2 keys in environment `darren-prod`.
       - name: Upload update to R2 (friday-updates)
         if: env.SIGNING_STATUS == 'release key'
