@@ -36,7 +36,8 @@ services:
     # machine. A restarting container rather than a deploy step, so the rules
     # come back with Docker after a reboot.
     # Battery reports from Darren's spare phone (modules/spare-phone-battery/):
-    # the phone POSTs to this LAN port with BATTERY_SECRET, and a report below
+    # the phone POSTs to this LAN port with the router's master key
+    # (LITELLM_MASTER_KEY, the owner's choice: one password), and a report below
     # 25% that is not charging sends one Dots message through hermes's notify
     # webhook, on the laptop.
     spare-phone-battery:
@@ -48,7 +49,7 @@ services:
         extra_hosts:
             - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
         environment:
-            - BATTERY_SECRET=${BATTERY_SECRET:-}
+            - BATTERY_SECRET=${LITELLM_MASTER_KEY:-}
             - NOTIFY_URL=${NOTIFY_URL:-}
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET:-}
             - PYTHONUNBUFFERED=1

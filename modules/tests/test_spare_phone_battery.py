@@ -123,11 +123,12 @@ class ComposeWiringTest(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "modules" / "docker-compose.server-lan.yml").read_text())
         svc = compose["services"]["spare-phone-battery"]
         env = "\n".join(svc["environment"])
-        for var in ("BATTERY_SECRET", "NOTIFY_URL", "HERMES_WEBHOOK_SECRET"):
+        self.assertIn("BATTERY_SECRET=${LITELLM_MASTER_KEY:-}", env)
+        for var in ("NOTIFY_URL", "HERMES_WEBHOOK_SECRET"):
             self.assertIn(var, env)
         self.assertTrue(any(":8765:8765" in p for p in svc["ports"]))
         workflow = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
-        self.assertIn("BATTERY_SECRET: ${{ secrets.BATTERY_SECRET }}", workflow)
+        self.assertIn("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}", workflow)
         self.assertIn("spare-phone-battery", (ROOT / "modules" / "deploy.sh").read_text())
 
 
