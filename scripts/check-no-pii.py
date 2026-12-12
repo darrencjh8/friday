@@ -142,14 +142,24 @@ def load_allowlist(path: str = ALLOWLIST_PATH) -> set[str]:
         return set()
 
 
+def _sequential_digits(value: str) -> bool:
+    """True for a pure ascending/descending digit sequence: a typed
+    example shape, never a real identifier, whatever its length."""
+    if len(value) < 12 or not value.isdigit():
+        return False
+    steps = {(int(b) - int(a)) % 10 for a, b in zip(value, value[1:])}
+    return steps in ({1}, {9})
+
+
 def _generic_matcher(allow: set[str]):
     def hits(line: str) -> list[tuple[int, int, str]]:
         found = [(m.start(), m.end(), LONG_LABEL) for m in LONG_NUMBER_RE.finditer(line)
-                 if m.group() not in allow]
+                 if m.group() not in allow and not _sequential_digits(m.group())]
         # "<digits>Billing" is a reference glued to the next word; its digits decide.
-        found += [(m.start(), m.end(), REF_LABEL) for m in ALNUM_REF_RE.finditer(line)
-                  if m.group() not in allow
-                  and re.match(r"[0-9]*", m.group()).group() not in allow]
+        for m in ALNUM_REF_RE.finditer(line):
+            digits = re.match(r"[0-9]*", m.group()).group()
+            if m.group() not in allow and digits not in allow and not _sequential_digits(digits):
+                found.append((m.start(), m.end(), REF_LABEL))
         found += [(m.start(), m.end(), IP_LABEL) for m in PRIVATE_IP_RE.finditer(line)
                   if m.group() not in allow]
         found += [(m.start(), m.end(), EMAIL_LABEL) for m in PERSONAL_EMAIL_RE.finditer(line)

@@ -261,6 +261,32 @@ class SplitLiteralTest(unittest.TestCase):
         records, _o, _c = scan.scan_items([("c" * 40, "t.py", 3, line)], key="", join_literals=True)
         self.assertIn("9" * 16, [r["span"] for r in records if r["tier"] == "strong"])
 
+    def test_joined_strong_in_test_file_not_reported_but_in_prod_file_is(self):
+        line = 'personal = "zed.quill@" + "gmail.com"'
+        whole = "zed.quill@" + "gmail.com"
+        test_records, _o, _c = scan.scan_items(
+            [("c" * 40, "modules/tests/test_fixture.py", 3, line)], key="", join_literals=True)
+        self.assertNotIn(whole,
+                         [r["span"] for r in test_records if r["tier"] == "strong"], test_records)
+        prod_records, _o, _c = scan.scan_items(
+            [("c" * 40, "src/t.py", 3, line)], key="", join_literals=True)
+        self.assertIn(whole,
+                      [r["span"] for r in prod_records if r["tier"] == "strong"], prod_records)
+
+    def test_repeated_weak_line_judged_once_in_history(self):
+        items = [("c" * 40, f"f{i}.py", i, 'NAME = "Zed Quill"') for i in range(3)]
+        _r, _o, counts = scan.scan_items(items, key="", join_literals=True)
+        self.assertEqual(counts.get("weak_no_key", 0), 1, counts)
+        # Diff mode never dedups: every occurrence keeps its own context.
+        _r, _o, counts = scan.scan_items(items, mode="diff", key="")
+        self.assertEqual(counts.get("weak_no_key", 0), 3, counts)
+
+    def test_same_weak_value_in_different_contexts_judged_separately(self):
+        items = [("c" * 40, "a.py", 1, 'NAME = "Zed Quill"'),
+                 ("c" * 40, "b.py", 1, "Paid Zed Quill back")]
+        _r, _o, counts = scan.scan_items(items, key="", join_literals=True)
+        self.assertEqual(counts.get("weak_no_key", 0), 2, counts)
+
     def test_unsplit_name_not_reported_twice(self):
         line = 'NAME = "Zed Quill" + suffix + "x"'
         records, _o, _c = scan.scan_items([("c" * 40, "t.py", 3, line)], key="k", join_literals=True)
@@ -280,6 +306,39 @@ class SplitLiteralTest(unittest.TestCase):
             subprocess.run(["git", "commit", "-qm", "init"], cwd=tmp, check=True)
             records, _o, _c = scan.history_records(key="k", full=True, cwd=tmp)
         self.assertIn(SPLIT_NAME, [r["Raw"] for r in records])
+
+
+class NameCoverTest(unittest.TestCase):
+    """A person name allowlisted for one file stays excused in a new file or
+    commit; a lone uncovered token beside a covered one is not a name."""
+
+    def collect(self, raw, allowed_values):
+        allowed = {("Presidio", "PII name", v, "a" * 40, "seed.txt") for v in allowed_values}
+        return alert.collect([record("Presidio", "PII name", raw, file="new/file.py")], None, allowed)
+
+    def test_allowlisted_name_excused_in_new_file(self):
+        ada = "Ada " + "Lovelace"
+        self.assertEqual(self.collect(ada, [ada]), {})
+
+    def test_lone_uncovered_token_beside_covered_one_is_excused(self):
+        self.assertEqual(self.collect("Ada EUR", ["Ada " + "Lovelace"]), {})
+
+    def test_uncovered_name_still_reported(self):
+        found = self.collect(SPLIT_NAME, ["Ada " + "Lovelace"])
+        self.assertIn(("PII name", SPLIT_NAME), found)
+
+    def test_different_surname_still_reported(self):
+        raw = "Ada " + "Smith"
+        self.assertIn(("PII name", raw), self.collect(raw, ["Ada " + "Lovelace"]))
+
+    def test_different_first_name_still_reported(self):
+        raw = "John " + "Lovelace"
+        self.assertIn(("PII name", raw), self.collect(raw, ["Ada " + "Lovelace"]))
+
+    def test_cross_entry_mix_still_reported(self):
+        raw = "Ada " + "Hopper"
+        found = self.collect(raw, ["Ada " + "Lovelace", "Grace " + "Hopper"])
+        self.assertIn(("PII name", raw), found)
 
 
 if __name__ == "__main__":

@@ -173,6 +173,36 @@ def luhn_ok(value: str) -> bool:
     return total % 10 == 0
 
 
+def _name_tokens(value: str) -> list[str]:
+    return re.findall(r"[^\W\d_]+", value.casefold(), flags=re.UNICODE)
+
+
+def _name_covered(value: str, allow_token_lists: list[list[str]]) -> bool:
+    """True when one pinned entry covers this name, token position by token.
+
+    Coverage must come from a single allowlisted name (never pooled across
+    entries), so sharing a first or last name with a pinned nickname does
+    not excuse a different real name. The one exception: a lone uncovered
+    token that is an all-caps acronym (a currency code in an account
+    nickname) beside covered tokens is not a name on its own; a lone
+    uncovered name-like token (a different surname) still reports.
+    Any-commit entries stay file-exact, and callers never apply this to
+    commit-message hits. Presidio has no such cover of its own.
+    """
+    spans = [(m.group().casefold(), m.group())
+             for m in re.finditer(r"[^\W\d_]+", value, flags=re.UNICODE)]
+    if len(spans) < 2:
+        return False
+    for allow in allow_token_lists:
+        uncovered = [orig for i, (tok, orig) in enumerate(spans)
+                     if not (len(allow) > i and allow[i] == tok)]
+        if not uncovered:
+            return True
+        if len(uncovered) == 1 and len(uncovered[0]) >= 2 and uncovered[0].isupper():
+            return True
+    return False
+
+
 def collect(lines, recent: set[str] | None, allowed: set[tuple],
             skipped: dict[str, int] | None = None) -> dict[tuple[str, str], list[str]]:
     """Map (detector, value) to its locations; recent=None keeps every commit.
@@ -180,6 +210,8 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple],
     skipped, when given, counts what was left out for a reason the email
     states: "card_checksum" for card-shaped numbers no real card could have.
     """
+    name_allow = [_name_tokens(v) for (d, n, v, c, _f) in allowed
+                  if d == "Presidio" and n == "PII name" and c != ANY_COMMIT]
     found: dict[tuple[str, str], list[str]] = {}
     for line in lines:
         hit = json.loads(line)
@@ -196,6 +228,9 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple],
         if recent is not None and git["commit"] not in recent:
             continue
         name = (hit.get("ExtraData") or {}).get("name") or hit["DetectorName"]
+        if (hit["DetectorName"] == "Presidio" and name == "PII name"
+                and git.get("file") and _name_covered(raw, name_allow)):
+            continue
         # Every real card number passes the Luhn checksum; one that fails is
         # a made-up or truncated number, so it is counted, not listed.
         if name == CARD_NAME and not luhn_ok(raw):
