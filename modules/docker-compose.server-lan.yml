@@ -35,6 +35,32 @@ services:
     # Drops connections to the ports above unless they come from the hermes
     # machine. A restarting container rather than a deploy step, so the rules
     # come back with Docker after a reboot.
+    # Battery reports from Darren's spare phone (modules/spare-phone-battery/):
+    # the phone POSTs to this LAN port with BATTERY_SECRET, and a report below
+    # 25% that is not charging sends one Dots message through hermes's notify
+    # webhook, on the laptop.
+    spare-phone-battery:
+        image: python:3.12-alpine
+        restart: unless-stopped
+        mem_limit: 64m
+        ports:
+            - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8765:8765"
+        extra_hosts:
+            - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
+        environment:
+            - BATTERY_SECRET=${BATTERY_SECRET:-}
+            - NOTIFY_URL=${NOTIFY_URL:-}
+            - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET:-}
+            - PYTHONUNBUFFERED=1
+        volumes:
+            - ./spare-phone-battery/receiver.py:/receiver.py:ro
+            - /home/runner/data/spare-phone-battery:/state
+        command: ["python", "/receiver.py"]
+        logging:
+            driver: json-file
+            options:
+                max-size: "10m"
+                max-file: "3"
     lan-guard:
         image: alpine:3.22
         network_mode: host

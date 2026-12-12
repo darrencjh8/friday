@@ -250,6 +250,8 @@ jobs:
                   SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
                   SLACK_APP_TOKEN: ${{ secrets.SLACK_APP_TOKEN }}
                   HERMES_WEBHOOK_SECRET: ${{ secrets.HERMES_WEBHOOK_SECRET }}
+                  # The spare phone's battery reports (spare-phone-battery).
+                  BATTERY_SECRET: ${{ secrets.BATTERY_SECRET }}
                   # Browser Webapp (v0.23) sign-in: shares the dashboard's
                   # basic-auth provider (trusted tailnet). HERMES_DASHBOARD
                   # itself stays unset so the retired s6 slot stays down.

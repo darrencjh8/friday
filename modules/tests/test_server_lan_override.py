@@ -142,7 +142,7 @@ class DeployAlwaysRaisesLanServicesTests(unittest.TestCase):
     def test_lan_services_join_a_hermes_only_deploy(self):
         targets = self.up_targets("docker-compose.yml:docker-compose.server-lan.yml", "hermes expense-tracker ")
         self.assertEqual(
-            ["hermes", "expense-tracker", "lan-guard", "hermes-sync", "portfolio-tracker", "actual-api", "whisper"], targets)
+            ["hermes", "expense-tracker", "lan-guard", "hermes-sync", "spare-phone-battery", "portfolio-tracker", "actual-api", "whisper"], targets)
 
     def test_nothing_added_without_the_override(self):
         for compose_file in ("docker-compose.yml", "docker-compose.yml:docker-compose.laptop.yml", ""):
