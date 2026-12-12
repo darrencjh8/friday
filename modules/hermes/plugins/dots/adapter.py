@@ -60,8 +60,9 @@ OWNER = "owner"
 DEFAULT_BIND = "127.0.0.1:8787"
 WS_PATH = "/dots/ws"
 SEND_PATH = "/dots/send"
-# The client builds `<relay address>/api/pair`; its relay address is `https://<gateway host>/dots`.
-PAIR_PATH = "/dots/api/pair"
+# Both the desktop app and the phone keep only the origin of the relay address and call
+# `<origin>/api/pair`, so the relay must sit at the root, outside /dots.
+PAIR_PATH = "/api/pair"
 # Web app: browsers cannot set an Authorization header on a WebSocket, so they offer two subprotocols,
 # ``dots.v1`` (echoed back) and ``dots.token.<web token>``. A refused web token still gets the upgrade,
 # then a close with WEB_UNAUTHORIZED: a browser cannot read the status of a refused handshake.
@@ -1115,7 +1116,7 @@ class DotsAdapter(BasePlatformAdapter):
         app.router.add_get("/dots/desktop/latest", self._handle_desktop_latest)
         app.router.add_get("/dots/desktop/assets/{asset_id}", self._handle_desktop_asset)
         app.router.add_get("/dots/health", self._handle_health)
-        app.router.add_get(PAIR_PATH, self._handle_pair)
+        app.router.add_get(PAIR_PATH, self._handle_pair, allow_head=False)
         app.router.add_post(PAIR_PATH, self._handle_pair)
         return app
 

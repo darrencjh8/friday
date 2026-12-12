@@ -134,7 +134,7 @@ class PairingRelay(unittest.TestCase):
     """The relay the desktop app pairs through, at ``<relay address>/api/pair``."""
 
     def exchange(self, origin):
-        path = "/dots/api/pair?id=" + "A" * 22
+        path = "/api/pair?id=" + "A" * 22
         deposit = {"v": 1, "epk": "abc", "iv": "def", "ct": "ghi"}
 
         async def run():
