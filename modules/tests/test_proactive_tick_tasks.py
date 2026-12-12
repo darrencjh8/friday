@@ -27,6 +27,10 @@ _tspec = importlib.util.spec_from_file_location("proactive_tick", SCRIPTS / "pro
 tick = importlib.util.module_from_spec(_tspec)
 _tspec.loader.exec_module(tick)
 
+_agent_page = Path(tempfile.mkdtemp()) / "friday-agent.md"
+_agent_page.write_text("- **Friday task list (standing permission):** Friday owns a Google Tasks list named `Friday`.\n")
+tick.FRIDAY_AGENT_PAGE = str(_agent_page)
+
 PLAIN_LINE = "Google Tasks reminders are paused — run `google login` again to reconnect."
 CLI_MESSAGE = "Google token expired or revoked. Run `google login` again interactively to reconnect."
 

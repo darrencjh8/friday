@@ -227,6 +227,14 @@ class ProactiveTickScriptTest(unittest.TestCase):
         (self.scripts / "gtasks.py").write_text(FAKE_GTASKS)
         data = self.home / "mnemosyne" / "data"
         data.mkdir(parents=True)
+        # Fixture wiki page: proactive-tick loads Friday's list name from
+        # entities/friday-agent.md at runtime (friday-os#93).
+        agent = self.home / "home" / "wiki" / "entities"
+        agent.mkdir(parents=True)
+        (agent / "friday-agent.md").write_text(
+            "- **Friday task list:** Friday owns a Google Tasks list named `Friday`\n"
+            "- **Reminder task list:** Google Tasks list named `Planned`\n",
+            encoding="utf-8")
         self.db = sqlite3.connect(data / "mnemosyne.db")
         self.db.execute("CREATE TABLE canonical_facts (id INTEGER PRIMARY KEY, owner_id TEXT, category TEXT,"
                         " name TEXT, body TEXT, valid_until TEXT)")
