@@ -30,7 +30,7 @@ def normalize_deposit(raw: bytes) -> Optional[str]:
     """The deposit rewritten with its known fields only, or None when it is not a valid one."""
     try:
         o = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except ValueError:  # UnicodeDecodeError is one
         return None
     if not isinstance(o, dict):
         return None

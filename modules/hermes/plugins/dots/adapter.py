@@ -51,7 +51,7 @@ from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import MessageDeduplicator
 from hermes_constants import get_hermes_home
-from .pair_relay import MAX_BODY_BYTES as PAIR_MAX_BODY_BYTES, PairRelay
+from . import pair_relay
 from .release_proxy import ReleaseProxy, ReleaseProxyError
 
 logger = logging.getLogger(__name__)
@@ -1001,7 +1001,7 @@ class DotsAdapter(BasePlatformAdapter):
         self._token = _token(extra)
         self._update_repo = (_extra_or_secret(extra, "update_repo", "DOTS_UPDATE_REPO", "") or "").strip()
         self._web_origins = _web_origins(extra)
-        self._pair_relay = PairRelay()
+        self._pair_relay = pair_relay.PairRelay()
         self._agent_id, self._agent_name = _agent_identity(extra)
         self._host, self._port = _parse_bind(_extra_or_secret(extra, "bind", "DOTS_BIND", DEFAULT_BIND))
         self._history = _History(get_hermes_home() / "platforms" / "dots" / "history.db")
@@ -1143,10 +1143,10 @@ class DotsAdapter(BasePlatformAdapter):
         read the reply across origins."""
         pair_id = request.query.get("id", "")
         if request.method == "POST":
-            if (request.content_length or 0) > PAIR_MAX_BODY_BYTES:
+            if (request.content_length or 0) > pair_relay.MAX_BODY_BYTES:
                 status, body = 413, None
             else:
-                status, body = self._pair_relay.post(pair_id, await request.content.read(PAIR_MAX_BODY_BYTES + 1)), None
+                status, body = self._pair_relay.post(pair_id, await request.content.read(pair_relay.MAX_BODY_BYTES + 1)), None
         else:
             status, body = self._pair_relay.get(pair_id)
         headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Vary": "Origin"}

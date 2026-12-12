@@ -4,7 +4,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "plugins" / "dots"))
-from pair_relay import MAX_BODY_BYTES, MAX_DEPOSITS, TTL_SECONDS, PairRelay
+import pair_relay
+
+PairRelay = pair_relay.PairRelay
+MAX_BODY_BYTES = pair_relay.MAX_BODY_BYTES
+MAX_DEPOSITS = pair_relay.MAX_DEPOSITS
+TTL_SECONDS = pair_relay.TTL_SECONDS
 
 ID = "A" * 22
 DEPOSIT = {"v": 1, "epk": "abc_-", "iv": "def=", "ct": "ghi"}
