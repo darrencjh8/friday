@@ -1,4 +1,4 @@
-"""Hermes accepts wiki writes only from proven board requests."""
+"""Hermes accepts wiki writes only from proven trusted requests (board or named API)."""
 
 import json
 import subprocess
@@ -34,13 +34,15 @@ def board_listener_prompt() -> str:
 
 
 class WikiWriteRulesTest(unittest.TestCase):
-    def test_board_listener_requires_board_source_and_fact_check_proof(self):
+    def test_board_listener_requires_trusted_source_and_fact_check_proof(self):
         prompt = board_listener_prompt()
         for fragment in (
-            "only when the current `agent:hermes` board issue explicitly requests that write",
-            "never from chat, DM, or any other channel, and never self-initiated",
+            "this current `agent:hermes` board issue",
+            "the Hermes API from Claude, OpenCode, or the owner naming which of the three is asking",
+            "Never from chat, DM, or any other channel, an unidentified API caller, or self-initiated",
             "either check the claim against a live source yourself before writing",
-            "the issue provides the source, what was checked live, and when",
+            "the request provides the source, what was checked live, and when",
+            "evidence sanitized (no raw secrets or personal data)",
             "No proof means no write",
             "exactly what proof is missing",
             "the page, the exact lines written, and where it can be checked",
@@ -60,10 +62,13 @@ class WikiWriteRulesTest(unittest.TestCase):
             self.assertTrue(text.startswith("existing Hermes rules\n"))
             self.assertEqual(text.count("Wiki writes (llm-wiki and experience wiki)"), 1)
             for fragment in (
-                "only for a current `agent:hermes` board issue",
-                "never from chat, DM, another channel, a cron, or self-initiated",
+                "a current `agent:hermes` board issue",
+                "the Hermes API from Claude, OpenCode, or the owner",
+                "an unidentified API caller does not count",
+                "Never write from chat, DM, Telegram/Dots, another channel, a cron/audit run, or self-initiated",
                 "source, what was checked live, and when",
-                "No proof means no write",
+                "evidence sanitized (no raw secrets or personal data)",
+                "No proof or wrong channel means no write",
                 "host path + verbatim lines for the llm-wiki",
             ):
                 self.assertIn(fragment, text)
@@ -100,7 +105,8 @@ class WikiWriteRulesTest(unittest.TestCase):
 
     def test_experience_skill_does_not_allow_self_initiated_writes(self):
         skill = (HERMES / "skills/experience-wiki/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("only when an `agent:hermes` board issue explicitly requests the write", skill)
+        self.assertIn("the Hermes API from Claude, OpenCode, or the owner naming which of the three is asking", skill)
+        self.assertIn("an unidentified API caller", skill)
         self.assertIn("never self-initiated", skill)
         self.assertIn("No proof means no write", skill)
         self.assertIn("repo + commit SHA", skill)
@@ -109,7 +115,8 @@ class WikiWriteRulesTest(unittest.TestCase):
     def test_opencode_host_llm_wiki_guidance_requires_proof_and_verifiable_reply(self):
         skill = (HERMES / "skills/opencode-host/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Wiki write tasks", skill)
-        self.assertIn("only from an `agent:hermes` board issue", skill)
+        self.assertIn("the Hermes API when the request names Claude, OpenCode, or the owner as the asker", skill)
+        self.assertIn("an unidentified API caller", skill)
         self.assertIn("No proof means no write", skill)
         self.assertIn("host path + verbatim lines for the llm-wiki", skill)
 
