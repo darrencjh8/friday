@@ -433,7 +433,7 @@ services:
             - IMAP_USERNAME=${IMAP_USERNAME}
             - IMAP_PASSWORD=${IMAP_PASSWORD}
             - EMAIL_INTAKE_MODE=${EMAIL_INTAKE_MODE:-shadow}
-            # The Dots app's gateway check is the owner's one password.
+            # Gateway check for the phone app: the owner's one password.
             - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
             - DOTS_UPDATE_REPO=${DOTS_UPDATE_REPO:-darrencjh8/hermes-dots}
