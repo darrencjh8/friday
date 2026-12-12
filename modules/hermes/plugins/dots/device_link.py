@@ -29,7 +29,9 @@ TIMEOUT = 20
 DEVICE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
-class LinkError(Exception):
+class LinkError(
+    Exception,
+):
     """The router could not be asked, or refused; the message is safe to show the owner."""
 
 
@@ -49,7 +51,7 @@ def _call(method: str, path: str) -> dict:
     except urllib.error.HTTPError as error:
         try:
             message = json.loads(error.read() or b"{}").get("error", {}).get("message")
-        except (ValueError, AttributeError):
+        except Exception:
             message = None
         raise LinkError(message or f"the router answered HTTP {error.code}") from None
     except (urllib.error.URLError, TimeoutError, ValueError) as error:

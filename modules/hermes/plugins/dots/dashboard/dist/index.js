@@ -8,7 +8,7 @@
   const React = SDK.React;
   const h = React.createElement;
   const { useState, useEffect, useCallback } = SDK.hooks;
-  const C = SDK.components;
+  const UI = SDK.components;
   const API = "/api/plugins/dots";
 
   function message(error) {
@@ -29,12 +29,12 @@
         .finally(function () { setBusy(false); });
     }, []);
 
-    return h(C.Card, null,
-      h(C.CardHeader, null, h(C.CardTitle, null, "Link a device")),
-      h(C.CardContent, null,
+    return h(UI.Card, null,
+      h(UI.CardHeader, null, h(UI.CardTitle, null, "Link a device")),
+      h(UI.CardContent, null,
         h("p", null, "On this phone: tap Open in Dots. On another device: scan the code with the phone. " +
           "To link the PC, open Friday settings, Phone, and scan its code with a linked phone."),
-        h(C.Button, { onClick: create, disabled: busy }, link ? "New link" : "Link a device"),
+        h(UI.Button, { onClick: create, disabled: busy }, link ? "New link" : "Link a device"),
         error ? h("p", { role: "alert" }, "Couldn't make a link: " + error) : null,
         link ? h("div", null,
           h("p", null, h("a", { href: link.link }, "Open in Dots")),
@@ -69,18 +69,18 @@
         .catch(function (e) { setError(message(e)); });
     }
 
-    return h(C.Card, null,
-      h(C.CardHeader, null, h(C.CardTitle, null, "Linked devices")),
-      h(C.CardContent, null,
+    return h(UI.Card, null,
+      h(UI.CardHeader, null, h(UI.CardTitle, null, "Linked devices")),
+      h(UI.CardContent, null,
         error ? h("p", { role: "alert" }, "Couldn't reach the router: " + error) : null,
         devices === null ? h("p", null, "Loading…")
           : devices.length === 0 ? h("p", null, "No devices yet.")
           : h("ul", null, devices.map(function (d) {
             return h("li", { key: d.id },
               h("strong", null, d.name), " · " + d.kind + " · linked " + String(d.created || "").slice(0, 10) + " ",
-              h(C.Button, { onClick: function () { revoke(d); } }, "Revoke"));
+              h(UI.Button, { onClick: function () { revoke(d); } }, "Revoke"));
           })),
-        h(C.Button, { onClick: load }, "Refresh"),
+        h(UI.Button, { onClick: load }, "Refresh"),
       ),
     );
   }
