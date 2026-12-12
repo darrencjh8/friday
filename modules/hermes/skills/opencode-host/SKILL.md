@@ -25,7 +25,7 @@ If it is unreachable, the service may be down on the host: `systemctl --user sta
 
 ## Wiki write tasks
 
-Hermes accepts a wiki write only from an `agent:hermes` board issue, never from chat, DM, or any other channel, and never self-initiated. The issue must provide the source, what was checked live, and when, or Hermes must check the claim against a live source herself before writing. No proof means no write; she replies saying exactly what proof is missing. After a write, her reply cites the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
+Hermes accepts a wiki write from a current `agent:hermes` board issue, or from the Hermes API when the request names Claude, OpenCode, or Darren as the asker — never from chat, DM, an unidentified API caller, or any other channel, and never self-initiated. The request must provide the source, what was checked live, and when, with the evidence sanitized, or Hermes must check the claim against a live source herself before writing. No proof means no write; she replies saying exactly what proof is missing. After a write, her reply cites the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
 
 ## Code review tasks (board `agent:opencode` handoffs)
 
