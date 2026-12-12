@@ -526,6 +526,13 @@ def max_weak_env():
 
 
 # ---- core scan ---------------------------------------------------------------
+def _is_test_path(file) -> bool:
+    if not file:
+        return False
+    parts = file.replace("\\", "/").split("/")
+    return "tests" in parts[:-1] or parts[-1].startswith(("test_", "test-"))
+
+
 def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
     """items: (commit, file, lineno, line). Returns (records, overflow, counts).
 
@@ -539,7 +546,10 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
         # History commit-message lines have a commit and no file.
         trailer = commit is not None and file is None and bool(TRAILER_RE.match(line))
         texts = [(line, None)]
-        joined = join_concatenated_literals(line) if join_literals else None
+        # Test fixtures split literals on purpose so the fixture value never
+        # sits whole in the tree (check-no-pii tip scan). Rejoining them in
+        # test files only re-flags the fixture; prod-shaped files still join.
+        joined = join_concatenated_literals(line) if join_literals and not _is_test_path(file) else None
         if joined is not None:
             texts.append(joined)
         seen = set()
@@ -566,6 +576,17 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
                     continue
                 weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": text,
                                    "span": w, "strong": strong, "weak_all": weak_all})
+    # Judge each distinct weak value once: history replays the same fixture
+    # name across every commit/file that touches it, and the per-run cap must
+    # measure distinct candidates, not occurrences.
+    seen_values, unique_cands = set(), []
+    for c in weak_cands:
+        s0, e0, typ0 = c["span"]
+        key0 = (typ0, c["text"][s0:e0])
+        if key0 not in seen_values:
+            seen_values.add(key0)
+            unique_cands.append(c)
+    weak_cands = unique_cands
     counts["strong"] = len(records)
     overflow = []
     if not key:

@@ -2,8 +2,11 @@
 """Prove pii-scan-alert.py leaves out only the exact allowlisted occurrence.
 
 The allowlist may hide a confirmed false positive and nothing else: not the same
-value from another detector, name, commit or file, and never a commit-message
-hit. A missing or malformed allowlist must fail the run, not silence it.
+value from another detector or name, and never a commit-message hit. One
+deliberate widening: a pinned person-name entry covers by token in any file
+or commit (the same nickname after a rebase is the same known false
+positive); any-commit entries and every other detector stay exact.
+A missing or malformed allowlist must fail the run, not silence it.
 
 Values here are synthetic.
 
@@ -110,11 +113,19 @@ def test_allowlist_exact_occurrence():
 
 
 def test_each_field_must_match():
-    for change in ({"detector": "Other"}, {"name": "Other"}, {"raw": "other@example.com"},
-                   {"commit": "b" * 40}, {"file": "other.txt"}):
+    for change in ({"detector": "Other"}, {"name": "Other"}, {"raw": "other@example.com"}):
         _, _, sent = run([finding(**change)])
         assert len(sent) == 1, change
         assert "other@example.com" in body(sent[0]) or VALUE in body(sent[0])
+
+
+def test_pinned_name_cover_ignores_commit_and_file():
+    _, _, sent = run([finding(commit="b" * 40, file="other.txt")])
+    assert sent == [], sent
+    # Detector and name still discriminate: the cover is Presidio names only.
+    _, _, sent = run([finding(detector="CustomRegex", name="PII email",
+                               commit="b" * 40, file="other.txt")])
+    assert len(sent) == 1
 
 
 def test_commit_message_never_suppressed():
@@ -124,7 +135,12 @@ def test_commit_message_never_suppressed():
 
 
 def test_mixed_allowed_and_unallowed_locations():
-    _, _, sent = run([finding(file="notes.txt"), finding(file="other.txt")])
+    # Non-name detectors stay occurrence-exact: only the pinned location goes.
+    entry = {"detector": "CustomRegex", "name": "PII email", "value": VALUE,
+             "commit": "a" * 40, "file": "notes.txt"}
+    _, _, sent = run([finding(detector="CustomRegex", name="PII email", file="notes.txt"),
+                      finding(detector="CustomRegex", name="PII email", file="other.txt")],
+                     entries=(entry,))
     text = body(sent[0])
     assert "other.txt" in text
     assert "notes.txt" not in text
