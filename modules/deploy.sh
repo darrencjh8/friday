@@ -1080,7 +1080,7 @@ done | awk '!seen[$0]++' | tr '\n' ' ')
 # hermes-sync is among them so that every deploy recreates it with the run's
 # HERMES_TARGET: syncing for friday-laptop, idle for anything else.
 if [[ ":${COMPOSE_FILE:-}:" == *":docker-compose.server-lan.yml:"* ]]; then
-  for svc in lan-guard hermes-sync expense-tracker portfolio-tracker actual-api whisper; do
+  for svc in lan-guard hermes-sync spare-phone-battery expense-tracker portfolio-tracker actual-api whisper; do
     [[ " $UP_TARGETS " == *" $svc "* ]] || UP_TARGETS="$UP_TARGETS $svc "
   done
 fi
@@ -1148,8 +1148,9 @@ fi
 # hermes-sync mounts sync.sh as a single file, which pins the inode the checkout
 # had when the container started, and `up` leaves an unchanged stanza alone, so a
 # new sync.sh never reached the running loop. It holds no state, so recreate it.
+# spare-phone-battery mounts receiver.py the same way; its state is on disk.
 if [[ ":${COMPOSE_FILE:-}:" == *":docker-compose.server-lan.yml:"* ]]; then
-    $COMPOSE up -d --remove-orphans --no-deps --force-recreate hermes-sync
+    $COMPOSE up -d --remove-orphans --no-deps --force-recreate hermes-sync spare-phone-battery
 fi
 
 # ---- health checks ----
