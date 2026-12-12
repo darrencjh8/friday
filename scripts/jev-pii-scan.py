@@ -576,17 +576,19 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
                     continue
                 weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": text,
                                    "span": w, "strong": strong, "weak_all": weak_all})
-    # Judge each distinct weak value once: history replays the same fixture
-    # name across every commit/file that touches it, and the per-run cap must
-    # measure distinct candidates, not occurrences.
-    seen_values, unique_cands = set(), []
-    for c in weak_cands:
-        s0, e0, typ0 = c["span"]
-        key0 = (typ0, c["text"][s0:e0])
-        if key0 not in seen_values:
-            seen_values.add(key0)
-            unique_cands.append(c)
-    weak_cands = unique_cands
+    # History replay only (join_literals marks it): judge each distinct
+    # (type, value, line) once. The line stays in the key so the same value
+    # in a different context is still judged on that context; diff/github
+    # modes never dedup.
+    if join_literals:
+        seen_values, unique_cands = set(), []
+        for c in weak_cands:
+            s0, e0, typ0 = c["span"]
+            key0 = (typ0, c["text"][s0:e0], c["text"])
+            if key0 not in seen_values:
+                seen_values.add(key0)
+                unique_cands.append(c)
+        weak_cands = unique_cands
     counts["strong"] = len(records)
     overflow = []
     if not key:

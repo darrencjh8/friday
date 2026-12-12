@@ -156,10 +156,10 @@ def _generic_matcher(allow: set[str]):
         found = [(m.start(), m.end(), LONG_LABEL) for m in LONG_NUMBER_RE.finditer(line)
                  if m.group() not in allow and not _sequential_digits(m.group())]
         # "<digits>Billing" is a reference glued to the next word; its digits decide.
-        found += [(m.start(), m.end(), REF_LABEL) for m in ALNUM_REF_RE.finditer(line)
-                  if m.group() not in allow
-                  and re.match(r"[0-9]*", m.group()).group() not in allow
-                  and not _sequential_digits(re.match(r"[0-9]*", m.group()).group())]
+        for m in ALNUM_REF_RE.finditer(line):
+            digits = re.match(r"[0-9]*", m.group()).group()
+            if m.group() not in allow and digits not in allow and not _sequential_digits(digits):
+                found.append((m.start(), m.end(), REF_LABEL))
         found += [(m.start(), m.end(), IP_LABEL) for m in PRIVATE_IP_RE.finditer(line)
                   if m.group() not in allow]
         found += [(m.start(), m.end(), EMAIL_LABEL) for m in PERSONAL_EMAIL_RE.finditer(line)

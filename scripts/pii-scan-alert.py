@@ -178,28 +178,29 @@ def _name_tokens(value: str) -> list[str]:
 
 
 def _name_covered(value: str, allow_token_lists: list[list[str]]) -> bool:
-    """True when no run of 2+ tokens escapes every allowlisted person name.
+    """True when one pinned entry covers this name, token position by token.
 
-    A token is covered when some allowlisted name has it in the same
-    position, so a pinned (non-"*") entry covers in any file or commit:
-    the same nickname reappearing after a rebase is the same known false
-    positive, and a lone uncovered token beside a covered one (the
-    currency in an account nickname) is not a name on its own. Any-commit
-    entries stay file-exact, and callers never apply this to commit-message
-    hits. Presidio has no such cover of its own.
+    Coverage must come from a single allowlisted name (never pooled across
+    entries), so sharing a first or last name with a pinned nickname does
+    not excuse a different real name. The one exception: a lone uncovered
+    token that is an all-caps acronym (a currency code in an account
+    nickname) beside covered tokens is not a name on its own; a lone
+    uncovered name-like token (a different surname) still reports.
+    Any-commit entries stay file-exact, and callers never apply this to
+    commit-message hits. Presidio has no such cover of its own.
     """
-    toks = _name_tokens(value)
-    if len(toks) < 2:
+    spans = [(m.group().casefold(), m.group())
+             for m in re.finditer(r"[^\W\d_]+", value, flags=re.UNICODE)]
+    if len(spans) < 2:
         return False
-    run = 0
-    for i, tok in enumerate(toks):
-        if any(len(allow) > i and allow[i] == tok for allow in allow_token_lists):
-            run = 0
-        else:
-            run += 1
-            if run >= 2:
-                return False
-    return True
+    for allow in allow_token_lists:
+        uncovered = [orig for i, (tok, orig) in enumerate(spans)
+                     if not (len(allow) > i and allow[i] == tok)]
+        if not uncovered:
+            return True
+        if len(uncovered) == 1 and len(uncovered[0]) >= 2 and uncovered[0].isupper():
+            return True
+    return False
 
 
 def collect(lines, recent: set[str] | None, allowed: set[tuple],

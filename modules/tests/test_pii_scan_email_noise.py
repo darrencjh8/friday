@@ -273,10 +273,19 @@ class SplitLiteralTest(unittest.TestCase):
         self.assertIn(whole,
                       [r["span"] for r in prod_records if r["tier"] == "strong"], prod_records)
 
-    def test_repeated_weak_value_judged_once(self):
+    def test_repeated_weak_line_judged_once_in_history(self):
         items = [("c" * 40, f"f{i}.py", i, 'NAME = "Zed Quill"') for i in range(3)]
-        _r, _o, counts = scan.scan_items(items, key="")
+        _r, _o, counts = scan.scan_items(items, key="", join_literals=True)
         self.assertEqual(counts.get("weak_no_key", 0), 1, counts)
+        # Diff mode never dedups: every occurrence keeps its own context.
+        _r, _o, counts = scan.scan_items(items, mode="diff", key="")
+        self.assertEqual(counts.get("weak_no_key", 0), 3, counts)
+
+    def test_same_weak_value_in_different_contexts_judged_separately(self):
+        items = [("c" * 40, "a.py", 1, 'NAME = "Zed Quill"'),
+                 ("c" * 40, "b.py", 1, "Paid Zed Quill back")]
+        _r, _o, counts = scan.scan_items(items, key="", join_literals=True)
+        self.assertEqual(counts.get("weak_no_key", 0), 2, counts)
 
     def test_unsplit_name_not_reported_twice(self):
         line = 'NAME = "Zed Quill" + suffix + "x"'
@@ -317,6 +326,19 @@ class NameCoverTest(unittest.TestCase):
     def test_uncovered_name_still_reported(self):
         found = self.collect(SPLIT_NAME, ["Ada " + "Lovelace"])
         self.assertIn(("PII name", SPLIT_NAME), found)
+
+    def test_different_surname_still_reported(self):
+        raw = "Ada " + "Smith"
+        self.assertIn(("PII name", raw), self.collect(raw, ["Ada " + "Lovelace"]))
+
+    def test_different_first_name_still_reported(self):
+        raw = "John " + "Lovelace"
+        self.assertIn(("PII name", raw), self.collect(raw, ["Ada " + "Lovelace"]))
+
+    def test_cross_entry_mix_still_reported(self):
+        raw = "Ada " + "Hopper"
+        found = self.collect(raw, ["Ada " + "Lovelace", "Grace " + "Hopper"])
+        self.assertIn(("PII name", raw), found)
 
 
 if __name__ == "__main__":
