@@ -444,6 +444,10 @@ services:
             # Gateway check for the phone app: the owner's one password.
             - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
+            # Devices tab and desktop linking (plugins/dots/device_link.py): the router's
+            # machine key lets Hermes mint one-time pairing codes and list or revoke devices
+            # (owner's choice, friday-os#97).
+            - DOTS_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
             - DOTS_UPDATE_REPO=${DOTS_UPDATE_REPO:-darrencjh8/hermes-dots}
             - DOTS_BIND=0.0.0.0:8788
             - DOTS_ALLOWED_USERS=owner

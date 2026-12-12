@@ -51,7 +51,7 @@ from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.platforms.helpers import MessageDeduplicator
 from hermes_constants import get_hermes_home
-from . import pair_relay
+from . import device_link, pair_relay
 from .release_proxy import ReleaseProxy, ReleaseProxyError
 
 logger = logging.getLogger(__name__)
@@ -1421,6 +1421,8 @@ class DotsAdapter(BasePlatformAdapter):
                 self._push_sender.register(str(frame.get("token") or ""))
         elif kind in ("web_token_create", "web_sessions_get", "web_revoke"):
             await self._on_web_session_frame(kind, frame, ws)
+        elif kind == "device_link":
+            await self._on_device_link(frame, ws)
         elif kind in ("vault_get", "vault_add", "vault_remove"):
             await self._on_vault_frame(kind, frame, ws)
         else:
@@ -1499,6 +1501,21 @@ class DotsAdapter(BasePlatformAdapter):
                 reply["error"] = "not_found"
         items = await asyncio.to_thread(store.list_items)
         await self._push({**reply, "items": [meta.to_dict() for meta in items]}, ws)
+
+    async def _on_device_link(self, frame: dict[str, Any], ws: "web.WebSocketResponse") -> None:
+        """The phone scanned the desktop app's QR code: a one-time router code for the PC, which the
+        phone passes on through the encrypted pairing relay (device_link.py). Phone only: a browser
+        session must not hand out device certificates."""
+        if self._clients[ws].get("web") is not None:
+            await self._push({"type": "error", "code": "forbidden"}, ws)
+            return
+        try:
+            link = await asyncio.to_thread(device_link.new_link)
+        except device_link.LinkError as error:
+            await self._push({"type": "device_link", "ref": frame.get("ref"), "error": str(error)}, ws)
+            return
+        logger.info("[%s] Device link code issued for a scanned desktop", self.name)
+        await self._push({"type": "device_link", "ref": frame.get("ref"), "router": link["router"], "code": link["code"]}, ws)
 
     # -- Chats (main dot + sub-dots) -------------------------------------------------------------
 

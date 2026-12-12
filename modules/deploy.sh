@@ -609,6 +609,8 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   check_var_optional "BRAVE_SEARCH_API_KEY" "$HERMES_ENV"
   check_var_optional "FIRECRAWL_API_KEY" "$HERMES_ENV"
   check_var_optional "DOTS_WEB_ORIGINS" "$HERMES_ENV"
+  # Devices tab: the router machine key, passed to hermes as DOTS_ROUTER_KEY.
+  check_var_optional "LITELLM_MASTER_KEY" "$HERMES_ENV"
   check_var_optional "NOTION_API_KEY" "$HERMES_ENV"
   check_var_optional "OPENCODE_SERVER_PASSWORD" "$HERMES_ENV"
   check_var_optional "BWS_ACCESS_TOKEN" "$HERMES_ENV"

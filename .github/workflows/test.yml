@@ -267,6 +267,8 @@ jobs:
               run: python -m unittest modules.hermes.tests.test_dots_release_proxy -v
             - name: Test Dots pairing relay
               run: python -m unittest modules.hermes.tests.test_dots_pair_relay -v
+            - name: Test Dots device linking
+              run: python -m unittest modules.hermes.tests.test_dots_device_link -v
             - name: Test Hermes log-issue triage
               run: python -m unittest discover -s modules/hermes/tests -p 'test_log_issue_triage_*.py' -v
             - name: Test Hermes learning commands plugin
