@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.server
 import urllib.request
 
 LOW = 25
@@ -63,9 +63,9 @@ def make_server(address, secret, state_dir, send):
             if send(f"Spare phone battery is at {level}% and not charging. Please plug it in.") is not False:
                 flag.touch()
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
-            # The Authorization header is never logged: only address, method, path, status.
+            # the Authorization header is never logged: only address, method, path, status.
             print(f"{self.address_string()} {format % args}", flush=True)
 
         def _send(self, code, payload):
@@ -99,7 +99,7 @@ def make_server(address, secret, state_dir, send):
                 return self._send(404, {"error": "no report yet"})
             self._send(200, json.loads(store.read_text()))
 
-    return ThreadingHTTPServer(address, Handler)
+    return http.server.ThreadingHTTPServer(address, Handler)
 
 
 def main():
