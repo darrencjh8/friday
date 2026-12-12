@@ -1,12 +1,12 @@
 # friday-updates (Cloudflare Worker + R2)
 
-Private Android self-update host for the Dots app at
+Self-update host (private, R2-backed) for the Dots app at
 `https://updates.fridayos.fyi`. The bucket is private (no public dev URL, no
 bucket custom domain); this Worker is the only way in, and its Bearer check
 is the lock — there is intentionally **no Cloudflare Access app** here,
 because the phone cannot do the browser login.
 
-Routes (GET only, everything else 404, no CORS, no listing):
+Allowed requests: GET only (everything else 404, no CORS, no listing):
 
 - `GET /android/latest.json` — update manifest from R2
 - `GET /android/<name>.apk` — APK from R2 (`<name>`: letters, digits, dot,

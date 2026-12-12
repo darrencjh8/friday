@@ -6,7 +6,7 @@
 // never in code). There is deliberately no Cloudflare Access app on this
 // hostname — the phone cannot do the browser login — and no CORS, no listing.
 //
-// Routes (GET only, everything else 404):
+// Allowed requests: GET only (everything else 404):
 //   /android/latest.json   -> android/latest.json from R2
 //   /android/<name>.apk    -> android/<name>.apk from R2
 //                             (<name>: letters, digits, dot, dash, underscore)
