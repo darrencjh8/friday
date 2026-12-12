@@ -438,5 +438,78 @@ class PaidCheckTests(unittest.TestCase):
             self.assertIsNone(module.paid_into("Loan A", due, today))
 
 
+class CrossListTests(unittest.TestCase):
+    """A manual task in another list blocks the Planned duplicate (#77)."""
+
+    CANDIDATE = {"key": "microsoft-365-cost-sharing", "type": "monthly",
+                 "title": "Collect Microsoft 365 shares",
+                 "action_date": "2026-10-17"}
+
+    def run_cross(self, other_tasks):
+        module = load_helper()
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1:3] == ["tasklists", "view"]:
+                return mock.Mock(returncode=0, stdout="Planned\nRecurring\n",
+                                 stderr="")
+            if "view" in cmd:
+                name = cmd[cmd.index("-l") + 1] if "-l" in cmd else "Planned"
+                out = [] if name == "Planned" else other_tasks
+                return mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snap_path = tmp + "/reminders.json"
+            fake_stdin = mock.Mock()
+            fake_stdin.read.return_value = json.dumps([self.CANDIDATE])
+            with mock.patch.object(module.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(module.sys, "stdin", fake_stdin), \
+                    mock.patch.object(sys, "stdout"):
+                code = module.main(today_override=datetime.date(2026, 10, 15),
+                                   snapshot_path=snap_path)
+            snap = json.load(open(snap_path))
+        adds = [c for c in calls if "add" in c]
+        mutations = [c for c in calls if {"done", "undo", "rm", "update"} & set(c)]
+        return code, adds, mutations, snap
+
+    def other(self, **kw):
+        task = {"title": "Collect Microsoft Payment",
+                "due": "2026-10-17T00:00:00.000Z", "status": "needsAction"}
+        task.update(kw)
+        return [task]
+
+    def test_cross_list_match_blocks_and_reports(self):
+        code, adds, mutations, snap = self.run_cross(self.other())
+        self.assertEqual(adds, [])
+        self.assertEqual(mutations, [])
+        self.assertEqual(code, 1)
+        self.assertEqual(snap["items"][0]["status"], "conflict")
+        self.assertTrue(any("Recurring" in p and "Collect Microsoft Payment" in p
+                            and "2026-10-17" in p for p in snap["problems"]),
+                        snap["problems"])
+
+    def test_different_date_still_creates(self):
+        code, adds, _, snap = self.run_cross(
+            self.other(due="2026-10-18T00:00:00.000Z"))
+        self.assertEqual(len(adds), 1)
+        self.assertEqual(code, 0)
+        self.assertEqual(snap["items"][0]["status"], "created")
+
+    def test_different_title_still_creates(self):
+        code, adds, _, snap = self.run_cross(
+            self.other(title="Pay electricity bill"))
+        self.assertEqual(len(adds), 1)
+        self.assertEqual(code, 0)
+        self.assertEqual(snap["items"][0]["status"], "created")
+
+    def test_completed_other_list_task_does_not_block(self):
+        code, adds, _, snap = self.run_cross(self.other(status="completed"))
+        self.assertEqual(len(adds), 1)
+        self.assertEqual(code, 0)
+        self.assertEqual(snap["items"][0]["status"], "created")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,13 +8,17 @@ stale open daily-habit tasks dated before today (marks completed, keeps
 them retrievable). A manual payment whose `paid_account` already received
 money this cycle in Actual Budget gets no task. Each candidate is processed
 independently: valid due tasks are created first, then the stale-close
-sweep runs, then problems are reported.
+sweep runs, then problems are reported. Before creating, an open same-date
+task in another list sharing a distinctive key/title word blocks creation:
+nothing is written, the clash is reported as a problem, and the other lists
+are only ever read.
 """
 
 import datetime as datetime_module
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -89,17 +93,27 @@ def marker_for(key, action_date):
     return f"{MARKER_PREFIX}{key}:{action_date}"
 
 
-def view_tasks():
-    """Full Planned-list records, completed included.
+GENERIC_WORDS = {"a", "an", "the", "collect", "payment", "pay", "bill",
+                 "cost", "sharing", "share", "shares", "record", "renew",
+                 "renewal", "due", "check", "for", "to", "of", "on"}
+
+
+def _words(text):
+    return re.findall(r"[a-z0-9]+", str(text or "").lower())
+
+
+def view_tasks(list_name=TASK_LIST, include_completed=True):
+    """Task records for one list; Planned includes completed/hidden.
 
     The view is capped at 100 records (no pagination in the gtasks CLI) —
     a pre-existing, silently accepted limit for both same-day marker skip
     and sweep coverage beyond page 1.
     """
+    cmd = ["gtasks", "tasks", "-l", list_name, "view", "--format=json"]
+    if include_completed:
+        cmd.append("--include-completed")
     proc = subprocess.run(
-        ["gtasks", "tasks", "-l", TASK_LIST, "view",
-         "--format=json", "--include-completed"],
-        capture_output=True, text=True, check=False,
+        cmd, capture_output=True, text=True, check=False,
     )
     if proc.returncode != 0:
         message = proc.stderr.strip()
@@ -129,6 +143,45 @@ def markers_from_tasks(tasks):
 def existing_markers():
     """Return {marker: due} for every task in Planned, including completed."""
     return markers_from_tasks(view_tasks())
+
+
+def view_other_tasks():
+    """[(list name, tasks)] for every list except Planned. Read-only."""
+    proc = subprocess.run(
+        ["gtasks", "tasklists", "view"],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        message = proc.stderr.strip()
+        if proc.returncode == 3:
+            raise SystemExit(message)
+        raise SystemExit(f"gtasks tasklists view failed: {message}")
+    names = [line.strip() for line in (proc.stdout or "").splitlines()
+             if line.strip() and not line.lstrip().startswith(("[", "{"))]
+    return [(name, view_tasks(name, include_completed=False))
+            for name in names if name != TASK_LIST]
+
+
+def cross_list_conflict(other_lists, key, title, action_date):
+    """(list, title, due) of an open same-date task in another list sharing
+    a distinctive key/title word, else None.
+
+    ponytail: one shared distinctive word is enough to block and be
+    reported for a human to judge; the other list is never touched.
+    """
+    keywords = {w for w in _words(key) + _words(title)
+                if w not in GENERIC_WORDS and len(w) > 1}
+    if not keywords:
+        return None
+    for list_name, tasks in other_lists:
+        for task in tasks or []:
+            if not isinstance(task, dict) or task.get("status") != "needsAction":
+                continue
+            if str(task.get("due") or "").split("T")[0] != action_date:
+                continue
+            if keywords & set(_words(task.get("title"))):
+                return list_name, str(task.get("title") or ""), action_date
+    return None
 
 
 def close_stale_daily(tasks, daily_keys, current):
@@ -236,6 +289,7 @@ def main(today_override=None, snapshot_path=None):
     try:
         tasks = view_tasks()
         existing = markers_from_tasks(tasks)
+        other_lists = view_other_tasks()
     except SystemExit as error:
         print(error)
         return 2
@@ -345,6 +399,15 @@ def main(today_override=None, snapshot_path=None):
         if paid_account and handling == "manual-pay" and paid_into(paid_account, due, current):
             skipped.append(key)
             entry["status"] = "paid"
+            items.append(entry)
+            continue
+        conflict = cross_list_conflict(other_lists, key, title, action_date)
+        if conflict:
+            list_name, other_title, other_due = conflict
+            problems.append(
+                f"cross-list-conflict: {key} duplicates {list_name} task "
+                f"{other_title!r} due {other_due}")
+            entry["status"] = "conflict"
             items.append(entry)
             continue
         notes = note.rstrip() + f"\n{marker}"
