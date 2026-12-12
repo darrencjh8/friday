@@ -174,7 +174,14 @@
     {"detector": "Presidio", "name": "PII name", "value": "Fresh-volume Hermes", "commit": "fb59cc3d120ce707039bf3fa53c1f1124c1d9c7f", "file": "docs/plans/unseed-opencode-board.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Cua Driver", "commit": "4656a9928ce0edd49a9fd4e218c37d9c920aed2d", "file": "docs/hermes-cua-windows-pipe-plan.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Ling Tan", "commit": "*", "file": "modules/tests/test_issue_494_person_name_gate.py"},
-    {"detector": "Presidio", "name": "PII name", "value": "Ling Tan", "commit": "*", "file": "scripts/jev-pii-eval.py"}
+    {"detector": "Presidio", "name": "PII name", "value": "Ling Tan", "commit": "*", "file": "scripts/jev-pii-eval.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "Every Monday", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/50-seed-defaults"},
+    {"detector": "Presidio", "name": "PII name", "value": "Dedup of Google Tasks", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/50-seed-defaults"},
+    {"detector": "Presidio", "name": "PII name", "value": "Create Google Tasks", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/50-seed-defaults"},
+    {"detector": "Presidio", "name": "PII name", "value": "The Monthly Bill", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/scripts/notion-monthly-bills-reset.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "Monthly Bill", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/scripts/notion-monthly-bills-reset.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "The Rules", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/scripts/proactive-tick.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "The Mnemosyne", "commit": "21cf1fec3bf2e7172a5efc7e999a3be8009bd740", "file": "modules/hermes/scripts/proactive-tick.py"}
 
   ]
 }
