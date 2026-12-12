@@ -9,7 +9,13 @@ public class DumpWarchest {
     public static void main(String[] args) throws Exception {
         String file = args.length > 0 ? args[0] : "data/Portfolio.portfolio";
         String password = args.length > 1 ? args[1] : "";
-        String accountId = args.length > 2 ? args[2] : "68815371-05f3-43e9-9669-08b368fe1e9d";
+        // No hardcoded default account (no-hardcode, friday-os#93): the
+        // caller passes the account UUID explicitly (from the wiki).
+        if (args.length <= 2) {
+            System.err.println("usage: DumpWarchest <file> <password> <account-uuid>");
+            return;
+        }
+        String accountId = args[2];
 
         Client client;
         if (!password.isEmpty()) {

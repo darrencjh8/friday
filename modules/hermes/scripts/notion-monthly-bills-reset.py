@@ -8,12 +8,27 @@ error exits non-zero, which the scheduler reports as a failure.
 """
 import json
 import os
+import re
 import urllib.request
 
 HOME = os.environ.get("HERMES_HOME", "/opt/data")
 API = os.environ.get("NOTION_API_BASE", "https://api.notion.com/v1")
-DATA_SOURCE = "c19a7504-49d9-4b95-94e6-8447aaa522d3"  # Monthly Bill
 STATUS, RESET = "Status", "Not started"
+
+
+def data_source():
+    """The Monthly Bill data source ID, loaded at runtime from the wiki page
+    entities/accounts/recurring-payments.md (no-hardcode, friday-os#93)."""
+    page = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"),
+                        "entities", "accounts", "recurring-payments.md")
+    try:
+        text = open(page, encoding="utf-8").read()
+    except OSError as exc:
+        raise SystemExit(f"cannot read wiki page {page}: {exc}")
+    match = re.search(r"Monthly Bill[^`\n]*`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`", text)
+    if not match:
+        raise SystemExit(f"Monthly Bill data source ID not found in {page}")
+    return match.group(1)
 
 
 def notion_key():
@@ -39,10 +54,11 @@ def call(method, path, body):
 
 
 def main():
+    ds = data_source()
     query = {"page_size": 100, "filter": {"property": STATUS, "status": {"does_not_equal": RESET}}}
     rows = []
     while True:
-        page = call("POST", f"/data_sources/{DATA_SOURCE}/query", query)
+        page = call("POST", f"/data_sources/{ds}/query", query)
         rows += [r["id"] for r in page.get("results", [])]
         if not page.get("has_more"):
             break

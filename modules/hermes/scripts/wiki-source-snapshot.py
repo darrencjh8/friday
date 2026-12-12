@@ -28,10 +28,27 @@ RAW = os.path.join(WIKI, "raw", "articles")
 HOME = os.environ.get("HERMES_HOME", "/opt/data")
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 TXN_DAYS = 8
-NOTION_SOURCES = {
-    "notion-accounts": "a21b499b-79ae-497b-9221-0ad59a75e812",
-    "notion-insurance-plans": "fb21acfd-b555-4a99-8b54-54ed43d4b020",
-}
+NOTION_SOURCE_NAMES = ("notion-accounts", "notion-insurance-plans")
+
+
+def notion_sources():
+    """Data source IDs from the wiki (concepts/wiki-maintenance.md), loaded at runtime.
+
+    No-hardcode (friday-os#93): the wiki is the sole source for these IDs;
+    this script carries only the page pointer and the labels to look up.
+    """
+    page = os.path.join(WIKI, "concepts", "wiki-maintenance.md")
+    try:
+        text = open(page, encoding="utf-8").read()
+    except OSError as exc:
+        raise RuntimeError(f"cannot read wiki page {page}: {exc}") from exc
+    found = {}
+    for name, label in (("notion-accounts", "Accounts"), ("notion-insurance-plans", "Insurance Plans")):
+        match = re.search(label + r"\*\* data source \(`([0-9a-f-]{36})`\)", text)
+        if not match:
+            raise RuntimeError(f"{label} data source ID not found in {page}")
+        found[name] = match.group(1)
+    return found
 # Notion columns the wiki must never hold: card numbers, free-form notes, task links.
 NOTION_DROP = re.compile(r"(?i)^(number|notes?)$|gtask|gcal")
 NOTION_DROP_TYPES = {"relation", "rollup", "people", "files", "url", "email", "phone_number"}
@@ -210,7 +227,7 @@ def main(argv=None):
         # A missing one is reported as that source's error, never guessed.
         "actual-sgd": lambda: actual(os.environ["ACTUAL_PRIMARY_BUDGET_FILE"]),
         "actual-myr": lambda: actual(os.environ["ACTUAL_SECONDARY_BUDGET_FILE"]),
-        **{name: (lambda ds=ds: notion(ds)) for name, ds in NOTION_SOURCES.items()},
+        **{name: (lambda name=name: notion(notion_sources()[name])) for name in NOTION_SOURCE_NAMES},
         "portfolio-tracker": portfolio,
         "codex-router-status": codex_router,
     }

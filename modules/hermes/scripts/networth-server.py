@@ -1822,6 +1822,13 @@ def build_model(config, actual_data, pp_status, today, errors=(),
             hist = details.get(r["key"], {}).get("history", {})
             for i, v in enumerate(hist.get("values_sgd") or []):
                 trend[i] += v
+    mirror_tol = parse_mirror_tolerance(wiki_text)
+    if (wiki_text and mirror_tol is None
+            and (config.get("mirrors") or config.get("checks"))):
+        # Page read but the bullet is gone or changed shape: say so, never
+        # fall back to a literal copy. No wiki_text at all (page unreadable)
+        # leaves mirrors unmarked, same degraded mode as the bills.
+        errors.append("Could not read the mirror tolerance from the wiki page.")
     checks = []
     by_key = {r["key"]: r for r in rows}
     for c in config.get("checks", []):
@@ -1845,7 +1852,8 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         a = sum(by_key[k]["sgd"] for k in a_keys if k in by_key)
         b = sum(by_key[k]["sgd"] for k in b_keys if k in by_key)
         diff = a - b
-        tolerance = max(50.0, 0.01 * max(abs(a), abs(b)))
+        tolerance = (max(mirror_tol[0], mirror_tol[1] * max(abs(a), abs(b)))
+                     if mirror_tol else 0.0)
         ok = abs(diff) <= tolerance and not missing
         expected = None
         if not ok and not missing:
@@ -1864,7 +1872,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                        "drift": expected == "market", "expected": expected})
     covered = {(tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
                for c in checks}
-    for c in compare_mirrors(rows, config.get("mirrors")):
+    for c in compare_mirrors(rows, config.get("mirrors"), mirror_tol):
         pair = (tuple(sorted(c["a_keys"])), tuple(sorted(c["b_keys"])))
         if pair not in covered and pair[::-1] not in covered:
             checks.append(c)
@@ -2032,21 +2040,48 @@ def _loan_like(row):
     return bool(row) and row.get("source") == "Actual" and row.get("offbudget")
 
 
-def compare_mirrors(rows, mirrors):
+def parse_mirror_tolerance(wiki_text):
+    """(floor SGD, share, fx share) from the wiki page
+    entities/accounts/networth-mirrors.md (**Mirror tolerance** bullet):
+    "differences within max(S$<floor>, <pct>%) are fine; a copy kept in
+    another currency may drift by up to <fx>%". No-hardcode
+    (friday-os#93): the wiki page is the sole source for these values.
+    None when the bullet or its numbers cannot be read."""
+    if not wiki_text:
+        return None
+    anchor = wiki_text.find("Mirror tolerance")
+    if anchor < 0:
+        return None
+    window = wiki_text[anchor:anchor + 400]
+    base = re.search(r"max\(S\$([\d.,]+),\s*([\d.]+)%\)", window)
+    fx = re.search(r"up to ([\d.]+)%", window)
+    if not base or not fx:
+        return None
+    return (float(base.group(1).replace(",", "")), float(base.group(2)) / 100,
+            float(fx.group(1)) / 100)
+
+
+def compare_mirrors(rows, mirrors, tolerance=None):
     """Set row["mirror"] on mirrored rows and row["mirrored_by"] on the
     accounts they copy, comparing the two balances.
 
+    tolerance is the (floor SGD, share, fx share) triple from
+    parse_mirror_tolerance (wiki entities/accounts/networth-mirrors.md,
+    the sole source — friday-os#93); None (wiki bullet unreadable)
+    compares nothing and returns no checks, so no mirror is ever judged
+    by a literal copy of the owner policy.
+
     The comparison is in the mirror's own currency when it and every
     account it copies share one currency, else in SGD. Differences
-    within max(S$50, 1%) are fine; a copy in another currency (one
-    currency against one other) may drift by up to 3% with the exchange
-    rate. A mirror out of tolerance that copies only PP securities
+    within the tolerance are fine; a copy in another currency (one
+    currency against one other) may drift by up to the fx share with
+    the exchange rate. A mirror out of tolerance that copies only PP securities
     portfolios (keys starting "pp-portfolio:") with nothing missing is
     price drift: info and the check carry drift True, but ok stays False
     so the monthly mirror review still judges it. Returns the comparisons
     as checks. Out-of-tolerance mirrors with nothing missing also carry
     `expected`: "market" when any target is a pp-portfolio (prices moved),
-    else "fx" for a cross-currency copy beyond its 3% allowance, else None
+    else "fx" for a cross-currency copy beyond its fx allowance, else None
     (a real mismatch: same-currency cash/balance copies). Market wins over
     fx when both apply; ok or missing mirrors always carry expected None.
     """
@@ -2054,6 +2089,9 @@ def compare_mirrors(rows, mirrors):
     checks = []
     for r in rows:
         r.setdefault("mirrored_by", [])
+    if tolerance is None:
+        return checks
+    floor_sgd, pct, fx_pct = tolerance
     for key, value in (mirrors or {}).items():
         r = by_key.get(key)
         if r is None:
@@ -2082,7 +2120,7 @@ def compare_mirrors(rows, mirrors):
                 list(t.get("values") or {}) == own for t in targets) else None
             # A copy kept in one currency of money held in one other
             # currency (an SGD copy of a ringgit loan) drifts with the
-            # exchange rate until it is revalued; allow up to 3% for that.
+            # exchange rate until it is revalued; the fx share allows for that.
             target_curs = {c for t in targets for c in (t.get("values") or {})}
             fx = (cur is None and len(own) == 1 and len(target_curs) == 1
                   and all(len(t.get("values") or {}) == 1 for t in targets))
@@ -2094,8 +2132,8 @@ def compare_mirrors(rows, mirrors):
                 cur, a, b, rate = "SGD", r["sgd"], sum(
                     t["sgd"] for t in targets), 1.0
             diff = a - b
-            share = 0.03 if fx else 0.01
-            tolerance = max(50.0 / (rate or 1.0),
+            share = fx_pct if fx else pct
+            tolerance = max(floor_sgd / (rate or 1.0),
                             share * max(abs(a), abs(b)))
             ok = abs(diff) <= tolerance and not missing
             drift = (not ok and not missing and bool(targets)

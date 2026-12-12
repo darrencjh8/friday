@@ -870,8 +870,9 @@ checks = {
     "sha": "SHA-256" in prompt,
     "dots_report": "Dots" in prompt,
     "wiki_path_env": "WIKI_PATH" in prompt,
-    "notion_accounts": "a21b499b-79ae-497b-9221-0ad59a75e812" in prompt,
-    "notion_plans": "fb21acfd-b555-4a99-8b54-54ed43d4b020" in prompt,
+    # No-hardcode (#93): data source IDs live in the wiki, never in the prompt.
+    "notion_accounts": "resolve their data source IDs from that page" in prompt and "a21b499b" not in prompt,
+    "notion_plans": "wiki-maintenance.md" in prompt and "fb21acfd" not in prompt,
     "portfolio_readonly": "portfolio_taxonomy" in prompt and "portfolio_sync" in prompt,
     "mnemosyne": "Mnemosyne" in prompt,
     # Regression: the prompt must not require MCP recall for memory (GH #764).
@@ -1057,7 +1058,7 @@ checks = {
     "prompt_len": len(prompt) > 300,
     "lead_time": "lead_days" in prompt,
     "dedupe": "already-notified" in prompt,
-    "planned_list": "Planned" in prompt,
+    "planned_list": "entities/friday-agent.md" in prompt,
     "helper": "wiki-reminder-tasks.py" in prompt,
     "marker": "wiki-reminder-marker:" in prompt,
     "stale_close": "auto-closes stale open daily-habit tasks" in prompt,

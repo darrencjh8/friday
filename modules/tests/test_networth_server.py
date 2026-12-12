@@ -31,6 +31,15 @@ def load_module():
     return mod
 
 
+def tol(m):
+    """Mirror tolerance parsed from a fixture wiki bullet (friday-os#93):
+    the server reads these values from the wiki at runtime."""
+    return m.parse_mirror_tolerance(
+        "- **Mirror tolerance:** differences within max(S$50, 1%) are fine; "
+        "a copy kept in another currency may drift by up to 3% with the "
+        "exchange rate before it flags beyond expected FX drift.\n")
+
+
 TODAY = dt.date(2026, 3, 15)
 
 ACCOUNTS = [
@@ -1875,7 +1884,9 @@ class WikiBillTests(unittest.TestCase):
         self.assertIsNone(names["Fibre"].get("occurrences"))
 
     def test_bill_errors_leave_model_complete(self):
-        page = """## Bills
+        page = """- **Mirror tolerance:** differences within max(S$50, 1%) are fine; a copy kept in another currency may drift by up to 3% with the exchange rate.
+
+## Bills
 
 | id | name | amount | currency | cadence | due | payer | handling | notes |
 |---|---|---|---|---|---|---|---|---|
@@ -2887,7 +2898,7 @@ class MirrorCompareTests(unittest.TestCase):
             "actual:S:Bursa": ["pp-portfolio:Bursa"],
             "actual:M:Bursa": {"of": ["pp-portfolio:Bursa"], "why": "same"},
             "pp:EPF": {"of": ["actual:M:EPF"]},
-            "pp:Gone": ["actual:M:EPF"]})
+            "pp:Gone": ["actual:M:EPF"]}, tol(m))
         by = {r["key"]: r for r in rows}
         mb = by["actual:M:Bursa"]["mirror"]
         self.assertEqual((mb["currency"], mb["diff"], mb["ok"], mb["why"]),
@@ -2924,7 +2935,7 @@ class MirrorCompareTests(unittest.TestCase):
                 dict(loan("pp:Fake Loan", -999.0), source="PP")]
         checks = m.compare_mirrors(rows, {"pp:Loan": {"of": [
             "actual:Main SGD:Flexi Loan", "actual:Main SGD:Bank Loan",
-            "actual:Main MYR:Study Loan"]}})
+            "actual:Main MYR:Study Loan"]}}, tol(m))
         self.assertEqual(len(checks), 1)
         self.assertTrue(checks[0]["ok"], checks)
         self.assertEqual(checks[0]["diff"], 0.0)
@@ -2937,7 +2948,7 @@ class MirrorCompareTests(unittest.TestCase):
     def test_networth_loan_490_empty_sources_stays_red(self):
         m = load_module()
         rows = [self.row("pp:Loan", {"SGD": -60000.0}, -60000.0, False)]
-        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}})
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}}, tol(m))
         self.assertEqual(len(checks), 1)
         self.assertFalse(checks[0]["ok"])
         self.assertEqual(checks[0]["b_keys"], [])
@@ -2949,7 +2960,7 @@ class MirrorCompareTests(unittest.TestCase):
     def test_networth_loan_490_empty_zero_sgd_stays_red(self):
         m = load_module()
         rows = [self.row("pp:Loan", {"XXX": -60000.0}, 0.0, False)]
-        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}})
+        checks = m.compare_mirrors(rows, {"pp:Loan": {"of": ["actual:Main SGD:Gone"]}}, tol(m))
         self.assertEqual(len(checks), 1)
         self.assertFalse(checks[0]["ok"])
         self.assertEqual(checks[0]["b_keys"], [])
@@ -2958,7 +2969,7 @@ class MirrorCompareTests(unittest.TestCase):
     def test_missing_target_is_flagged(self):
         m = load_module()
         rows = [self.row("pp:Old", {"SGD": 5.0}, 5.0, False)]
-        checks = m.compare_mirrors(rows, {"pp:Old": ["pp:Nope"]})
+        checks = m.compare_mirrors(rows, {"pp:Old": ["pp:Nope"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["ok"])
         self.assertFalse(rows[0]["mirror"]["drift"])
         self.assertIsNone(rows[0]["mirror"]["expected"])
@@ -2972,7 +2983,7 @@ class MirrorCompareTests(unittest.TestCase):
                          False),
                 self.row("pp-portfolio:Broker", {"SGD": 10250.0}, 10250.0)]
         checks = m.compare_mirrors(rows, {"actual:S:Broker":
-                                          ["pp-portfolio:Broker"]})
+                                          ["pp-portfolio:Broker"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["ok"])   # 250 of 10250 is 2.4%
         self.assertTrue(rows[0]["mirror"]["drift"])
         self.assertEqual(rows[0]["mirror"]["expected"], "market")
@@ -2986,7 +2997,7 @@ class MirrorCompareTests(unittest.TestCase):
                          False),
                 self.row("pp-portfolio:Broker", {"SGD": 10050.0}, 10050.0)]
         checks = m.compare_mirrors(rows, {"actual:S:Broker":
-                                          ["pp-portfolio:Broker"]})
+                                          ["pp-portfolio:Broker"]}, tol(m))
         self.assertTrue(rows[0]["mirror"]["ok"])    # 50 of 10050 is 0.5%
         self.assertFalse(rows[0]["mirror"]["drift"])
         self.assertIsNone(rows[0]["mirror"]["expected"])
@@ -3001,7 +3012,7 @@ class MirrorCompareTests(unittest.TestCase):
                 self.row("pp-portfolio:Broker", {"SGD": 9000.0}, 9000.0),
                 self.row("pp:Cash", {"SGD": 500.0}, 500.0, False)]
         checks = m.compare_mirrors(
-            rows, {"actual:S:Broker": ["pp-portfolio:Broker", "pp:Cash"]})
+            rows, {"actual:S:Broker": ["pp-portfolio:Broker", "pp:Cash"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["ok"])   # 500 of 10000 is 5%
         self.assertFalse(rows[0]["mirror"]["drift"])
         self.assertEqual(rows[0]["mirror"]["expected"], "market")
@@ -3013,7 +3024,7 @@ class MirrorCompareTests(unittest.TestCase):
         m = load_module()
         rows = [self.row("actual:S:Debts", {"SGD": -7500.0}, -7500.0, False),
                 self.row("actual:M:Loan", {"MYR": -26000.0}, -7150.0)]
-        checks = m.compare_mirrors(rows, {"actual:S:Debts": ["actual:M:Loan"]})
+        checks = m.compare_mirrors(rows, {"actual:S:Debts": ["actual:M:Loan"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["ok"])   # 350 on 7150: 4.9%, beyond 3% fx tolerance
         self.assertTrue(rows[0]["mirror"]["fx"])
         self.assertEqual(rows[0]["mirror"]["expected"], "fx")
@@ -3024,7 +3035,7 @@ class MirrorCompareTests(unittest.TestCase):
         m = load_module()
         rows = [self.row("actual:S:Cash", {"SGD": 10000.0}, 10000.0, False),
                 self.row("pp:Cash", {"SGD": 9000.0}, 9000.0)]
-        checks = m.compare_mirrors(rows, {"actual:S:Cash": ["pp:Cash"]})
+        checks = m.compare_mirrors(rows, {"actual:S:Cash": ["pp:Cash"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["ok"])
         self.assertIsNone(rows[0]["mirror"]["expected"])
         self.assertFalse(rows[0]["mirror"]["drift"])
@@ -3058,7 +3069,7 @@ class MirrorFxToleranceTests(unittest.TestCase):
                 self.row("actual:M:Loan", {"MYR": -23100.0}, -7150.0),
                 self.row("actual:S:Far", {"SGD": -7500.0}, -7500.0, False)]
         m.compare_mirrors(rows, {"actual:S:Debts": ["actual:M:Loan"],
-                                 "actual:S:Far": ["actual:M:Loan"]})
+                                 "actual:S:Far": ["actual:M:Loan"]}, tol(m))
         near, far = rows[0]["mirror"], rows[2]["mirror"]
         self.assertTrue(near["fx"])
         self.assertTrue(near["ok"])          # 80 on 7150: 1.1%, rate drift
@@ -3070,7 +3081,7 @@ class MirrorFxToleranceTests(unittest.TestCase):
                          False),
                 self.row("pp-portfolio:Broker",
                          {"USD": 6000.0, "SGD": 2500.0}, 10250.0)]
-        m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]})
+        m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]}, tol(m))
         self.assertFalse(rows[0]["mirror"]["fx"])
         self.assertFalse(rows[0]["mirror"]["ok"])   # 250 of 10250 is 2.4%
         self.assertTrue(rows[0]["mirror"]["drift"])
@@ -3080,7 +3091,7 @@ class MirrorFxToleranceTests(unittest.TestCase):
         rows = [self.row("actual:S:Broker", {"SGD": 10000.0}, 10000.0,
                          False),
                 self.row("pp-portfolio:Broker", {"MYR": 35000.0}, 11000.0)]
-        m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]})
+        m.compare_mirrors(rows, {"actual:S:Broker": ["pp-portfolio:Broker"]}, tol(m))
         self.assertTrue(rows[0]["mirror"]["fx"])
         self.assertFalse(rows[0]["mirror"]["ok"])   # 1000 of 11000 is 9.1%
         self.assertTrue(rows[0]["mirror"]["drift"])
@@ -3261,7 +3272,7 @@ class ExpectedDriftConfigTests(unittest.TestCase):
         rows = [row("actual:Main:Loan", {"SGD": -5000.0}, -5000.0, False),
                 row("pp:Loan", {"SGD": -6000.0}, -6000.0)]
         checks = load_module().compare_mirrors(
-            rows, {"actual:Main:Loan": ["pp:Loan"]})
+            rows, {"actual:Main:Loan": ["pp:Loan"]}, tol(load_module()))
         self.assertFalse(rows[0]["mirror"]["ok"])
         self.assertIsNone(rows[0]["mirror"]["expected"])
         self.assertIsNone(checks[0]["expected"])
