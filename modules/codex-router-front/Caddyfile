@@ -27,9 +27,16 @@
 	# never a sent value), so the LAN is refused rather than let in.
 	# CODEX_ROUTER_TRUSTED_IP adds one more address: the hermes machine when
 	# hermes runs on the laptop (docker-compose.server-lan.yml); unset, nothing.
+	# Device pairing (friday-os#97) is the one exception: a phone pairs over the
+	# home network with a one-time code from the manager page, not the key, so
+	# that path passes; the router checks the code, and its body is capped.
 	@lan_without_token {
 		not remote_ip 127.0.0.0/8 172.16.0.0/12 100.64.0.0/10 {$CODEX_ROUTER_TRUSTED_IP}
 		not header Authorization "Bearer {$LITELLM_MASTER_KEY}"
+		not path /manager/api/devices/pair
+	}
+	request_body /manager/api/devices/pair {
+		max_size 16KB
 	}
 	respond @lan_without_token "codex-router: send the router key as a Bearer token" 401
 

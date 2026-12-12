@@ -228,6 +228,8 @@ jobs:
                   # itself stays unset so the retired s6 slot stays down.
                   HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${{ secrets.HERMES_DASHBOARD_BASIC_AUTH_USERNAME }}
                   FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}
+                  CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+                  CF_CLIENT_CERT_TOKEN: ${{ secrets.CF_CLIENT_CERT_TOKEN }}
                   # Real tailnet URL baked into webapp.public_url at boot.
                   WEBAPP_PUBLIC_URL: ${{ vars.WEBAPP_PUBLIC_URL }}
                   GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}

@@ -24,6 +24,13 @@ x-codex-router-color: &codex-router-color
         # the router's key to LiteLLM. Unset, the router keeps its generated
         # key in /app/state/master_key and the front refuses the home network.
         - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:-}
+        # Device pairing (friday-os#97): the Dots app's client certificate
+        # comes from Cloudflare's managed CA; unset, pairing a Dots phone
+        # answers 503. Paired spare-phone keys (hashes only) go to the shared
+        # device-keys folder, which the battery receiver reads.
+        - CF_ZONE_ID=${CF_ZONE_ID:-}
+        - CF_CLIENT_CERT_TOKEN=${CF_CLIENT_CERT_TOKEN:-}
+        - CODEX_ROUTER_BATTERY_KEYS=/app/device-keys/battery.json
         - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
         # External provider keys: discovery skips a provider whose key is
         # absent, so an unset value simply leaves those models unpublished.
@@ -65,6 +72,7 @@ x-codex-router-color: &codex-router-color
         # host file stays fresh). Renames inside a bound directory stay
         # visible. Edit this anchor once: both colours inherit it.
         - /home/runner/data/codex-router:/claude-usage:ro
+        - /home/runner/data/device-keys:/app/device-keys
     healthcheck:
         test:
             [
