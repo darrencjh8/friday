@@ -109,6 +109,24 @@ def run(gh, sessions, files=None, fetch=None, mint=lambda: None):
     return out.getvalue()
 
 
+class SessionsStartTest(unittest.TestCase):
+    def test_start_pins_the_host_model_on_the_new_session(self):
+        model = {"id": "auto-thinking", "providerID": "local"}
+        sessions = board.Sessions.__new__(board.Sessions)
+        sessions.host = types.SimpleNamespace(
+            directory=lambda repo: f"/home/darren/workspace/{repo}", MODEL=model)
+        calls = []
+
+        def fake_call(method, path, body=None):
+            calls.append((method, path, body))
+            return {"id": "ses_1"}
+
+        sessions._call = fake_call
+        self.assertEqual(sessions.start("friday", "fix the bug\nmore detail"), "ses_1")
+        self.assertEqual(model, calls[0][2]["model"])
+        self.assertEqual(("POST", "/session/ses_1/prompt"), calls[1][:2])
+
+
 class OpencodeBoardTest(unittest.TestCase):
     def test_ready_issue_starts_session_and_moves_to_in_progress(self):
         gh, sessions = FakeGh([issue(7, title="Fix  test")]), FakeSessions()
