@@ -57,6 +57,7 @@ def edit_key_ok(token):
         ok = True
     return ok
 MAX_BODY = 16384
+DRAIN_CAP = 1 << 20  # most of a rejected POST body read before closing
 NETWORTH_UPSTREAM = os.environ.get("NETWORTH_UPSTREAM",
                                    "http://127.0.0.1:8301")
 NETWORTH_TIMEOUT = 300
@@ -774,7 +775,37 @@ def edit_habit(section, key, title, note, when):
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "reminders/1"
 
+    _body_read = False
+
+    def _read_body(self, length):
+        self._body_read = True
+        return self.rfile.read(length)
+
+    def _drain_body(self):
+        # Closing a socket that still holds unread bytes makes the kernel
+        # reset the connection and drop a reply not yet sent, so a POST
+        # answered without its body (401/403/413...) is read first. Capped,
+        # so an oversize body costs at most DRAIN_CAP before the close.
+        self._body_read = True
+        self.close_connection = True
+        try:
+            left = min(max(int(self.headers.get("Content-Length") or 0), 0), DRAIN_CAP)
+        except ValueError:
+            return
+        if self.connection is not None:
+            self.connection.settimeout(2)
+        try:
+            while left > 0:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
+
     def _send(self, status, body, content_type):
+        if self.command == "POST" and not self._body_read:
+            self._drain_body()
         encoded = body.encode() if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -836,6 +867,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
 
     def do_POST(self):  # noqa: N802
+        self._body_read = False
         path = self.path.split("?", 1)[0]
         if path == "/networth" or path.startswith("/networth/"):
             # Forward to the net worth app; it 405s every POST except
@@ -851,7 +883,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                            "application/json")
                 return
             self._proxy_networth(path, method="POST",
-                                 body=self.rfile.read(length))
+                                 body=self._read_body(length))
             return
         if path != "/api/habits":
             self._send(404, "not found", "text/plain")
@@ -883,7 +915,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                        "application/json")
             return
         try:
-            payload = json.loads(self.rfile.read(length))
+            payload = json.loads(self._read_body(length))
         except ValueError:
             self._send(400, '{"error":"malformed JSON"}',
                        "application/json")

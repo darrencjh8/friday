@@ -406,6 +406,33 @@ class HabitsEditTests(unittest.TestCase):
         status, _ = self.post(base, None, raw=b"x" * 20000)
         self.assertEqual(status, 413)
 
+    def test_rejected_post_body_is_read_before_the_reply(self):
+        # Closing a socket that still holds unread bytes makes the kernel
+        # reset the connection and drop a reply not yet sent, so under load
+        # the client lost the status (the flaky test_oversize_body_413).
+        # Every rejection must therefore read the body first.
+        import email.message
+        import io
+        _, module, _ = self.serve()
+        cases = ((self.TOKEN, 413, 20000), (None, 401, 500), ("wrong", 403, 500))
+        for token, status, size in cases:
+            with self.subTest(status=status):
+                handler = module.Handler.__new__(module.Handler)
+                handler.rfile = io.BytesIO(b"x" * size)
+                handler.wfile = io.BytesIO()
+                handler.command, handler.path = "POST", "/api/habits"
+                handler.request_version = "HTTP/1.1"
+                handler.requestline = "POST /api/habits HTTP/1.1"
+                handler.client_address = ("127.0.0.1", 0)
+                handler.headers = email.message.Message()
+                handler.headers["Content-Length"] = str(size)
+                if token:
+                    handler.headers["Authorization"] = "Bearer " + token
+                handler.connection = None
+                handler.do_POST()
+                self.assertIn((" %d " % status).encode(), handler.wfile.getvalue())
+                self.assertEqual(handler.rfile.tell(), size)
+
     def test_malformed_json_400(self):
         base, _, _ = self.serve()
         status, _ = self.post(base, None, raw=b"{truncated")
