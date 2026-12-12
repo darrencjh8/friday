@@ -91,7 +91,6 @@ This changes the group to `runner` and adds group read permission without touchi
 | Expense Tracker | `modules-expense-tracker-1` | 127.0.0.1:8080 | 8080 | `/health` |
 | Portfolio Tracker | `modules-portfolio-tracker-1` | 127.0.0.1:8081 | 8081 | `/health` |
 | Actual API | `modules-actual-api-1` | 127.0.0.1:3000 | 3000 | — |
-| Dots Web | `modules-dots-web-1` | 127.0.0.1:8789 | 8789 | — |
 | Whisper | `modules-whisper-1` | — (no published port) | — | — |
 | Codex Router (front) | `modules-codex-router-1` | 0.0.0.0:4100 | 4100 | `/health/liveliness` |
 | Codex Router (colours) | `modules-codex-router-a-1`, `modules-codex-router-b-1` | — | 4100 | `/health/liveliness` |

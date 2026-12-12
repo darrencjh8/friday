@@ -87,7 +87,7 @@ Both trackers expose a **Streamable HTTP MCP server at `/mcp`** in addition to t
 ```
 friday/
 ├── modules/
-│   ├── docker-compose.yml            # The nine runtime services: expense-tracker, actual-api, portfolio-tracker, dots-web, codex-router, codex-router-a, codex-router-b, hermes, whisper
+│   ├── docker-compose.yml            # The eight runtime services: expense-tracker, actual-api, portfolio-tracker, codex-router, codex-router-a, codex-router-b, hermes, whisper
 │   ├── deploy.sh                     # Env validation + build + compose up + health checks
 │   ├── build.sh                      # Image builds only (no downtime)
 │   ├── codex-router-auth-recovery.py

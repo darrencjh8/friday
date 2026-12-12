@@ -65,7 +65,7 @@ friday/                          # Umbrella repository root (product name: Frida
 ├── SETUP.md                              # Production host setup + permissions model
 ├── AGENTS.md                             # Repository agent rules
 ├── modules/
-│   ├── docker-compose.yml                # expense-tracker, portfolio-tracker, actual-api, codex-router, codex-router-a, codex-router-b, hermes, dots-web, whisper
+│   ├── docker-compose.yml                # expense-tracker, portfolio-tracker, actual-api, codex-router, codex-router-a, codex-router-b, hermes, whisper
 │   ├── deploy.sh                         # Component-aware deploy: build + compose up
 │   ├── build.sh                          # Component-aware image build (no downtime)
 │   ├── hermes/                           # Agent runtime
@@ -182,7 +182,6 @@ Hermes Agent uses the **LLM Agent Pattern**: each module exposes typed tools ove
 | **expense-tracker** | Production server (Docker) | MCP + REST tool server, IMAP IDLE | no `mem_limit` (unlimited by compose) |
 | **portfolio-tracker** | Production server (Docker) | MCP + REST tool server, IMAP ingress (Trades folder), PP XML read/write, OneDrive | ~512 MB (`mem_limit: 512m`) |
 | **actual-api** | Production server (Docker) | Official `@actual-app/api` (Node.js), WebSocket sync | — |
-| **dots-web** | Production server (Docker) | Dots web app and pairing relay on :8789 | ~128 MB (`mem_limit: 128m`) |
 | **whisper** | Production server (Docker) | Speech-to-text backup for Hermes: `stt-transcribe` tries Parakeet on the laptop first (`PARAKEET_URL`, default `host.docker.internal:8765`) and falls back here (no published port) | ~1.5 GB (`mem_limit: 1500m`) |
 | **codex-router** | Production server (Docker) | OpenAI-compatible LLM endpoint on :4100 | front ~128 MB (`mem_limit: 128m`); the two colours inherit 1536m from the shared `x-codex-router-color` anchor |
 | **Email Burner** | Any IMAP provider | Public IMAP | Dedicated inbox |

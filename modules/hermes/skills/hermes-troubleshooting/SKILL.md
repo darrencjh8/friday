@@ -12,7 +12,7 @@ metadata:
 
 # Hermes Troubleshooting
 
-**Which Docker holds which container.** The module containers (`modules-*`: expense-tracker, codex-router-a/b, portfolio-tracker, actual-api, whisper, dots-web) run on the server. Hermes may run on another machine (the laptop), so reach the modules with `module-docker`, which takes the same arguments as `docker` and sends them to the server's Docker over SSH when Hermes is elsewhere (it is plain `docker` when they share a machine). Plain `docker` reaches only the `hermes` container and whatever else runs on Hermes's own machine.
+**Which Docker holds which container.** The module containers (`modules-*`: expense-tracker, codex-router-a/b, portfolio-tracker, actual-api, whisper) run on the server. Hermes may run on another machine (the laptop), so reach the modules with `module-docker`, which takes the same arguments as `docker` and sends them to the server's Docker over SSH when Hermes is elsewhere (it is plain `docker` when they share a machine). Plain `docker` reaches only the `hermes` container and whatever else runs on Hermes's own machine.
 
 ## Slow/stuck gateway (Telegram/WhatsApp/etc.) reply — diagnose via docker logs
 
