@@ -1,0 +1,17 @@
+# friday-updates: private R2-backed Android update host for the Dots app.
+# Deploy (owner, after enabling R2 and creating the bucket):
+#   wrangler secret put ROUTER_PASSWORD   # same value as the router manager password
+#   wrangler deploy
+# workers.dev and preview URLs stay off; the only route is the custom domain.
+name = "friday-updates"
+main = "src/index.js"
+compatibility_date = "2026-12-12"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "friday-updates"
+
+[[routes]]
+pattern = "updates.fridayos.fyi"
+custom_domain = true
