@@ -114,8 +114,8 @@ sends it when it pairs the app.
 Friday's link page (`dots-link`, friday-os#97) is served at `https://link.fridayos.fyi` through the
 server's Cloudflare tunnel, behind a Cloudflare Access login, with `/api/pair` (the pairing relay)
 left open. It links a phone ("Link this phone" or its QR code), lists linked devices and revokes
-them, asking the router with its machine key. A PC is linked by the phone when it scans the
-desktop app's pairing QR code.
+them, asking the router with its machine key. The desktop app gets linked when the phone scans
+its pairing QR code.
 
 `updates` serves `/home/runner/data/updates` on the server at `https://updates.fridayos.fyi`
 through the same tunnel: `/android/battery/` (the spare phone's battery app, behind the Access

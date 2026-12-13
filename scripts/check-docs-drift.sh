@@ -151,7 +151,7 @@ display_name() { # display_name <doc> <service>
         SETUP.md:expense-tracker) echo "Expense Tracker" ;;
         SETUP.md:portfolio-tracker) echo "Portfolio Tracker" ;;
         SETUP.md:actual-api) echo "Actual API" ;;
-        SETUP.md:dots-link) echo "Dots Link" ;;
+        SETUP.md:dots-link) echo "dots-link" ;;
         SETUP.md:updates) echo "Updates" ;;
         SETUP.md:codex-router) echo "Codex Router (front)" ;;
         SETUP.md:hermes) echo "Hermes" ;;

@@ -2,8 +2,8 @@
 
 The router keeps the devices: it mints one-time codes, asks Cloudflare for each device's client
 certificate and revokes them (codex-router ``router/devices.py``). Phones are linked from Friday's
-link page (link.fridayos.fyi, hermes-dots ``web/``). A PC is linked by the phone: it scans the
-desktop app's QR code and asks this gateway for a code over its socket. This module calls the
+link page (link.fridayos.fyi, hermes-dots ``web/``). The desktop app gets linked through the
+phone, which scans its QR code and asks this gateway for a code over its socket. This module calls the
 router's code route with the machine key (``DOTS_ROUTER_KEY``, the router's
 ``LITELLM_MASTER_KEY``; owner's choice); the phone hands the code to the PC through the encrypted
 pairing relay, and the PC pairs straight with the router's public address, proving the code with

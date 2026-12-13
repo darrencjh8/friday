@@ -264,7 +264,7 @@ services:
         ports:
             - "127.0.0.1:8789:8789"
         environment:
-            # No IPv6 route in the container; see issue #553.
+            # The container has no IPv6 route (issue #553).
             - NODE_OPTIONS=--no-network-family-autoselection
             - DOTS_WEB_INDEX=link.html
             - DOTS_LINK_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
