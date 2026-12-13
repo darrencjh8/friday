@@ -3,14 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#111213" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2efff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16121f" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Net worth</title>
 <script>
-  // Served at /networth through the reminders proxy, at / when run alone.
-  window.MOUNT = location.pathname.startsWith("/networth") ? "/networth" : "";
+  // Served under .../networth (directly, or via the reminders proxy at
+  // /reminders/networth), at / when run alone. Derive the mount from the
+  // path so every prefix works; a wrong mount 404s the manifest and the
+  // service worker, which silently kills PWA installability.
+  window.MOUNT = (location.pathname.match(/^(.*\/networth)(?=\/|$)/) || [])[1] || "";
   try {
     var t = localStorage.getItem("nw-theme");
     if (t) document.documentElement.dataset.theme = t;
@@ -22,7 +25,10 @@
       document.head.appendChild(el);
     };
     add("link", {rel: "stylesheet", href: MOUNT + "/app.css"});
-    add("link", {rel: "manifest", href: MOUNT + "/manifest.json"});
+    // crossorigin use-credentials: behind Cloudflare Access the browser
+    // fetches the manifest without cookies by default, gets the login
+    // redirect instead of JSON, and the app stops being installable.
+    add("link", {rel: "manifest", crossorigin: "use-credentials", href: MOUNT + "/manifest.json"});
     add("link", {rel: "icon", href: MOUNT + "/icons/icon-192.png"});
     add("link", {rel: "apple-touch-icon", href: MOUNT + "/icons/icon-192.png"});
   })();

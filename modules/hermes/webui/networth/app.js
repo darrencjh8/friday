@@ -695,7 +695,7 @@ async function viewHome(view) {
   const steps = ["var(--accent)", "var(--ink-2)", "var(--ink-3)", "var(--rule-2)"];
   const stepColor = (g) => steps[Math.min(byShare.indexOf(g), 3)];
 
-  view.innerHTML = `${banners()}
+  view.innerHTML = `${banners()}<div id="divNotice"></div>
   <div class="grid-3-2">
     <div>
       <section class="card hero">
@@ -756,6 +756,7 @@ async function viewHome(view) {
     lineChart($("#nwChart"), pts, {label: "Net worth", height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   drawNw(monthly ? "2Y" : "All");
+  fillDividendNotice();
   // Grow the chart (redrawn taller, so the line keeps its proportions) until
   // the hero is as tall as the right column. Runs once per render, so it is
   // idempotent: after the grow the gap is ~0 and a second run is a no-op.
@@ -1589,6 +1590,62 @@ async function viewRefresh(view) {
 
 /* ---------- Investments ---------- */
 
+/* ---------- Dividends ---------- */
+
+let _dividends = null;
+async function fetchDividends() {
+  if (!_dividends) {
+    try { _dividends = await getJSON("/dividends"); }
+    catch (e) { _dividends = {available: false}; }
+  }
+  return _dividends;
+}
+
+async function fillDividendNotice() {
+  const d = await fetchDividends();
+  const el = document.getElementById("divNotice");
+  if (!el || !d || !d.available || !(d.holdings || []).length) return;
+  const next = d.holdings[0];
+  const days = daysUntil(next.next_date);
+  if (!(days >= 0) || days > 14) return;
+  const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
+  el.innerHTML = `<a class="notice info" href="${MOUNT}/investments" data-link>${icon("trend")}<span><b>${esc(next.ticker)}</b> goes ex-dividend ${when} (${esc(fmtDate(next.next_date, true))}) — expected ${esc(money(next.next_amount_native, {cur: next.currency}))}.</span></a>`;
+}
+
+async function fillDividendCard() {
+  const d = await fetchDividends();
+  const el = document.getElementById("divBody");
+  if (!el) return;
+  if (!d || !d.available) {
+    el.innerHTML = `<p class="small muted" style="margin:0">${esc((d && d.reason) || "Dividend data is not available yet.")}</p>`;
+    return;
+  }
+  const byMonth = Object.fromEntries((d.monthly || []).map((m) => [m.month, m.amount_sgd]));
+  const max = Math.max(0, ...Object.values(byMonth)) || 1;
+  // Full 12-month axis from the data's as-of month; empty months are gaps.
+  const axis = [];
+  let y = +(d.as_of || "").slice(0, 4), mo = +(d.as_of || "").slice(5, 7) - 1;
+  for (let i = 0; i < 12; i++) {
+    axis.push({month: y + "-" + String(mo + 1).padStart(2, "0"),
+               amount_sgd: byMonth[y + "-" + String(mo + 1).padStart(2, "0")] || 0});
+    if (++mo > 11) { mo = 0; y++; }
+  }
+  const bars = axis.map((m, i) =>
+    `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}"><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
+  const rows = d.holdings.map((h) => `<div class="item">
+    <span class="tile">${esc((h.ticker || "?").slice(0, 4))}</span>
+    <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>
+    <span class="sub">Ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))} ${h.payments[0].announced ? "· announced" : "· expected"}</span></span>
+    <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">next 12 mo</span></span></div>`).join("");
+  el.innerHTML = `
+    <div class="hero-label">Expected in the next 12 months</div>
+    <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
+    ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
+    <div class="divider"></div>
+    ${rows}
+    <p class="foot">Announced ex-dates where available; otherwise each payout repeats yearly at its last amount. Foreign amounts at today's rates.</p>`;
+}
+
 async function viewInvestments(view) {
   setTitle("Investments", "/more");
   const n = store.networth;
@@ -1613,6 +1670,7 @@ async function viewInvestments(view) {
       <div class="segmented" id="bSeg"><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
       <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>
+    <section class="card"><div class="card-head"><h2>Dividend forecast</h2><span class="small muted">next 12 months</span></div><div id="divBody"><div class="skeleton"></div></div></section>
     <h3 class="section-title">Portfolios and accounts</h3>
     <section class="card flush">${ports.map(accountItem).join("")}</section>`;
   const drawB = async (p) => {
@@ -1627,6 +1685,7 @@ async function viewInvestments(view) {
     } catch (e) { $("#bChart").innerHTML = `<div class="empty">Benchmark not available.</div>`; }
   };
   drawB("1Y");
+  fillDividendCard();
   $$("#bSeg button").forEach((x) => x.onclick = () => { $$("#bSeg button").forEach((y) => y.classList.toggle("on", y === x)); drawB(x.dataset.p); });
 }
 
