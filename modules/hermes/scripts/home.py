@@ -175,9 +175,11 @@ def load_scenes():
 def _in_window(now, after, before):
     """Is HH:MM `now` in [after, before)? Wraps midnight when after is later than before."""
     def norm(value):
+        if not isinstance(value, str):
+            raise HomeError(f"bad time {value!r}: want HH:MM")
         try:
             return datetime.strptime(value, "%H:%M").strftime("%H:%M")
-        except (TypeError, ValueError):
+        except ValueError:
             raise HomeError(f"bad time {value!r}: want HH:MM")
 
     now, after, before = norm(now), norm(after), norm(before)
