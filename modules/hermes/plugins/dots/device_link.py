@@ -20,8 +20,8 @@ LINK_GATEWAY = "http://dots-link:8791/gateway/code"
 TIMEOUT = 20
 
 
+class LinkError(Exception):
     """Raised when the link page cannot be reached or refuses; its message is safe to show."""
-    """dots-link could not be asked, or refused; the message is safe to show the owner."""
 
 
 def new_link() -> dict:
