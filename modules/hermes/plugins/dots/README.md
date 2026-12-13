@@ -29,7 +29,7 @@ autofill vault (the store behind `hermes vault`): logins, cards and addresses. O
 them, never a paired browser; replies carry metadata only and no value is ever logged.
 
 Local addition: `release_proxy.py` and the `/dots/releases/*` routes relay the private
-`DOTS_UPDATE_REPO` release to the Android updater (master token). The Windows app updates from
+`DOTS_UPDATE_REPO` release to the Android updater (master token). The desktop app (Windows) updates from
 updates.fridayos.fyi/desktop/ (hermes-dots-desktop.yml's publish-updates job), not through here.
 
 `pair_relay.py` and `/api/pair` (at the root: the apps keep only the relay address's origin) are the pairing relay the Windows app pairs through (it replaced
