@@ -34,6 +34,7 @@ GET /api/summary           Home projection (small, from one model)
 GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/spending-ytd      variable spending and budget, January to this month
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
+GET /api/dividends         expected dividends, next 12 months, per holding
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer edit key: the
                            router manager key, checked against
@@ -129,6 +130,10 @@ SPX_CACHE = os.environ.get("NETWORTH_SPX_CACHE",
                            "/opt/data/networth/spx.json")
 SPX_URL = "https://stooq.com/q/d/l/?s=%5Espx&i=d"
 SPX_TTL_SECONDS = 24 * 3600
+DIV_CACHE_DIR = os.environ.get("NETWORTH_DIV_CACHE_DIR",
+                               "/opt/data/networth/dividends")
+DIV_YAHOO_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
+                 "?range=5y&interval=1d&events=div")
 CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
 # Comma-separated client IPs allowed besides loopback and the container's
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
@@ -2604,6 +2609,227 @@ def fetch_spx():
 
 
 # --------------------------------------------------------------------------
+# Dividends (chart events; lazy — keep out of the model build)
+# --------------------------------------------------------------------------
+
+def yahoo_symbol(ticker, currency):
+    """Yahoo symbol for a PP holding ticker, or None when unknowable.
+
+    PP tickers arrive bare ("ES3") or suffixed ("1155.KL"); the holding
+    currency decides the suffix for the bare SG/MY forms. Other bare
+    currencies (a EUR ticker could be .DE, .PA, ...) are left out rather
+    than guessed — their forecast row simply does not appear.
+    """
+    t = (ticker or "").strip()
+    if not t:
+        return None
+    if "." in t:
+        return t
+    suffix = {"SGD": ".SI", "MYR": ".KL", "USD": ""}.get(currency or "")
+    return t + suffix if suffix is not None else None
+
+
+def _parse_yahoo_dividends(data):
+    """Dividend events from a Yahoo chart response, oldest first.
+
+    Dates use the chart meta gmtoffset: Yahoo stamps ex-dates at
+    midnight exchange time, which is the previous day in UTC.
+    """
+    result = ((data or {}).get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    r = result[0]
+    offset = (r.get("meta") or {}).get("gmtoffset") or 0
+    out = []
+    for ev in ((r.get("events") or {}).get("dividends") or {}).values():
+        try:
+            day = dt.datetime.utcfromtimestamp(
+                int(ev["date"]) + int(offset)).date().isoformat()
+            amount = float(ev["amount"])
+        except Exception:  # noqa: BLE001 - one bad event never sinks the rest
+            continue
+        if amount > 0:
+            out.append({"date": day, "amount": amount})
+    out.sort(key=lambda e: e["date"])
+    return out
+
+
+_div_cache = {}
+
+
+def _div_cache_path(symbol):
+    safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in symbol)
+    return os.path.join(DIV_CACHE_DIR, safe + ".json")
+
+
+def fetch_dividend_events(symbol):
+    """One symbol's dividend events, disk-cached 24 h like the S&P series.
+
+    Stale cache is served when Yahoo fails (it rate-limits bursts);
+    [] when nothing is known. A genuinely empty result is negative-
+    cached in memory so a page view does not refetch every ticker.
+    """
+    now = time.time()
+    hit = _div_cache.get(symbol)
+    if hit and now - hit[0] < SPX_TTL_SECONDS:
+        return hit[1]
+    stale = []
+    try:
+        with open(_div_cache_path(symbol)) as f:
+            data = json.load(f)
+        fetched = dt.datetime.fromisoformat(data["fetched_at"])
+        age = (dt.datetime.now() - fetched).total_seconds()
+        stale = data.get("events") or []
+        if age < SPX_TTL_SECONDS:
+            _div_cache[symbol] = (now, stale)
+            return stale
+    except Exception:  # noqa: BLE001 - any unreadable cache falls through to a refetch
+        pass
+    events = []
+    try:
+        req = urllib.request.Request(
+            DIV_YAHOO_URL % urllib.parse.quote(symbol, safe=""),
+            headers={"User-Agent": "Mozilla/5.0 (networth)"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            events = _parse_yahoo_dividends(json.load(resp))
+    except Exception:  # noqa: BLE001 - stale cache below still serves
+        sys.stderr.write("networth: dividends fetch failed for %s\n"
+                         % symbol)
+    if events:
+        try:
+            _atomic_write_json(_div_cache_path(symbol), {
+                "fetched_at": dt.datetime.now().isoformat(
+                    timespec="seconds"),
+                "events": events})
+        except OSError:
+            sys.stderr.write("networth: dividend cache write failed\n")
+    else:
+        events = stale
+    _div_cache[symbol] = (now, events)
+    return events
+
+
+def _shares_of(holding):
+    raw = holding.get("shares")
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    try:
+        return float(str(raw).replace(",", "").strip())
+    except Exception:  # noqa: BLE001 - unparsable shares simply do not count
+        return None
+
+
+def _shift_year(day):
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:  # 29 Feb -> 28 Feb next year
+        return day.replace(year=day.year + 1, day=28)
+
+
+def dividend_projection(model, details, events_by_symbol, today):
+    """Expected dividends over the next 12 months, per holding.
+
+    Announced (future-dated) Yahoo events count as-is. Each payout in
+    the trailing 12 months repeats one year on as the forecast for its
+    cycle, unless an announced event lands within 45 days of the repeat
+    (same cycle, real date wins). Amounts are shares x amount per
+    share, converted at the model FX rates when known.
+
+    ponytail: pattern-repeat assumes unchanged payout cadence/amount —
+    good enough for a forecast card; announced-only feeds can replace it
+    when a holding's real ex-date is known, which this already prefers.
+    """
+    fx = model.get("fx") or {}
+    horizon = today + dt.timedelta(days=366)
+    window_start = today - dt.timedelta(days=366)
+    by_symbol = {}
+    for detail in (details or {}).values():
+        for h in (detail or {}).get("holdings") or []:
+            ticker = (h.get("ticker") or "").strip()
+            currency = (h.get("currency") or "SGD").upper()
+            symbol = yahoo_symbol(ticker, currency)
+            shares = _shares_of(h)
+            if not symbol or shares is None or shares <= 0:
+                continue
+            agg = by_symbol.setdefault(symbol, {
+                "ticker": ticker, "name": h.get("name") or "",
+                "currency": currency, "shares": 0.0})
+            agg["shares"] += shares
+    holdings_out = []
+    monthly = {}
+    total_sgd = 0.0
+    for symbol in sorted(by_symbol):
+        agg = by_symbol[symbol]
+        events = []
+        for ev in events_by_symbol.get(symbol) or []:
+            try:
+                events.append((dt.date.fromisoformat(ev["date"]),
+                               float(ev["amount"])))
+            except Exception:  # noqa: BLE001 - one bad event never sinks the rest
+                continue
+        if not events:
+            continue
+        announced = [(d, a) for d, a in events if today <= d <= horizon]
+        payments = [{"date": d.isoformat(), "per_share": a,
+                     "announced": True} for d, a in announced]
+        for d, a in events:
+            if not (window_start < d < today):
+                continue
+            shifted = _shift_year(d)
+            if not (today <= shifted <= horizon):
+                continue
+            if any(abs((shifted - ad).days) <= 45 for ad, _ in announced):
+                continue
+            payments.append({"date": shifted.isoformat(), "per_share": a,
+                             "announced": False})
+        payments.sort(key=lambda p: p["date"])
+        deduped, seen_dates = [], set()
+        for p in payments:
+            if p["date"] in seen_dates:
+                continue
+            seen_dates.add(p["date"])
+            deduped.append(p)
+        if not deduped:
+            continue
+        rate = 1.0 if agg["currency"] == "SGD" else fx.get(agg["currency"])
+        total_native = 0.0
+        total_holding_sgd = 0.0
+        for p in deduped:
+            native = round(p["per_share"] * agg["shares"], 2)
+            sgd = round(native * rate, 2) if rate else None
+            p["amount_native"] = native
+            p["amount_sgd"] = sgd
+            total_native += native
+            if sgd is not None:
+                total_holding_sgd += sgd
+                month = p["date"][:7]
+                monthly[month] = monthly.get(month, 0.0) + sgd
+                total_sgd += sgd
+        first = deduped[0]
+        holdings_out.append({
+            "ticker": agg["ticker"], "symbol": symbol,
+            "name": agg["name"], "currency": agg["currency"],
+            "shares": agg["shares"],
+            "next_date": first["date"],
+            "next_amount_native": first["amount_native"],
+            "next_amount_sgd": first["amount_sgd"],
+            "expected_12m_native": round(total_native, 2),
+            "expected_12m_sgd": round(total_holding_sgd, 2),
+            "payments": deduped})
+    holdings_out.sort(key=lambda h: h["next_date"])
+    available = bool(holdings_out)
+    return {
+        "available": available,
+        "reason": None if available else
+            "No dividend data for your holdings yet",
+        "as_of": today.isoformat(),
+        "expected_12m_sgd": round(total_sgd, 2),
+        "monthly": [{"month": m, "amount_sgd": round(v, 2)}
+                    for m, v in sorted(monthly.items())],
+        "holdings": holdings_out}
+
+
+# --------------------------------------------------------------------------
 # Model cache (stale-while-revalidate)
 # --------------------------------------------------------------------------
 
@@ -3253,8 +3479,8 @@ MANIFEST = {
         {"src": "icons/icon-512.png", "sizes": "512x512",
          "type": "image/png", "purpose": "maskable"},
     ],
-    "theme_color": "#2a78d6",
-    "background_color": "#f4f4f2",
+    "theme_color": "#6c4cf1",
+    "background_color": "#f2efff",
     "display": "standalone",
     "start_url": ".",
 }
@@ -3474,6 +3700,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(benchmark_projection(
                     q.get("period", ["1Y"])[0], model))
+            elif path == "/api/dividends":
+                model = _current_model_dict(self._refresh_flag(q))
+                details = _cache.get("details") or {}
+                symbols = set()
+                for detail in details.values():
+                    for h in (detail or {}).get("holdings") or []:
+                        sym = yahoo_symbol(
+                            h.get("ticker"),
+                            (h.get("currency") or "SGD").upper())
+                        if sym:
+                            symbols.add(sym)
+                events = {s: fetch_dividend_events(s)
+                          for s in sorted(symbols)}
+                self._json(dividend_projection(
+                    model, details, events,
+                    dt.date.fromisoformat(model["as_of"])))
             elif path == "/api/forecast":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(forecast_projection(model, load_config(), _savings_per_year(model)))

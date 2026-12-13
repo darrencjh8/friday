@@ -3384,3 +3384,98 @@ class ExpectedDriftJsTests(unittest.TestCase):
         result = subprocess.run(["node", "--check", str(APP_JS)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class DividendTests(unittest.TestCase):
+    """Dividend forecast: Yahoo symbol mapping, event parsing, projection.
+
+    Pure functions only — the network fetch (fetch_dividend_events) is
+    exercised through the same cache helpers as the S&P 500 series.
+    """
+
+    def test_yahoo_symbol_mapping(self):
+        m = load_module()
+        self.assertEqual(m.yahoo_symbol("ES3", "SGD"), "ES3.SI")
+        self.assertEqual(m.yahoo_symbol("1155.KL", "MYR"), "1155.KL")
+        self.assertEqual(m.yahoo_symbol("6947", "MYR"), "6947.KL")
+        self.assertEqual(m.yahoo_symbol("AAA", "USD"), "AAA")
+        self.assertIsNone(m.yahoo_symbol("BBB", "EUR"))
+        self.assertIsNone(m.yahoo_symbol("", "SGD"))
+
+    def test_parse_dividend_events_uses_exchange_offset(self):
+        m = load_module()
+        # 2026-11-13 00:00 at +08:00 is 2026-11-12 in UTC; the chart
+        # meta carries gmtoffset so the ex-date stays the 13th.
+        ts = int(dt.datetime(2026, 11, 13, tzinfo=dt.timezone(
+            dt.timedelta(hours=8))).timestamp())
+        data = {"chart": {"result": [{
+            "meta": {"gmtoffset": 28800},
+            "events": {"dividends": {"0": {"amount": 0.81, "date": ts}}}}]}}
+        self.assertEqual(m._parse_yahoo_dividends(data),
+                         [{"date": "2026-11-13", "amount": 0.81}])
+        self.assertEqual(m._parse_yahoo_dividends({}), [])
+
+    def _details(self, shares=100, ticker="AAA", currency="SGD"):
+        return {"pp-portfolio:X": {"holdings": [{
+            "ticker": ticker, "name": "A Co", "currency": currency,
+            "shares": shares, "value": 5000.0, "price": 50.0,
+            "price_date": "2026-11-30"}]}}
+
+    def test_forecast_repeats_trailing_pattern(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-01-15", "amount": 0.10},
+            {"date": "2026-04-15", "amount": 0.10},
+            {"date": "2026-07-15", "amount": 0.10},
+            {"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        self.assertTrue(out["available"])
+        self.assertAlmostEqual(out["expected_12m_sgd"], 40.0)
+        held = out["holdings"][0]
+        self.assertEqual(held["next_date"], "2027-01-15")
+        self.assertFalse(held["payments"][0]["announced"])
+        self.assertAlmostEqual(held["next_amount_sgd"], 10.0)
+        self.assertEqual([p["month"] for p in out["monthly"]],
+                         ["2027-01", "2027-04", "2027-07", "2027-12"][:3]
+                         + ["2027-10"])
+        jan = [x for x in out["monthly"] if x["month"] == "2027-01"][0]
+        self.assertAlmostEqual(jan["amount_sgd"], 10.0)
+
+    def test_announced_future_event_wins_over_pattern(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-10-15", "amount": 0.10},
+            {"date": "2027-01-20", "amount": 0.12}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        # The shifted 2027-10-15 repeat still counts; the announced
+        # 2027-01-20 replaces the shifted 2026-10-15 -> 2027-01-15 one.
+        dates = [p["date"] for p in held["payments"]]
+        self.assertEqual(dates, ["2027-01-20", "2027-10-15"])
+        self.assertTrue(held["payments"][0]["announced"])
+        self.assertAlmostEqual(out["expected_12m_sgd"], 12.0 + 10.0)
+
+    def test_foreign_currency_converts_and_string_shares_parse(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"MYR": 0.32}}
+        events = {"1155.KL": [{"date": "2026-09-23", "amount": 0.30}]}
+        out = m.dividend_projection(
+            model, self._details(shares="1,000", ticker="1155.KL",
+                                 currency="MYR"),
+            events, dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual(held["shares"], 1000.0)
+        self.assertAlmostEqual(held["next_amount_native"], 300.0)
+        self.assertAlmostEqual(held["next_amount_sgd"], 96.0)
+
+    def test_unavailable_when_no_events(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        out = m.dividend_projection(model, self._details(), {},
+                                    dt.date(2026, 12, 1))
+        self.assertFalse(out["available"])
+        self.assertEqual(out["holdings"], [])
