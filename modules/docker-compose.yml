@@ -156,14 +156,30 @@ services:
             start_interval: 5s
         logging: *default-logging
 
+    # The only way from this server to the Actual budget server (on Fly.io, reachable only
+    # through Cloudflare): it adds Actual's own Access service token. No ports, so
+    # nothing outside this compose network can use it to skip Cloudflare.
+    actual-gate:
+        image: caddy:2.11.7-alpine
+        environment:
+            - ACTUAL_ACCESS_CLIENT_ID=${ACTUAL_ACCESS_CLIENT_ID}
+            - ACTUAL_ACCESS_CLIENT_SECRET=${ACTUAL_ACCESS_CLIENT_SECRET}
+        volumes:
+            - ./actual-gate:/etc/caddy:ro
+        mem_limit: 64m
+        restart: unless-stopped
+        logging: *default-logging
+
     actual-api:
         build:
             context: ../modules/actual-api
             dockerfile: Dockerfile
+        depends_on:
+            - actual-gate
         ports:
             - "127.0.0.1:3000:3000"
         environment:
-            - ACTUAL_BUDGET_URL=${ACTUAL_BUDGET_URL}
+            - ACTUAL_BUDGET_URL=http://actual-gate:5006
             - ACTUAL_BUDGET_PASSWORD=${ACTUAL_BUDGET_PASSWORD}
             - ACTUAL_PRIMARY_BUDGET_FILE=${ACTUAL_PRIMARY_BUDGET_FILE}
             - BUDGET_SWITCH_DELAY_MS=5000
@@ -182,6 +198,8 @@ services:
             dockerfile: docker/Dockerfile
         labels:
             org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
+        depends_on:
+            - actual-gate
         ports:
             - "127.0.0.1:8081:8081"
         volumes:
@@ -198,7 +216,7 @@ services:
             - LLM_MODEL=${LLM_MODEL:-auto-thinking}
             - LLM_API_KEY=${LLM_API_KEY:-}
             - LLM_REASONING_EFFORT=${LLM_REASONING_EFFORT:-low}
-            - ACTUAL_BUDGET_URL=${ACTUAL_BUDGET_URL}
+            - ACTUAL_BUDGET_URL=http://actual-gate:5006
             - ACTUAL_BUDGET_PASSWORD=${ACTUAL_BUDGET_PASSWORD}
             - ACTUAL_PRIMARY_BUDGET_FILE=${ACTUAL_PRIMARY_BUDGET_FILE}
             - ACTUAL_SECONDARY_BUDGET_FILE=${ACTUAL_SECONDARY_BUDGET_FILE}

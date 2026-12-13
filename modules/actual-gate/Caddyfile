@@ -1,0 +1,16 @@
+# actual-gate: the machine path from Friday's services on this server to
+# the Actual budget server, which is reachable only through Cloudflare (tunnel
+# "friday-actual", Access app "Actual"). It adds Actual's own Access service
+# token, which @actual-app/api cannot send itself. No host port: only
+# containers on this compose network reach it.
+{
+	admin off
+}
+
+:5006 {
+	reverse_proxy https://actual.fridayos.fyi {
+		header_up Host actual.fridayos.fyi
+		header_up CF-Access-Client-Id {$ACTUAL_ACCESS_CLIENT_ID}
+		header_up CF-Access-Client-Secret {$ACTUAL_ACCESS_CLIENT_SECRET}
+	}
+}

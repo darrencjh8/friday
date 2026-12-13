@@ -22,3 +22,6 @@ jobs:
               with:
                   node-version: 22
             - run: node modules/actual-api/scripts/check-server-version.js "${{ vars.ACTUAL_BUDGET_URL }}"
+              env:
+                  ACTUAL_ACCESS_CLIENT_ID: ${{ secrets.ACTUAL_ACCESS_CLIENT_ID }}
+                  ACTUAL_ACCESS_CLIENT_SECRET: ${{ secrets.ACTUAL_ACCESS_CLIENT_SECRET }}

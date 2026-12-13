@@ -3,7 +3,7 @@
 ```
 friday/
 ├── modules/
-│   ├── docker-compose.yml            # The ten runtime services: expense-tracker, actual-api, portfolio-tracker, dots-link, updates, codex-router, codex-router-a, codex-router-b, hermes, whisper (router front + two colours)
+│   ├── docker-compose.yml            # The eleven runtime services: expense-tracker, actual-api, actual-gate, portfolio-tracker, dots-link, updates, codex-router, codex-router-a, codex-router-b, hermes, whisper (router front + two colours)
 │   ├── deploy.sh                     # Env validation + build + compose up + health checks
 │   ├── build.sh                      # Image builds only (no downtime)
 │   ├── codex-router-auth-recovery.py
