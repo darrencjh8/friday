@@ -92,8 +92,20 @@ button { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 4px;
   height: calc(var(--top-h) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) 6px 0 20px; margin: 0 -16px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--rule);
+  /* One UI: no app bar at rest — the title sits on the page itself. */
+  background: transparent;
+  transition: background .18s var(--ease);
+}
+/* Content scrolling underneath: the bar fades in blurred, and the
+   buttons gain their circles so they stay readable over content. */
+.topbar.scrolled {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+}
+.topbar .icon-btn { border-radius: 999px; transition: background .18s var(--ease), box-shadow .18s var(--ease), color .18s var(--ease); }
+.topbar.scrolled .icon-btn {
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); box-shadow: var(--shadow);
 }
 .topbar h1 {
   flex: 1; min-width: 0; margin: 0;
