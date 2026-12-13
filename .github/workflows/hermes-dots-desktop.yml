@@ -16,9 +16,7 @@
 # before running it. With the TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) repo
 # secrets it carries an updater signature (.exe.sig), and installed apps
 # update themselves: from updates.fridayos.fyi/desktop/ (the publish-updates
-# job below; a Cloudflare Access service token the phone hands each PC), or,
-# for a PC linked before that token, through Friday's gateway
-# (/dots/desktop/latest).
+# job below; a Cloudflare Access service token the phone hands each PC).
 name: Hermes-Dots desktop release
 
 on:
