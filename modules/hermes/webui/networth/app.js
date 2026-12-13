@@ -530,11 +530,12 @@ function barChart(el, items, opts = {}) {
 
 const TABS = [
   ["/", "Home", "home"], ["/accounts", "Accounts", "accounts"],
-  ["/spending", "Spending", "spending"], ["/plan", "Plan", "plan"],
+  ["/spending", "Spending", "spending"], ["/plan", "Calendar", "plan"],
   ["/insights", "Insights", "bulb"],
 ];
 const SIDE_EXTRA = [
   ["/refresh", "To update", "upload"], ["/investments", "Investments", "trend"],
+  ["/dividends", "Dividends", "bank"],
   ["/categories", "Categories", "spending"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
@@ -585,6 +586,7 @@ const ROUTES = [
   [/^\/insights$/, viewInsights, "/insights"],
   [/^\/refresh$/, viewRefresh, "/more"],
   [/^\/investments$/, viewInvestments, "/more"],
+  [/^\/dividends$/, viewDividends, "/more"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
   [/^\/categories$/, viewCategories, "/more"],
@@ -1277,7 +1279,7 @@ async function viewSpending(view) {
 /* ---------- Plan ---------- */
 
 async function viewPlan(view) {
-  setTitle("Plan");
+  setTitle("Calendar");
   const n = store.networth, s = store.summary;
   const plan = s.plan || n.plan || {};
   const bills = (plan.bills || []).slice().sort((a, b) => a.due.localeCompare(b.due));
@@ -1313,6 +1315,8 @@ async function viewPlan(view) {
         <div class="small muted">${yearAhead.length} bills · about ${amt(yearTotal / 12)} a month to set aside</div>
       </section>
     </div>
+    <h3 class="section-title">Dividend receivables</h3>
+    <section class="card flush" id="divRecv"><div class="skeleton" style="margin:14px 20px"></div></section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
       <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. Ask Friday to check the wiki's recurring payments page.</div>
       <ul class="small" style="margin:10px 0 0 18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}
@@ -1338,6 +1342,7 @@ async function viewPlan(view) {
           <dl class="kv" style="margin-top:12px"><dt>Highest price</dt><dd>${amt(aff.max_price)}</dd><dt>Down payment</dt><dd>${amt(aff.downpayment)}</dd><dt>Duty and fees</dt><dd>${amt(aff.costs)}</dd><dt>Loan needed</dt><dd>${amt(aff.loan)}</dd></dl></section>` : ""}
       </div>
     </div>`;
+  fillDividendReceivables();
   try {
     renderForecast(await getJSON("/forecast"));
   } catch (e) {
@@ -1452,60 +1457,14 @@ async function viewInsights(view) {
   const emTarget = ins.emergency_target;
   const emPct = emTarget ? Math.min(100, 100 * ins.liquid_cash / emTarget) : 0;
   view.innerHTML = `${banners()}
-  <div class="grid-2">
-    <section class="card hero">
-      <div class="hero-label">Investable cash</div>
-      <div class="hero-value">${mhtml(ins.investable_cash)}</div>
-      <div class="small" style="opacity:.85">Cash after keeping ${ins.emergency_months ?? 6} months of costs aside, paying the bills due before pay day${ins.loan_payoffs_soon ? " and the loans due within 3 months" : ""}.</div>
-      <div class="split">
-        <div><span>Liquid cash</span>${mhtml(ins.liquid_cash)}</div>
-        <div><span>Liquid assets</span>${mhtml(ins.liquid_assets)}</div>
-      </div>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>How it adds up</h2></div>
-      <dl class="kv">
-        <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
-        <dt>Emergency fund (${ins.emergency_months ?? 6} months)</dt><dd>−${mhtml(emTarget)}</dd>
-        <dt>Bills before pay day</dt><dd>−${mhtml(ins.due_before_pay_day)}</dd>
-        ${ins.loan_payoffs_soon ? `<dt>Loans due later, within 3 months</dt><dd>−${mhtml(ins.loan_payoffs_soon)}</dd>` : ""}
-        <dt><b>Investable cash</b></dt><dd>${mhtml(ins.investable_cash)}</dd>
-      </dl>
-      <p class="tiny muted" style="margin:12px 0 0">Liquid assets are cash, investments and other assets; CPF, SRS and EPF are left out because you cannot draw them now.</p>
-    </section>
-  </div>
-  <div class="grid-2">
-    <section class="card">
-      <div class="card-head"><h2>Emergency fund</h2><div class="segmented" id="emSeg">${[3, 6, 9, 12].map((m) => `<button data-m="${m}" class="${(ins.emergency_months ?? 6) == m ? "on" : ""}">${m}m</button>`).join("")}</div></div>
-      <div class="row between"><div class="hero-value md" style="margin:0">${runway == null ? "–" : runway + " months"}</div><span class="small muted" style="text-align:right">of spending<br>covered by cash</span></div>
-      <div class="progress ${emPct < 100 ? "over" : ""}" style="--c:var(--good)"><span style="width:${emPct}%;${emPct >= 100 ? "background:var(--good)" : ""}"></span></div>
-      <p class="small muted" style="margin:10px 0 0">Target ${mhtml(emTarget)}: ${ins.emergency_months ?? 6} × (living costs ${mhtml(ins.avg_spend)}${ins.loan_instalments ? ` + loan instalments ${mhtml(ins.loan_instalments)}` : ""} a month). Extra loan paydowns are left out${ins.loan_instalments ? "" : "; add each loan's monthly instalment on its account page"}.</p>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Saving</h2><span class="small muted">last 3 full months</span></div>
-      <div class="hero-value md">${pct(ins.savings_rate)}</div>
-      <div class="small muted">of income kept</div>
-      <div class="stats"><div class="stat"><div class="label">Income a month</div><div class="value">${mhtml(ins.avg_income)}</div></div>
-        <div class="stat"><div class="label">Living costs a month</div><div class="value">${mhtml(ins.avg_spend)}</div></div></div>
-      ${ins.avg_loan_repayments ? `<p class="small muted" style="margin:10px 0 0">Loan repayments (${mhtml(ins.avg_loan_repayments)} a month) count as saving: they cut your debt by the same amount.</p>` : ""}
-    </section>
-  </div>
-  <div class="grid-2">
-    <section class="card">
-      <div class="card-head"><h2>Debt</h2>${ratioPill}</div>
-      <div class="hero-value md">${ratio == null ? "–" : pct(ratio)}</div>
-      <div class="small muted">of what you have is owed</div>
-      <div class="stats"><div class="stat"><div class="label">You owe</div><div class="value">${mhtml(s.owe)}</div></div>
-        <div class="stat"><div class="label">You have</div><div class="value">${mhtml(s.have)}</div></div></div>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Growth</h2></div>
-      <div class="hero-value md">${ins.growth_12m == null ? "–" : mhtml(ins.growth_12m, {sign: true})}</div>
-      <div class="small muted">net worth change over 12 months</div>
-      <div class="stats"><div class="stat"><div class="label">Retirement share</div><div class="value">${pct(ins.retirement_share)}</div></div>
-        <div class="stat"><div class="label">vs S&amp;P 500</div><div class="value"><a class="link" href="${MOUNT}/investments" data-link>See chart</a></div></div></div>
-    </section>
-  </div>
+  <section class="card">
+    <div class="stats tiles">
+      <div class="stat"><div class="label">Investable cash</div><div class="value big">${mhtml(ins.investable_cash)}</div><div class="tiny muted">after bills due</div></div>
+      <div class="stat"><div class="label">Emergency fund</div><div class="value big">${runway == null ? "–" : runway + " mo"}</div><div class="tiny muted">spending covered</div></div>
+      <div class="stat"><div class="label">Saving rate</div><div class="value big">${pct(ins.savings_rate)}</div><div class="tiny muted">of income kept</div></div>
+      <div class="stat"><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
+    </div>
+  </section>
   <section class="card">
     <div class="card-head"><h2>Home affordability</h2></div>
     ${aff.max_price ? `<div class="grid-2" style="margin-top:0">
@@ -1518,6 +1477,42 @@ async function viewInsights(view) {
   ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
     ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile">${icon("info")}</span>
       <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
+  <section class="card">
+    <div class="card-head"><h2>How it adds up</h2></div>
+    <div class="small muted" style="margin-bottom:6px">Investable cash — cash after keeping ${ins.emergency_months ?? 6} months of costs aside, paying the bills due before pay day${ins.loan_payoffs_soon ? " and the loans due within 3 months" : ""}.</div>
+    <dl class="kv">
+      <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
+      <dt>Emergency fund (${ins.emergency_months ?? 6} months)</dt><dd>−${mhtml(emTarget)}</dd>
+      <dt>Bills before pay day</dt><dd>−${mhtml(ins.due_before_pay_day)}</dd>
+      ${ins.loan_payoffs_soon ? `<dt>Loans due later, within 3 months</dt><dd>−${mhtml(ins.loan_payoffs_soon)}</dd>` : ""}
+      <dt><b>Investable cash</b></dt><dd>${mhtml(ins.investable_cash)}</dd>
+    </dl>
+    <p class="tiny muted" style="margin:12px 0 0">Liquid cash ${mhtml(ins.liquid_cash)} · Liquid assets ${mhtml(ins.liquid_assets)} (cash, investments and other assets; CPF, SRS and EPF left out because you cannot draw them now).</p>
+    <div class="divider"></div>
+    <div class="card-head"><h2>Emergency fund</h2><div class="segmented" id="emSeg">${[3, 6, 9, 12].map((m) => `<button data-m="${m}" class="${(ins.emergency_months ?? 6) == m ? "on" : ""}">${m}m</button>`).join("")}</div></div>
+    <div class="row between"><div class="hero-value md" style="margin:0">${runway == null ? "–" : runway + " months"}</div><span class="small muted" style="text-align:right">of spending<br>covered by cash</span></div>
+    <div class="progress ${emPct < 100 ? "over" : ""}" style="--c:var(--good)"><span style="width:${emPct}%;${emPct >= 100 ? "background:var(--good)" : ""}"></span></div>
+    <p class="small muted" style="margin:10px 0 0">Target ${mhtml(emTarget)}: ${ins.emergency_months ?? 6} × (living costs ${mhtml(ins.avg_spend)}${ins.loan_instalments ? ` + loan instalments ${mhtml(ins.loan_instalments)}` : ""} a month). Extra loan paydowns are left out${ins.loan_instalments ? "" : "; add each loan's monthly instalment on its account page"}.</p>
+    <div class="divider"></div>
+    <div class="card-head"><h2>Saving</h2><span class="small muted">last 3 full months</span></div>
+    <div class="hero-value md">${pct(ins.savings_rate)}</div>
+    <div class="small muted">of income kept</div>
+    <div class="stats"><div class="stat"><div class="label">Income a month</div><div class="value">${mhtml(ins.avg_income)}</div></div>
+      <div class="stat"><div class="label">Living costs a month</div><div class="value">${mhtml(ins.avg_spend)}</div></div></div>
+    ${ins.avg_loan_repayments ? `<p class="small muted" style="margin:10px 0 0">Loan repayments (${mhtml(ins.avg_loan_repayments)} a month) count as saving: they cut your debt by the same amount.</p>` : ""}
+    <div class="divider"></div>
+    <div class="card-head"><h2>Debt</h2>${ratioPill}</div>
+    <div class="hero-value md">${ratio == null ? "–" : pct(ratio)}</div>
+    <div class="small muted">of what you have is owed</div>
+    <div class="stats"><div class="stat"><div class="label">You owe</div><div class="value">${mhtml(s.owe)}</div></div>
+      <div class="stat"><div class="label">You have</div><div class="value">${mhtml(s.have)}</div></div></div>
+    <div class="divider"></div>
+    <div class="card-head"><h2>Growth</h2></div>
+    <div class="hero-value md">${ins.growth_12m == null ? "–" : mhtml(ins.growth_12m, {sign: true})}</div>
+    <div class="small muted">net worth change over 12 months</div>
+    <div class="stats"><div class="stat"><div class="label">Retirement share</div><div class="value">${pct(ins.retirement_share)}</div></div>
+      <div class="stat"><div class="label">vs S&amp;P 500</div><div class="value"><a class="link" href="${MOUNT}/investments" data-link>See chart</a></div></div></div>
+  </section>
   <p class="tiny muted" style="margin:14px 6px">Facts from your own figures, not advice.</p>`;
   $$("#emSeg button").forEach((b) => b.onclick = () => saveSetting({action: "insights", emergency_months: +b.dataset.m}, "Emergency fund: " + b.dataset.m + " months"));
   const drawFc = async () => {
@@ -1551,6 +1546,7 @@ async function viewMore(view) {
   view.innerHTML = `<section class="card flush">
     ${item("/refresh", "upload", "To update", due ? due + " accounts need a fresh statement or price" : "Everything is up to date", due)}
     ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
+    ${item("/dividends", "bank", "Dividends", "Expected payouts, ex-dates and forecast")}
     ${item("/categories", "spending", "Categories", "How each category counts, merges, shared costs")}
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
@@ -1609,10 +1605,15 @@ async function fillDividendNotice() {
   const days = daysUntil(next.next_date);
   if (!(days >= 0) || days > 14) return;
   const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
-  el.innerHTML = `<a class="notice info" href="${MOUNT}/investments" data-link>${icon("trend")}<span><b>${esc(next.ticker)}</b> goes ex-dividend ${when} (${esc(fmtDate(next.next_date, true))}) — expected ${esc(money(next.next_amount_native, {cur: next.currency}))}.</span></a>`;
+  const wt = (next.payments[0] || {}).withholding_pct;
+  el.innerHTML = `<a class="notice info" href="${MOUNT}/dividends" data-link>${icon("trend")}<span><b>${esc(next.ticker)}</b> goes ex-dividend ${when} (${esc(fmtDate(next.next_date, true))}) — expected ${esc(money(next.next_amount_native, {cur: next.currency}))}${wt ? ` after ${wt}% US tax` : ""}.</span></a>`;
 }
 
-async function fillDividendCard() {
+function dividendTaxNote(p) {
+  return p && p.withholding_pct ? ` after ${p.withholding_pct}% US tax` : "";
+}
+
+async function fillDividendCard(expanded) {
   const d = await fetchDividends();
   const el = document.getElementById("divBody");
   if (!el) return;
@@ -1632,18 +1633,58 @@ async function fillDividendCard() {
   }
   const bars = axis.map((m, i) =>
     `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}"><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
-  const rows = d.holdings.map((h) => `<div class="item">
+  const rows = d.holdings.map((h) => {
+    const first = h.payments[0];
+    const pays = expanded ? `<div class="div-pays">${h.payments.map((p) =>
+      `<span class="pill" title="${esc(fmtDate(p.date, true))} · ${esc(money(p.gross_native, {cur: h.currency}))} gross${dividendTaxNote(p)}${p.announced ? " · announced" : " · expected"}">${esc(fmtDate(p.date))} · ${esc(money(p.amount_native, {cur: h.currency}))}${p.withholding_pct ? " net" : ""}</span>`).join("")}</div>` : "";
+    const ports = expanded && h.portfolios && h.portfolios.length
+      ? `<span class="sub">${esc(h.portfolios.join(", "))}</span>` : "";
+    return `<div class="item">
     <span class="tile">${esc((h.ticker || "?").slice(0, 4))}</span>
     <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>
-    <span class="sub">Ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))} ${h.payments[0].announced ? "· announced" : "· expected"}</span></span>
-    <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">next 12 mo</span></span></div>`).join("");
+    <span class="sub">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>${ports}${pays}</span>
+    <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">${h.payments.length} payments · 12 mo</span></span></div>`;
+  }).join("");
   el.innerHTML = `
     <div class="hero-label">Expected in the next 12 months</div>
     <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
-    <p class="foot">Announced ex-dates where available; otherwise each payout repeats yearly at its last amount. Foreign amounts at today's rates.</p>`;
+    <p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p>`;
+}
+
+async function fillDividendReceivables() {
+  const d = await fetchDividends();
+  const el = document.getElementById("divRecv");
+  if (!el) return;
+  if (!d || !d.available) {
+    el.innerHTML = `<div class="empty-state"><p>${esc((d && d.reason) || "No dividend data yet.")}</p></div>`;
+    return;
+  }
+  const pays = [];
+  d.holdings.forEach((h) => (h.payments || []).forEach((p) => pays.push({date: p.date, h, p})));
+  pays.sort((a, b) => a.date.localeCompare(b.date));
+  if (!pays.length) {
+    el.innerHTML = `<div class="empty-state"><p>No dividends expected in the next 12 months.</p></div>`;
+    return;
+  }
+  const byMonth = {};
+  pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
+  const row = ({date, h, p}) => `<div class="item">
+    <span class="cal ${daysUntil(date) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(date).getMonth()]}</div><div class="d">${parseDate(date).getDate()}</div></span>
+    <span class="body"><span class="title">${esc(h.name || h.ticker)} · ${esc(h.ticker)}</span>
+    <span class="sub">${esc((h.portfolios || []).join(", ") || "—")} · ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}</span></span>
+    <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
+  el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
+    `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}</div>${list.map(row).join("")}`).join("")
+    + `<p class="foot" style="padding:0 20px 14px">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax.</p>`;
+}
+
+async function viewDividends(view) {
+  setTitle("Dividends", "/more");
+  view.innerHTML = `<section class="card"><div id="divBody"><div class="skeleton"></div></div></section>`;
+  fillDividendCard(true);
 }
 
 async function viewInvestments(view) {
@@ -1670,7 +1711,7 @@ async function viewInvestments(view) {
       <div class="segmented" id="bSeg"><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
       <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>
-    <section class="card"><div class="card-head"><h2>Dividend forecast</h2><span class="small muted">next 12 months</span></div><div id="divBody"><div class="skeleton"></div></div></section>
+    <section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>
     <h3 class="section-title">Portfolios and accounts</h3>
     <section class="card flush">${ports.map(accountItem).join("")}</section>`;
   const drawB = async (p) => {

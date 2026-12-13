@@ -2733,17 +2733,28 @@ def dividend_projection(model, details, events_by_symbol, today):
     the trailing 12 months repeats one year on as the forecast for its
     cycle, unless an announced event lands within 45 days of the repeat
     (same cycle, real date wins). Amounts are shares x amount per
-    share, converted at the model FX rates when known.
+    share, converted at the model FX rates when known. US-listed
+    holdings are net of the 30% withholding tax taken at source;
+    gross and tax are reported alongside per payment.
 
-    ponytail: pattern-repeat assumes unchanged payout cadence/amount —
-    good enough for a forecast card; announced-only feeds can replace it
-    when a holding's real ex-date is known, which this already prefers.
+    ponytail: pattern-repeat assumes unchanged payout cadence —
+    frequent payers repeat at max(same-cycle, latest) rate, infrequent
+    ones at their same-cycle amount, a one-off special latest payout
+    does not repeat; announced-only feeds can replace it when a
+    holding's real ex-date is known, which this already prefers.
     """
     fx = model.get("fx") or {}
-    horizon = today + dt.timedelta(days=366)
+    horizon = today + dt.timedelta(days=365)
     window_start = today - dt.timedelta(days=366)
+    # Only counted portfolios contribute shares (an excluded mirror
+    # must not double them). No rows in the model (unit tests): all count.
+    counted_keys = ({r.get("key") for r in model.get("rows") or []
+                     if r.get("counted")}
+                    if model.get("rows") else None)
     by_symbol = {}
-    for detail in (details or {}).values():
+    for key, detail in (details or {}).items():
+        if counted_keys is not None and key not in counted_keys:
+            continue
         for h in (detail or {}).get("holdings") or []:
             ticker = (h.get("ticker") or "").strip()
             currency = (h.get("currency") or "SGD").upper()
@@ -2751,15 +2762,21 @@ def dividend_projection(model, details, events_by_symbol, today):
             shares = _shares_of(h)
             if not symbol or shares is None or shares <= 0:
                 continue
-            agg = by_symbol.setdefault(symbol, {
-                "ticker": ticker, "name": h.get("name") or "",
-                "currency": currency, "shares": 0.0})
+            agg = by_symbol.setdefault((symbol, currency), {
+                "ticker": ticker, "symbol": symbol,
+                "name": h.get("name") or "",
+                "currency": currency, "shares": 0.0, "portfolios": []})
             agg["shares"] += shares
+            if key.startswith("pp-portfolio:"):
+                pname = key.split(":", 1)[1]
+                if pname not in agg["portfolios"]:
+                    agg["portfolios"].append(pname)
     holdings_out = []
     monthly = {}
     total_sgd = 0.0
-    for symbol in sorted(by_symbol):
-        agg = by_symbol[symbol]
+    for agg_key in sorted(by_symbol):
+        agg = by_symbol[agg_key]
+        symbol = agg["symbol"]
         events = []
         for ev in events_by_symbol.get(symbol) or []:
             try:
@@ -2769,19 +2786,47 @@ def dividend_projection(model, details, events_by_symbol, today):
                 continue
         if not events:
             continue
+        events.sort()
         announced = [(d, a) for d, a in events if today <= d <= horizon]
+        trailing = [(d, a) for d, a in events if window_start < d < today]
+        # Repeat pricing for frequent payers (3+ payouts in the trailing
+        # year): max(same-cycle, latest) — a mid-year raise persists into
+        # the pre-raise quarters, while a small final distribution does
+        # not drag earlier cycles down. A latest payout over twice the
+        # trailing median reads as a one-off special: it does not repeat
+        # and does not reprice the other cycles. Less frequent payers
+        # keep their same-cycle amount (semi-annual seasonals differ).
+        amounts = [a for _, a in trailing]
+        latest = amounts[-1] if amounts else None
+        ordered = sorted(amounts)
+        median = (ordered[len(ordered) // 2] if len(ordered) % 2
+                  else (ordered[len(ordered) // 2 - 1] + ordered[len(ordered) // 2]) / 2) if ordered else 0
+        special_latest = (len(amounts) >= 3 and median > 0
+                          and latest is not None and latest > 2 * median)
+        frequent = len(trailing) >= 3 and not special_latest
+        shifted = []
+        for d, a in trailing:
+            if special_latest and (d, a) == trailing[-1]:
+                continue
+            s = _shift_year(d)
+            if not (today <= s <= horizon):
+                continue
+            shifted.append([s, max(a, latest) if frequent else a])
+        # Each announced event replaces its nearest shifted repeat
+        # (within 60 days), one-for-one, so a schedule drift neither
+        # double-counts the cycle nor suppresses the wrong one.
+        for ad, _aa in announced:
+            best = None
+            for sh in shifted:
+                diff = abs((sh[0] - ad).days)
+                if diff <= 60 and (best is None or diff < best[0]):
+                    best = (diff, sh)
+            if best is not None:
+                shifted.remove(best[1])
         payments = [{"date": d.isoformat(), "per_share": a,
                      "announced": True} for d, a in announced]
-        for d, a in events:
-            if not (window_start < d < today):
-                continue
-            shifted = _shift_year(d)
-            if not (today <= shifted <= horizon):
-                continue
-            if any(abs((shifted - ad).days) <= 45 for ad, _ in announced):
-                continue
-            payments.append({"date": shifted.isoformat(), "per_share": a,
-                             "announced": False})
+        payments += [{"date": s.isoformat(), "per_share": a,
+                      "announced": False} for s, a in shifted]
         payments.sort(key=lambda p: p["date"])
         deduped, seen_dates = [], set()
         for p in payments:
@@ -2792,11 +2837,20 @@ def dividend_projection(model, details, events_by_symbol, today):
         if not deduped:
             continue
         rate = 1.0 if agg["currency"] == "SGD" else fx.get(agg["currency"])
+        # Bare USD tickers are US-listed: 30% withholding tax is taken at
+        # source (no SG-US treaty), so the receivable is the net amount.
+        # Suffixed listings (e.g. .L) are not US-listed and keep gross.
+        withheld = agg["currency"] == "USD" and "." not in symbol
         total_native = 0.0
         total_holding_sgd = 0.0
         for p in deduped:
-            native = round(p["per_share"] * agg["shares"], 2)
+            gross = round(p["per_share"] * agg["shares"], 2)
+            tax = round(gross * 0.30, 2) if withheld else 0.0
+            native = round(gross - tax, 2)
             sgd = round(native * rate, 2) if rate else None
+            p["gross_native"] = gross
+            p["tax_native"] = tax
+            p["withholding_pct"] = 30 if withheld else 0
             p["amount_native"] = native
             p["amount_sgd"] = sgd
             total_native += native
@@ -2809,12 +2863,13 @@ def dividend_projection(model, details, events_by_symbol, today):
         holdings_out.append({
             "ticker": agg["ticker"], "symbol": symbol,
             "name": agg["name"], "currency": agg["currency"],
-            "shares": agg["shares"],
+            "shares": agg["shares"], "portfolios": agg["portfolios"],
             "next_date": first["date"],
             "next_amount_native": first["amount_native"],
             "next_amount_sgd": first["amount_sgd"],
             "expected_12m_native": round(total_native, 2),
-            "expected_12m_sgd": round(total_holding_sgd, 2),
+            "expected_12m_sgd": (round(total_holding_sgd, 2) if rate
+                                 else None),
             "payments": deduped})
     holdings_out.sort(key=lambda h: h["next_date"])
     available = bool(holdings_out)
@@ -3436,7 +3491,7 @@ def _icon_png(size):
 
     A simple mark for this app (not Sum's Sigma). Built with stdlib only.
     """
-    bg = bytes((42, 120, 214))      # app blue
+    bg = bytes((11, 110, 236))      # One UI blue
     white = bytes((255, 255, 255))
     bw = max(4, size // 8)
     gap = max(2, size // 16)
@@ -3479,8 +3534,8 @@ MANIFEST = {
         {"src": "icons/icon-512.png", "sizes": "512x512",
          "type": "image/png", "purpose": "maskable"},
     ],
-    "theme_color": "#6c4cf1",
-    "background_color": "#f2efff",
+    "theme_color": "#0b6eec",
+    "background_color": "#f4f4f5",
     "display": "standalone",
     "start_url": ".",
 }
