@@ -7,6 +7,7 @@ the compose network can use it to skip Cloudflare.
 """
 
 from pathlib import Path
+import tomllib
 import unittest
 
 import yaml
@@ -39,6 +40,11 @@ class ActualGateTest(unittest.TestCase):
     def test_hermes_holds_no_actual_token(self):
         env = " ".join(services()["hermes"]["environment"])
         self.assertNotIn("ACTUAL_ACCESS_CLIENT", env)
+
+    def test_fly_app_has_no_public_service(self):
+        fly = tomllib.loads((MODULES / "actual-fly" / "fly.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("services", fly)
+        self.assertNotIn("http_service", fly)
 
 
 if __name__ == "__main__":
