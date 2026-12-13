@@ -19,7 +19,7 @@ left out, and that money is taken off the sending budget's category budget
 so it is budgeted once. Bills: card statements (statement_day), dated rows
 of the wiki recurring-payments page ($NETWORTH_WIKI_BILLS) and config bills.
 Mirror tolerance comes from the wiki networth-mirrors page
-($NETWORTH_WIKI_MIRRORS). The Home trend is month-end net worth: Actual
+($NETWORTH_WIKI_MIRRORS); the Home trend is month-end net worth: Actual
 balances plus Portfolio
 Performance values from pp-status history_months, at today's rates.
 
