@@ -421,6 +421,9 @@ jobs:
     # Friday's link page (dots-link) is hermes-dots web/ at the commit pinned in modules/hermes-dots.sha.
     dots-link:
         runs-on: ubuntu-latest
+        # Checks out and builds only; the hermes-dots checkout uses SUBMODULE_PAT.
+        permissions:
+            contents: read
         defaults:
             run:
                 working-directory: hermes-dots/web

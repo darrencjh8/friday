@@ -15,6 +15,10 @@ on:
         default: "main"
         type: string
 
+# Builds, passes the APK between jobs and copies it on the server: read-only.
+permissions:
+  contents: read
+
 jobs:
   apk:
     runs-on: ubuntu-latest
