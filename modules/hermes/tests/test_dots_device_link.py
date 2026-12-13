@@ -37,8 +37,7 @@ class DeviceLinkTest(unittest.TestCase):
         self.assertEqual("http://codex-router:4100/manager/api/devices/code", seen[0].full_url)
         self.assertEqual("POST", seen[0].get_method())
         self.assertEqual("Bearer machine-key", seen[0].get_header("Authorization"))
-        self.assertEqual("https://router.fridayos.fyi", link["router"])
-        self.assertEqual("dotshermes://link?router=https%3A%2F%2Frouter.fridayos.fyi&code=ABCDE23456", link["link"])
+        self.assertEqual({"router": "https://router.fridayos.fyi", "code": "ABCDE23456"}, link)
 
     def test_without_the_key_nothing_is_asked(self):
         with patch.dict(os.environ, {"DOTS_ROUTER_KEY": ""}), \
@@ -51,20 +50,15 @@ class DeviceLinkTest(unittest.TestCase):
         error = urllib.error.HTTPError("http://x", 503, "no", {}, body)
         with patch.object(device_link.urllib.request, "urlopen", side_effect=error):
             with self.assertRaisesRegex(device_link.LinkError, "manager writes are disabled"):
-                device_link.devices()
+                device_link.new_link()
 
-    def test_an_odd_device_id_is_refused_before_the_router(self):
-        with patch.object(device_link.urllib.request, "urlopen", side_effect=AssertionError("called")):
-            with self.assertRaises(device_link.LinkError):
-                device_link.revoke("../code")
-
-    def test_the_qr_code_is_svg(self):
-        try:
-            import qrcode  # noqa: F401  (Hermes ships it; skip where it is missing)
-        except ImportError:
-            self.skipTest("qrcode not installed")
-        self.assertIn("<svg", device_link.qr_svg("dotshermes://link?code=X"))
-
+    def test_the_update_token_needs_both_halves(self):
+        with patch.dict(os.environ, {"DOTS_UPDATE_CLIENT_ID": "abc.access", "DOTS_UPDATE_CLIENT_SECRET": "s3cret"}):
+            self.assertEqual({"id": "abc.access", "secret": "s3cret"}, device_link.update_token())
+        for env in ({"DOTS_UPDATE_CLIENT_ID": "abc.access", "DOTS_UPDATE_CLIENT_SECRET": ""},
+                    {"DOTS_UPDATE_CLIENT_ID": "", "DOTS_UPDATE_CLIENT_SECRET": "s3cret"}):
+            with patch.dict(os.environ, env):
+                self.assertIsNone(device_link.update_token())
 
 if __name__ == "__main__":
     unittest.main()

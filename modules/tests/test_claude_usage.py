@@ -221,8 +221,8 @@ class ComposeWiringTests(unittest.TestCase):
 class DeployWiringTests(unittest.TestCase):
     def test_workflow_creates_usage_dir_and_detects_helper_changes(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        # Data-dirs mkdir covers the mount source dir.
-        self.assertIn("hermes/{data,workspace},codex-router}", workflow)
+        # Data-dirs mkdir covers the mount source dirs (codex-router, updates).
+        self.assertIn("hermes/{data,workspace},codex-router,", workflow)
         self.assertIn('grep -q "^modules/fetch-claude-usage.py"', workflow)
         self.assertIn('COMPONENTS="$COMPONENTS codex-router"', workflow)
 

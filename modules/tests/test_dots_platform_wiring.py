@@ -38,6 +38,28 @@ class DotsPlatformWiringTest(unittest.TestCase):
             self.assertIn(line, env)
         self.assertIn("DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}", env)
 
+    def test_link_page_is_published_on_host_loopback_only(self):
+        service = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["dots-link"]
+        self.assertEqual(service["build"], {"context": "../modules/hermes-dots", "dockerfile": "web/Dockerfile"})
+        self.assertEqual(service["ports"], ["127.0.0.1:8789:8789"])
+        self.assertIn("DOTS_WEB_INDEX=link.html", service["environment"])
+        self.assertIn("DOTS_LINK_ROUTER_KEY=${LITELLM_MASTER_KEY:-}", service["environment"])
+
+    def test_updates_are_served_read_only_on_host_loopback(self):
+        service = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["updates"]
+        self.assertEqual(service["ports"], ["127.0.0.1:8790:8790"])
+        self.assertEqual(service["volumes"], ["/home/runner/data/updates:/srv:ro"])
+        # The deploy creates it as the runner user, so the release jobs can write there.
+        self.assertIn("codex-router,updates/{desktop,android/battery}}", WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_the_update_token_reaches_the_gateway(self):
+        env = hermes_service()["environment"]
+        self.assertIn("DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}", env)
+        self.assertIn("DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}", env)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("DOTS_UPDATE_CLIENT_ID: ${{ secrets.DOTS_UPDATE_CLIENT_ID }}", workflow)
+        self.assertIn("DOTS_UPDATE_CLIENT_SECRET: ${{ secrets.DOTS_UPDATE_CLIENT_SECRET }}", workflow)
+
     def test_web_origins_come_from_a_deploy_secret(self):
         self.assertIn("DOTS_WEB_ORIGINS: ${{ secrets.DOTS_WEB_ORIGINS }}", WORKFLOW.read_text(encoding="utf-8"))
 

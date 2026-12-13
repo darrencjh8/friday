@@ -51,12 +51,19 @@ Other workflows:
 | expense-tracker | `127.0.0.1:8080` | 8080 | REST `/tools/*`, MCP `/mcp`, `/health` |
 | portfolio-tracker | `127.0.0.1:8081` | 8081 | REST `/tools/*` (plus `GET /tools`), MCP `/mcp`, `/health` |
 | actual-api | `127.0.0.1:3000` | 3000 | Actual Budget proxy, `/health` |
+| dots-link | `127.0.0.1:8789` | 8789 | Friday's link page and the Dots pairing relay (link.fridayos.fyi) |
+| updates | `127.0.0.1:8790` | 8790 | Update files for the battery app and Friday desktop (updates.fridayos.fyi) |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
 | hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (used by the `hermes-api` skill), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
 | spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <LITELLM_MASTER_KEY>`, the router's master key); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
 `expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's machine key, a GitHub secret; the manager's write key is the owner's password, `FRIDAY_PASSWORD`), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
+
+The `dots-link` image is built from `web/` in darrencjh8/hermes-dots at the commit pinned in
+`modules/hermes-dots.sha`; friday keeps no copy of the web app. To ship a hermes-dots change to the
+link page, merge it in hermes-dots, then open a friday pull request that moves the pin to the new
+commit. The deploy rebuilds `dots-link` whenever the pin changes.
 
 ## Tailnet exposure (Tailscale serve)
 
@@ -86,8 +93,8 @@ none, so `deploy.sh` never touches `tailscale`):
 
 A host set up before #157 also has `--https=8443` (WebUI) and `--https=9119` (dashboard)
 entries; remove them with `tailscale serve --https=8443 off` and `tailscale serve --https=9119 off`.
-A host set up before the Dots web app was retired also has `--https=8789`; remove it with
-`tailscale serve --https=8789 off`.
+A host set up before the Dots web app moved to the Cloudflare tunnel also has `--https=8789`;
+remove it with `tailscale serve --https=8789 off`.
 
 ```sh
 tailscale serve --bg --https=443 --set-path /router http://127.0.0.1:4100
@@ -100,10 +107,21 @@ tailscale serve --bg --https=443 --set-path /networth http://127.0.0.1:8300/netw
 
 The Windows desktop app (Spotlight) connects to the Dots gateway from `http://tauri.localhost`;
 the deploy secret `DOTS_WEB_ORIGINS` must list that origin, or the gateway refuses it.
-To pair it, set its relay address (settings, Phone) to the gateway's public address (for example
-`https://dots.example.com`). Both apps keep only that origin and use `<origin>/api/pair`, so the
-public route must forward `/api/pair` to the gateway as well as `/dots/`, and `DOTS_WEB_ORIGINS`
-must also list that origin: the phone sends it when it pairs the app.
+It pairs through Friday's link page (below): its relay address defaults to
+`https://link.fridayos.fyi`, and `DOTS_WEB_ORIGINS` must also list that origin, because the phone
+sends it when it pairs the app.
+
+Friday's link page (`dots-link`, friday-os#97) is served at `https://link.fridayos.fyi` through the
+server's Cloudflare tunnel, behind a Cloudflare Access login, with `/api/pair` (the pairing relay)
+left open. It links a phone ("Link this phone" or its QR code), lists linked devices and revokes
+them, asking the router with its machine key. A PC is linked by the phone when it scans the
+desktop app's pairing QR code.
+
+`updates` serves `/home/runner/data/updates` on the server at `https://updates.fridayos.fyi`
+through the same tunnel: `/android/battery/` (the spare phone's battery app, behind the Access
+login) and `/desktop/` (Friday desktop's installer and `latest.json`, behind a Cloudflare Access
+service token, `DOTS_UPDATE_CLIENT_ID` / `DOTS_UPDATE_CLIENT_SECRET`, that the gateway hands each
+PC the phone links). The release workflows copy the files there.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,
