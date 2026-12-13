@@ -26,7 +26,6 @@ services:
         ports:
             - "${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required on the hermes runner}:8642:8642"
             - "${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required on the hermes runner}:8300:8300"
-            - "${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required on the hermes runner}:9120:9120"
         # The module containers are on the server: `module-docker` sends its
         # docker commands there over SSH, while plain `docker` stays on this
         # machine for the hermes container. deploy.sh writes the key, pinned

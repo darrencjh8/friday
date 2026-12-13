@@ -251,10 +251,11 @@ jobs:
                   SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
                   SLACK_APP_TOKEN: ${{ secrets.SLACK_APP_TOKEN }}
                   HERMES_WEBHOOK_SECRET: ${{ secrets.HERMES_WEBHOOK_SECRET }}
-                  # Browser Webapp (v0.23) sign-in: shares the dashboard's
-                  # basic-auth provider (trusted tailnet). HERMES_DASHBOARD
+                  # The v0.23 browser webapp signs in with single sign-on
+                  # through the Cloudflare login (OIDC). HERMES_DASHBOARD
                   # itself stays unset so the retired s6 slot stays down.
-                  HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${{ secrets.HERMES_DASHBOARD_BASIC_AUTH_USERNAME }}
+                  HERMES_DASHBOARD_OIDC_ISSUER: ${{ secrets.HERMES_DASHBOARD_OIDC_ISSUER }}
+                  HERMES_DASHBOARD_OIDC_CLIENT_ID: ${{ secrets.HERMES_DASHBOARD_OIDC_CLIENT_ID }}
                   FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}
                   CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
                   CF_CLIENT_CERT_TOKEN: ${{ secrets.CF_CLIENT_CERT_TOKEN }}
