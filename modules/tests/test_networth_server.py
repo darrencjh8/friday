@@ -3563,6 +3563,12 @@ class DividendTests(unittest.TestCase):
         self.assertIsNone(out["holdings"][0]["expected_12m_sgd"])
         self.assertAlmostEqual(out["holdings"][0]["expected_12m_native"],
                                70.0)
+        # The aggregate must not present a silent zero as the total.
+        self.assertIsNone(out["expected_12m_sgd"])
+        self.assertTrue(out["fx_incomplete"])
+        self.assertEqual(out["monthly"], [{"month": "2027-10",
+                                            "amount_sgd": 0.0,
+                                            "partial": True}])
 
     def test_excluded_portfolio_shares_do_not_count(self):
         m = load_module()
@@ -3606,6 +3612,20 @@ class DividendTests(unittest.TestCase):
         self.assertEqual(held["payments"][0]["withholding_pct"], 0)
         self.assertAlmostEqual(held["payments"][0]["amount_native"], 100.0)
         self.assertEqual(held["portfolios"], ["X"])
+
+    def test_us_share_class_ticker_is_withheld(self):
+        # BRK.B: the one-letter suffix is a US share class, not a
+        # foreign listing suffix, so 30% withholding still applies.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"USD": 1.3}}
+        events = {"BRK.B": [{"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(
+            model, self._details(shares=1000, ticker="BRK.B",
+                                 currency="USD"),
+            events, dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual(held["payments"][0]["withholding_pct"], 30)
+        self.assertAlmostEqual(held["payments"][0]["amount_native"], 70.0)
 
     def test_unavailable_when_no_events(self):
         m = load_module()

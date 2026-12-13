@@ -1642,17 +1642,21 @@ async function fillDividendCard(expanded) {
     return;
   }
   const byMonth = Object.fromEntries((d.monthly || []).map((m) => [m.month, m.amount_sgd]));
+  const partialMonths = new Set((d.monthly || []).filter((m) => m.partial).map((m) => m.month));
   const max = Math.max(0, ...Object.values(byMonth)) || 1;
   // Full 12-month axis from the data's as-of month; empty months are gaps.
+  // A payment on day 365 can land in a 13th calendar month: extend to it.
+  const lastM = (d.monthly || []).map((m) => m.month).sort().at(-1) || "";
   const axis = [];
   let y = +(d.as_of || "").slice(0, 4), mo = +(d.as_of || "").slice(5, 7) - 1;
-  for (let i = 0; i < 12; i++) {
-    axis.push({month: y + "-" + String(mo + 1).padStart(2, "0"),
-               amount_sgd: byMonth[y + "-" + String(mo + 1).padStart(2, "0")] || 0});
+  for (let i = 0; ; i++) {
+    const key = y + "-" + String(mo + 1).padStart(2, "0");
+    axis.push({month: key, amount_sgd: byMonth[key] || 0, partial: partialMonths.has(key)});
+    if (i >= 11 && (!lastM || key >= lastM)) break;
     if (++mo > 11) { mo = 0; y++; }
   }
   const bars = axis.map((m, i) =>
-    `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}"><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
+    `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}${m.partial ? " · incomplete (missing exchange rate)" : ""}"><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
   const rows = d.holdings.map((h) => {
     const first = h.payments[0];
     const pays = expanded ? `<div class="div-pays">${h.payments.map((p) =>
@@ -1668,6 +1672,7 @@ async function fillDividendCard(expanded) {
   el.innerHTML = `
     <div class="hero-label">Expected in the next 12 months</div>
     <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
+    ${d.fx_incomplete ? `<p class="small muted" style="margin:-4px 0 8px">Total incomplete — some currencies have no exchange rate. Native amounts per holding still shown.</p>` : ""}
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
@@ -1697,7 +1702,7 @@ async function fillDividendReceivables() {
     <span class="sub">${esc((h.portfolios || []).join(", ") || "—")} · ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}</span></span>
     <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
   el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
-    `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}</div>${list.map(row).join("")}`).join("")
+    `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span><span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}${list.some((x) => x.p.amount_sgd == null) ? ` <span class="tiny muted">+ incomplete</span>` : ""}</span></div>${list.map(row).join("")}`).join("")
     + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax.</p></details>`;
 }
 

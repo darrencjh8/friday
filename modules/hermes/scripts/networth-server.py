@@ -2732,7 +2732,8 @@ def dividend_projection(model, details, events_by_symbol, today):
     Announced (future-dated) Yahoo events count as-is. Each payout in
     the trailing 12 months repeats one year on as the forecast for its
     cycle, unless an announced event lands within 45 days of the repeat
-    (same cycle, real date wins). Amounts are shares x amount per
+    (same cycle, real date wins; nearest repeat within 60 days).
+    Amounts are shares x amount per
     share, converted at the model FX rates when known. US-listed
     holdings are net of the 30% withholding tax taken at source;
     gross and tax are reported alongside per payment.
@@ -2773,6 +2774,8 @@ def dividend_projection(model, details, events_by_symbol, today):
                     agg["portfolios"].append(pname)
     holdings_out = []
     monthly = {}
+    monthly_partial = set()
+    fx_incomplete = False
     total_sgd = 0.0
     for agg_key in sorted(by_symbol):
         agg = by_symbol[agg_key]
@@ -2840,7 +2843,11 @@ def dividend_projection(model, details, events_by_symbol, today):
         # Bare USD tickers are US-listed: 30% withholding tax is taken at
         # source (no SG-US treaty), so the receivable is the net amount.
         # Suffixed listings (e.g. .L) are not US-listed and keep gross.
-        withheld = agg["currency"] == "USD" and "." not in symbol
+        # A/B/C after the dot is a US share class (BRK.B), not a foreign
+        # listing suffix (.L also has one letter, so it stays gross).
+        suffix = symbol.rsplit(".", 1)[1] if "." in symbol else ""
+        withheld = (agg["currency"] == "USD"
+                    and (not suffix or suffix in ("A", "B", "C")))
         total_native = 0.0
         total_holding_sgd = 0.0
         for p in deduped:
@@ -2854,11 +2861,17 @@ def dividend_projection(model, details, events_by_symbol, today):
             p["amount_native"] = native
             p["amount_sgd"] = sgd
             total_native += native
+            month = p["date"][:7]
             if sgd is not None:
                 total_holding_sgd += sgd
-                month = p["date"][:7]
                 monthly[month] = monthly.get(month, 0.0) + sgd
                 total_sgd += sgd
+            else:
+                # No FX rate: the SGD aggregates must not silently
+                # present a partial sum as the complete total.
+                fx_incomplete = True
+                monthly_partial.add(month)
+                monthly.setdefault(month, 0.0)
         first = deduped[0]
         holdings_out.append({
             "ticker": agg["ticker"], "symbol": symbol,
@@ -2878,8 +2891,11 @@ def dividend_projection(model, details, events_by_symbol, today):
         "reason": None if available else
             "No dividend data for your holdings yet",
         "as_of": today.isoformat(),
-        "expected_12m_sgd": round(total_sgd, 2),
-        "monthly": [{"month": m, "amount_sgd": round(v, 2)}
+        "expected_12m_sgd": (None if fx_incomplete
+                             else round(total_sgd, 2)),
+        "fx_incomplete": fx_incomplete,
+        "monthly": [{"month": m, "amount_sgd": round(v, 2),
+                     "partial": m in monthly_partial}
                     for m, v in sorted(monthly.items())],
         "holdings": holdings_out}
 
