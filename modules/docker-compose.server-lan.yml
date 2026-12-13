@@ -55,7 +55,6 @@ services:
         extra_hosts:
             - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
         environment:
-            - BATTERY_SECRET=${LITELLM_MASTER_KEY:-}
             - BATTERY_KEYS=/link/battery.json
             - NOTIFY_URL=${NOTIFY_URL:-}
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET:-}

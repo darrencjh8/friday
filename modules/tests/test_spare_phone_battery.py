@@ -30,8 +30,10 @@ class ReceiverTest(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.TemporaryDirectory()
         self.sent = []
+        self.keys = Path(self.state.name) / "battery-keys.json"
+        self.keys.write_text(json.dumps([hashlib.sha256(SECRET.encode()).hexdigest()]))
         self.server = receiver.make_server(
-            ("127.0.0.1", 0), SECRET, Path(self.state.name), self.sent.append
+            ("127.0.0.1", 0), Path(self.state.name), self.sent.append, self.keys
         )
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/battery"
@@ -56,7 +58,7 @@ class ReceiverTest(unittest.TestCase):
         keys = Path(self.state.name) / "battery-keys.json"
         self.server.shutdown()
         self.server.server_close()
-        self.server = receiver.make_server(("127.0.0.1", 0), "", Path(self.state.name), self.sent.append, keys)
+        self.server = receiver.make_server(("127.0.0.1", 0), Path(self.state.name), self.sent.append, keys)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/battery"
         self.assertEqual(self.post(80, secret="paired-key"), 401)  # no keys file yet
@@ -103,7 +105,7 @@ class ReceiverTest(unittest.TestCase):
 
     def test_alert_survives_a_restart(self):
         self.post(10)
-        again = receiver.make_server(("127.0.0.1", 0), SECRET, Path(self.state.name), self.sent.append)
+        again = receiver.make_server(("127.0.0.1", 0), Path(self.state.name), self.sent.append, self.keys)
         again.server_close()
         self.post(9)
         self.assertEqual(len(self.sent), 1)
@@ -137,7 +139,8 @@ class ComposeWiringTest(unittest.TestCase):
         compose = yaml.safe_load((ROOT / "modules" / "docker-compose.server-lan.yml").read_text())
         svc = compose["services"]["spare-phone-battery"]
         env = "\n".join(svc["environment"])
-        self.assertIn("BATTERY_SECRET=${LITELLM_MASTER_KEY:-}", env)
+        self.assertNotIn("BATTERY_SECRET", env)  # only paired keys (friday-os#97)
+        self.assertIn("BATTERY_KEYS=/link/battery.json", env)
         for var in ("NOTIFY_URL", "HERMES_WEBHOOK_SECRET"):
             self.assertIn(var, env)
         self.assertTrue(any(":8765:8765" in p for p in svc["ports"]))
