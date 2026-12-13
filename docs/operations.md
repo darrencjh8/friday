@@ -52,10 +52,10 @@ Other workflows:
 | portfolio-tracker | `127.0.0.1:8081` | 8081 | REST `/tools/*` (plus `GET /tools`), MCP `/mcp`, `/health` |
 | actual-api | `127.0.0.1:3000` | 3000 | Actual Budget proxy, `/health` |
 | dots-link | `127.0.0.1:8789` | 8789 | Friday's link page and the Dots pairing relay (link.fridayos.fyi) |
-| updates | `127.0.0.1:8790` | 8790 | Update files for the battery app and Friday desktop (updates.fridayos.fyi) |
+| updates | `127.0.0.1:8790` | 8790 | Update files at `/android/dots/`, `/android/battery/` and `/desktop/` (updates.fridayos.fyi) |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
 | hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (used by the `hermes-api` skill), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
-| spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <LITELLM_MASTER_KEY>`, the router's master key); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
+| spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <paired battery key>`, accepted only when its SHA-256 is in the `BATTERY_KEYS` JSON list dots-link writes for paired keys); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
 `expense-tracker`, `portfolio-tracker`, `actual-api`, and hermes `8642` publish to `127.0.0.1` only. `codex-router` binds `0.0.0.0:4100` so the `hermes_shared` network and external clients can reach it; callers on the home network must send `Authorization: Bearer <LITELLM_MASTER_KEY>` (the router's machine key, a GitHub secret; the manager's write key is the owner's password, `FRIDAY_PASSWORD`), while Docker, host (via localhost) and Tailscale callers need no key (nor does the laptop running hermes, trusted by its address through `CODEX_ROUTER_TRUSTED_IP` in `docker-compose.server-lan.yml`), and an unset secret refuses the home network entirely, and hermes publishes only `8644` on all interfaces (no host IP in `docker-compose.yml`). The front sits in front of two interchangeable router colours (`codex-router-a`, `codex-router-b`), which publish no ports of their own; a deploy rolls one colour at a time, so `4100` never goes dark. The Webapp publishes to `127.0.0.1` only for the same reason; Tailscale serve terminates TLS on the tailnet.
@@ -123,7 +123,8 @@ gateway asks dots-link's gateway listener (port 8791, `DOTS_LINK_GATEWAY_KEY`; o
 guarded by lan-guard when hermes runs on the laptop) for the PC's code.
 
 `updates` serves `/home/runner/data/updates` on the server at `https://updates.fridayos.fyi`
-through the same tunnel: `/android/battery/` (the spare phone's battery app, behind the Access
+through the same tunnel: `/android/dots/` (the Dots app's signed APK and `latest.json`, read by
+its silent self-update), `/android/battery/` (the spare phone's battery app, behind the Access
 login) and `/desktop/` (Friday desktop's installer and `latest.json`, behind a Cloudflare Access
 service token, `DOTS_UPDATE_CLIENT_ID` / `DOTS_UPDATE_CLIENT_SECRET`, that dots-link hands with
 each PC's code). The release workflows copy the files there.
