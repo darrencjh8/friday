@@ -125,6 +125,36 @@ button { font: inherit; color: inherit; }
 }
 .crumbs { font-size: 13px; font-weight: 600; color: var(--accent-text); margin-bottom: 3px; }
 .crumbs[hidden] { display: none; }
+/* No back button: the title takes the top row's left end, where the
+   back button would sit, instead of leaving an empty band. */
+body.no-back .pagehead {
+  margin-top: calc(-1 * (var(--top-h) + env(safe-area-inset-top)) + 13px);
+  padding-right: 148px;
+}
+
+/* Tools bottom sheet (mobile): the overflow actions expand into a
+   floating panel of big circular buttons, One UI style. */
+.sheet-wrap { position: fixed; inset: 0; z-index: 80; }
+.sheet-wrap[hidden] { display: none; }
+.sheet-backdrop { position: absolute; inset: 0; background: rgba(8, 10, 16, .45); animation: sheetfade .18s var(--ease); }
+@keyframes sheetfade { from { opacity: 0; } }
+.sheet {
+  position: absolute; left: 12px; right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  background: var(--surface-2); border: 1px solid var(--rule); border-radius: 28px;
+  box-shadow: 0 18px 50px rgba(8, 10, 16, .35);
+  padding: 10px 18px 22px; animation: sheetup .2s var(--ease);
+}
+@keyframes sheetup { from { transform: translateY(14px); opacity: .4; } }
+.sheet-grab { width: 36px; height: 4px; border-radius: 2px; background: var(--ink-3); opacity: .55; margin: 2px auto 16px; }
+.sheet-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 8px; }
+.sheet-item { display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; color: var(--ink); text-align: center; position: relative; }
+.sheet-ic { width: 56px; height: 56px; border-radius: 50%; background: var(--surface); color: var(--accent-text); box-shadow: var(--shadow); }
+.sheet-ic svg { width: 24px; height: 24px; }
+.sheet-item.on { color: var(--accent-text); }
+.sheet-item.on .sheet-ic { background: var(--accent-soft); }
+.sheet-item .badge { position: absolute; top: -3px; right: calc(50% - 36px); }
+@media (min-width: 960px) { .sheet-wrap { display: none; } }
 
 .tabbar {
   position: fixed; z-index: 30;

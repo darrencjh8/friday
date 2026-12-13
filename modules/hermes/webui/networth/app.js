@@ -549,7 +549,10 @@ function renderNav(active) {
   };
   $("#tabbar").innerHTML = TABS.map(tab).join("");
   const mb = $("#moreBtn");
-  if (mb) { mb.href = MOUNT + "/more"; mb.innerHTML = icon("more") + (badge ? `<span class="badge">${badge}</span>` : ""); }
+  if (mb) mb.innerHTML = icon("more") + (badge ? `<span class="badge">${badge}</span>` : "");
+  const here = currentPath();
+  $("#sheetGrid").innerHTML = SIDE_EXTRA.map(([p, label, ic]) =>
+    `<a class="sheet-item ${p === here ? "on" : ""}" href="${MOUNT}${p}" data-link><span class="tile sheet-ic">${icon(ic)}</span><span>${esc(label)}</span>${p === "/refresh" && badge ? `<span class="badge">${badge}</span>` : ""}</a>`).join("");
   const side = ([p, label, ic]) => {
     const on = p === active || (p !== "/" && active.startsWith(p));
     const b = p === "/refresh" && badge ? `<span class="count">${badge}</span>` : "";
@@ -565,11 +568,22 @@ function fmtStamp(s) {
   const d = new Date(s);
   return fmtDate(s) + ", " + d.toLocaleTimeString("en-SG", {hour: "numeric", minute: "2-digit"});
 }
-const PARENT = {"/": "Home", "/accounts": "Accounts", "/more": "More"};
+function openSheet() {
+  $("#sheetWrap").hidden = false;
+  $("#moreBtn").setAttribute("aria-expanded", "true");
+}
+function closeSheet() {
+  const w = $("#sheetWrap");
+  if (w) w.hidden = true;
+  $("#moreBtn")?.setAttribute("aria-expanded", "false");
+}
+/* Breadcrumbs only where the parent is a place, not the tools overflow. */
+const PARENT = {"/": "Home", "/accounts": "Accounts"};
 function setTitle(t, back) {
   $("#title").textContent = t;
   document.title = t === "Home" ? "Net worth" : t + " · Net worth";
   $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
+  document.body.classList.toggle("no-back", !back);
   const crumbs = $("#crumbs");
   const parent = back && PARENT[back];
   crumbs.hidden = !parent;
@@ -607,6 +621,7 @@ function currentPath() {
 }
 let renderSeq = 0;
 async function route() {
+  closeSheet();
   let p = currentPath();
   if (LEGACY[p]) { history.replaceState(null, "", MOUNT + LEGACY[p]); p = LEGACY[p]; }
   const seq = ++renderSeq;
@@ -1886,6 +1901,9 @@ document.addEventListener("click", (e) => {
 window.addEventListener("popstate", route);
 window.addEventListener("scroll", () => $("#topbar").classList.toggle("scrolled", window.scrollY > 4), {passive: true});
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window._bip = e; });
+$("#moreBtn").onclick = () => $("#sheetWrap").hidden ? openSheet() : closeSheet();
+document.addEventListener("click", (e) => { if (e.target.closest("[data-close-sheet]")) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 $("#hideBtn").onclick = () => { hidden = !hidden; pref.set("hide", hidden ? "1" : "0"); applyHidden(); };
 $("#curBtn").onclick = () => {
   const list = curChoices();

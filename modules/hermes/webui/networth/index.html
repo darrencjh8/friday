@@ -64,7 +64,7 @@
         <button class="icon-btn cur-btn" id="curBtn" aria-label="Show amounts in another currency" title="Show amounts in another currency" hidden>SGD</button>
         <button class="icon-btn" id="hideBtn" aria-label="Hide amounts" title="Hide amounts"></button>
         <button class="icon-btn" id="reloadBtn" aria-label="Read the latest data" title="Read the latest data"></button>
-        <a class="icon-btn more-btn" id="moreBtn" href="" data-link aria-label="More: to update, investments, checks, settings"></a>
+        <button class="icon-btn more-btn" id="moreBtn" aria-label="More tools: to update, investments, dividends, checks, settings" aria-haspopup="dialog" aria-expanded="false"></button>
       </span>
     </header>
     <div class="pagehead">
@@ -74,6 +74,13 @@
     <div id="view" aria-live="polite"><p style="margin:32px 4px;color:#8a91a1;font:15px system-ui">Loading your numbers…</p></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
+</div>
+<div class="sheet-wrap" id="sheetWrap" hidden>
+  <div class="sheet-backdrop" data-close-sheet></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Tools">
+    <div class="sheet-grab"></div>
+    <div class="sheet-grid" id="sheetGrid"></div>
+  </div>
 </div>
 <script>
   (function () {
