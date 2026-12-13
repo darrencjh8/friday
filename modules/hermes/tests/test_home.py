@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,7 +50,8 @@ class HomeTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.system = FakeSystem()
-        patcher = patch.multiple(home, CACHE=os.path.join(self.dir.name, "devices.json"), SYSTEMS=(lambda: self.system,))
+        patcher = patch.multiple(home, CACHE=os.path.join(self.dir.name, "devices.json"),
+                                 SCENES_CACHE=os.path.join(self.dir.name, "scenes.json"), SYSTEMS=(lambda: self.system,))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -102,6 +104,67 @@ class HomeTest(unittest.TestCase):
 
     def test_ikea_backend_loads_from_installed_script(self):
         self.assertTrue(hasattr(home._backend("ikea"), "set_on"))
+
+
+class SceneTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.system = FakeSystem()
+        patcher = patch.multiple(home, CACHE=os.path.join(self.dir.name, "devices.json"),
+                                 SCENES_CACHE=os.path.join(self.dir.name, "scenes.json"), SYSTEMS=(lambda: self.system,))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        home.fresh(home.systems())
+
+    def write_scenes(self, scenes):
+        with open(home.SCENES_CACHE, "w") as f:
+            json.dump(scenes, f)
+
+    def test_scene_runs_steps_in_order(self):
+        self.write_scenes({"evening": [{"on": ["Speaker L", "Speaker R"]}, {"off": ["Toilet Light"]}]})
+        steps = home.scene_steps(home.load_scenes(), "evening")
+        self.assertEqual(home.run_steps(steps), ["Speaker L: on", "Speaker R: on", "Toilet Light: off"])
+        self.assertEqual(self.system.switched, [(1, True), (2, True), (3, False)])
+
+    def test_scene_name_partial_and_unknown_lists_names(self):
+        self.write_scenes({"evening": [{"on": ["Speaker L"]}], "morning": [{"off": ["Speaker L"]}]})
+        self.assertEqual(home.scene_steps(home.load_scenes(), "even"), [{"on": ["Speaker L"]}])
+        with self.assertRaisesRegex(home.HomeError, "no scene matches 'nope': evening, morning"):
+            home.scene_steps(home.load_scenes(), "nope")
+
+    def test_scene_picks_variant_by_time_of_day(self):
+        self.write_scenes({"room": [
+            {"when": ["06:00", "18:00"], "steps": [{"on": ["Speaker L"]}]},
+            {"steps": [{"off": ["Speaker L"]}]},
+        ]})
+        scenes = home.load_scenes()
+        self.assertEqual(home.scene_steps(scenes, "room", now=datetime(2026, 1, 1, 10, 0)), [{"on": ["Speaker L"]}])
+        self.assertEqual(home.scene_steps(scenes, "room", now=datetime(2026, 1, 1, 6, 0)), [{"on": ["Speaker L"]}])
+        self.assertEqual(home.scene_steps(scenes, "room", now=datetime(2026, 1, 1, 18, 0)), [{"off": ["Speaker L"]}])
+        self.assertEqual(home.scene_steps(scenes, "room", now=datetime(2026, 1, 1, 5, 59)), [{"off": ["Speaker L"]}])
+        self.assertTrue(home._in_window("23:00", "18:00", "06:00"))
+        self.assertTrue(home._in_window("05:59", "18:00", "06:00"))
+        self.assertFalse(home._in_window("12:00", "18:00", "06:00"))
+
+    def test_scene_delay_schedules_rest_detached_and_stops(self):
+        steps = [{"on": ["Speaker L"]}, {"delay": 300}, {"off": ["Speaker L"]}]
+        with patch.object(home, "schedule_later") as later:
+            self.assertEqual(home.run_steps(steps), ["Speaker L: on"])
+        later.assert_called_once_with(300, [{"off": ["Speaker L"]}])
+        self.assertEqual(self.system.switched, [(1, True)])
+
+    def test_later_sleeps_then_runs_remaining_steps(self):
+        with patch.object(home.time, "sleep") as sleep:
+            self.assertEqual(home.later(5, [{"off": ["Speaker L"]}]), ["Speaker L: off"])
+        sleep.assert_called_once_with(5)
+
+    def test_missing_scenes_file_and_bad_step(self):
+        with self.assertRaisesRegex(home.HomeError, "no scenes file"):
+            home.load_scenes()
+        self.write_scenes({"bad": [{"sideways": ["Speaker L"]}]})
+        with self.assertRaisesRegex(home.HomeError, "bad step"):
+            home.run_steps(home.scene_steps(home.load_scenes(), "bad"))
 
 
 class BackendTest(unittest.TestCase):
