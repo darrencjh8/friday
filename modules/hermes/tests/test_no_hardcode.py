@@ -102,6 +102,10 @@ class NoHardcodeTest(unittest.TestCase):
         self.assertNotIn("max(50.0", server)
         self.assertNotIn("0.03 if fx", server)
         self.assertIn("parse_mirror_tolerance", server)
+        # The tolerance comes from the mirrors page under its own path,
+        # not from the bills page (friday-os#113).
+        self.assertIn("NETWORTH_WIKI_MIRRORS", server)
+        self.assertIn("wiki_mirrors", server)
         self.assertIn("friday-agent.md", reminder)
         tick = (ROOT / "modules/hermes/scripts/proactive-tick.py").read_text(encoding="utf-8")
         self.assertNotIn('TASK_LIST = "Friday"', tick)
@@ -122,6 +126,7 @@ class NoHardcodeTest(unittest.TestCase):
         java = (ROOT / "modules/portfolio-tracker/pp-cli/src/main/java/name/abuchen/portfolio/cli/DumpWarchest.java").read_text(encoding="utf-8")
         self.assertIsNone(UUID.search(java))
         self.assertIn("args[2]", java)
+        self.assertIn("System.exit(2)", java)
 
 
 if __name__ == "__main__":

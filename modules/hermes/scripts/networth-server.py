@@ -18,7 +18,9 @@ money sent to another configured budget (payee "<name> (<budget>)") are
 left out, and that money is taken off the sending budget's category budget
 so it is budgeted once. Bills: card statements (statement_day), dated rows
 of the wiki recurring-payments page ($NETWORTH_WIKI_BILLS) and config bills.
-The Home trend is month-end net worth: Actual balances plus Portfolio
+Mirror tolerance comes from the wiki networth-mirrors page
+($NETWORTH_WIKI_MIRRORS). The Home trend is month-end net worth: Actual
+balances plus Portfolio
 Performance values from pp-status history_months, at today's rates.
 
 GET /                      app shell; every other non-file path too
@@ -63,6 +65,7 @@ Config shape (every field optional except budgets):
    "bills": [{"name": "Insurance", "amount": 1200, "due": "2027-01-15"}],
    "bill_skip": ["reminder"],                  # wiki bill rows to leave out
    "wiki_bills": "/path/to/recurring-payments.md",
+   "wiki_mirrors": "/path/to/networth-mirrors.md",
    "pay_from": "actual:My SGD:Bank",           # account bills are paid from
    "pay_day": 25,                              # day of month pay lands
    "friday_app_url": "friday://...?account={key}&reason={reason}",
@@ -165,6 +168,9 @@ SPEND_MONTHS = 12          # months of budgets read for the Spending screen
 WIKI_BILLS = os.environ.get(
     "NETWORTH_WIKI_BILLS",
     "/opt/data/home/wiki/entities/accounts/recurring-payments.md")
+WIKI_MIRRORS = os.environ.get(
+    "NETWORTH_WIKI_MIRRORS",
+    "/opt/data/home/wiki/entities/accounts/networth-mirrors.md")
 WEB_DIR = os.environ.get("NETWORTH_WEB_DIR", "/opt/hermes-defaults/networth-web")
 TZ_NAME = os.environ.get("NETWORTH_TZ", "Asia/Singapore")
 YAHOO_SPX_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
@@ -1682,7 +1688,7 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
 
 
 def build_model(config, actual_data, pp_status, today, errors=(),
-                wiki_text=None, ecb=None):
+                wiki_text=None, wiki_mirrors_text=None, ecb=None):
     """Combine both sources into (overview model, per-account details).
 
     actual_data: [(budget, currency, accounts, transactions, payees,
@@ -1822,12 +1828,12 @@ def build_model(config, actual_data, pp_status, today, errors=(),
             hist = details.get(r["key"], {}).get("history", {})
             for i, v in enumerate(hist.get("values_sgd") or []):
                 trend[i] += v
-    mirror_tol = parse_mirror_tolerance(wiki_text)
-    if (wiki_text and mirror_tol is None
+    mirror_tol = parse_mirror_tolerance(wiki_mirrors_text)
+    if (wiki_mirrors_text and mirror_tol is None
             and (config.get("mirrors") or config.get("checks"))):
-        # Page read but the bullet is gone or changed shape: say so, never
-        # fall back to a literal copy. No wiki_text at all (page unreadable)
-        # leaves mirrors unmarked, same degraded mode as the bills.
+        # Mirrors page read but the bullet is gone or changed shape: say
+        # so, never fall back to a literal copy. No mirrors page at all
+        # (page unreadable) leaves mirrors unmarked, as with the bills.
         errors.append("Could not read the mirror tolerance from the wiki page.")
     checks = []
     by_key = {r["key"]: r for r in rows}
@@ -2688,8 +2694,14 @@ def _rebuild_locked(now, raw, pull_pp):
             wiki_text = f.read()
     except OSError:
         wiki_text = None
+    try:
+        with open(config.get("wiki_mirrors") or WIKI_MIRRORS) as f:
+            wiki_mirrors_text = f.read()
+    except OSError:
+        wiki_mirrors_text = None
     model, details = build_model(config, actual_data, pp,
                                  today_local(), errors, wiki_text,
+                                 wiki_mirrors_text=wiki_mirrors_text,
                                  ecb=get_ecb_rates(today_local()))
     spending = details.pop("__spending__", None)
     try:

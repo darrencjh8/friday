@@ -13,7 +13,7 @@ public class DumpWarchest {
         // caller passes the account UUID explicitly (from the wiki).
         if (args.length <= 2) {
             System.err.println("usage: DumpWarchest <file> <password> <account-uuid>");
-            return;
+            System.exit(2);
         }
         String accountId = args[2];
 

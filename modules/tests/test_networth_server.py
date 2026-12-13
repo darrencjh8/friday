@@ -1,5 +1,6 @@
 """Unit tests for networth-server.py (stdlib only, synthetic data)."""
 
+import copy
 import datetime as dt
 import http.client
 import importlib.util
@@ -1883,10 +1884,17 @@ class WikiBillTests(unittest.TestCase):
                           "2027-01-31"])
         self.assertIsNone(names["Fibre"].get("occurrences"))
 
-    def test_bill_errors_leave_model_complete(self):
-        page = """- **Mirror tolerance:** differences within max(S$50, 1%) are fine; a copy kept in another currency may drift by up to 3% with the exchange rate.
+    # The mirrors page shape (entities/accounts/networth-mirrors.md): a
+    # rules list carrying the Mirror tolerance bullet, no Bills table.
+    MIRRORS_PAGE = """# Net worth mirrors
 
-## Bills
+## Rules the owner has confirmed
+
+- **Mirror tolerance:** differences within max(S$50, 1%) are fine; a copy kept in another currency may drift by up to 3% with the exchange rate before it flags beyond expected FX drift.
+"""
+
+    def test_bill_errors_leave_model_complete(self):
+        page = """## Bills
 
 | id | name | amount | currency | cadence | due | payer | handling | notes |
 |---|---|---|---|---|---|---|---|---|
@@ -1894,7 +1902,8 @@ class WikiBillTests(unittest.TestCase):
 | bad | Bad bill | 10 |  | monthly | 2026-03-01 | Card | manual-pay | |
 """
         model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
-                                      TODAY, wiki_text=page)
+                                      TODAY, wiki_text=page,
+                                      wiki_mirrors_text=self.MIRRORS_PAGE)
         self.assertTrue(model["complete"])
         self.assertEqual(len(model["bill_errors"]), 1)
         self.assertIn("bad", model["bill_errors"][0])
@@ -1904,6 +1913,43 @@ class WikiBillTests(unittest.TestCase):
             path = os.path.join(d, "history.json")
             history = self.m.record_snapshot(path, model)
             self.assertEqual([h["date"] for h in history], ["2026-03-15"])
+
+    def test_mirror_tolerance_read_from_mirrors_page_not_bills_page(self):
+        # friday-os#113: production feeds parse_mirror_tolerance() the
+        # mirrors page, never the bills page. The two real page shapes are
+        # passed separately; each parser must read only its own page.
+        bills = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| good | Good bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+"""
+        pp = copy.deepcopy(PP_STATUS)
+        for acc in pp["accounts"]:
+            if acc["name"] == "Cash mirror":
+                acc["balance"] = 1310.0  # Bank 1300 vs mirror: diff 10
+        # $10 sits inside max(S$50, 1%), so the check passes with the
+        # tolerance read from the mirrors page.
+        model, _ = self.m.build_model(CONFIG, actual_data(), pp, TODAY,
+                                      wiki_text=bills,
+                                      wiki_mirrors_text=self.MIRRORS_PAGE)
+        self.assertNotIn("Could not read the mirror tolerance from the wiki page.",
+                         model["errors"])
+        check = {c["label"]: c for c in model["checks"]}["Bank vs mirror"]
+        self.assertAlmostEqual(check["diff"], -10.0)
+        self.assertTrue(check["ok"])
+        self.assertIn("Good bill", {b["name"] for b in model["plan"]["bills"]})
+        # The old wiring (tolerance bullet on the bills page) must not
+        # supply the tolerance: a bullet-less mirrors page errors and the
+        # $10 diff is judged against zero tolerance.
+        model, _ = self.m.build_model(
+            CONFIG, actual_data(), pp, TODAY,
+            wiki_text=bills + "\n" + self.MIRRORS_PAGE,
+            wiki_mirrors_text="# Net worth mirrors\n\nNo tolerance bullet.\n")
+        self.assertIn("Could not read the mirror tolerance from the wiki page.",
+                      model["errors"])
+        check = {c["label"]: c for c in model["checks"]}["Bank vs mirror"]
+        self.assertFalse(check["ok"])
 
     def test_confirmed_separate_pair_leaves_the_duplicates_card(self):
         bills = """## Bills
