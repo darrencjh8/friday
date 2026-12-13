@@ -494,8 +494,6 @@ services:
             - IMAP_USERNAME=${IMAP_USERNAME}
             - IMAP_PASSWORD=${IMAP_PASSWORD}
             - EMAIL_INTAKE_MODE=${EMAIL_INTAKE_MODE:-shadow}
-            # Gateway check for the phone app: the owner's one password.
-            - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
             # Desktop linking through the phone (plugins/dots/device_link.py): the key to
             # dots-link's gateway listener, which gives the PC's one-time code (friday-os#97).

@@ -785,8 +785,7 @@ mirrored_exact = (
     "IMAP_PASSWORD",
     "JEV_API_KEY",
     "EMAIL_INTAKE_MODE",
-    # The Dots platform reads its token and bind address through the profile scope.
-    "DOTS_TOKEN",
+    # The Dots platform reads its bind address through the profile scope.
     "DOTS_BIND",
     "DOTS_WEB_ORIGINS",
     "DOTS_HOME_CHANNEL",

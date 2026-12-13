@@ -36,9 +36,13 @@ class LaptopOverrideTests(unittest.TestCase):
         self.assertIn("198.51.100.10", str(hosts))
 
         published = {(p.get("host_ip"), p["published"]) for p in hermes["ports"]}
-        for port in ("8642", "8300", "8788", "9120"):
+        for port in ("8642", "8300", "9120"):
             self.assertIn(("198.51.100.20", port), published)
             self.assertIn(("127.0.0.1", port), published)
+        # The Dots gateway trusts every caller from outside the container, so it is
+        # reached only through the tunnel on loopback, never on the LAN.
+        self.assertIn(("127.0.0.1", "8788"), published)
+        self.assertNotIn(("198.51.100.20", "8788"), published)
         # The net worth app shares 8300 (reminders proxies /networth).
         self.assertNotIn(("198.51.100.20", "8301"), published)
 

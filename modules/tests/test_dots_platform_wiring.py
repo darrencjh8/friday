@@ -1,4 +1,4 @@
-"""The Dots phone-app platform ships in the Hermes image, off until DOTS_TOKEN is set."""
+"""The Dots phone-app platform ships in the Hermes image, off until DOTS_BIND is set."""
 
 from pathlib import Path
 import unittest
@@ -31,9 +31,10 @@ class DotsPlatformWiringTest(unittest.TestCase):
     def test_gateway_is_published_on_host_loopback_only(self):
         self.assertIn("127.0.0.1:8788:8788", hermes_service()["ports"])
 
-    def test_token_and_web_origins_are_optional(self):
+    def test_no_token_and_web_origins_are_optional(self):
         env = hermes_service()["environment"]
-        for line in ("DOTS_TOKEN=${FRIDAY_PASSWORD:-}", "DOTS_BIND=0.0.0.0:8788",
+        self.assertFalse(any(line.startswith("DOTS_TOKEN") for line in env))
+        for line in ("DOTS_BIND=0.0.0.0:8788",
                      "DOTS_ALLOWED_USERS=owner", "DOTS_HOME_CHANNEL=owner"):
             self.assertIn(line, env)
         self.assertIn("DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}", env)
@@ -86,14 +87,15 @@ class DotsPlatformWiringTest(unittest.TestCase):
         self.assertIn('app.router.add_get("/dots/desktop/assets/{asset_id}", self._handle_desktop_asset)', adapter)
         self.assertIn("and self._authorized(request)", adapter)
 
-    def test_token_is_the_owner_password(self):
+    def test_there_is_no_gateway_token(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}", workflow)
         self.assertNotIn("secrets.DOTS_TOKEN", workflow)
+        self.assertNotIn("DOTS_TOKEN", (PLUGIN / "adapter.py").read_text(encoding="utf-8"))
 
     def test_settings_reach_the_profile_secret_scope(self):
         block = SEED.read_text(encoding="utf-8").split("mirrored_exact = (", 1)[1].split("\n)", 1)[0]
-        for key in ("DOTS_TOKEN", "DOTS_BIND", "DOTS_HOME_CHANNEL", "DOTS_WEB_ORIGINS"):
+        self.assertNotIn('"DOTS_TOKEN"', block)
+        for key in ("DOTS_BIND", "DOTS_HOME_CHANNEL", "DOTS_WEB_ORIGINS"):
             self.assertIn(f'"{key}"', block)
 
     def test_fcm_credentials_are_written_as_an_optional_read_only_file(self):

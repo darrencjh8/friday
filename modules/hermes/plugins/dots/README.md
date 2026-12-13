@@ -37,9 +37,11 @@ Tauri updater (master or web token), as a Tauri manifest (204 when there is none
 the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
 reads them once; deposits live 120 s at most, in memory, and are capped.
 
-It stays dormant until `DOTS_TOKEN` is set; deploy sets it to the owner's one password, the `FRIDAY_PASSWORD` secret. Browsers are refused unless
-their origin is in the `DOTS_WEB_ORIGINS` deploy secret. `/dots/health` and the pairing relay (ciphertext only)
-are the only routes open without a token, and health names the answering profile (`agent_id`) only to a token holder. Every refused request is
+It stays dormant until `DOTS_BIND` is set. There is no token: Cloudflare lets through dots.fridayos.fyi only a
+device holding a client certificate that dots-link issued, and the tunnel is the only way in from outside this host.
+A socket opened from inside the container (the agent's own tools) is refused. Browsers are refused unless
+their origin is in the `DOTS_WEB_ORIGINS` deploy secret, and they need a web token the phone minted. `/dots/health` names
+the answering profile (`agent_id`) only to a caller from outside the container. Every refused request is
 logged with the address Tailscale saw (the last `X-Forwarded-For` entry), so probing shows in the logs.
 No reply names the server software (`Server: dots`) or echoes a malformed request back, and a request
 aiohttp cannot parse logs one line rather than a traceback.

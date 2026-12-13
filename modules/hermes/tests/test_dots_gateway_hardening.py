@@ -18,12 +18,9 @@ from plugins.platforms.dots.pair_relay import PairRelay  # noqa: E402
 
 LOGGER = "plugins.platforms.dots.adapter"
 
-TOKEN = "t" * 43
-
-
 def gateway():
     adapter = object.__new__(DotsAdapter)
-    adapter._token = TOKEN
+    adapter._enabled = True
     adapter._agent_id = "b7dd404ef0fcd08f"
     adapter._web_origins = {"http://tauri.localhost"}
     adapter._pair_relay = PairRelay()
@@ -68,13 +65,30 @@ class Health(unittest.TestCase):
         self.assertEqual((200, {"ok": True}), (status, body))
         self.assertEqual([], refused)
 
-    def test_a_token_holder_also_learns_which_profile_answers(self):
-        _, body, _ = call("/dots/health", {"Authorization": f"Bearer {TOKEN}"})
-        self.assertEqual({"ok": True, "agent_id": "b7dd404ef0fcd08f"}, body)
+    def test_a_caller_inside_the_container_does_not_learn_which_profile_answers(self):
+        # The test client connects over loopback, as the agent's own tools would.
+        _, body, _ = call("/dots/health", {"Authorization": "Bearer anything"})
+        self.assertEqual({"ok": True}, body)
+
+
+class Caller(unittest.TestCase):
+    @staticmethod
+    def request(remote, local):
+        transport = SimpleNamespace(get_extra_info=lambda name: (local, 8788) if name == "sockname" else None)
+        return SimpleNamespace(remote=remote, transport=transport)
+
+    def test_the_tunnel_through_the_docker_gateway_is_the_phone(self):
+        self.assertTrue(DotsAdapter._authorized(self.request("172.18.0.1", "172.18.0.2")))
+
+    def test_the_container_itself_is_not(self):
+        self.assertFalse(DotsAdapter._authorized(self.request("127.0.0.1", "127.0.0.1")))
+        self.assertFalse(DotsAdapter._authorized(self.request("::1", "::1")))
+        self.assertFalse(DotsAdapter._authorized(self.request("172.18.0.2", "172.18.0.2")))
+        self.assertFalse(DotsAdapter._authorized(self.request(None, "172.18.0.2")))
 
 
 class Refusals(unittest.TestCase):
-    def test_a_wrong_token_is_refused_and_logged_with_the_address_tailscale_saw(self):
+    def test_a_caller_inside_the_container_is_refused_and_logged_with_the_forwarded_address(self):
         # A client can send its own X-Forwarded-For; Tailscale appends the real address last.
         status, _, refused = call("/dots/releases/latest?repo=owner/repo",
                                   {"Authorization": "Bearer guess", "X-Forwarded-For": "1.2.3.4, 203.0.113.9"})
