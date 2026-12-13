@@ -65,7 +65,7 @@ class DotsPlatformWiringTest(unittest.TestCase):
         self.assertEqual(service["ports"], ["127.0.0.1:8790:8790"])
         self.assertEqual(service["volumes"], ["/home/runner/data/updates:/srv:ro"])
         # The deploy creates it as the runner user, so the release jobs can write there.
-        self.assertIn("codex-router,updates/{desktop,android/battery}}", WORKFLOW.read_text(encoding="utf-8"))
+        self.assertIn("codex-router,updates/{desktop,android/battery,android/dots}}", WORKFLOW.read_text(encoding="utf-8"))
 
     def test_the_linking_secrets_come_from_deploy_secrets(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
