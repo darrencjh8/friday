@@ -2609,7 +2609,7 @@ def fetch_spx():
 
 
 # --------------------------------------------------------------------------
-# Dividends (Yahoo chart events; lazy — never during the model build)
+# Dividends (chart events; lazy — keep out of the model build)
 # --------------------------------------------------------------------------
 
 def yahoo_symbol(ticker, currency):
@@ -2646,7 +2646,7 @@ def _parse_yahoo_dividends(data):
             day = dt.datetime.utcfromtimestamp(
                 int(ev["date"]) + int(offset)).date().isoformat()
             amount = float(ev["amount"])
-        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        except Exception:  # noqa: BLE001 - one bad event never sinks the rest
             continue
         if amount > 0:
             out.append({"date": day, "amount": amount})
@@ -2683,7 +2683,7 @@ def fetch_dividend_events(symbol):
         if age < SPX_TTL_SECONDS:
             _div_cache[symbol] = (now, stale)
             return stale
-    except (OSError, ValueError, KeyError, TypeError):
+    except Exception:  # noqa: BLE001 - any unreadable cache falls through to a refetch
         pass
     events = []
     try:
@@ -2715,7 +2715,7 @@ def _shares_of(holding):
         return float(raw)
     try:
         return float(str(raw).replace(",", "").strip())
-    except (TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - unparsable shares simply do not count
         return None
 
 
@@ -2736,7 +2736,7 @@ def dividend_projection(model, details, events_by_symbol, today):
     share, converted at the model FX rates when known.
 
     ponytail: pattern-repeat assumes unchanged payout cadence/amount —
-    good enough for a forecast card; swap in announced-only (SGX/Eulerpool)
+    good enough for a forecast card; announced-only feeds can replace it
     when a holding's real ex-date is known, which this already prefers.
     """
     fx = model.get("fx") or {}
@@ -2765,7 +2765,7 @@ def dividend_projection(model, details, events_by_symbol, today):
             try:
                 events.append((dt.date.fromisoformat(ev["date"]),
                                float(ev["amount"])))
-            except (KeyError, TypeError, ValueError):
+            except Exception:  # noqa: BLE001 - one bad event never sinks the rest
                 continue
         if not events:
             continue
