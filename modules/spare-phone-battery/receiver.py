@@ -16,8 +16,8 @@ The alert is decided on each POST, so no cron is needed. State (the last
 report and the alert flag) lives in STATE_DIR, so a restart does not repeat
 an alert. Stdlib only. Keep it on the LAN: no TLS, the key is the only auth.
 
-The phone's key comes from pairing on the router manager (friday-os#97): the
-router writes the SHA-256 of every paired battery key to BATTERY_KEYS, a JSON
+The phone's key comes from pairing on Friday's link page (friday-os#97):
+dots-link writes the SHA-256 of every paired battery key to BATTERY_KEYS, a JSON
 list, and this receiver re-reads it on each report, so a new pairing or a
 revoke applies at once. BATTERY_SECRET, the old shared key, is still accepted
 while set, until the spare phone is paired; then it is removed.

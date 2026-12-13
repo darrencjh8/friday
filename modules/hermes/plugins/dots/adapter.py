@@ -1503,10 +1503,10 @@ class DotsAdapter(BasePlatformAdapter):
         await self._push({**reply, "items": [meta.to_dict() for meta in items]}, ws)
 
     async def _on_device_link(self, frame: dict[str, Any], ws: "web.WebSocketResponse") -> None:
-        """The phone scanned the desktop app's QR code: a one-time router code for the PC, which the
-        phone passes on through the encrypted pairing relay (device_link.py), with the Cloudflare
-        Access service token that opens the PC's updates when it is set. Phone only: a browser
-        session must not hand out device certificates."""
+        """The phone scanned the desktop app's QR code: a one-time code from the link page for the
+        PC, which the phone passes on through the encrypted pairing relay (device_link.py), with the
+        Cloudflare Access service token that opens the PC's updates when dots-link has it. Phone
+        only: a browser session must not hand out device certificates."""
         if self._clients[ws].get("web") is not None:
             await self._push({"type": "error", "code": "forbidden"}, ws)
             return
@@ -1516,11 +1516,7 @@ class DotsAdapter(BasePlatformAdapter):
             await self._push({"type": "device_link", "ref": frame.get("ref"), "error": str(error)}, ws)
             return
         logger.info("[%s] Device link code issued for a scanned desktop", self.name)
-        reply = {"type": "device_link", "ref": frame.get("ref"), "router": link["router"], "code": link["code"]}
-        update = device_link.update_token()
-        if update:
-            reply["update"] = update
-        await self._push(reply, ws)
+        await self._push({"type": "device_link", "ref": frame.get("ref"), **link}, ws)
 
     # -- Chats (main dot + sub-dots) -------------------------------------------------------------
 

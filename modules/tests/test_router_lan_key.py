@@ -24,22 +24,25 @@ class TestRouterLanToken(unittest.TestCase):
         # The guard must come before the proxy, or caddy would never reach it first.
         self.assertLess(caddy.index("respond @lan_without_token"), caddy.index("reverse_proxy codex-router-a"))
 
-    def test_device_pairing_needs_the_key_on_the_lan_and_is_capped(self):
-        # Pairing goes through Cloudflare (loopback here), never the home network.
+    def test_the_router_front_has_no_device_route(self):
         caddy = (ROOT / "modules/codex-router-front/Caddyfile").read_text(encoding="utf-8")
         matcher = caddy[caddy.index("@lan_without_token {"):caddy.index("respond @lan_without_token")]
         self.assertNotIn("path", matcher)
-        self.assertIn("request_body /manager/api/devices/pair {\n\t\tmax_size 16KB", caddy)
+        self.assertNotIn("/manager/api/devices", caddy)
 
-    def test_paired_battery_keys_are_shared_read_only(self):
-        base = yaml.safe_load((ROOT / "modules/docker-compose.yml").read_text(encoding="utf-8"))
-        router = base["services"]["codex-router-a"]
-        self.assertIn("CODEX_ROUTER_BATTERY_KEYS=/app/device-keys/battery.json", router["environment"])
-        self.assertIn("/home/runner/data/device-keys:/app/device-keys", router["volumes"])
+    def test_paired_battery_keys_are_read_from_dots_link_read_only(self):
         lan = yaml.safe_load((ROOT / "modules/docker-compose.server-lan.yml").read_text(encoding="utf-8"))
         battery = lan["services"]["spare-phone-battery"]
-        self.assertIn("BATTERY_KEYS=/device-keys/battery.json", battery["environment"])
-        self.assertIn("/home/runner/data/device-keys:/device-keys:ro", battery["volumes"])
+        self.assertIn("BATTERY_KEYS=/link/battery.json", battery["environment"])
+        self.assertIn("dots_link_state:/link:ro", battery["volumes"])
+
+    def test_only_the_gateway_listener_of_dots_link_is_on_the_lan_and_guarded(self):
+        lan = yaml.safe_load((ROOT / "modules/docker-compose.server-lan.yml").read_text(encoding="utf-8"))
+        self.assertEqual(lan["services"]["dots-link"]["ports"], ["${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8791:8791"])
+        self.assertIn("8791", next(e for e in lan["services"]["lan-guard"]["environment"] if e.startswith("GUARDED_PORTS=")))
+        # Plain text: the laptop file uses compose's own !reset tag, which safe_load refuses.
+        laptop = (ROOT / "modules/docker-compose.laptop.yml").read_text(encoding="utf-8")
+        self.assertIn('- "dots-link:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"', laptop)
 
     def test_laptop_hermes_is_trusted_without_the_key(self):
         # Hermes on the laptop calls the router from the LAN with `api_key: local`,

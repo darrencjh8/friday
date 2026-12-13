@@ -469,6 +469,13 @@ jobs:
                       case "$type" in image/*) ;; *) echo "$path served as '$type'"; exit 1 ;; esac
                   done
             - run: test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8789/api/pair?id=AAAAAAAAAAAAAAAAAAAAAA')" = 204
+            # Linking on: the node user must be able to write its state, as on the server's volume.
+            - run: docker run -d --name dots-link-state -p 127.0.0.1:8792:8789 -e DOTS_LINK_STATE=/data dots-link-smoke
+            - name: The image writes its linking state
+              run: |
+                  sleep 3
+                  test "$(curl -fsS http://127.0.0.1:8792/api/devices)" = '{"devices":[]}'
+                  test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://127.0.0.1:8792' http://127.0.0.1:8792/api/link)" = 200
 
     image-gen:
         runs-on: ubuntu-latest

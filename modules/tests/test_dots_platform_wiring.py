@@ -43,7 +43,22 @@ class DotsPlatformWiringTest(unittest.TestCase):
         self.assertEqual(service["build"], {"context": "../modules/hermes-dots", "dockerfile": "web/Dockerfile"})
         self.assertEqual(service["ports"], ["127.0.0.1:8789:8789"])
         self.assertIn("DOTS_WEB_INDEX=link.html", service["environment"])
-        self.assertIn("DOTS_LINK_ROUTER_KEY=${LITELLM_MASTER_KEY:-}", service["environment"])
+        self.assertEqual(service["volumes"], ["dots_link_state:/data"])
+
+    def test_all_linking_lives_in_dots_link_not_the_router_or_hermes(self):
+        # Owner's rule (friday-os#97): dots-link owns linking, the router is only LiteLLM, and
+        # hermes holds only the key to ask dots-link for a PC's code.
+        services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+        link = services["dots-link"]["environment"]
+        for line in ("DOTS_LINK_STATE=/data", "CF_ZONE_ID=${CF_ZONE_ID:-}", "CF_CLIENT_CERT_TOKEN=${CF_CLIENT_CERT_TOKEN:-}",
+                     "DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}", "DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}",
+                     "DOTS_LINK_GATEWAY_KEY=${DOTS_LINK_GATEWAY_KEY:-}"):
+            self.assertIn(line, link)
+        self.assertIn("DOTS_LINK_GATEWAY_KEY=${DOTS_LINK_GATEWAY_KEY:-}", hermes_service()["environment"])
+        for name in ("codex-router-a", "hermes"):
+            text = "\n".join(services[name]["environment"] + services[name].get("volumes", []))
+            for leak in ("CF_ZONE_ID", "CF_CLIENT_CERT_TOKEN", "DOTS_ROUTER_KEY", "DOTS_UPDATE_CLIENT", "device-keys", "BATTERY_KEYS"):
+                self.assertNotIn(leak, text, name)
 
     def test_updates_are_served_read_only_on_host_loopback(self):
         service = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["updates"]
@@ -52,11 +67,9 @@ class DotsPlatformWiringTest(unittest.TestCase):
         # The deploy creates it as the runner user, so the release jobs can write there.
         self.assertIn("codex-router,updates/{desktop,android/battery}}", WORKFLOW.read_text(encoding="utf-8"))
 
-    def test_the_update_token_reaches_the_gateway(self):
-        env = hermes_service()["environment"]
-        self.assertIn("DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}", env)
-        self.assertIn("DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}", env)
+    def test_the_linking_secrets_come_from_deploy_secrets(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("DOTS_LINK_GATEWAY_KEY: ${{ secrets.DOTS_LINK_GATEWAY_KEY }}", workflow)
         self.assertIn("DOTS_UPDATE_CLIENT_ID: ${{ secrets.DOTS_UPDATE_CLIENT_ID }}", workflow)
         self.assertIn("DOTS_UPDATE_CLIENT_SECRET: ${{ secrets.DOTS_UPDATE_CLIENT_SECRET }}", workflow)
 
