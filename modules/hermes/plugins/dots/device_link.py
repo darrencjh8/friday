@@ -20,7 +20,9 @@ LINK_GATEWAY = "http://dots-link:8791/gateway/code"
 TIMEOUT = 20
 
 
-class LinkError(Exception):
+class LinkError(
+    Exception,
+):
     """Raised when the link page cannot be reached or refuses; its message is safe to show."""
 
 
