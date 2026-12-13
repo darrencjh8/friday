@@ -349,6 +349,20 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .div-bar .lbl { font-size: 10px; color: var(--ink-3); white-space: nowrap; }
 .div-pays { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 
+/* Collapsed explanations: needed detail, one tap away, not wall text. */
+details.explain > summary {
+  cursor: pointer; list-style: none; font-size: 13px; font-weight: 650;
+  color: var(--accent-text); padding: 6px 0 2px; display: flex; align-items: center; gap: 6px;
+}
+details.explain > summary::-webkit-details-marker { display: none; }
+details.explain > summary::after { content: "›"; font-size: 17px; line-height: 1; transition: transform .15s; }
+details.explain[open] > summary::after { transform: rotate(90deg); }
+details.explain > :not(summary) { margin-top: 6px; }
+details.card > summary.card-head { cursor: pointer; }
+details.card > summary.card-head::-webkit-details-marker { display: none; }
+details.card > summary.card-head::after { content: "›"; font-size: 22px; line-height: 1; color: var(--ink-3); transition: transform .15s; }
+details.card[open] > summary.card-head::after { transform: rotate(90deg); }
+
 /* ---------- charts ---------- */
 
 .chart { position: relative; margin-top: 6px; touch-action: pan-y; }

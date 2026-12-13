@@ -1469,7 +1469,7 @@ async function viewInsights(view) {
     <div class="card-head"><h2>Home affordability</h2></div>
     ${aff.max_price ? `<div class="grid-2" style="margin-top:0">
       <div><div class="hero-label">Highest price you could buy at</div><div class="hero-value md">${mhtml(aff.max_price)}</div>
-        <p class="small muted" style="margin:0">Housing budget ${mhtml(s.housing_budget)}: CPF OA ${mhtml(s.housing_parts?.oa)} + CPF IA ${mhtml(s.housing_parts?.ia)} + cash ${mhtml(s.housing_parts?.liquid_cash)}. ${Math.round(aff.downpayment_pct * 100)}% down payment and ${Math.round(aff.costs_pct * 100)}% stamp duty and fees; the rest is a loan at 75% of the price.</p></div>
+        <details class="explain"><summary>How the housing budget is worked out</summary><p class="small muted" style="margin:0">Housing budget ${mhtml(s.housing_budget)}: CPF OA ${mhtml(s.housing_parts?.oa)} + CPF IA ${mhtml(s.housing_parts?.ia)} + cash ${mhtml(s.housing_parts?.liquid_cash)}. ${Math.round(aff.downpayment_pct * 100)}% down payment and ${Math.round(aff.costs_pct * 100)}% stamp duty and fees; the rest is a loan at 75% of the price.</p></details></div>
       <dl class="kv"><dt>Down payment</dt><dd>${mhtml(aff.downpayment)}</dd><dt>Stamp duty and fees</dt><dd>${mhtml(aff.costs)}</dd><dt>Loan</dt><dd>${mhtml(aff.loan)}</dd><dt>Debt to assets now</dt><dd>${pct(ratio)}</dd></dl>
     </div>` : `<p class="small muted">${esc(aff.reason || "Not available yet.")}</p>`}
   </section>
@@ -1477,8 +1477,8 @@ async function viewInsights(view) {
   ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
     ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile">${icon("info")}</span>
       <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
-  <section class="card">
-    <div class="card-head"><h2>How it adds up</h2></div>
+  <details class="card">
+    <summary class="card-head"><h2>How it adds up</h2></summary>
     <div class="small muted" style="margin-bottom:6px">Investable cash — cash after keeping ${ins.emergency_months ?? 6} months of costs aside, paying the bills due before pay day${ins.loan_payoffs_soon ? " and the loans due within 3 months" : ""}.</div>
     <dl class="kv">
       <dt>Cash</dt><dd>${mhtml(ins.liquid_cash)}</dd>
@@ -1512,7 +1512,7 @@ async function viewInsights(view) {
     <div class="small muted">net worth change over 12 months</div>
     <div class="stats"><div class="stat"><div class="label">Retirement share</div><div class="value">${pct(ins.retirement_share)}</div></div>
       <div class="stat"><div class="label">vs S&amp;P 500</div><div class="value"><a class="link" href="${MOUNT}/investments" data-link>See chart</a></div></div></div>
-  </section>
+  </details>
   <p class="tiny muted" style="margin:14px 6px">Facts from your own figures, not advice.</p>`;
   $$("#emSeg button").forEach((b) => b.onclick = () => saveSetting({action: "insights", emergency_months: +b.dataset.m}, "Emergency fund: " + b.dataset.m + " months"));
   const drawFc = async () => {
@@ -1651,7 +1651,7 @@ async function fillDividendCard(expanded) {
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
-    <p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p>`;
+    <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
 }
 
 async function fillDividendReceivables() {
@@ -1678,7 +1678,7 @@ async function fillDividendReceivables() {
     <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
   el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
     `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}</div>${list.map(row).join("")}`).join("")
-    + `<p class="foot" style="padding:0 20px 14px">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax.</p>`;
+    + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax.</p></details>`;
 }
 
 async function viewDividends(view) {
@@ -1757,7 +1757,7 @@ async function viewChecks(view) {
     ${n.checks.length ? `${restChecks.length ? `<h3 class="section-title">Cross-checks</h3>
     <section class="card flush">${restChecks.map(checkRow).join("")}</section>` : ""}${expectedChecks.length ? `<h3 class="section-title">Expected drift (FX / market movement)</h3>
     <section class="card flush">${expectedChecks.map(checkRow).join("")}</section>` : ""}
-    <p class="tiny muted" style="margin:8px 4px">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p>
+    <details class="explain" style="margin:8px 4px"><summary>What mismatches mean</summary><p class="tiny muted" style="margin:0">A mismatch usually means one side has older figures. The side counted in your net worth is the one marked "counted" on the account.</p></details>
     ${mismatches().count ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
       <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}
     <h3 class="section-title">Exchange rates</h3>
