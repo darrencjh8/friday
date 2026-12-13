@@ -19,8 +19,7 @@ an alert. Stdlib only. Keep it on the LAN: no TLS, the key is the only auth.
 The phone's key comes from pairing on Friday's link page (friday-os#97):
 dots-link writes the SHA-256 of every paired battery key to BATTERY_KEYS, a JSON
 list, and this receiver re-reads it on each report, so a new pairing or a
-revoke applies at once. BATTERY_SECRET, the old shared key, is still accepted
-while set, until the spare phone is paired; then it is removed.
+revoke applies at once. Only paired keys are accepted.
 """
 import hashlib
 import hmac
@@ -56,13 +55,11 @@ def notify(message, url, secret, urlopen=urllib.request.urlopen, now=time.time):
         return False
 
 
-def key_ok(header, secret, keys_file):
-    """True for `Bearer <paired key>` (by hash, from keys_file) or `Bearer <secret>`."""
+def key_ok(header, keys_file):
+    """True for `Bearer <paired key>`, checked by hash against keys_file."""
     token = header[len("Bearer "):] if header.startswith("Bearer ") else ""
     if not token:
         return False
-    if secret and hmac.compare_digest(token, secret):
-        return True
     try:
         hashes = json.loads(Path(keys_file).read_text()) if keys_file else []
     except Exception:  # unreadable or not JSON: no paired keys, fail closed
@@ -71,7 +68,7 @@ def key_ok(header, secret, keys_file):
     return any(isinstance(h, str) and hmac.compare_digest(digest, h) for h in hashes)
 
 
-def make_server(address, secret, state_dir, send, keys_file=None):
+def make_server(address, state_dir, send, keys_file):
     """send(message) delivers an alert and returns True when it went out."""
     store = state_dir / "battery.json"
     flag = state_dir / "alerted"
@@ -100,7 +97,7 @@ def make_server(address, secret, state_dir, send, keys_file=None):
         def do_POST(self):
             if self.path != "/battery":
                 return self._send(404, {"error": "not found"})
-            if not key_ok(self.headers.get("Authorization", ""), secret, keys_file):
+            if not key_ok(self.headers.get("Authorization", ""), keys_file):
                 return self._send(401, {"error": "unauthorized"})
             try:
                 report = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
@@ -124,10 +121,9 @@ def make_server(address, secret, state_dir, send, keys_file=None):
 
 
 def main():
-    secret = os.environ.get("BATTERY_SECRET", "")
     keys_file = os.environ.get("BATTERY_KEYS", "")
-    if not secret and not keys_file:
-        sys.exit("neither BATTERY_KEYS nor BATTERY_SECRET is set")
+    if not keys_file:
+        sys.exit("BATTERY_KEYS is not set")
     notify_url = os.environ.get("NOTIFY_URL", "")
     webhook_secret = os.environ.get("HERMES_WEBHOOK_SECRET", "")
     state_dir = Path(os.environ.get("STATE_DIR", "/state"))
@@ -141,7 +137,7 @@ def main():
 
     port = int(os.environ.get("PORT", "8765"))
     print(f"listening on :{port}", flush=True)
-    make_server(("0.0.0.0", port), secret, state_dir, send, keys_file).serve_forever()
+    make_server(("0.0.0.0", port), state_dir, send, keys_file).serve_forever()
 
 
 if __name__ == "__main__":
