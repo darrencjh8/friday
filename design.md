@@ -65,7 +65,7 @@ friday/                          # Umbrella repository root (product name: Frida
 ├── SETUP.md                              # Production host setup + permissions model
 ├── AGENTS.md                             # Repository agent rules
 ├── modules/
-│   ├── docker-compose.yml                # expense-tracker, portfolio-tracker, actual-api, codex-router, codex-router-a, codex-router-b, hermes, dots-link, updates, whisper
+│   ├── docker-compose.yml                # expense-tracker, portfolio-tracker, actual-api, actual-gate, codex-router, codex-router-a, codex-router-b, hermes, dots-link, updates, whisper
 │   ├── deploy.sh                         # Component-aware deploy: build + compose up
 │   ├── build.sh                          # Component-aware image build (no downtime)
 │   ├── hermes/                           # Agent runtime
@@ -184,6 +184,7 @@ Hermes Agent uses the **LLM Agent Pattern**: each module exposes typed tools ove
 | **actual-api** | Production server (Docker) | Official `@actual-app/api` (Node.js), WebSocket sync | — |
 | **dots-link** | Production server (Docker) | Friday's link page and the Dots pairing relay on :8789 (link.fridayos.fyi) | ~128 MB (`mem_limit: 128m`) |
 | **updates** | Production server (Docker) | Battery app and Friday desktop update files on :8790 (updates.fridayos.fyi) | ~64 MB (`mem_limit: 64m`) |
+| **actual-gate** | Production server (Docker) | The only path from this server to the Actual budget server (on Fly.io, reachable only through Cloudflare): adds its own Access service token; no port | ~64 MB (`mem_limit: 64m`) |
 | **whisper** | Production server (Docker) | Speech-to-text backup for Hermes: `stt-transcribe` tries Parakeet on the laptop first (`PARAKEET_URL`, default `host.docker.internal:8765`) and falls back here (no published port) | ~1.5 GB (`mem_limit: 1500m`) |
 | **codex-router** | Production server (Docker) | OpenAI-compatible LLM endpoint on :4100 | front ~128 MB (`mem_limit: 128m`); the two colours inherit 1536m from the shared `x-codex-router-color` anchor |
 | **Email Burner** | Any IMAP provider | Public IMAP | Dedicated inbox |

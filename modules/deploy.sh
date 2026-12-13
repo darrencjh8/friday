@@ -629,8 +629,9 @@ echo ""
 echo "--- Portfolio Tracker (.env) ---"
 PT_ENV="$PT_DIR/.env"
 if $GITHUB_MODE || check_file "$PT_ENV"; then
-  for v in DEEPSEEK_API_KEY ACTUAL_BUDGET_URL ACTUAL_BUDGET_PASSWORD \
+  for v in DEEPSEEK_API_KEY ACTUAL_BUDGET_PASSWORD \
            ACTUAL_PRIMARY_BUDGET_FILE ACTUAL_SECONDARY_BUDGET_FILE \
+           ACTUAL_ACCESS_CLIENT_ID ACTUAL_ACCESS_CLIENT_SECRET \
            ONEDRIVE_CLIENT_ID \
            IBKR_FLEX_TOKEN IBKR_FLEX_QUERY_ID \
            IBKR_PP_SGD_ACCOUNT IBKR_PP_USD_ACCOUNT \
@@ -710,7 +711,10 @@ echo ""
 echo "--- actual-api (.env) ---"
 PT_ENV="$PT_DIR/.env"
 if $GITHUB_MODE || check_file "$PT_ENV"; then
-  for v in ACTUAL_BUDGET_PASSWORD ACTUAL_PRIMARY_BUDGET_FILE ACTUAL_BUDGET_URL; do
+  # actual-gate's Access service token: without it nothing on this server
+  # reaches Actual, which answers only through Cloudflare.
+  for v in ACTUAL_BUDGET_PASSWORD ACTUAL_PRIMARY_BUDGET_FILE \
+           ACTUAL_ACCESS_CLIENT_ID ACTUAL_ACCESS_CLIENT_SECRET; do
     check_var "$v" "$PT_ENV"
   done
 elif ! $GITHUB_MODE; then

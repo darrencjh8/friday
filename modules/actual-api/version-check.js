@@ -23,7 +23,15 @@ function isClientBehind(client, server) {
 
 /** The sync-server's version, from its public `/info`. */
 async function serverVersion(url) {
-    const res = await fetch(`${url.replace(/\/+$/, "")}/info`);
+    // The drift check runs outside the server, so it sends Actual's own Access
+    // service token itself (actual-gate adds it for the services).
+    const headers = process.env.ACTUAL_ACCESS_CLIENT_ID
+        ? {
+              "CF-Access-Client-Id": process.env.ACTUAL_ACCESS_CLIENT_ID,
+              "CF-Access-Client-Secret": process.env.ACTUAL_ACCESS_CLIENT_SECRET,
+          }
+        : {};
+    const res = await fetch(`${url.replace(/\/+$/, "")}/info`, { headers });
     if (!res.ok) throw new Error(`/info returned HTTP ${res.status}`);
     return (await res.json()).build.version;
 }

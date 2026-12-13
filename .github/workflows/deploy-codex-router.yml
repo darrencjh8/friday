@@ -131,6 +131,9 @@ jobs:
           SOUL_VOICE_RULES: ${{ vars.SOUL_VOICE_RULES }}
           SOUL_DELEGATION: ${{ vars.SOUL_DELEGATION }}
           ACTUAL_BUDGET_URL: ${{ vars.ACTUAL_BUDGET_URL }}
+          # actual-gate's own Cloudflare Access service token for Actual.
+          ACTUAL_ACCESS_CLIENT_ID: ${{ secrets.ACTUAL_ACCESS_CLIENT_ID }}
+          ACTUAL_ACCESS_CLIENT_SECRET: ${{ secrets.ACTUAL_ACCESS_CLIENT_SECRET }}
           ACTUAL_PRIMARY_BUDGET_FILE: ${{ vars.ACTUAL_PRIMARY_BUDGET_FILE }}
           ACTUAL_SECONDARY_BUDGET_FILE: ${{ vars.ACTUAL_SECONDARY_BUDGET_FILE }}
           ACTUAL_PRIMARY_CURRENCY: ${{ vars.ACTUAL_PRIMARY_CURRENCY }}
