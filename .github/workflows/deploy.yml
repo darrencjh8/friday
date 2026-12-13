@@ -231,7 +231,7 @@ jobs:
               env:
                   DEPLOY_COMPONENTS: ${{ steps.changes.outputs.components || 'all' }}
               run: &build-run |
-                  mkdir -p /home/runner/data/{expense-tracker/data,expense-tracker/state,portfolio-tracker/data,hermes/{data,workspace},codex-router,updates/{desktop,android/battery}}
+                  mkdir -p /home/runner/data/{expense-tracker/data,expense-tracker/state,portfolio-tracker/data,hermes/{data,workspace},codex-router,updates/{desktop,android/battery,android/dots}}
                   if [ "${DEPLOY_COMPONENTS}" = "all" ]; then
                       bash ./modules/build.sh
                   else
