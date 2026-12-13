@@ -60,8 +60,13 @@ class BillsResetTest(unittest.TestCase):
         self.addCleanup(server.close)
         with tempfile.TemporaryDirectory() as home:
             Path(home, ".env").write_text("NOTION_API_KEY=k\n")
+            wiki = Path(home) / "wiki" / "entities" / "accounts"
+            wiki.mkdir(parents=True)
+            (wiki / "recurring-payments.md").write_text(
+                "- **Notion Monthly Bill data source:** `c19a7504-49d9-4b95-94e6-8447aaa522d3`\n")
             env = {k: v for k, v in os.environ.items() if k != "NOTION_API_KEY"}
-            env.update(HERMES_HOME=home, NOTION_API_BASE=server.url)
+            env.update(HERMES_HOME=home, NOTION_API_BASE=server.url,
+                       WIKI_PATH=str(Path(home) / "wiki"))
             result = subprocess.run([sys.executable, str(SCRIPTS / "notion-monthly-bills-reset.py")],
                                     env=env, text=True, capture_output=True)
         return result, server.calls

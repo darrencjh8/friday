@@ -1,6 +1,6 @@
 # Expense Tracker — Receipt Processing
 
-Process bank transaction alerts into Actual Budget. Trigger: email from UOB, CIMB, Maybank, transaction alert, spent, charged, receipt, payment.
+Process bank transaction alerts into Actual Budget. Trigger: email from the owner's banks (named in wiki `entities/accounts/banks-cards.md` — read that page; never restate its list here, friday-os#93), transaction alert, spent, charged, receipt, payment.
 
 ## Card/account suffix facts — how matching works, and how to repair it
 

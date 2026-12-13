@@ -10,8 +10,9 @@ Portfolio Performance (PP) and again as an off-budget account in Actual, or a
 ringgit balance in the MYR budget and again in SGD in the SGD budget. The net
 worth app counts **one** copy and marks the others as mirrors that are not
 counted. It flags a mirror whose balance differs from what it copies by more
-than max(S$50, 1%), or 3% for a copy kept in another currency (exchange-rate
-drift until it is revalued). A mirror out of tolerance with nothing
+than the tolerance defined in the wiki page
+`entities/accounts/networth-mirrors.md` (**Mirror tolerance**) — read
+that page before judging a gap. A mirror out of tolerance with nothing
 missing whose gap is expected FX or market movement is not a mismatch —
 the app marks it `expected` ("market" for PP-portfolio price movement,
 "fx" for a cross-currency copy beyond its allowance; all-`drift` mirrors

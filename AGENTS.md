@@ -10,6 +10,7 @@
 - Always propose a plan before making changes. Wait for explicit approval before implementing.
 - Before running any command on production for the first time, ask for explicit approval.
 - Never expose or commit credentials, tokens, `.env` files, `modules/expense-tracker/data/dedup.db`, `modules/expense-tracker/data/statement.db`, or `modules/expense-tracker/metadata.json`.
+- No-hardcode (friday-os#93): the llm-wiki is the sole source for knowledge about the owner (facts, preferences, mappings, entities, dates, thresholds, report and notification rules; see wiki `concepts/no-hardcode.md`). Prompts, seeds (`modules/hermes/50-seed-defaults`), skills and code must carry only a pointer to a wiki page and load it dynamically at runtime — never a copy of the knowledge, and never a behaviour change as a prompt literal. Structural exceptions only: cron expressions, code constants, file paths, API field names, prompt scaffolding.
 
 ## Production Server
 

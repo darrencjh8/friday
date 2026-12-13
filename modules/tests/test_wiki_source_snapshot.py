@@ -33,6 +33,11 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.mod.WIKI = tmp.name
         self.mod.RAW = os.path.join(tmp.name, "raw", "articles")
         os.makedirs(self.mod.RAW)
+        concepts = Path(tmp.name) / "concepts"
+        concepts.mkdir()
+        (concepts / "wiki-maintenance.md").write_text(
+            "the Notion **Accounts** data source (`aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`) "
+            "and the Notion **Insurance Plans** data source (`bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb`)\n")
         self.now = datetime.datetime(2026, 10, 12, 4, 0, tzinfo=self.mod.SGT)
         self.data = {"balance": 12345, "ratio": 1 / 3 * 4, "notes": f"card {'4' + '1' * 15} paid"}
 
@@ -123,7 +128,7 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         from unittest import mock
         with mock.patch("builtins.print") as printed:
             self.assertEqual(self.mod.main(["--only", "notion-accounts"]), 0)
-        self.assertEqual(calls, [self.mod.NOTION_SOURCES["notion-accounts"]])
+        self.assertEqual(calls, ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"])
         out = "\n".join(str(c.args[0]) for c in printed.call_args_list)
         self.assertIn('"source": "notion-accounts"', out)
         self.assertNotIn("actual-sgd", out)

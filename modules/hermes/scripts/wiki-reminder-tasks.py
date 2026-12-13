@@ -15,6 +15,7 @@ are only ever read.
 """
 
 import datetime as datetime_module
+import functools
 import importlib.util
 import json
 import os
@@ -23,18 +24,63 @@ import subprocess
 import sys
 import urllib.parse
 
-TASK_LIST = "Planned"
+AGENT_PAGE = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"),
+                          "entities", "friday-agent.md")
 MARKER_PREFIX = "wiki-reminder-marker:"
 
-LEAD_DAYS = {
-    "claim_collect": 60,
-    "cancel_replan": 30,
-    "annual_oneoff": 7,
-    "monthly": 3,
-    "waiver_check": 0,
-    "daily": 0,
-    "weekly": 0,
-}
+
+@functools.lru_cache(maxsize=None)
+def task_list():
+    """The reminder list name, loaded at runtime from wiki entities/friday-agent.md
+    (**Reminder task list**). No-hardcode (friday-os#93): this script carries
+    only the page pointer, never a copy of the name."""
+    try:
+        text = open(AGENT_PAGE, encoding="utf-8").read()
+    except OSError as exc:
+        raise SystemExit(f"cannot read wiki page {AGENT_PAGE}: {exc}")
+    anchor = text.find("Reminder task list")
+    match = re.search(r"list named `([^`]+)`", text[anchor:anchor + 600]) if anchor >= 0 else None
+    if not match:
+        raise SystemExit(f"reminder list name not found in {AGENT_PAGE}")
+    return match.group(1)
+
+DATES_PAGE = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"),
+                          "entities", "accounts", "important-dates.md")
+
+
+def lead_table():
+    """type -> lead_days, parsed from the wiki page
+    entities/accounts/important-dates.md (## Reminder cadence table).
+    No-hardcode (friday-os#93): the wiki page is the sole source for these
+    values; this script carries only the page pointer and the row shape."""
+    try:
+        text = open(DATES_PAGE, encoding="utf-8").read()
+    except OSError as exc:
+        raise SystemExit(f"cannot read wiki page {DATES_PAGE}: {exc}")
+    section = re.search(r"^## Reminder cadence\s*$", text, re.M)
+    if not section:
+        raise SystemExit(f"lead table not found in {DATES_PAGE}")
+    tail = text[section.end():]
+    nxt = re.search(r"^## ", tail, re.M)
+    if nxt:
+        tail = tail[:nxt.start()]
+    table = {}
+    for kind, days in re.findall(r"^\|\s*(\w+)\s*\|\s*(\d+)\s*\|", tail, re.M):
+        table[kind] = int(days)
+    window = re.search(r"paid_window_days:\s*(\d+)", tail)
+    if not table or not window:
+        raise SystemExit(f"lead table not found in {DATES_PAGE}")
+    return table, int(window.group(1))
+
+
+@functools.lru_cache(maxsize=None)
+def lead_days():
+    return lead_table()[0]
+
+
+@functools.lru_cache(maxsize=None)
+def paid_window_days():
+    return lead_table()[1]
 
 # Payment handling class -> (task, exceptions). task "lead" keeps the lead
 # window above; "on-date" creates a "Record:" task only on the charge date;
@@ -55,7 +101,7 @@ HANDLING = {
 
 # A payment into the candidate's `paid_account` this many days before its due
 # date, or later, counts as this cycle's payment: no reminder task is needed.
-PAID_WINDOW_DAYS = 20
+# The day count comes from the wiki (paid_window_days(), above).
 
 
 def _snapshot_module():
@@ -78,7 +124,7 @@ def paid_into(account, due, current):
         budget = os.environ["ACTUAL_PRIMARY_BUDGET_FILE"]
         ctx = snap.mcp_call("http://expense-tracker:8080/mcp", "fetch_context", {"budget_id": budget})
         ids = {a.get("id") for a in ctx["accounts"] if a.get("name") == account}
-        since = (due - datetime_module.timedelta(days=PAID_WINDOW_DAYS)).isoformat()
+        since = (due - datetime_module.timedelta(days=paid_window_days())).isoformat()
         query = urllib.parse.urlencode({"budget_id": budget, "since_date": since})
         txns, _ = snap.http_json(f"http://actual-api:3000/transactions?{query}")
     except Exception:  # noqa: BLE001 - an unreadable Actual never hides a reminder
@@ -102,13 +148,16 @@ def _words(text):
     return re.findall(r"[a-z0-9]+", str(text or "").lower())
 
 
-def view_tasks(list_name=TASK_LIST, include_completed=True):
-    """Task records for one list; Planned includes completed/hidden.
+def view_tasks(list_name=None, include_completed=True):
+    """Task records for one list; the reminder list includes completed/hidden.
+    list_name None reads the wiki-named reminder list (task_list()).
 
     The view is capped at 100 records (no pagination in the gtasks CLI) —
     a pre-existing, silently accepted limit for both same-day marker skip
     and sweep coverage beyond page 1.
     """
+    if list_name is None:
+        list_name = task_list()
     cmd = ["gtasks", "tasks", "-l", list_name, "view", "--format=json"]
     if include_completed:
         cmd.append("--include-completed")
@@ -141,12 +190,12 @@ def markers_from_tasks(tasks):
 
 
 def existing_markers():
-    """Return {marker: due} for every task in Planned, including completed."""
+    """Return {marker: due} for every task in the reminder list, including completed."""
     return markers_from_tasks(view_tasks())
 
 
 def view_other_tasks():
-    """[(list name, tasks)] for every list except Planned. Read-only."""
+    """[(list name, tasks)] for every list except the reminder list. Read-only."""
     proc = subprocess.run(
         ["gtasks", "tasklists", "view"],
         capture_output=True, text=True, check=False,
@@ -159,7 +208,7 @@ def view_other_tasks():
     names = [line.strip() for line in (proc.stdout or "").splitlines()
              if line.strip() and not line.lstrip().startswith(("[", "{"))]
     return [(name, view_tasks(name, include_completed=False))
-            for name in names if name != TASK_LIST]
+            for name in names if name != task_list()]
 
 
 def cross_list_conflict(other_lists, key, title, action_date):
@@ -229,7 +278,7 @@ def close_stale_daily(tasks, daily_keys, current):
         if target is None:
             continue
         proc = subprocess.run(
-            ["gtasks", "tasks", "done", "-l", TASK_LIST, "--id", target],
+            ["gtasks", "tasks", "done", "-l", task_list(), "--id", target],
             capture_output=True, text=True, check=False,
         )
         if proc.returncode != 0:
@@ -242,7 +291,7 @@ def close_stale_daily(tasks, daily_keys, current):
 
 def create_task(title, notes, due):
     proc = subprocess.run(
-        ["gtasks", "tasks", "add", "-l", TASK_LIST,
+        ["gtasks", "tasks", "add", "-l", task_list(),
          "-t", title, "-n", notes, "-d", due],
         capture_output=True, text=True, check=False,
     )
@@ -325,7 +374,7 @@ def main(today_override=None, snapshot_path=None):
             or not isinstance(exception, str)
             or (exception and exception not in HANDLING[handling][1])
             or not isinstance(kind, str)
-            or kind not in LEAD_DAYS
+            or kind not in lead_days()
             or not isinstance(key, str)
             or not key
             or not isinstance(title, str)
@@ -356,11 +405,11 @@ def main(today_override=None, snapshot_path=None):
             continue
         days_left = (due - current).days
         task_mode = HANDLING[handling][0]
-        lead_days = LEAD_DAYS[kind] if task_mode == "lead" else 0
+        window = lead_days()[kind] if task_mode == "lead" else 0
         marker = marker_for(key, action_date)
         entry = {"key": key, "type": kind, "title": title,
                  "action_date": action_date, "days_left": days_left,
-                 "lead_days": lead_days, "status": "", "note": note,
+                 "lead_days": window, "status": "", "note": note,
                  "handling": handling}
         if exception:
             detail = f" ({note})" if note else ""
@@ -379,7 +428,7 @@ def main(today_override=None, snapshot_path=None):
             entry["status"] = "overdue-manual"
             items.append(entry)
             continue
-        if days_left > lead_days:
+        if days_left > window:
             pending.append(f"{key} due {action_date} ({days_left}d)")
             entry["status"] = "pending"
             items.append(entry)
@@ -432,7 +481,7 @@ def main(today_override=None, snapshot_path=None):
             "generated_at": datetime_module.datetime.now(
                 datetime_module.timezone.utc).isoformat(),
             "run_date": current.isoformat(),
-            "task_list": TASK_LIST,
+            "task_list": task_list(),
             "items": items,
             "problems": problems,
             "summary": {"created": len(created), "skipped": len(skipped),

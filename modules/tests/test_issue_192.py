@@ -65,7 +65,8 @@ class TestIssue192(unittest.TestCase):
         track = next(
             line for line in prompt.splitlines()
             if line.startswith("4. Track:"))
-        self.assertIn('gtasks tasks add -l "Friday"', track)
+        self.assertIn("entities/friday-agent.md", track)
+        self.assertNotIn('-l "Friday"', track)
         self.assertIn("-d <date>", track)
         # The old rule dated a task only when the email stated a date;
         # that is what left most tasks undated.
@@ -101,8 +102,21 @@ class TestIssue192(unittest.TestCase):
                 "action_date": action_date,
                 "note": "",
             }]
+            wiki = tmp / "wiki" / "entities"
+            wiki.mkdir(parents=True)
+            (wiki / "friday-agent.md").write_text(
+                "- **Reminder task list:** tasks go in the Google Tasks list named `Planned`.\n")
+            dates = wiki / "accounts"
+            dates.mkdir()
+            (dates / "important-dates.md").write_text(
+                "## Reminder cadence\n\n| type | lead_days | meaning |\n|---|---|---|\n"
+                "| claim_collect | 60 | claim/collect |\n| cancel_replan | 30 | cancel |\n"
+                "| annual_oneoff | 7 | annual |\n| monthly | 3 | monthly payment |\n"
+                "| waiver_check | 0 | waiver |\n| daily | 0 | daily |\n| weekly | 0 | weekly |\n\n"
+                "paid_window_days: 20\n", encoding="utf-8")
             env = {**os.environ,
-                   "PATH": f"{bindir}:{os.environ['PATH']}"}
+                   "PATH": f"{bindir}:{os.environ['PATH']}",
+                   "WIKI_PATH": str(tmp / "wiki")}
             result = subprocess.run(
                 [sys.executable, str(HELPER)],
                 input=json.dumps(candidates),

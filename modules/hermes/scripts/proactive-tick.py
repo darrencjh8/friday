@@ -36,7 +36,9 @@ Sources:
   run, which also carries the `reported` log of what she already told the user.
 When any source has something, the open Friday tasks and the user's notify
 preferences (the Rules section of the wiki page concepts/notify-preferences.md,
-or the old Mnemosyne notify/preferences slot while the page has none) are added
+or, only while the page has no Rules, the old Mnemosyne notify/preferences
+slot — a read-only empty-section fallback that must never be written to and
+never overrides the wiki) are added
 as context so the agent can match mail to what it
 already tracks, along with the next 24 hours of calendar.
 
@@ -60,6 +62,7 @@ HOME = os.environ.get("HERMES_HOME", "/opt/data")
 DB = os.path.join(os.environ.get("MNEMOSYNE_DATA_DIR") or os.path.join(HOME, "mnemosyne", "data"), "mnemosyne.db")
 STATE = os.path.join(HOME, "proactive-tick", "state.json")
 NOTIFY_PAGE = os.path.join(HOME, "home", "wiki", "concepts", "notify-preferences.md")
+FRIDAY_AGENT_PAGE = os.path.join(HOME, "home", "wiki", "entities", "friday-agent.md")
 STATE_DB = os.path.join(HOME, "state.db")
 NOTEPAD = os.path.join(HOME, "cron", "notepad.db")
 JOBS = os.path.join(HOME, "cron", "jobs.json")
@@ -67,8 +70,22 @@ PATCH_GLOB = os.path.join(HOME, "installs/*/environments/*/venv/lib/python3*/sit
 PATCH_MARKER = "# friday-patch: mnemosyne read-only in cron"
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
-TASK_LIST = "Friday"
 MAIL_PER_TICK = 20
+
+
+def task_list():
+    """Friday's own list name, loaded at runtime from wiki entities/friday-agent.md
+    (**Friday task list**). No-hardcode (friday-os#93): this script carries only
+    the page pointer, never a copy of the name."""
+    try:
+        text = open(FRIDAY_AGENT_PAGE, encoding="utf-8").read()
+    except OSError as exc:
+        raise RuntimeError(f"cannot read wiki page {FRIDAY_AGENT_PAGE}: {exc}") from exc
+    anchor = text.find("Friday task list")
+    match = re.search(r"list named `([^`]+)`", text[anchor:anchor + 600]) if anchor >= 0 else None
+    if not match:
+        raise RuntimeError(f"Friday list name not found in {FRIDAY_AGENT_PAGE}")
+    return match.group(1)
 CALENDAR_DAYS = 14
 
 
@@ -115,7 +132,12 @@ def read_slots(category):
 
 
 def notify_preferences():
-    """The Rules section of the wiki page; the old Mnemosyne slot while the page has none."""
+    """The rules section of the wiki page concepts/notify-preferences.md (primary).
+
+    Mnemosyne's notify/preferences slot is read only when that section is
+    empty or missing, never written, and never overrides the wiki (no-hardcode
+    rule: concepts/no-hardcode.md).
+    """
     try:
         text = open(NOTIFY_PAGE, encoding="utf-8").read()
     except OSError:
@@ -242,7 +264,7 @@ def calendar_source(today, seen, cursors):
 @functools.lru_cache(maxsize=None)
 def friday_tasks():
     """Open tasks on Friday's list; [] when the list does not exist yet."""
-    result = subprocess.run([sys.executable, os.path.join(SCRIPTS, "gtasks.py"), "tasks", "view", "-l", TASK_LIST,
+    result = subprocess.run([sys.executable, os.path.join(SCRIPTS, "gtasks.py"), "tasks", "view", "-l", task_list(),
                              "--format=json"], capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
         if "not found" in (result.stdout + result.stderr).lower():

@@ -13,6 +13,24 @@ HELPER = Path(__file__).parents[1] / "hermes" / "scripts" / "wiki-reminder-tasks
 
 
 def load_helper():
+    # Synthetic wiki (friday-os#93): the helper loads the task-list name and
+    # the lead table from wiki pages at runtime, so tests point WIKI_PATH at
+    # a temp wiki carrying exactly those pages.
+    import os
+    tmp = Path(tempfile.mkdtemp(prefix="wiki93-"))
+    (tmp / "entities").mkdir()
+    (tmp / "entities" / "friday-agent.md").write_text(
+        "- **Reminder task list:** Google Tasks list named `Planned`\n",
+        encoding="utf-8")
+    dates = tmp / "entities" / "accounts"
+    dates.mkdir(parents=True)
+    (dates / "important-dates.md").write_text(
+        "## Reminder cadence\n\n| type | lead_days | meaning |\n|---|---|---|\n"
+        "| claim_collect | 60 | claim/collect |\n| cancel_replan | 30 | cancel |\n"
+        "| annual_oneoff | 7 | annual |\n| monthly | 3 | monthly payment |\n"
+        "| waiver_check | 0 | waiver |\n| daily | 0 | daily |\n| weekly | 0 | weekly |\n\n"
+        "paid_window_days: 20\n", encoding="utf-8")
+    os.environ["WIKI_PATH"] = str(tmp)
     spec = importlib.util.spec_from_file_location("wiki_reminder_tasks", HELPER)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -70,7 +88,7 @@ class HelperTests(unittest.TestCase):
 
     def test_daily_habits_create_only_when_due_today(self):
         module = load_helper()
-        self.assertEqual(module.LEAD_DAYS["daily"], 0)
+        self.assertEqual(module.lead_days()["daily"], 0)
         candidates = [
             {"key": "habit-water", "type": "daily", "title": "Drink water",
              "action_date": "2026-10-15"},
