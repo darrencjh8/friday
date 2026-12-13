@@ -609,11 +609,8 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   check_var_optional "BRAVE_SEARCH_API_KEY" "$HERMES_ENV"
   check_var_optional "FIRECRAWL_API_KEY" "$HERMES_ENV"
   check_var_optional "DOTS_WEB_ORIGINS" "$HERMES_ENV"
-  # Desktop linking: the router machine key, passed to hermes as DOTS_ROUTER_KEY,
-  # and the PC's update service token.
-  check_var_optional "LITELLM_MASTER_KEY" "$HERMES_ENV"
-  check_var_optional "DOTS_UPDATE_CLIENT_ID" "$HERMES_ENV"
-  check_var_optional "DOTS_UPDATE_CLIENT_SECRET" "$HERMES_ENV"
+  # Desktop linking: the key to dots-link's gateway listener.
+  check_var_optional "DOTS_LINK_GATEWAY_KEY" "$HERMES_ENV"
   check_var_optional "NOTION_API_KEY" "$HERMES_ENV"
   check_var_optional "OPENCODE_SERVER_PASSWORD" "$HERMES_ENV"
   check_var_optional "BWS_ACCESS_TOKEN" "$HERMES_ENV"
@@ -743,9 +740,13 @@ echo "--- Codex Router ---"
   # refuses the home network.
   check_var "FRIDAY_PASSWORD" ""
   check_var_optional "LITELLM_MASTER_KEY" ""
-  # Device pairing (friday-os#97): Dots client certificates from Cloudflare.
+  # Device linking in dots-link (friday-os#97): Dots client certificates from
+  # Cloudflare, the PC's update token and the gateway listener's key.
   check_var_optional "CF_ZONE_ID" ""
   check_var_optional "CF_CLIENT_CERT_TOKEN" ""
+  check_var_optional "DOTS_UPDATE_CLIENT_ID" ""
+  check_var_optional "DOTS_UPDATE_CLIENT_SECRET" ""
+  check_var_optional "DOTS_LINK_GATEWAY_KEY" ""
   echo "  [LLM Provider]"
   check_var_optional "LLM_PROVIDER" ""
   check_var_optional "LLM_BASE_URL" ""

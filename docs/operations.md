@@ -113,15 +113,19 @@ sends it when it pairs the app.
 
 Friday's link page (`dots-link`, friday-os#97) is served at `https://link.fridayos.fyi` through the
 server's Cloudflare tunnel, behind a Cloudflare Access login, with `/api/pair` (the pairing relay)
-left open. It links a phone ("Link this phone" or its QR code), lists linked devices and revokes
-them, asking the router with its machine key. The desktop app gets linked when the phone scans
-its pairing QR code.
+left open. It owns all device linking (the router has none): it links a phone ("Link this phone"
+or its QR code), lists linked devices and revokes them, has Cloudflare issue and revoke the Dots
+client certificates (`CF_ZONE_ID`, `CF_CLIENT_CERT_TOKEN`), and keeps the battery reporter's key
+hashes in its `dots_link_state` volume, which the battery receiver mounts read-only. Devices pair
+at `/api/pair?device`. The desktop app gets linked when the phone scans its pairing QR code: the
+gateway asks dots-link's gateway listener (port 8791, `DOTS_LINK_GATEWAY_KEY`; on the LAN only,
+guarded by lan-guard when hermes runs on the laptop) for the PC's code.
 
 `updates` serves `/home/runner/data/updates` on the server at `https://updates.fridayos.fyi`
 through the same tunnel: `/android/battery/` (the spare phone's battery app, behind the Access
 login) and `/desktop/` (Friday desktop's installer and `latest.json`, behind a Cloudflare Access
-service token, `DOTS_UPDATE_CLIENT_ID` / `DOTS_UPDATE_CLIENT_SECRET`, that the gateway hands each
-PC the phone links). The release workflows copy the files there.
+service token, `DOTS_UPDATE_CLIENT_ID` / `DOTS_UPDATE_CLIENT_SECRET`, that dots-link hands with
+each PC's code). The release workflows copy the files there.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,

@@ -86,7 +86,7 @@ class ServerLanOverrideTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         services = json.loads(result.stdout)["services"]
         for name, port in (("expense-tracker", "8080"), ("portfolio-tracker", "8081"),
-                           ("actual-api", "3000"), ("whisper", "8000")):
+                           ("actual-api", "3000"), ("whisper", "8000"), ("dots-link", "8791")):
             published = {(p.get("host_ip"), p["published"]) for p in services[name]["ports"]}
             self.assertIn(("198.51.100.10", port), published, name)
 
@@ -94,7 +94,7 @@ class ServerLanOverrideTests(unittest.TestCase):
         self.assertEqual("host", guard["network_mode"])
         self.assertIn("NET_ADMIN", guard["cap_add"])
         self.assertIn("GUARDED_PORTS", guard["environment"])
-        self.assertEqual("8080 8081 3000 8000", guard["environment"]["GUARDED_PORTS"])
+        self.assertEqual("8080 8081 3000 8000 8791", guard["environment"]["GUARDED_PORTS"])
 
     def test_missing_addresses_fail_loudly(self):
         result = self.config(SERVER_LAN_HOST="", LAPTOP_LAN_HOST="")

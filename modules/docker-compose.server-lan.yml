@@ -31,13 +31,18 @@ services:
     whisper:
         ports:
             - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8000:8000"
+    # Only the gateway listener: Friday on the laptop asks it for a PC's code. The
+    # link page itself (8789) stays on loopback, behind the tunnel and Access.
+    dots-link:
+        ports:
+            - "${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}:8791:8791"
 
     # Drops connections to the ports above unless they come from the hermes
     # machine. A restarting container rather than a deploy step, so the rules
     # come back with Docker after a reboot.
     # Battery reports from Darren's spare phone (modules/spare-phone-battery/):
-    # the phone POSTs to this LAN port with its paired device key (the router's
-    # manager pairs it and writes the key hashes to device-keys/battery.json);
+    # the phone POSTs to this LAN port with its paired device key (dots-link
+    # pairs it and writes the key hashes to battery.json in its state volume);
     # LITELLM_MASTER_KEY is still accepted until the phone is paired. A report below
     # 25% that is not charging sends one Dots message through hermes's notify
     # webhook, on the laptop.
@@ -51,14 +56,14 @@ services:
             - "hermes:${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}"
         environment:
             - BATTERY_SECRET=${LITELLM_MASTER_KEY:-}
-            - BATTERY_KEYS=/device-keys/battery.json
+            - BATTERY_KEYS=/link/battery.json
             - NOTIFY_URL=${NOTIFY_URL:-}
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET:-}
             - PYTHONUNBUFFERED=1
         volumes:
             - ./spare-phone-battery/receiver.py:/receiver.py:ro
             - /home/runner/data/spare-phone-battery:/state
-            - /home/runner/data/device-keys:/device-keys:ro
+            - dots_link_state:/link:ro
         command: ["python", "/receiver.py"]
         logging:
             driver: json-file
@@ -76,7 +81,7 @@ services:
         environment:
             - SERVER_LAN_HOST=${SERVER_LAN_HOST:?SERVER_LAN_HOST is required}
             - LAPTOP_LAN_HOST=${LAPTOP_LAN_HOST:?LAPTOP_LAN_HOST is required}
-            - GUARDED_PORTS=8080 8081 3000 8000
+            - GUARDED_PORTS=8080 8081 3000 8000 8791
         volumes:
             - ./lan-guard/guard.sh:/guard.sh:ro
         command: ["sh", "/guard.sh"]

@@ -300,9 +300,11 @@ jobs:
                   FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
                   DOTS_WEB_ORIGINS: ${{ secrets.DOTS_WEB_ORIGINS }}
                   # The Cloudflare Access service token that opens updates.fridayos.fyi/desktop/;
-                  # the gateway hands it to a PC the phone links (friday-os#97).
+                  # dots-link hands it with the code for a PC the phone links (friday-os#97).
                   DOTS_UPDATE_CLIENT_ID: ${{ secrets.DOTS_UPDATE_CLIENT_ID }}
                   DOTS_UPDATE_CLIENT_SECRET: ${{ secrets.DOTS_UPDATE_CLIENT_SECRET }}
+                  # Friday's gateway asks dots-link's gateway listener for a PC's code with it.
+                  DOTS_LINK_GATEWAY_KEY: ${{ secrets.DOTS_LINK_GATEWAY_KEY }}
                   DOTS_FCM_SERVICE_ACCOUNT: ${{ secrets.DOTS_FCM_SERVICE_ACCOUNT }}
                   NOTION_API_KEY: ${{ secrets.NOTION_API_TOKEN }}
                   OPENCODE_SERVER_PASSWORD: ${{ secrets.OPENCODE_SERVER_PASSWORD }}

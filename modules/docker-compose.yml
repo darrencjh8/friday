@@ -18,19 +18,12 @@ x-codex-router-color: &codex-router-color
     image: modules-codex-router:local
     environment:
         # The owner's one password (friday-os#97): the manager checks it for
-        # writes (hop edits, plans, device pairing).
+        # writes (hop edits, plans).
         - FRIDAY_PASSWORD=${FRIDAY_PASSWORD:-}
         # The machine key: what the front asks home network callers for, and
         # the router's key to LiteLLM. Unset, the router keeps its generated
         # key in /app/state/master_key and the front refuses the home network.
         - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:-}
-        # Device pairing (friday-os#97): the Dots app's client certificate
-        # comes from Cloudflare's managed CA; unset, pairing a Dots phone
-        # answers 503. Paired spare-phone keys (hashes only) go to the shared
-        # device-keys folder, which the battery receiver reads.
-        - CF_ZONE_ID=${CF_ZONE_ID:-}
-        - CF_CLIENT_CERT_TOKEN=${CF_CLIENT_CERT_TOKEN:-}
-        - CODEX_ROUTER_BATTERY_KEYS=/app/device-keys/battery.json
         - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
         # External provider keys: discovery skips a provider whose key is
         # absent, so an unset value simply leaves those models unpublished.
@@ -72,7 +65,6 @@ x-codex-router-color: &codex-router-color
         # host file stays fresh). Renames inside a bound directory stay
         # visible. Edit this anchor once: both colours inherit it.
         - /home/runner/data/codex-router:/claude-usage:ro
-        - /home/runner/data/device-keys:/app/device-keys
     healthcheck:
         test:
             [
@@ -254,8 +246,11 @@ services:
 
     # Friday's link page and the Dots pairing relay (friday-os#97), at link.fridayos.fyi through
     # the server's Cloudflare tunnel, behind an Access login (the relay's /api/pair path excepted).
-    # The page mints device codes and lists or revokes devices by asking the router with its
-    # machine key, which never reaches the browser. Built from hermes-dots web/ at the commit
+    # It owns all device linking (hermes-dots web/linking.mjs): one-time codes, the device list,
+    # Cloudflare client certificates for Dots phones and PCs, battery reporter keys (their hashes
+    # in battery.json, which the battery receiver reads) and the PC's update token. Devices pair
+    # at the open /api/pair?device. Port 8791 is Friday's gateway's own door: a code for a PC the
+    # phone vouches for, behind DOTS_LINK_GATEWAY_KEY. Built from hermes-dots web/ at the commit
     # pinned in modules/hermes-dots.sha; the deploy checks that commit out into modules/hermes-dots.
     dots-link:
         build:
@@ -267,7 +262,19 @@ services:
             # The container has no IPv6 route (issue #553).
             - NODE_OPTIONS=--no-network-family-autoselection
             - DOTS_WEB_INDEX=link.html
-            - DOTS_LINK_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
+            - DOTS_LINK_STATE=/data
+            # Cloudflare's managed CA issues and revokes the Dots client certificates;
+            # unset, pairing a Dots phone or PC answers 503.
+            - CF_ZONE_ID=${CF_ZONE_ID:-}
+            - CF_CLIENT_CERT_TOKEN=${CF_CLIENT_CERT_TOKEN:-}
+            # The Cloudflare Access service token that opens updates.fridayos.fyi/desktop/,
+            # handed with a PC's code.
+            - DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}
+            - DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}
+            # Unset, the gateway listener stays off and Friday cannot link a PC.
+            - DOTS_LINK_GATEWAY_KEY=${DOTS_LINK_GATEWAY_KEY:-}
+        volumes:
+            - dots_link_state:/data
         mem_limit: 128m
         restart: unless-stopped
         init: true
@@ -490,13 +497,9 @@ services:
             # Gateway check for the phone app: the owner's one password.
             - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
-            # Desktop linking through the phone (plugins/dots/device_link.py): the router's
-            # machine key lets Hermes mint the PC's one-time pairing code (owner's choice,
-            # friday-os#97), and the Cloudflare Access service token it hands the PC with it
-            # opens updates.fridayos.fyi/desktop/.
-            - DOTS_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
-            - DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}
-            - DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}
+            # Desktop linking through the phone (plugins/dots/device_link.py): the key to
+            # dots-link's gateway listener, which gives the PC's one-time code (friday-os#97).
+            - DOTS_LINK_GATEWAY_KEY=${DOTS_LINK_GATEWAY_KEY:-}
             - DOTS_UPDATE_REPO=${DOTS_UPDATE_REPO:-darrencjh8/hermes-dots}
             - DOTS_BIND=0.0.0.0:8788
             - DOTS_ALLOWED_USERS=owner
@@ -549,6 +552,7 @@ volumes:
     codex_router_state:
     whisper_models:
     onedrive_data:
+    dots_link_state:
 
 networks:
     hermes_shared:
