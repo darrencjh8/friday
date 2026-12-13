@@ -109,7 +109,7 @@ COPY plugins/checkout-gate/ /opt/hermes/plugins/checkout-gate/
 COPY plugins/intake-commands/ /opt/hermes/plugins/intake-commands/
 # Read-only financial email intake, shadow mode (#783).
 COPY plugins/email-intake/ /opt/hermes/plugins/platforms/email_intake/
-# Dots phone app gateway, dormant until DOTS_TOKEN (the owner's FRIDAY_PASSWORD) is set.
+# Dots phone app gateway, dormant until DOTS_BIND is set; devices are admitted by their client certificate at the edge.
 COPY plugins/dots/ /opt/hermes/plugins/platforms/dots/
 # Precompile the source tree's bytecode at build time (upstream #136618): the
 # image sets PYTHONDONTWRITEBYTECODE=1 and the tree is read-only at runtime, so

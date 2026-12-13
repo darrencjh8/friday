@@ -1,16 +1,16 @@
 """Dots platform adapter: one authenticated WebSocket conversation for the Hermes Android app.
 
 Protocol: docs/protocole-gateway.md in the app repository. The server listens on DOTS_BIND
-(127.0.0.1:8787) and is meant to sit behind a TLS reverse proxy. Env: DOTS_TOKEN (required),
-DOTS_BIND, DOTS_ALLOWED_USERS, DOTS_HOME_CHANNEL, DOTS_FCM_CREDENTIALS (service account JSON,
+(127.0.0.1:8787) and is meant to sit behind a TLS reverse proxy. Env: DOTS_BIND (required), DOTS_ALLOWED_USERS, DOTS_HOME_CHANNEL, DOTS_FCM_CREDENTIALS (service account JSON,
 default ``~/.hermes/platforms/dots/fcm-service-account.json``; push is off when it is missing),
 DOTS_AGENT_ID / DOTS_AGENT_NAME (identity of this agent in a multi-agent app, see ``_agent_identity``),
 DOTS_WEB_ORIGINS (comma-separated origins of the web app, e.g. ``https://dots.vercel.app``; the web app
 is refused while it is unset).
 
-Identity: the bearer token is the trust boundary; every authenticated client is the single
-``owner`` user, and the main chat is ``chat_id == "owner"``. Browsers never see DOTS_TOKEN: the phone
-mints them a revocable web token of their own (``web_token_create``, see ``_WebTokens``). One plugin serves one Hermes profile:
+Identity: the edge is the trust boundary. Cloudflare admits only devices holding a client certificate
+that dots-link issued, so an app socket arriving from outside this host is the owner; one opened from
+inside the container (the agent's own tools) is refused. Every client is the single ``owner`` user, and
+the main chat is ``chat_id == "owner"``. The phone mints browsers a revocable web token of their own (``web_token_create``, see ``_WebTokens``). One plugin serves one Hermes profile:
 several independent agents are several profiles, each with its own gateway, token and port.
 """
 
@@ -554,8 +554,8 @@ def _solve(text: str) -> str:
     return " ".join(p for p in parts if p)[:500]
 
 
-def _token(extra: Optional[dict] = None) -> str:
-    return (_extra_or_secret(extra or {}, "token", "DOTS_TOKEN") or "").strip()
+def _bind(extra: Optional[dict] = None) -> str:
+    return (_extra_or_secret(extra or {}, "bind", "DOTS_BIND") or "").strip()
 
 
 def _agent_identity(extra: Optional[dict] = None) -> tuple[str, str]:
@@ -598,11 +598,11 @@ def _origin(value: Any) -> str:
 
 
 def check_requirements() -> bool:
-    return AIOHTTP_AVAILABLE and bool(_get_scoped_secret("DOTS_TOKEN", "").strip())
+    return AIOHTTP_AVAILABLE and bool(_get_scoped_secret("DOTS_BIND", "").strip())
 
 
 def validate_config(config) -> bool:
-    return bool(_token(getattr(config, "extra", {}) or {}))
+    return bool(_bind(getattr(config, "extra", {}) or {}))
 
 
 def is_connected(config) -> bool:
@@ -866,7 +866,7 @@ class _WebTokens:
     """Tokens the phone mints for browsers, one per paired browser, revocable one by one.
 
     Only a SHA-256 of each token is kept on disk (``web_tokens.json``, mode 600): the file alone
-    does not open the gateway. DOTS_TOKEN stays the master key and never leaves the phone.
+    does not open the gateway.
     """
 
     def __init__(self, path: Path):
@@ -999,7 +999,7 @@ class DotsAdapter(BasePlatformAdapter):
     def __init__(self, config: PlatformConfig):
         super().__init__(config=config, platform=Platform("dots"))
         extra = config.extra or {}
-        self._token = _token(extra)
+        self._enabled = bool(_bind(extra))
         self._update_repo = (_extra_or_secret(extra, "update_repo", "DOTS_UPDATE_REPO", "") or "").strip()
         self._web_origins = _web_origins(extra)
         self._pair_relay = pair_relay.PairRelay()
@@ -1022,7 +1022,7 @@ class DotsAdapter(BasePlatformAdapter):
         self._runner: Optional["web.AppRunner"] = None
         # Every connected app (phone, quick reply from a notification, a second device, a browser): each
         # one says whether it is on screen and whether it watches the browser; ``web`` is the id of a
-        # browser's web token (None for the phone, which holds DOTS_TOKEN).
+        # browser's web token (None for the phone, admitted by its client certificate at the edge).
         self._clients: dict["web.WebSocketResponse", dict[str, Any]] = {}
         self._activities: dict[str, str] = {}  # chat -> idle | thinking | typing
         # chat -> (when the owner's message arrived, whether a reply has been sent yet): "[dots] timing:" log lines.
@@ -1060,8 +1060,8 @@ class DotsAdapter(BasePlatformAdapter):
     # -- Lifecycle -------------------------------------------------------------------------------
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
-        if not AIOHTTP_AVAILABLE or not self._token:
-            logger.warning("[%s] aiohttp missing or DOTS_TOKEN unset", self.name)
+        if not AIOHTTP_AVAILABLE or not self._enabled:
+            logger.warning("[%s] aiohttp missing or DOTS_BIND unset", self.name)
             return False
         self._runner = _GatewayRunner(self._app(), access_log=None)
         await self._runner.setup()
@@ -1165,11 +1165,29 @@ class DotsAdapter(BasePlatformAdapter):
             body["agent_id"] = self._agent_id
         return web.json_response(body)
 
-    def _authorized(self, request: "web.Request") -> bool:
-        """The master token in ``Authorization`` (the phone, the loopback cron sender)."""
-        header = request.headers.get("Authorization", "")
-        supplied = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        return bool(supplied) and hmac.compare_digest(supplied, self._token)
+    @staticmethod
+    def _authorized(request: "web.Request") -> bool:
+        """The phone: a caller from outside this container, which only the tunnel reaches.
+
+        Cloudflare lets through dots.fridayos.fyi only a device holding a valid client certificate,
+        and the tunnel is the only route in from outside this host. A caller inside the container
+        (the agent's own tools) connects from loopback or from the container's own address, the
+        address it reached, so it is refused: it must not chat, or approve, as the owner.
+        ponytail: any other container on hermes's Docker networks would pass too; today hermes is
+        alone on them. If one joins, check the caller against the network gateway instead.
+        """
+        remote = request.remote or ""
+        sockname = request.transport.get_extra_info("sockname") if request.transport else None
+        local = sockname[0] if sockname else ""
+        try:
+            loopback = ipaddress.ip_address(remote).is_loopback
+        except ValueError:
+            return False
+        return not loopback and remote != local
+
+    @staticmethod
+    def _local(request: "web.Request") -> bool:
+        return (request.remote or "") in ("127.0.0.1", "::1")
 
     @staticmethod
     def _offered_web_token(request: "web.Request") -> Optional[str]:
@@ -1218,7 +1236,7 @@ class DotsAdapter(BasePlatformAdapter):
 
     async def _handle_local_send(self, request: "web.Request") -> "web.Response":
         """Loopback endpoint used by the out-of-process cron sender."""
-        if request.remote not in ("127.0.0.1", "::1") or not self._authorized(request):
+        if not self._local(request):
             return web.json_response({"ok": False}, status=403)
         body = await request.json()
         result = await self.send(OWNER, str(body.get("text", "")))
@@ -2579,11 +2597,9 @@ def _takeover_available() -> bool:
 
 
 def _env_enablement() -> Optional[dict]:
-    token = _get_scoped_secret("DOTS_TOKEN", "").strip()
-    if not token:
+    if not _get_scoped_secret("DOTS_BIND", "").strip():
         return None
-    seed = _seed_extra_from_env((("DOTS_BIND", "bind", None),), home_env="DOTS_HOME_CHANNEL", home_default=OWNER)
-    return {"token": token, **seed}
+    return _seed_extra_from_env((("DOTS_BIND", "bind", None),), home_env="DOTS_HOME_CHANNEL", home_default=OWNER)
 
 
 async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Optional[str] = None,
@@ -2595,7 +2611,7 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(f"http://{host}:{port}{SEND_PATH}", json={"text": message},
-                                    headers={"Authorization": f"Bearer {_token(extra)}"}, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                                    timeout=aiohttp.ClientTimeout(total=15)) as resp:
                 data = await resp.json()
         if not data.get("ok"):
             return send_error("dots standalone send refused")
@@ -2615,7 +2631,7 @@ def register(ctx) -> None:
     ctx.register_platform(
         name="dots", label="Dots", adapter_factory=lambda cfg: DotsAdapter(cfg),
         check_fn=check_requirements, validate_config=validate_config, is_connected=is_connected,
-        required_env=["DOTS_TOKEN"], install_hint="aiohttp is already a Hermes dependency",
+        required_env=["DOTS_BIND"], install_hint="aiohttp is already a Hermes dependency",
         env_enablement_fn=_env_enablement, cron_deliver_env_var="DOTS_HOME_CHANNEL",
         standalone_sender_fn=_standalone_send,
         allowed_users_env="DOTS_ALLOWED_USERS", allow_all_env="DOTS_ALLOW_ALL_USERS",

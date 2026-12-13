@@ -4,20 +4,16 @@ kind: platform
 version: 1.4.0
 description: >
   Adaptateur pour l'app Android « Hermes » (style Dots) : la conversation avec
-  l'agent de ce profil Hermes via un WebSocket authentifié par jeton, exposé derrière
+  l'agent de ce profil Hermes via un WebSocket réservé aux appareils liés (certificat client vérifié par Cloudflare), exposé derrière
   un reverse proxy TLS (un plugin par profil pour plusieurs agents indépendants). Statuts de frappe, réactions, approbations et questions natives,
   historique rejoué à la reconnexion. Dépend uniquement d'aiohttp (déjà fourni par Hermes).
 author: dots-hermes
 requires_env:
-  - name: DOTS_TOKEN
-    description: "Jeton d'appairage saisi dans l'app"
-    prompt: "Jeton d'appairage Dots"
-    password: true
-optional_env:
   - name: DOTS_BIND
     description: "Adresse d'écoute du WebSocket (défaut : 127.0.0.1:8787)"
     prompt: "Adresse d'écoute"
     password: false
+optional_env:
   - name: DOTS_ALLOWED_USERS
     description: "Utilisateurs autorisés (owner)"
     prompt: "Utilisateurs autorisés"
