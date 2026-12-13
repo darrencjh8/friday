@@ -44,16 +44,13 @@ class WebappWiringTests(unittest.TestCase):
 
     def test_webapp_has_a_signin_provider(self):
         # A non-loopback webapp host refuses to start with no auth provider;
-        # it shares the dashboard's providers, so the basic-auth pair must be
-        # wired through (their values stay in the darren-prod secrets).
+        # it shares the dashboard's providers: single sign-on through
+        # the Cloudflare login (OIDC), no password (values in darren-prod secrets).
         environment = hermes_service()["environment"]
-        self.assertIn(
-            "HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME}",
-            environment,
-        )
-        self.assertIn(
-            "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${FRIDAY_PASSWORD}",
-            environment,
+        self.assertIn("HERMES_DASHBOARD_OIDC_ISSUER=${HERMES_DASHBOARD_OIDC_ISSUER}", environment)
+        self.assertIn("HERMES_DASHBOARD_OIDC_CLIENT_ID=${HERMES_DASHBOARD_OIDC_CLIENT_ID}", environment)
+        self.assertEqual(
+            [], [e for e in environment if e.startswith("HERMES_DASHBOARD_BASIC_AUTH")]
         )
         self.assertIn("WEBAPP_PUBLIC_URL=${WEBAPP_PUBLIC_URL:-}", environment)
         # The retired s6 dashboard slot stays down: HERMES_DASHBOARD itself
@@ -65,9 +62,9 @@ class WebappWiringTests(unittest.TestCase):
 
     def test_deploy_workflow_passes_webapp_wiring(self):
         text = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("HERMES_DASHBOARD_BASIC_AUTH_USERNAME", text)
-        self.assertIn("FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}", text)
-        self.assertNotIn("secrets.HERMES_DASHBOARD_BASIC_AUTH_PASSWORD", text)
+        self.assertIn("secrets.HERMES_DASHBOARD_OIDC_ISSUER", text)
+        self.assertIn("secrets.HERMES_DASHBOARD_OIDC_CLIENT_ID", text)
+        self.assertNotIn("HERMES_DASHBOARD_BASIC_AUTH", text)
         self.assertIn("WEBAPP_PUBLIC_URL", text)
 
 

@@ -24,7 +24,7 @@ class HermesComposeConfigTests(unittest.TestCase):
         # upstream dashboard s6 slot stays down unless HERMES_DASHBOARD is
         # truthy, so no deploy input may set it. The v0.23 browser Webapp is a
         # different surface (gateway listener, 9120): it shares the
-        # dashboard's basic-auth sign-in pair, which is the only
+        # dashboard's OIDC sign-in pair, which is the only
         # HERMES_DASHBOARD_-prefixed input allowed back.
         compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
         environment = compose["services"]["hermes"]["environment"]

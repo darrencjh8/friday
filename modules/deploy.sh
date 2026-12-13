@@ -577,12 +577,13 @@ if $GITHUB_MODE || check_file "$HERMES_ENV"; then
   echo "  [Webhook]"
   check_var "HERMES_WEBHOOK_SECRET" "$HERMES_ENV"
 
-  # The owner's one password (friday-os#97): the Webapp sign-in, the Dots
-  # gateway, the reminders and net worth edit key and the router manager all
-  # check it. A non-loopback Webapp refuses to serve without a sign-in
-  # provider, so it is required.
+  # A non-loopback Webapp refuses to serve without a sign-in provider: it is
+  # single sign-on through the Cloudflare login (OIDC), so both values are required.
+  # The owner's one password (friday-os#97) is still the reminders and net
+  # worth edit key.
   echo "  [Webapp]"
-  check_var "HERMES_DASHBOARD_BASIC_AUTH_USERNAME" "$HERMES_ENV"
+  check_var "HERMES_DASHBOARD_OIDC_ISSUER" "$HERMES_ENV"
+  check_var "HERMES_DASHBOARD_OIDC_CLIENT_ID" "$HERMES_ENV"
   check_var "FRIDAY_PASSWORD" "$HERMES_ENV"
   check_var_optional "WEBAPP_PUBLIC_URL" "$HERMES_ENV"
 

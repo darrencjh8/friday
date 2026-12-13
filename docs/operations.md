@@ -73,8 +73,9 @@ The tailnet host is `your-host.your-tailnet.ts.net`:
 - `https://your-host.your-tailnet.ts.net:8642` — Hermes API server (`127.0.0.1:8642`), the endpoint
   the `hermes-api` skill uses; requests need `Authorization: Bearer <API_SERVER_KEY>`
 - `https://your-host.your-tailnet.ts.net:9120` — Hermes browser Webapp
-  (`127.0.0.1:9120`), the full Desktop workspace in a browser tab; sign-in is
-  the dashboard basic-auth pair (trusted tailnet only)
+  (`127.0.0.1:9120`), the full Desktop workspace in a browser tab; it is now
+  reached at `https://hermes.fridayos.fyi` through the Cloudflare tunnel, and
+  sign-in is single sign-on through the Cloudflare login (no password)
 - `https://your-host.your-tailnet.ts.net/router/v1` — codex-router OpenAI-compatible API
   (`127.0.0.1:4100`); `--set-path /router` strips the prefix, so the router still sees
   `/v1/...`

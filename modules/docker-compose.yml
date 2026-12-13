@@ -465,15 +465,17 @@ services:
             - SLACK_HOME_CHANNEL=${SLACK_HOME_CHANNEL}
             - SLACK_HOME_CHANNEL_NAME=${SLACK_HOME_CHANNEL_NAME}
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET}
-            # Browser Webapp (v0.23) shares the dashboard's sign-in providers;
-            # basic auth covers the trusted tailnet; its password is the
-            # owner's one password. Values stay in darren-prod secrets.
+            # The v0.23 browser webapp shares the dashboard's sign-in providers.
+            # Sign-in is single sign-on through the Cloudflare login (a Cloudflare
+            # login app for OIDC, PKCE, no client secret), so there is no dashboard
+            # password. Values stay in darren-prod secrets.
             # HERMES_DASHBOARD itself stays unset: the retired s6 dashboard
             # slot stays down (#157).
-            - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_BASIC_AUTH_USERNAME}
-            - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${FRIDAY_PASSWORD}
-            # Real tailnet URL for webapp.public_url (resolved at boot); the
-            # value lives in the darren-prod WEBAPP_PUBLIC_URL variable.
+            - HERMES_DASHBOARD_OIDC_ISSUER=${HERMES_DASHBOARD_OIDC_ISSUER}
+            - HERMES_DASHBOARD_OIDC_CLIENT_ID=${HERMES_DASHBOARD_OIDC_CLIENT_ID}
+            # Public URL for webapp.public_url (resolved at boot; the sign-in
+            # callback is built from it); the value lives in the darren-prod
+            # WEBAPP_PUBLIC_URL variable.
             - WEBAPP_PUBLIC_URL=${WEBAPP_PUBLIC_URL:-}
             - MEMORY_REPO_URL=${MEMORY_REPO_URL}
             - GH_APP_ID=${GH_APP_ID}

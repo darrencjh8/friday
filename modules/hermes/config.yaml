@@ -398,7 +398,8 @@ stt:
 # published port). public_url resolves at boot from the container env (see
 # 50-seed-defaults ${VAR} pass); the real tailnet URL lives in the darren-prod
 # WEBAPP_PUBLIC_URL variable, never in this public repo. A non-loopback host
-# needs a sign-in provider: the dashboard basic-auth pair below.
+# needs a sign-in provider: single sign-on through the Cloudflare login (the
+# HERMES_DASHBOARD_OIDC_* pair in docker-compose.yml).
 webapp:
     enabled: true
     host: 0.0.0.0
