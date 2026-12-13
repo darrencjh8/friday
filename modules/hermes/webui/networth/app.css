@@ -89,30 +89,42 @@ button { font: inherit; color: inherit; }
 }
 .topbar {
   position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 4px;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
   height: calc(var(--top-h) + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 6px 0 20px; margin: 0 -16px;
-  /* One UI: no app bar at rest — the title sits on the page itself. */
+  padding: env(safe-area-inset-top) 12px 0; margin: 0 -16px;
+  /* One UI: no app bar at rest — back and actions float over the page. */
   background: transparent;
   transition: background .18s var(--ease);
 }
-/* Content scrolling underneath: the bar fades in blurred, and the
-   buttons gain their circles so they stay readable over content. */
+/* Content scrolling underneath: a translucent blurred bar fades in
+   behind the floating toolbar. */
 .topbar.scrolled {
   background: color-mix(in srgb, var(--bg) 78%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
 }
+/* Back button: bare at rest, gains its circle only once content
+   scrolls underneath it. */
 .topbar .icon-btn { border-radius: 999px; transition: background .18s var(--ease), box-shadow .18s var(--ease), color .18s var(--ease); }
-.topbar.scrolled .icon-btn {
+.topbar.scrolled #back .icon-btn {
   background: var(--surface); color: var(--ink);
   border: 1px solid var(--rule); box-shadow: var(--shadow);
 }
-.topbar h1 {
-  flex: 1; min-width: 0; margin: 0;
-  font: 700 18px/1.2 var(--font);
+/* Actions live together in one floating squircle, always present. */
+.tb-actions {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px 5px;
+  border-radius: 18px; background: var(--surface);
+  border: 1px solid var(--rule); box-shadow: var(--shadow);
+}
+.tb-actions .icon-btn { width: 30px; height: 30px; }
+/* Page header sits below the back row and scrolls away; a breadcrumb
+   line appears above it when the page has a parent. */
+.pagehead { padding: 4px 2px 0; }
+.pagehead h1 {
+  margin: 0; font: 650 26px/1.2 var(--font); letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.topbar .back { margin-left: -12px; }
+.crumbs { font-size: 13px; font-weight: 600; color: var(--accent-text); margin-bottom: 3px; }
+.crumbs[hidden] { display: none; }
 
 .tabbar {
   position: fixed; z-index: 30;

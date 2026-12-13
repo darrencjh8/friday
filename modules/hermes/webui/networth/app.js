@@ -565,10 +565,15 @@ function fmtStamp(s) {
   const d = new Date(s);
   return fmtDate(s) + ", " + d.toLocaleTimeString("en-SG", {hour: "numeric", minute: "2-digit"});
 }
+const PARENT = {"/": "Home", "/accounts": "Accounts", "/more": "More"};
 function setTitle(t, back) {
   $("#title").textContent = t;
   document.title = t === "Home" ? "Net worth" : t + " · Net worth";
   $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
+  const crumbs = $("#crumbs");
+  const parent = back && PARENT[back];
+  crumbs.hidden = !parent;
+  crumbs.innerHTML = parent ? `<a href="${MOUNT}${back}" data-link>${esc(parent)}</a>` : "";
 }
 function setReloading(on) {
   const b = $("#reloadBtn");
