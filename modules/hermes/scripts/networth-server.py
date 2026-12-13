@@ -2867,7 +2867,7 @@ def dividend_projection(model, details, events_by_symbol, today):
                 monthly[month] = monthly.get(month, 0.0) + sgd
                 total_sgd += sgd
             else:
-                # No FX rate: the SGD aggregates must not silently
+                # Without an FX rate: SGD aggregates must not silently
                 # present a partial sum as the complete total.
                 fx_incomplete = True
                 monthly_partial.add(month)
