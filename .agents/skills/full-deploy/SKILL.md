@@ -111,12 +111,14 @@ After the deploy agent finishes, verify everything:
 ssh <user>@<server> 'cd ~/friday/modules && docker compose ps'
 ```
 
-All 8 services must show `Up`:
+All 10 services must show `Up`:
 
 - `hermes`
 - `expense-tracker`
 - `actual-api`
 - `portfolio-tracker`
+- `dots-link`
+- `updates`
 - `whisper`
 - `codex-router` (Caddy front)
 - `codex-router-a`
@@ -260,7 +262,7 @@ ssh <user>@<server> 'cd ~/friday/modules && docker compose logs --tail=100 --no-
 Then get the last 30 lines of each service for a manual scan:
 
 ```bash
-ssh <user>@<server> 'cd ~/friday/modules && for svc in hermes expense-tracker actual-api portfolio-tracker whisper codex-router codex-router-a codex-router-b; do echo "=== $svc ===" && docker compose logs --tail=30 "$svc" --no-log-prefix 2>&1; echo; done'
+ssh <user>@<server> 'cd ~/friday/modules && for svc in hermes expense-tracker actual-api portfolio-tracker dots-link updates whisper codex-router codex-router-a codex-router-b; do echo "=== $svc ===" && docker compose logs --tail=30 "$svc" --no-log-prefix 2>&1; echo; done'
 ```
 
 Look for:
@@ -299,7 +301,7 @@ Summarize everything in a structured report:
 - Result: success / failed
 
 ### Health
-- All 8 services: Up / (list failures)
+- All 9 services: Up / (list failures)
 - All 4 health endpoints: 200 / (list failures)
 - Hermes gateway (`s6-svstat` on `gateway-default`): up / down
 - CDP ports 9222/9223: listening / not

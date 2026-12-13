@@ -15,7 +15,10 @@
 # The installer has no Authenticode signature: Windows SmartScreen asks once
 # before running it. With the TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) repo
 # secrets it carries an updater signature (.exe.sig), and installed apps
-# update themselves through Friday's gateway (/dots/desktop/latest).
+# update themselves: from updates.fridayos.fyi/desktop/ (the publish-updates
+# job below; a Cloudflare Access service token the phone hands each PC), or,
+# for a PC linked before that token, through Friday's gateway
+# (/dots/desktop/latest).
 name: Hermes-Dots desktop release
 
 on:
@@ -117,7 +120,7 @@ jobs:
         with:
           node-version: 24
       # Friday's clips (android) and icons (dots-web) come from the
-      # friday-persona release pinned in hermes-dots, as for dots-web.
+      # friday-persona release pinned in hermes-dots, as for dots-link.
       - name: Fetch persona media
         run: |
           bash ../../scripts/fetch-persona-media.sh dots-web .
@@ -260,3 +263,36 @@ jobs:
             --latest=false \
             --title "Friday for Windows $VERSION" \
             --notes "Windows installer for Friday (Ctrl+Space), built from \`$SHA\`. Not Authenticode-signed: Windows SmartScreen asks once on a first install (More info → Run anyway); installed apps update themselves. See desktop/README.md for pairing and plugins."
+
+  # Copies the signed installer and its Tauri updater manifest to the server,
+  # where the updates service serves them at updates.fridayos.fyi/desktop/
+  # behind a Cloudflare Access service token (friday-os#97). Runs on the
+  # deploy runner on the server; the installer goes first and latest.json
+  # last, so a PC never sees a manifest that points at a missing file.
+  publish-updates:
+    needs: [check, release]
+    runs-on: ${{ vars.DEPLOY_RUNNER_LABEL || 'self-hosted' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: friday-spotlight
+          path: dist
+      - name: Copy to updates.fridayos.fyi/desktop/
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          DEST: /home/runner/data/updates/desktop
+        run: |
+          exe="Friday-$VERSION-setup.exe"
+          if [ ! -f "dist/$exe.sig" ]; then
+            echo "::warning::unsigned build: installed apps cannot check it, so it is not published for updates"
+            exit 0
+          fi
+          mkdir -p "$DEST"
+          cp "dist/$exe" "$DEST/$exe.tmp" && mv "$DEST/$exe.tmp" "$DEST/$exe"
+          jq -n --arg v "$VERSION" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile sig "dist/$exe.sig" \
+            --arg url "https://updates.fridayos.fyi/desktop/$exe" \
+            '{version: $v, pub_date: $d, platforms: {"windows-x86_64": {signature: ($sig | rtrimstr("\n")), url: $url}}}' \
+            > "$DEST/latest.json.tmp"
+          mv "$DEST/latest.json.tmp" "$DEST/latest.json"
+          # Keep only the installer latest.json names.
+          find "$DEST" -maxdepth 1 -name 'Friday-*-setup.exe' ! -name "$exe" -delete

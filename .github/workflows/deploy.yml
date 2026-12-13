@@ -32,6 +32,8 @@ on:
                     - expense-tracker
                     - actual-api
                     - codex-router
+                    - dots-link
+                    - updates
             hermes_target:
                 description: "Where hermes runs: friday-laptop (the laptop runner) or server"
                 type: choice
@@ -97,6 +99,21 @@ jobs:
                   token: ${{ secrets.SUBMODULE_PAT }}
                   path: modules/codex-router
 
+            # dots-link (Friday's link page) is built from hermes-dots web/ at a pinned
+            # commit, so every update to it is a reviewed bump of modules/hermes-dots.sha.
+            - &read-hermes-dots-pin
+              name: Read the pinned hermes-dots commit
+              id: hermes_dots
+              run: echo "sha=$(tr -d '[:space:]' < modules/hermes-dots.sha)" >> "$GITHUB_OUTPUT"
+
+            - &checkout-hermes-dots
+              uses: actions/checkout@v4
+              with:
+                  repository: darrencjh8/hermes-dots
+                  ref: ${{ steps.hermes_dots.outputs.sha }}
+                  token: ${{ secrets.SUBMODULE_PAT }}
+                  path: modules/hermes-dots
+
             - &detect-changes
               name: Detect changed modules
               id: detect
@@ -154,6 +171,8 @@ jobs:
                   echo "$CHANGED" | grep -q "^modules/fetch-claude-usage.py" && COMPONENTS="$COMPONENTS codex-router"
                   echo "$CHANGED" | grep -q "^\.github/"               && COMPONENTS="$COMPONENTS hermes"
                   echo "$CHANGED" | grep -qE "^(\.github/workflows/deploy\.yml|modules/(docker-compose\.yml|deploy\.sh))$" && COMPONENTS="$COMPONENTS codex-router"
+                  # A bump of the hermes-dots pin rebuilds the link page.
+                  echo "$CHANGED" | grep -q "^modules/hermes-dots\.sha$" && COMPONENTS="$COMPONENTS dots-link"
                   # Only documentation changed: deploy nothing. `none`, because an
                   # empty output reads as `all` downstream. Any other unmatched
                   # change keeps the safe default below and deploys everything.
@@ -196,6 +215,15 @@ jobs:
                   LIST=$(printf '%s\n' "$LIST" | tr ' ' '\n' | grep -vx hermes | xargs || true)
                   echo "components=$LIST" >> "$GITHUB_OUTPUT"
 
+            # dots-link builds Friday's clips (android) and icons (dots-web) from the
+            # friday-persona release pinned in hermes-dots' persona-media.version.
+            - name: Fetch persona media
+              env:
+                  GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+              run: |
+                  bash ./scripts/fetch-persona-media.sh dots-web modules/hermes-dots/web
+                  bash ./scripts/fetch-persona-media.sh android modules/hermes-dots
+
             # Empty when nothing deployable changed, or when hermes was the whole
             # list and deploys elsewhere.
             - name: Build images
@@ -203,7 +231,7 @@ jobs:
               env:
                   DEPLOY_COMPONENTS: ${{ steps.changes.outputs.components || 'all' }}
               run: &build-run |
-                  mkdir -p /home/runner/data/{expense-tracker/data,expense-tracker/state,portfolio-tracker/data,hermes/{data,workspace},codex-router}
+                  mkdir -p /home/runner/data/{expense-tracker/data,expense-tracker/state,portfolio-tracker/data,hermes/{data,workspace},codex-router,updates/{desktop,android/battery}}
                   if [ "${DEPLOY_COMPONENTS}" = "all" ]; then
                       bash ./modules/build.sh
                   else
@@ -271,6 +299,10 @@ jobs:
                   LLM_FINAL_FALLBACK_MODEL: ${{ vars.LLM_FINAL_FALLBACK_MODEL || 'deepseek-flash' }}
                   FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
                   DOTS_WEB_ORIGINS: ${{ secrets.DOTS_WEB_ORIGINS }}
+                  # The Cloudflare Access service token that opens updates.fridayos.fyi/desktop/;
+                  # the gateway hands it to a PC the phone links (friday-os#97).
+                  DOTS_UPDATE_CLIENT_ID: ${{ secrets.DOTS_UPDATE_CLIENT_ID }}
+                  DOTS_UPDATE_CLIENT_SECRET: ${{ secrets.DOTS_UPDATE_CLIENT_SECRET }}
                   DOTS_FCM_SERVICE_ACCOUNT: ${{ secrets.DOTS_FCM_SERVICE_ACCOUNT }}
                   NOTION_API_KEY: ${{ secrets.NOTION_API_TOKEN }}
                   OPENCODE_SERVER_PASSWORD: ${{ secrets.OPENCODE_SERVER_PASSWORD }}
@@ -403,8 +435,11 @@ jobs:
         steps:
             - *checkout-friday
             # deploy.sh syncs the codex-router skills into the Hermes container
-            # and refreshes its checkout there.
+            # and refreshes its checkout there; the compose file it validates
+            # names the hermes-dots build context.
             - *checkout-codex-router
+            - *read-hermes-dots-pin
+            - *checkout-hermes-dots
             - *detect-changes
             - *split-hermes
 

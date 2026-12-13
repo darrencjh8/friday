@@ -420,6 +420,56 @@ jobs:
               if: always() && steps.changed.outputs.run == 'true'
               run: docker rm -f hermes-image-test || true
 
+    # Friday's link page (dots-link) is hermes-dots web/ at the commit pinned in modules/hermes-dots.sha.
+    dots-link:
+        runs-on: ubuntu-latest
+        # Checks out and builds only; the hermes-dots checkout uses SUBMODULE_PAT.
+        permissions:
+            contents: read
+        defaults:
+            run:
+                working-directory: hermes-dots/web
+        env:
+            GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+        steps:
+            - uses: actions/checkout@v4
+            - name: Read the pinned hermes-dots commit
+              id: pin
+              working-directory: .
+              run: echo "sha=$(tr -d '[:space:]' < modules/hermes-dots.sha)" >> "$GITHUB_OUTPUT"
+            - uses: actions/checkout@v4
+              with:
+                  repository: darrencjh8/hermes-dots
+                  ref: ${{ steps.pin.outputs.sha }}
+                  token: ${{ secrets.SUBMODULE_PAT }}
+                  path: hermes-dots
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+            - run: bash ../../scripts/test-fetch-persona-media.sh
+            # Friday's clips (android) and icons (dots-web) come from the friday-persona
+            # release pinned in hermes-dots; the icon tests and the image both read them.
+            - name: Fetch persona media
+              run: |
+                  bash ../../scripts/fetch-persona-media.sh dots-web .
+                  bash ../../scripts/fetch-persona-media.sh android ..
+            - run: npm ci
+            - run: npm run typecheck
+            - run: npm test
+            # The tests use a fixture build, so only the image proves the real one is served.
+            - run: docker build -f web/Dockerfile -t dots-link-smoke .
+              working-directory: hermes-dots
+            - run: docker run -d --name dots-link-smoke -p 127.0.0.1:8789:8789 -e DOTS_WEB_INDEX=link.html dots-link-smoke
+            - run: sleep 3 && curl -fsS http://127.0.0.1:8789/ | grep -q '<title>Friday · Link a device'
+            # A missing file falls back to index.html with 200, so check the type, not the status.
+            - name: The image serves Friday's clips and icons
+              run: |
+                  for path in /clips/nova_state_still_white.webp /clips/nova_state_thinking_black.webp /icons/nova-default-192.png /icons/nova-night-512.png; do
+                      type=$(curl -fsS -o /dev/null -w '%{content_type}' "http://127.0.0.1:8789$path")
+                      case "$type" in image/*) ;; *) echo "$path served as '$type'"; exit 1 ;; esac
+                  done
+            - run: test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:8789/api/pair?id=AAAAAAAAAAAAAAAAAAAAAA')" = 204
+
     image-gen:
         runs-on: ubuntu-latest
         steps:

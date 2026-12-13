@@ -1,7 +1,9 @@
 # Builds the spare-phone battery reporter APK. The app source lives in the
 # hermes-dots repo (spare-phone/ on main since hermes-dots #239);
-# this job only builds it, so the APK install on the spare phone is one
-# Actions run away. Uses the SUBMODULE_PAT secret (read access to hermes-dots).
+# this workflow builds it and copies it to the server, where the updates
+# service serves it at updates.fridayos.fyi/android/battery/ behind a
+# Cloudflare Access login (the app's "Update" button opens that page).
+# Uses the SUBMODULE_PAT secret (read access to hermes-dots).
 name: Spare Phone APK
 
 on:
@@ -12,6 +14,10 @@ on:
         required: false
         default: "main"
         type: string
+
+# Builds, passes the APK between jobs and copies it on the server: read-only.
+permissions:
+  contents: read
 
 jobs:
   apk:
@@ -53,3 +59,21 @@ jobs:
         with:
           name: spare-phone-debug
           path: hermes-dots/spare-phone/app/build/outputs/apk/debug/app-debug.apk
+
+  # On the deploy runner on the server: the APK goes where the updates
+  # service serves it.
+  publish:
+    needs: apk
+    runs-on: ${{ vars.DEPLOY_RUNNER_LABEL || 'self-hosted' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spare-phone-debug
+          path: apk
+      - name: Copy to updates.fridayos.fyi/android/battery/
+        env:
+          DEST: /home/runner/data/updates/android/battery
+        run: |
+          mkdir -p "$DEST"
+          cp apk/app-debug.apk "$DEST/spare-phone.apk.tmp"
+          mv "$DEST/spare-phone.apk.tmp" "$DEST/spare-phone.apk"

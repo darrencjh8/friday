@@ -252,6 +252,52 @@ services:
             start_interval: 5s
         logging: *default-logging
 
+    # Friday's link page and the Dots pairing relay (friday-os#97), at link.fridayos.fyi through
+    # the server's Cloudflare tunnel, behind an Access login (the relay's /api/pair path excepted).
+    # The page mints device codes and lists or revokes devices by asking the router with its
+    # machine key, which never reaches the browser. Built from hermes-dots web/ at the commit
+    # pinned in modules/hermes-dots.sha; the deploy checks that commit out into modules/hermes-dots.
+    dots-link:
+        build:
+            context: ../modules/hermes-dots
+            dockerfile: web/Dockerfile
+        ports:
+            - "127.0.0.1:8789:8789"
+        environment:
+            # The container has no IPv6 route (issue #553).
+            - NODE_OPTIONS=--no-network-family-autoselection
+            - DOTS_WEB_INDEX=link.html
+            - DOTS_LINK_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
+        mem_limit: 128m
+        restart: unless-stopped
+        init: true
+        healthcheck:
+            test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8789/"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+        logging: *default-logging
+
+    # updates.fridayos.fyi through the server's Cloudflare tunnel: the spare phone's battery app
+    # (/android/battery/, behind an Access login) and Friday desktop's installer (/desktop/, an
+    # Access service token the phone hands the PC). The release workflows copy the files into
+    # /home/runner/data/updates on this host; Caddy only serves them.
+    updates:
+        image: caddy:2.11.7-alpine
+        command: ["caddy", "file-server", "--root", "/srv", "--browse", "--listen", ":8790"]
+        ports:
+            - "127.0.0.1:8790:8790"
+        volumes:
+            - /home/runner/data/updates:/srv:ro
+        mem_limit: 64m
+        restart: unless-stopped
+        healthcheck:
+            test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8790/ || exit 1"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+        logging: *default-logging
+
     # The caddy front. It is the only thing that publishes 4100 and the only
     # service callers address; the colours behind it are an implementation
     # detail of the roll. `lb_policy first` plus the fixed upstream order below
@@ -444,10 +490,13 @@ services:
             # Gateway check for the phone app: the owner's one password.
             - DOTS_TOKEN=${FRIDAY_PASSWORD:-}
             - DOTS_WEB_ORIGINS=${DOTS_WEB_ORIGINS:-}
-            # Devices tab and desktop linking (plugins/dots/device_link.py): the router's
-            # machine key lets Hermes mint one-time pairing codes and list or revoke devices
-            # (owner's choice, friday-os#97).
+            # Desktop linking through the phone (plugins/dots/device_link.py): the router's
+            # machine key lets Hermes mint the PC's one-time pairing code (owner's choice,
+            # friday-os#97), and the Cloudflare Access service token it hands the PC with it
+            # opens updates.fridayos.fyi/desktop/.
             - DOTS_ROUTER_KEY=${LITELLM_MASTER_KEY:-}
+            - DOTS_UPDATE_CLIENT_ID=${DOTS_UPDATE_CLIENT_ID:-}
+            - DOTS_UPDATE_CLIENT_SECRET=${DOTS_UPDATE_CLIENT_SECRET:-}
             - DOTS_UPDATE_REPO=${DOTS_UPDATE_REPO:-darrencjh8/hermes-dots}
             - DOTS_BIND=0.0.0.0:8788
             - DOTS_ALLOWED_USERS=owner

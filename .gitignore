@@ -90,3 +90,5 @@ modules/onedrive-sync/config/onedrive-state/
 scripts/.pii-patterns.local.json
 .agents/
 
+# hermes-dots at the pinned commit (modules/hermes-dots.sha), checked out by CI to build dots-link.
+modules/hermes-dots/
