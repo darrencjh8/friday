@@ -1459,10 +1459,10 @@ async function viewInsights(view) {
   view.innerHTML = `${banners()}
   <section class="card">
     <div class="stats tiles">
-      <div class="stat"><div class="label">Investable cash</div><div class="value big">${mhtml(ins.investable_cash)}</div><div class="tiny muted">after bills due</div></div>
-      <div class="stat"><div class="label">Emergency fund</div><div class="value big">${runway == null ? "–" : runway + " mo"}</div><div class="tiny muted">spending covered</div></div>
-      <div class="stat"><div class="label">Saving rate</div><div class="value big">${pct(ins.savings_rate)}</div><div class="tiny muted">of income kept</div></div>
-      <div class="stat"><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Investable cash</div><div class="value big">${mhtml(ins.investable_cash)}</div><div class="tiny muted">after bills due</div></div>
+      <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Emergency fund</div><div class="value big">${runway == null ? "–" : runway + " mo"}</div><div class="tiny muted">spending covered</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("trend")}</span><div class="label">Saving rate</div><div class="value big">${pct(ins.savings_rate)}</div><div class="tiny muted">of income kept</div></div>
+      <div class="stat"><span class="tile ${ratio == null ? "" : ratio >= 0.5 ? "crit" : ratio >= 0.3 ? "warn" : ""} stat-ic">${icon("alert")}</span><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
     </div>
   </section>
   <section class="card">

@@ -119,7 +119,7 @@ button { font: inherit; color: inherit; }
   font-size: 11px; font-weight: 550; color: var(--ink-3);
   transition: color .15s, background .15s;
 }
-.tab.active { color: var(--ink); font-weight: 600; background: var(--surface-2); }
+.tab.active { color: var(--accent-text); font-weight: 650; background: var(--accent-soft); }
 .tab .badge { position: absolute; top: 5px; left: calc(50% + 7px); }
 
 .sidebar { display: none; }
@@ -235,7 +235,7 @@ b { font-weight: 500; }
   border: 0; background: transparent; cursor: pointer; height: 26px; padding: 0 12px; border-radius: 999px;
   font: 600 12px var(--font); color: var(--ink-3);
 }
-.segmented button.on { background: var(--surface); color: var(--accent-text); box-shadow: 0 1px 4px rgba(10, 11, 13, .12); }
+.segmented button.on { background: var(--accent-soft); color: var(--accent-text); box-shadow: 0 1px 4px rgba(10, 11, 13, .12); }
 
 .search {
   display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 8px;
@@ -270,8 +270,9 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
   background: var(--accent-soft); color: var(--accent-text);
   font-size: 12px; font-weight: 600;
 }
-.tile.warn { color: var(--warn); }
-.tile.crit { color: var(--crit); }
+.tile.good { background: var(--good-soft); color: var(--good); }
+.tile.warn { background: var(--warn-soft); color: var(--warn); }
+.tile.crit { background: var(--crit-soft); color: var(--crit); }
 .item .body { flex: 1; min-width: 0; }
 .item .title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .item .sub { font-size: 12px; font-weight: 500; color: var(--ink-3); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
@@ -312,7 +313,8 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .stats.tiles { grid-template-columns: 1fr 1fr; margin-top: 0; }
 @media (min-width: 960px) { .stats.tiles { grid-template-columns: repeat(4, 1fr); } }
 .stat .value.big { font-size: 23px; line-height: 1.2; margin-top: 4px; }
-.stat { background: var(--surface-2); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+.stat { background: var(--accent-soft); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; }
+.stat-ic { width: 30px; height: 30px; border-radius: 10px; margin-bottom: 8px; }
 .stat .label { font-size: 12px; font-weight: 650; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat .value { font: 600 15px/1.3 var(--font); font-variant-numeric: tabular-nums; margin-top: 3px; white-space: nowrap; }
 .stats.wrap-labels .label { white-space: normal; line-height: 1.3; }
