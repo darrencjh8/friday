@@ -1692,6 +1692,7 @@ async function fillCombinedCalendar() {
   const events = [];
   const inWindow = (dt, overdue) => dt && (overdue || daysUntil(dt) >= 0) && daysUntil(dt) <= 366;
   for (const b of (plan.bills || [])) {
+    if (b.handling === "not-mine") continue;
     const cat = (b.kind === "loan" || b.kind === "card") ? "other" : "bill";
     const kindText = b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff")
       : b.kind === "card" ? "Card statement"
@@ -1713,9 +1714,16 @@ async function fillCombinedCalendar() {
   }
   for (const {date, h, p} of pays) {
     if (!inWindow(date, false)) continue;
-    events.push({date, cat: "div", title: `${esc(h.name || h.ticker)} · ${esc(h.ticker)}`,
-      sub: `${esc((h.portfolios || []).join(", ") || "—")} · Dividend ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))} · ${esc(inDays(date))}`,
-      trail: `${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}`});
+    const trail = `${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}`;
+    const title = `${esc(h.name || h.ticker)} · ${esc(h.ticker)}`;
+    const where = esc((h.portfolios || []).join(", ") || "—");
+    events.push({date, cat: "exdiv", title,
+      sub: `${where} · Dividend ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))} · ${esc(inDays(date))}`,
+      trail});
+    if (p.pay_date && inWindow(p.pay_date, false))
+      events.push({date: p.pay_date, cat: "div", title,
+        sub: `${where} · Dividend payment${esc(dividendTaxNote(p))} · ${esc(inDays(p.pay_date))}`,
+        trail});
   }
   const payLabel = {"pay day": "Pay day", "next statement close": "Next statement close"}[plan.horizon_label];
   if (payLabel && inWindow(plan.next_pay_day, false))
@@ -1732,10 +1740,10 @@ async function fillCombinedCalendar() {
     <span class="trail">${e.trail}</span></div>`;
   const byMonth = {};
   events.forEach((e) => { (byMonth[e.date.slice(0, 7)] = byMonth[e.date.slice(0, 7)] || []).push(e); });
-  calEl.innerHTML = `<div class="cal-legend"><span><i class="lg-bill"></i>Bill</span><span><i class="lg-div"></i>Dividend ex-date</span><span><i class="lg-other"></i>Other</span></div>`
+  calEl.innerHTML = `<div class="cal-legend"><span><i class="lg-bill"></i>Bill</span><span><i class="lg-exdiv"></i>Dividend ex-date</span><span><i class="lg-div"></i>Dividend payment</span><span><i class="lg-other"></i>Other</span></div>`
     + Object.entries(byMonth).map(([m, list]) =>
       `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span></div>${list.map(item).join("")}`).join("")
-    + (pays.length ? `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>` : "");
+    + (pays.length ? `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend. Cash arrives on the green payment date once the company has announced it; until then only the ex-date is shown. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>` : "");
 }
 
 async function viewDividends(view) {

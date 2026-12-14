@@ -90,6 +90,7 @@ import csv
 import datetime as dt
 import hashlib
 import hmac
+import http.cookiejar
 import http.server
 import io
 import json
@@ -134,6 +135,8 @@ DIV_CACHE_DIR = os.environ.get("NETWORTH_DIV_CACHE_DIR",
                                "/opt/data/networth/dividends")
 DIV_YAHOO_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
                  "?range=5y&interval=1d&events=div")
+DIV_PAY_URL = ("https://query2.finance.yahoo.com/v7/finance/quote"
+               "?symbols=%s&fields=exDividendDate,dividendDate&crumb=%s")
 CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
 # Comma-separated client IPs allowed besides loopback and the container's
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
@@ -904,7 +907,8 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                       else "monthly", "cadence": b["cadence"],
                       "approx_date": b["approx_date"],
                       "paid_by_cpf": b["paid_by_cpf"], "source": "wiki",
-                      "payer": b.get("payer"), "group": b.get("group") or "Other",
+                      "payer": b.get("payer"), "handling": b.get("handling"),
+                      "group": b.get("group") or "Other",
                       "shared_repaid": bool(b.get("shared_repaid")),
                       "own_share": bool(b.get("own_share")),
                       "occurrences": b.get("occurrences"), "key": None})
@@ -2871,6 +2875,97 @@ def _parse_yahoo_dividends(data):
     return out
 
 
+def _yahoo_day(value):
+    """Epoch (or {raw, fmt}) -> ISO date, or None."""
+    if isinstance(value, dict):
+        fmt = str(value.get("fmt") or "")[:10]
+        try:
+            return dt.date.fromisoformat(fmt).isoformat()
+        except ValueError:
+            value = value.get("raw")
+    try:
+        return dt.datetime.utcfromtimestamp(int(value)).date().isoformat()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _parse_yahoo_pay_dates(data):
+    """{symbol: {"ex_date", "pay_date"}} from a Yahoo quote response.
+
+    Only symbols with both dates published appear: a pay date nobody
+    has announced yet is never invented here.
+    """
+    out = {}
+    for q in ((data or {}).get("quoteResponse") or {}).get("result") or []:
+        ex = _yahoo_day(q.get("exDividendDate"))
+        pay = _yahoo_day(q.get("dividendDate"))
+        if q.get("symbol") and ex and pay:
+            out[q["symbol"]] = {"ex_date": ex, "pay_date": pay}
+    return out
+
+
+_pay_cache = {}
+
+
+def fetch_dividend_pay_dates(symbols):
+    """Announced ex/pay date pairs for `symbols`, disk-cached 24 h.
+
+    The quote endpoint needs a Yahoo cookie+crumb session. Fail-soft
+    like fetch_dividend_events: stale pairs when Yahoo fails, {} when
+    nothing is known — the calendar then shows the ex-date only.
+    """
+    symbols = sorted(set(symbols))
+    if not symbols:
+        return {}
+    now = time.time()
+    hit = _pay_cache.get("all")
+    if hit and now - hit[0] < SPX_TTL_SECONDS:
+        return {s: hit[1][s] for s in symbols if s in hit[1]}
+    stale = {}
+    try:
+        with open(os.path.join(DIV_CACHE_DIR, "pay-dates.json")) as f:
+            data = json.load(f)
+        fetched = dt.datetime.fromisoformat(data["fetched_at"])
+        stale = data.get("pairs") or {}
+        if (dt.datetime.now() - fetched).total_seconds() < SPX_TTL_SECONDS:
+            _pay_cache["all"] = (now, stale)
+            return {s: stale[s] for s in symbols if s in stale}
+    except Exception:  # noqa: BLE001 - any unreadable cache falls through to a refetch
+        pass
+    pairs, fetched_ok = {}, False
+    try:
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar))
+        opener.addheaders = [("User-Agent", "Mozilla/5.0 (networth)")]
+        try:
+            opener.open("https://fc.yahoo.com", timeout=30).read()
+        except Exception:  # noqa: BLE001 - cookie seed; a 404 here is expected
+            pass
+        crumb = opener.open(
+            "https://query2.finance.yahoo.com/v1/test/getcrumb",
+            timeout=30).read().decode()
+        url = DIV_PAY_URL % (
+            urllib.parse.quote(",".join(symbols), safe=","),
+            urllib.parse.quote(crumb, safe=""))
+        pairs = _parse_yahoo_pay_dates(json.load(opener.open(url, timeout=30)))
+        fetched_ok = True
+    except Exception:  # noqa: BLE001 - stale cache below still serves
+        sys.stderr.write("networth: dividend pay-dates fetch failed\n")
+    merged = ({k: v for k, v in stale.items() if k not in symbols}
+              if fetched_ok else stale)
+    merged.update(pairs)
+    if fetched_ok:
+        try:
+            _atomic_write_json(os.path.join(DIV_CACHE_DIR, "pay-dates.json"), {
+                "fetched_at": dt.datetime.now().isoformat(timespec="seconds"),
+                "pairs": merged})
+        except OSError:
+            sys.stderr.write("networth: pay-date cache write failed\n")
+    _pay_cache["all"] = (now, merged)
+    return {s: merged[s] for s in symbols if s in merged}
+
+
 _div_cache = {}
 
 
@@ -3000,15 +3095,20 @@ def dividend_projection(model, details, events_by_symbol, today):
         events = []
         for ev in events_by_symbol.get(symbol) or []:
             try:
+                pay = ev.get("pay_date")
+                if pay:
+                    pay = dt.date.fromisoformat(str(pay)[:10]).isoformat()
                 events.append((dt.date.fromisoformat(ev["date"]),
-                               float(ev["amount"])))
+                               float(ev["amount"]), pay or None))
             except Exception:  # noqa: BLE001 - one bad event never sinks the rest
                 continue
         if not events:
             continue
-        events.sort()
-        announced = [(d, a) for d, a in events if today <= d <= horizon]
-        trailing = [(d, a) for d, a in events if window_start < d < today]
+        events.sort(key=lambda e: e[0])
+        announced = [(d, a, p) for d, a, p in events
+                     if today <= d <= horizon]
+        trailing = [(d, a) for d, a, _p in events
+                    if window_start < d < today]
         # Repeat pricing for frequent payers (3+ payouts in the trailing
         # year): max(same-cycle, latest) — a mid-year raise persists into
         # the pre-raise quarters, while a small final distribution does
@@ -3035,7 +3135,7 @@ def dividend_projection(model, details, events_by_symbol, today):
         # Each announced event replaces its nearest shifted repeat
         # (within 60 days), one-for-one, so a schedule drift neither
         # double-counts the cycle nor suppresses the wrong one.
-        for ad, _aa in announced:
+        for ad, _aa, _pd in announced:
             best = None
             for sh in shifted:
                 diff = abs((sh[0] - ad).days)
@@ -3043,8 +3143,13 @@ def dividend_projection(model, details, events_by_symbol, today):
                     best = (diff, sh)
             if best is not None:
                 shifted.remove(best[1])
-        payments = [{"date": d.isoformat(), "per_share": a,
-                     "announced": True} for d, a in announced]
+        payments = []
+        for d, a, pd in announced:
+            payment = {"date": d.isoformat(), "per_share": a,
+                       "announced": True}
+            if pd:
+                payment["pay_date"] = pd
+            payments.append(payment)
         payments += [{"date": s.isoformat(), "per_share": a,
                       "announced": False} for s, a in shifted]
         payments.sort(key=lambda p: p["date"])
@@ -4007,8 +4112,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             (h.get("currency") or "SGD").upper())
                         if sym:
                             symbols.add(sym)
-                events = {s: fetch_dividend_events(s)
+                events = {s: [dict(e) for e in fetch_dividend_events(s)]
                           for s in sorted(symbols)}
+                for sym, pair in fetch_dividend_pay_dates(
+                        sorted(symbols)).items():
+                    for ev in events.get(sym) or []:
+                        if ev.get("date") == pair["ex_date"]:
+                            ev["pay_date"] = pair["pay_date"]
                 self._json(dividend_projection(
                     model, details, events,
                     dt.date.fromisoformat(model["as_of"])))

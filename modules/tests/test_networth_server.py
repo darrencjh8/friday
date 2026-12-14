@@ -2008,6 +2008,22 @@ class WikiBillTests(unittest.TestCase):
                           "2027-01-31"])
         self.assertIsNone(names["Fibre"].get("occurrences"))
 
+    def test_not_mine_handling_reaches_the_plan(self):
+        page = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | notes |
+|---|---|---|---|---|---|---|---|---|
+| utility | Utility bill | | MYR | monthly | 2026-03-01 | not owner's | not-mine | someone else pays |
+| phone | Phone bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
+"""
+        bills, errors = self.m.parse_structured_bills(
+            page, dt.date(2026, 3, 15))
+        self.assertEqual(errors, [])
+        plan = self.m.compute_bills([], {}, dt.date(2026, 3, 15), bills, {})
+        by_name = {b["name"]: b for b in plan["bills"]}
+        self.assertEqual(by_name["Utility bill"]["handling"], "not-mine")
+        self.assertEqual(by_name["Phone bill"]["handling"], "manual-pay")
+
     # The mirrors page shape (entities/accounts/networth-mirrors.md): a
     # rules list carrying the Mirror tolerance bullet, no Bills table.
     MIRRORS_PAGE = """# Net worth mirrors
@@ -3612,6 +3628,41 @@ class DividendTests(unittest.TestCase):
         self.assertEqual(m._parse_yahoo_dividends(data),
                          [{"date": "2026-11-13", "amount": 0.81}])
         self.assertEqual(m._parse_yahoo_dividends({}), [])
+
+    def test_parse_yahoo_pay_dates_batch(self):
+        m = load_module()
+        ex_ts = int(dt.datetime(2027, 1, 20, tzinfo=dt.timezone.utc).timestamp())
+        pay_ts = int(dt.datetime(2027, 2, 10, tzinfo=dt.timezone.utc).timestamp())
+        data = {"quoteResponse": {"result": [
+            {"symbol": "AAA", "exDividendDate": ex_ts, "dividendDate": pay_ts},
+            {"symbol": "BBB", "exDividendDate": ex_ts},
+            {"symbol": "CCC",
+             "exDividendDate": {"raw": ex_ts, "fmt": "2027-01-20"},
+             "dividendDate": {"raw": pay_ts, "fmt": "2027-02-10"}},
+        ]}}
+        pairs = m._parse_yahoo_pay_dates(data)
+        self.assertEqual(pairs["AAA"],
+                         {"ex_date": "2027-01-20", "pay_date": "2027-02-10"})
+        self.assertEqual(pairs["CCC"],
+                         {"ex_date": "2027-01-20", "pay_date": "2027-02-10"})
+        self.assertNotIn("BBB", pairs)
+        self.assertEqual(m._parse_yahoo_pay_dates({}), {})
+
+    def test_announced_pay_date_reaches_projection_payment(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-10-15", "amount": 0.10},
+            {"date": "2027-01-20", "amount": 0.12,
+             "pay_date": "2027-02-10"}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        by_date = {p["date"]: p for p in held["payments"]}
+        self.assertEqual(by_date["2027-01-20"].get("pay_date"),
+                         "2027-02-10")
+        # Forecast repeats have no announced pay date: nothing invented.
+        self.assertIsNone(by_date["2027-10-15"].get("pay_date"))
 
     def _details(self, shares=100, ticker="AAA", currency="SGD"):
         return {"pp-portfolio:X": {"holdings": [{
