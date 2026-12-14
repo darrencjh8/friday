@@ -148,8 +148,8 @@ async function getJSON(path) {
   return res.json();
 }
 async function loadCore(force) {
-  if (store.loading) return store.loading;
   if (!force && store.networth && store.summary) return;
+  if (store.loading) return store.loading;
   store.loading = (async () => {
     setReloading(true);
     try {

@@ -215,6 +215,30 @@ test('calendar hides not-mine bills; gray ex-date, green announced pay date', as
   assert.match(html, /lg-exdiv/, 'legend has the gray ex-date swatch');
 });
 
+test('tab switch during refresh renders from cache without waiting for the refresh', async () => {
+  const src2 = src.slice(src.indexOf('const store ='), src.indexOf('/* ---------- editing'));
+  const driver = `
+    ;(async () => {
+      store.networth = {rows: []}; store.summary = {};
+      let release; store.loading = new Promise((r) => {release = r;});
+      const race = (p) => Promise.race([p.then(() => 'done'),
+        new Promise((r) => setTimeout(() => r('blocked'), 30))]);
+      const nonForced = await race(loadCore(false));
+      const forced = await race(loadCore(true));
+      store.networth = null; store.summary = null;
+      const noCache = await race(loadCore(false));
+      release();
+      return {nonForced, forced, noCache};
+    })()`;
+  const result = await vm.runInNewContext(src2 + driver, {
+    API: '/api', fetch: async () => { throw new Error('must not fetch'); },
+    setReloading: () => {}, setTimeout,
+  });
+  assert.equal(result.nonForced, 'done', 'cached non-forced load must not wait for in-flight refresh');
+  assert.equal(result.forced, 'blocked', 'forced refresh still joins the in-flight refresh');
+  assert.equal(result.noCache, 'blocked', 'no-cache load still waits for data');
+});
+
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
   const result = await render({available: true, fx_incomplete: false, expected_12m_sgd: 100,
     holdings: [{ticker: 'TEST', currency: 'SGD', payments: [{date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]});
