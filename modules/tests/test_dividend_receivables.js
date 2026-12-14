@@ -186,13 +186,33 @@ test('combined calendar is chronological after today, colour-coded by category',
   assert.doesNotMatch(html, /Past bill/, 'past non-overdue bills excluded');
   assert.doesNotMatch(html, /2027-12-20/, 'occurrences beyond 12 months excluded');
   assert.match(html, /cal cat-other[^>]*><div class="m">Jan<\/div><div class="d">1<\/div>/, 'pay day is Other');
-  assert.match(html, /class="cal cat-div"/);
+  assert.match(html, /class="cal cat-exdiv"/);
   assert.match(html, /class="cal cat-bill"/);
   assert.match(html, /class="cal cat-other"/);
   assert.match(html, /LegendLegend|cal-legend/);
   assert.match(html, /Dividend ex-date/);
   assert.match(html, /Test Card annual fee<\/span><span class="sub">Bill · Annual fee · statement out 28th/,
     'card fee listed as a bill on its statement-out date');
+});
+
+test('calendar hides not-mine bills; gray ex-date, green announced pay date', async () => {
+  const result = await render({available: true, expected_12m_sgd: 10,
+    holdings: [{ticker: 'TEST', name: 'Test Co', currency: 'SGD', payments: [
+      {date: '2027-01-10', pay_date: '2027-01-31', amount_native: 10, amount_sgd: 10, announced: true},
+      {date: '2027-04-10', amount_native: 10, amount_sgd: 10, announced: false},
+    ]}]}, {next_pay_day: '2027-02-01', horizon_label: 'pay day', bills: [
+      {kind: 'monthly', amount: 9, name: 'Utility bill', due: '2027-01-05', cadence: 'monthly', handling: 'not-mine'},
+      {kind: 'monthly', amount: 50, name: 'Phone', due: '2027-01-12', cadence: 'monthly', handling: 'manual-pay'},
+    ]});
+  const html = result.combinedCal.innerHTML;
+  assert.doesNotMatch(html, /Utility bill/, 'not-mine bill hidden from calendar');
+  assert.match(html, /Phone/);
+  assert.match(html, /class="cal cat-exdiv"/, 'ex-date is gray');
+  assert.match(html, /class="cal cat-div"/, 'announced payment date is green');
+  assert.match(html, /Dividend payment/, 'green row labelled as payment');
+  assert.equal((html.match(/· Dividend payment/g) || []).length, 1,
+    'only the announced cycle gets a payment row');
+  assert.match(html, /lg-exdiv/, 'legend has the gray ex-date swatch');
 });
 
 test('tab switch during refresh renders from cache without waiting for the refresh', async () => {

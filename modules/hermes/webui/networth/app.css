@@ -457,11 +457,13 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .cal.soon .m { background: var(--crit); }
 .cal.near .m { background: var(--accent); }
 .cal.cat-bill .m { background: var(--crit); }
+.cal.cat-exdiv .m { background: var(--ink-3); }
 .cal.cat-div .m { background: var(--good); }
 .cal.cat-other .m { background: var(--accent); }
 .cal-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 14px 20px 0; font-size: 12px; font-weight: 500; color: var(--ink-2); }
 .cal-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
 .lg-bill { background: var(--crit); }
+.lg-exdiv { background: var(--ink-3); }
 .lg-div { background: var(--good); }
 .lg-other { background: var(--accent); }
 .kv dt.bd-detail { color: var(--ink-3); font-size: 12px; font-weight: 500; }
