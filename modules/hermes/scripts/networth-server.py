@@ -775,6 +775,24 @@ def _shared_repaid_share(ledger, rates, today, bill_name):
     return round(median, 2)
 
 
+def parse_pay_day(text):
+    """Pay day (the date bills are paid) from the wiki bills page.
+
+    The wiki is the source of truth for personal dates, so the plan
+    horizon bounds "due before pay day" by the first "pay day ... Nth"
+    mention in the bills page text. Returns the day of month, or None
+    when the page does not state one (callers fall back to config).
+    """
+    if not text:
+        return None
+    m = re.search(r"pay[\s-]?day\b[^0-9\n]{0,40}?(\d{1,2})"
+                  r"(?:st|nd|rd|th)", text, re.I)
+    if not m:
+        return None
+    day = int(m.group(1))
+    return day if 1 <= day <= 31 else None
+
+
 def parse_card_fees(text, today, rates=None):
     """Card annual fees from the wiki's annual-fee/statement-cycle table.
 
@@ -2100,6 +2118,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
     confirmed = (parse_confirmed_separate(wiki_text) if wiki_text else ())
+    wiki_pay_day = parse_pay_day(wiki_text) if wiki_text else None
+    if wiki_pay_day:
+        config = {**config, "pay_day": wiki_pay_day}
     card_fees = []
     if wiki_cards_text:
         try:
