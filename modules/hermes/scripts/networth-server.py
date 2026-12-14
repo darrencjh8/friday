@@ -2885,7 +2885,7 @@ def _yahoo_day(value):
             value = value.get("raw")
     try:
         return dt.datetime.utcfromtimestamp(int(value)).date().isoformat()
-    except (TypeError, ValueError, OSError, OverflowError):
+    except Exception:  # noqa: BLE001 - any unparsable stamp is simply absent
         return None
 
 
