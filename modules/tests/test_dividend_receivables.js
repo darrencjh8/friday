@@ -5,7 +5,8 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const src = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.js'), 'utf8');
-const fn = src.slice(src.indexOf('function annualBillsTotal('), src.indexOf('async function viewDividends('));
+const breakdownAt = src.indexOf('function annualBillsBreakdown(');
+const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('async function viewDividends('));
 
 async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
   const elements = {divRecv: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
@@ -59,6 +60,32 @@ test('payday boundary and annual bills produce the correct totals and coverage',
   assert.match(result.divVsBills.innerHTML, /Bills a year<\/div><div class="value big">1500/);
   assert.match(result.divVsBills.innerHTML, /Bills covered<\/div><div class="value big">10%/);
   assert.match(result.divVsBills.innerHTML, /Ex-dates by 2027-01-01<\/div><div class="value big">100/);
+});
+
+test('bills-a-year breakdown is folded, sorted, and excludes CPF bills', async () => {
+  const result = await render({available: true, expected_12m_sgd: 162,
+    holdings: [{ticker: 'TEST', currency: 'SGD', payments: [
+      {date: '2026-12-31', amount_native: 100, amount_sgd: 100},
+    ]}]}, {next_pay_day: '2027-01-01', bills: [
+      {kind: 'monthly', amount: 10, name: 'Phone'},
+      {kind: 'annual', amount: 150, name: 'Insurance', cadence: 'quarterly',
+        occurrences: ['2027-01-01', '2027-04-01', '2025-01-01']},
+      {kind: 'monthly', amount: 100, name: 'Rent share'},
+      {kind: 'monthly', amount: 900, name: 'CPF bill', paid_by_cpf: true},
+      {kind: 'card', amount: 500, name: 'Card bill'},
+    ]});
+  const html = result.divVsBills.innerHTML;
+  assert.match(html, /Bills a year<\/div><div class="value big">1620/);
+  assert.match(html, /<details class="explain"><summary>What makes up 1620 a year\?<\/summary>/);
+  assert.doesNotMatch(html, /<details class="explain" open/);
+  assert.doesNotMatch(html, /CPF bill/);
+  assert.doesNotMatch(html, /Card bill/);
+  const rent = html.indexOf('Rent share'), insurance = html.indexOf('Insurance'), phone = html.indexOf('Phone');
+  assert.ok(rent >= 0 && insurance > rent && phone > insurance, 'breakdown sorted desc by annual amount');
+  assert.match(html, /Rent share/);
+  assert.match(html, /1200/);
+  assert.match(html, /300/);
+  assert.match(html, /120/);
 });
 
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
