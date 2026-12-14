@@ -1333,6 +1333,7 @@ async function viewPlan(view) {
         <div class="hero-label">Bills in a year (known amounts)</div>
         <div class="hero-value md">${mhtml(annualBillsTotal(plan))}</div>
         <div class="small muted">about ${amt(annualBillsTotal(plan) / 12)} a month · incl. rent share</div>
+        ${annualBillsDetails(plan)}
       </section>
     </div>
     <section class="card" id="divVsBills"><div class="skeleton"></div></section>
@@ -1637,20 +1638,35 @@ async function fillDividendCard(expanded) {
 }
 
 /* A year's bills from the plan, known amounts only: monthly bills
-   annualised plus annual/quarterly occurrences in the next 12 months. */
-function annualBillsTotal(plan) {
-  const bills = (plan && plan.bills) || [];
-  let total = 0;
-  for (const b of bills) {
+   annualised plus annual/quarterly occurrences in the next 12 months.
+   Rows sorted biggest first so the total's makeup is obvious. */
+function annualBillsBreakdown(plan) {
+  const rows = [];
+  for (const b of (plan && plan.bills) || []) {
     if (b.amount == null || b.paid_by_cpf) continue;
-    if (b.kind === "monthly") total += b.amount * 12;
-    else if (b.kind === "annual") {
+    if (b.kind === "monthly") {
+      rows.push({name: b.name || "Bill", detail: `${amt(b.amount, {dp: 2})} × 12`,
+                 annual: b.amount * 12});
+    } else if (b.kind === "annual") {
       const occ = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
         .filter((dt) => daysUntil(dt) >= 0 && daysUntil(dt) <= 366);
-      total += b.amount * occ.length;
+      if (occ.length) rows.push({name: b.name || "Bill",
+        detail: occ.length === 1 ? `${amt(b.amount, {dp: 2})} once` : `${amt(b.amount, {dp: 2})} × ${occ.length}`,
+        annual: b.amount * occ.length});
     }
   }
-  return total;
+  return rows.sort((a, b) => b.annual - a.annual || a.name.localeCompare(b.name));
+}
+
+function annualBillsTotal(plan) {
+  return annualBillsBreakdown(plan).reduce((a, b) => a + b.annual, 0);
+}
+
+/* Folded-by-default makeup of the bills-a-year total. */
+function annualBillsDetails(plan) {
+  const rows = annualBillsBreakdown(plan);
+  if (!rows.length) return "";
+  return `<details class="explain"><summary>What makes up ${mhtml(annualBillsTotal(plan))} a year?</summary><dl class="kv">${rows.map((r) => `<dt>${esc(r.name)} <span class="muted" style="white-space:nowrap">· ${r.detail}</span></dt><dd>${amt(r.annual, {dp: 2})}</dd>`).join("")}</dl><p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
 }
 
 async function fillDividendReceivables() {
@@ -1684,7 +1700,8 @@ async function fillDividendReceivables() {
       <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
       <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">incl. rent share</div></div>
       <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
-    </div>`;
+    </div>
+    ${annualBillsDetails(plan)}`;
   const byMonth = {};
   pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
   const row = ({date, h, p}) => `<div class="item">
