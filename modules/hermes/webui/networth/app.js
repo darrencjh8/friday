@@ -1656,8 +1656,10 @@ function annualBillsTotal(plan) {
 async function fillDividendReceivables() {
   const d = await fetchDividends();
   const el = document.getElementById("divRecv");
+  const vsCard = document.getElementById("divVsBills");
   if (!el) return;
   if (!d || !d.available) {
+    if (vsCard) vsCard.hidden = true;
     el.innerHTML = `<div class="empty-state"><p>${esc((d && d.reason) || "No dividend data yet.")}</p></div>`;
     return;
   }
@@ -1665,6 +1667,7 @@ async function fillDividendReceivables() {
   d.holdings.forEach((h) => (h.payments || []).forEach((p) => pays.push({date: p.date, h, p})));
   pays.sort((a, b) => a.date.localeCompare(b.date));
   if (!pays.length) {
+    if (vsCard) vsCard.hidden = true;
     el.innerHTML = `<div class="empty-state"><p>No dividends expected in the next 12 months.</p></div>`;
     return;
   }
@@ -1675,13 +1678,12 @@ async function fillDividendReceivables() {
   const annualBills = annualBillsTotal(plan);
   const coverage = (!d.fx_incomplete && d.expected_12m_sgd != null && annualBills > 0)
     ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
-  const vsCard = document.getElementById("divVsBills");
   if (vsCard) vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
     <div class="stats tiles">
-      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">after US tax</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after US tax</div></div>
       <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
       <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">incl. rent share</div></div>
-      <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">Due by ${esc(fmtDate(plan.next_pay_day))}</div><div class="value big">${esc(money(dueKnown, {dp: 2}))}</div><div class="tiny muted">${dueIncomplete ? "plus missing-rate amounts" : "dividends arriving"}</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
     </div>`;
   const byMonth = {};
   pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
