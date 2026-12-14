@@ -13,6 +13,7 @@ Usage:
   NETWORTH_PP_STATUS_URL=http://127.0.0.1:18302/tools/pp-status \\
   NETWORTH_CONFIG=/tmp/nwdemo/config.json \\
   NETWORTH_WIKI_BILLS=/tmp/nwdemo/recurring-payments.md \\
+  NETWORTH_WIKI_CARDS=/tmp/nwdemo/banks-cards.md \\
   NETWORTH_HISTORY=/tmp/nwdemo/history.json \\
   NETWORTH_SPX_CACHE=/tmp/nwdemo/spx.json \\
   python3 modules/hermes/scripts/networth-server.py --port 8301
@@ -311,6 +312,18 @@ WIKI = """# Recurring payments
 | accident-cover | Accident cover | 224.11 | SGD | annual | 2026-04-01 | Card | auto-charge-watch | Insurance | |
 """
 
+CARDS = """# Banks and cards
+
+## Annual-fee and statement-cycle card facts
+
+| Card | Statement close | Annual-fee fact |
+|---|---|---|
+| Demo Rewards Card | 28th monthly | Live Notion Charge Date 2027-03-01; annual fee S$196.20, expected on the anniversary-month statement. |
+| Demo Miles Card (MY) | 28th monthly | Live Notion Charge Date 2027-05-01; RM625 incl. SST; RM50,000 trailing-12-month waiver. |
+| Demo Amex (MY) | Calendar month-end | RM50; anniversary month June (user-stated); Notion Charge Date empty, exact fee day unknown. |
+| Demo Cashback Card | User-stated; no annual-fee reminder | No annual fee (user-stated); excluded from waiver-call list. |
+"""
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -361,6 +374,9 @@ def main():
         with open(os.path.join(a.write_fixtures, "recurring-payments.md"),
                   "w") as f:
             f.write(WIKI)
+        with open(os.path.join(a.write_fixtures, "banks-cards.md"),
+                  "w") as f:
+            f.write(CARDS)
         return
     ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()
 

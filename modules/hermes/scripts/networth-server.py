@@ -170,6 +170,9 @@ WIKI_BILLS = os.environ.get(
 WIKI_MIRRORS = os.environ.get(
     "NETWORTH_WIKI_MIRRORS",
     "/opt/data/home/wiki/entities/accounts/networth-mirrors.md")
+WIKI_CARDS = os.environ.get(
+    "NETWORTH_WIKI_CARDS",
+    "/opt/data/home/wiki/entities/accounts/banks-cards.md")
 WEB_DIR = os.environ.get("NETWORTH_WEB_DIR", "/opt/hermes-defaults/networth-web")
 TZ_NAME = os.environ.get("NETWORTH_TZ", "Asia/Singapore")
 YAHOO_SPX_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
@@ -769,8 +772,79 @@ def _shared_repaid_share(ledger, rates, today, bill_name):
     return round(median, 2)
 
 
+def parse_card_fees(text, today, rates=None):
+    """Card annual fees from the wiki's annual-fee/statement-cycle table.
+
+    A fee lands on the statement-out date in its anniversary month: the
+    statement day (second column) in the month of the recorded Charge
+    Date, or in the stated anniversary month when no Charge Date exists.
+    Month-end statements use the last day; a statement day past the
+    month's end (30th in February) clamps to month-end. Fees repeat
+    yearly; only occurrences in the next 12 months are returned. Rows
+    saying there is no annual fee are skipped. Amounts convert via
+    rates (currency -> SGD per unit); a missing rate leaves amount None
+    so the card shows the native amount only.
+    """
+    fees = []
+    if not text:
+        return fees
+    rates = rates or {}
+    section = ""
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        if not section.lower().startswith("annual-fee"):
+            continue
+        if not line.startswith("|") or set(line) <= set("|-: "):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or cells[0].lower() == "card":
+            continue
+        name, stmt, fact = cells[0], cells[1], cells[2]
+        if "no annual fee" in fact.lower():
+            continue
+        amt = re.search(r"(S\$|RM)\s*([\d,]+(?:\.\d+)?)", fact)
+        if not amt:
+            continue
+        currency = "SGD" if amt.group(1) == "S$" else "MYR"
+        amount_native = float(amt.group(2).replace(",", ""))
+        day_m = re.search(r"(\d{1,2})(?:st|nd|rd|th)\s+monthly", stmt, re.I)
+        statement_day = int(day_m.group(1)) if day_m else None
+        charge = re.search(r"Charge Date\s+(\d{4})-(\d{2})-\d{2}", fact)
+        if charge:
+            month = int(charge.group(2))
+        else:
+            anniv = re.search(r"anniversary month\s+([A-Za-z]+)", fact, re.I)
+            if not anniv:
+                continue
+            try:
+                month = dt.datetime.strptime(anniv.group(1), "%B").month
+            except ValueError:
+                continue
+        occurrences = []
+        for y in range(today.year - 1, today.year + 3):
+            nxt = (dt.date(y + 1, 1, 1) if month == 12
+                   else dt.date(y, month + 1, 1))
+            last = (nxt - dt.timedelta(days=1)).day
+            d = dt.date(y, month,
+                        min(statement_day, last) if statement_day else last)
+            if today <= d <= today + dt.timedelta(days=366):
+                occurrences.append(d.isoformat())
+        if not occurrences:
+            continue
+        rate = 1.0 if currency == "SGD" else rates.get(currency)
+        fees.append({"name": "%s annual fee" % name,
+                     "amount": (round(amount_native * rate, 2)
+                                if rate else None),
+                     "amount_native": amount_native, "currency": currency,
+                     "due": occurrences[0], "occurrences": occurrences,
+                     "statement_day": statement_day})
+    return fees
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None,
-                  confirmed_separate=(), ledger=None):
+                  confirmed_separate=(), ledger=None, card_fees=()):
     """Bills due before the next pay day, and whether they are covered.
 
     Card bills come from card accounts + statement_day config; annual bills
@@ -875,7 +949,7 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
         pay_from_balance = round(sum(r["sgd"] for r in rows
                                      if r["group"] == "Cash"
                                      and r["counted"]), 2)
-    return {"bills": bills,
+    return {"bills": bills, "card_fees": list(card_fees),
             "duplicates": possible_duplicate_bills(bills, confirmed_separate),
             "next_pay_day": horizon.isoformat(),
             "horizon_label": horizon_label,
@@ -1818,7 +1892,8 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
 
 
 def build_model(config, actual_data, pp_status, today, errors=(),
-                wiki_text=None, wiki_mirrors_text=None, ecb=None):
+                wiki_text=None, wiki_mirrors_text=None, ecb=None,
+                wiki_cards_text=None):
     """Combine both sources into (overview model, per-account details).
 
     actual_data: [(budget, currency, accounts, transactions, payees,
@@ -2021,8 +2096,15 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
     confirmed = (parse_confirmed_separate(wiki_text) if wiki_text else ())
+    card_fees = []
+    if wiki_cards_text:
+        try:
+            card_fees = parse_card_fees(wiki_cards_text, today, rates)
+        except Exception:  # noqa: BLE001 - card fees are optional
+            errors.append("Could not read card annual fees from the wiki page.")
     plan = compute_bills(rows, config, today, wiki_bills, rates,
-                         confirmed_separate=confirmed, ledger=ledger)
+                         confirmed_separate=confirmed, ledger=ledger,
+                         card_fees=card_fees)
     classify_account_transfers(ledger, rows)
     details["__spending__"] = {"ledger": ledger, "budgets": budgets,
                                "rates": rates}
@@ -3125,10 +3207,16 @@ def _rebuild_locked(now, raw, pull_pp):
             wiki_mirrors_text = f.read()
     except OSError:
         wiki_mirrors_text = None
+    try:
+        with open(config.get("wiki_cards") or WIKI_CARDS) as f:
+            wiki_cards_text = f.read()
+    except OSError:
+        wiki_cards_text = None
     model, details = build_model(config, actual_data, pp,
                                  today_local(), errors, wiki_text,
                                  wiki_mirrors_text=wiki_mirrors_text,
-                                 ecb=get_ecb_rates(today_local()))
+                                 ecb=get_ecb_rates(today_local()),
+                                 wiki_cards_text=wiki_cards_text)
     spending = details.pop("__spending__", None)
     try:
         history = record_snapshot(HISTORY, model)

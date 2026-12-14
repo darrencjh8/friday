@@ -9,25 +9,28 @@ const breakdownAt = src.indexOf('function annualBillsBreakdown(');
 const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('async function viewDividends('));
 
 async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
-  const elements = {divRecv: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
+  const elements = {combinedCal: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
   const context = {
     fetchDividends: async () => data, document: {getElementById: id => elements[id]},
     store: {summary: {plan}},
     esc: x => String(x), icon: () => '', mhtml: x => String(x), money: x => String(x),
     fmtDate: x => x || '', fmtMonth: x => x, amt: x => String(x),
     daysUntil: x => x ? (Date.parse(x) - Date.parse('2026-12-01')) / 86400000 : NaN,
-    parseDate: x => new Date(x), MONTHS: Array(12).fill('Jan'),
+    inDays: x => x, parseDate: x => new Date(x), MONTHS: Array(12).fill('Jan'),
     dividendTaxNote: () => '',
   };
-  await vm.runInNewContext(fn + '\nfillDividendReceivables()', context);
+  await vm.runInNewContext(fn + '\nfillCombinedCalendar()', context);
   return elements;
 }
 
-test('unavailable and empty forecasts clear the comparison skeleton', async () => {
+test('unavailable and empty forecasts clear the comparison but bills still list', async () => {
+  const plan = {next_pay_day: '2027-01-01', bills: [
+    {kind: 'monthly', amount: 10, name: 'Phone', due: '2026-12-10', cadence: 'monthly'}]};
   for (const data of [{available: false}, {available: true, holdings: []}]) {
-    const result = await render(data);
+    const result = await render(data, plan);
     assert.equal(result.divVsBills.hidden, true);
-    assert.match(result.divRecv.innerHTML, /No dividend/i);
+    assert.match(result.combinedCal.innerHTML, /Phone/);
+    assert.match(result.combinedCal.innerHTML, /cat-bill/);
   }
 });
 
@@ -121,6 +124,75 @@ test('transactions sit below commitments and investments on Spending', () => {
   assert.ok(tx > src.indexOf('<h2>Put into investments</h2>'), 'transactions below investments');
   assert.match(src, /id="pgPrev"/);
   assert.match(src, /id="pgNext"/);
+});
+
+test('dividends vs bills lives on Insights, big bills-a-year hero gone from Calendar', () => {
+  const plan = src.slice(src.indexOf('async function viewPlan('), src.indexOf('/* ---------- Categories'));
+  const insights = src.slice(src.indexOf('async function viewInsights('), src.indexOf('/* ---------- More'));
+  assert.match(insights, /id="divVsBills"/);
+  assert.doesNotMatch(plan, /id="divVsBills"/);
+  assert.doesNotMatch(plan, /Bills in a year/);
+  assert.doesNotMatch(src, /id="divRecv"/);
+  assert.match(plan, /id="combinedCal"/);
+  assert.match(plan, /fillCombinedCalendar\(\)/);
+  assert.match(insights, /fillCombinedCalendar\(\)/);
+});
+
+test('bills-a-year tile keeps the monthly average', async () => {
+  const result = await render({available: true, expected_12m_sgd: 150,
+    holdings: [{ticker: 'TEST', currency: 'SGD', payments: [
+      {date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]},
+    {next_pay_day: '2027-01-01', bills: [{kind: 'monthly', amount: 100}]});
+  assert.match(result.divVsBills.innerHTML, /about 100 a month · incl\. rent share/);
+});
+
+test('breakdown rows always span two lines: name plus amount, then detail', async () => {
+  const result = await render({available: true, expected_12m_sgd: 162,
+    holdings: [{ticker: 'TEST', currency: 'SGD', payments: [
+      {date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]},
+    {next_pay_day: '2027-01-01', bills: [
+      {kind: 'monthly', amount: 10, name: 'Phone'},
+      {kind: 'monthly', amount: 100, name: 'Rent share'},
+    ]});
+  const html = result.divVsBills.innerHTML;
+  assert.match(html, /<dt>Rent share<\/dt><dd>1200<\/dd><dt class="bd-detail">100 × 12<\/dt><dd><\/dd>/);
+  assert.equal((html.match(/<dt class="bd-detail">/g) || []).length, 2, 'every bill row has a detail line');
+});
+
+test('combined calendar is chronological after today, colour-coded by category', async () => {
+  const result = await render({available: true, expected_12m_sgd: 30,
+    holdings: [{ticker: 'TEST', name: 'Test Co', currency: 'SGD', payments: [
+      {date: '2026-12-05', amount_native: 10, amount_sgd: 10},
+      {date: '2027-02-01', amount_native: 20, amount_sgd: 20},
+    ]}]}, {next_pay_day: '2027-01-01', horizon_label: 'pay day', bills: [
+      {kind: 'monthly', amount: 50, name: 'Phone', due: '2027-01-10', cadence: 'monthly'},
+      {kind: 'annual', amount: 300, name: 'Insurance', due: '2026-12-20', cadence: 'annual',
+        occurrences: ['2026-12-20', '2027-12-20']},
+      {kind: 'annual', amount: 75, name: 'Past bill', due: '2026-11-15', cadence: 'annual',
+        occurrences: ['2026-11-15']},
+      {kind: 'loan', amount: 1000, name: 'Car payoff', due: '2026-11-01', overdue: true},
+      {kind: 'card', amount: 200, name: 'Card', due: '2026-12-15'},
+    ], card_fees: [
+      {name: 'Test Card annual fee', amount: 80, amount_native: 300, currency: 'MYR',
+        due: '2026-12-28', occurrences: ['2026-12-28', '2027-12-28'], statement_day: 28},
+    ]});
+  const html = result.combinedCal.innerHTML;
+  const order = ['Car payoff', 'Test Co', 'Card', 'Insurance', 'Test Card annual fee', 'Pay day', 'Phone'];
+  const at = order.map((n) => html.indexOf(n));
+  assert.ok(at.every((i) => i >= 0), 'all coming events listed');
+  assert.deepEqual(at, [...at].sort((a, b) => a - b), 'chronological, overdue first');
+  assert.ok(html.indexOf('2027-02-01') > html.indexOf('Phone') || html.lastIndexOf('Test Co') > html.indexOf('Phone'),
+    'later dividend ex-date after January bill');
+  assert.doesNotMatch(html, /Past bill/, 'past non-overdue bills excluded');
+  assert.doesNotMatch(html, /2027-12-20/, 'occurrences beyond 12 months excluded');
+  assert.match(html, /cal cat-other[^>]*><div class="m">Jan<\/div><div class="d">1<\/div>/, 'pay day is Other');
+  assert.match(html, /class="cal cat-div"/);
+  assert.match(html, /class="cal cat-bill"/);
+  assert.match(html, /class="cal cat-other"/);
+  assert.match(html, /LegendLegend|cal-legend/);
+  assert.match(html, /Dividend ex-date/);
+  assert.match(html, /Test Card annual fee<\/span><span class="sub">Bill · Annual fee · statement out 28th/,
+    'card fee listed as a bill on its statement-out date');
 });
 
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
