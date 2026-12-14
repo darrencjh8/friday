@@ -2166,6 +2166,41 @@ class CardFeeTests(unittest.TestCase):
                             for b in model["plan"]["bills"]))
 
 
+class WikiPayDayTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+
+    def test_parse_pay_day_from_wiki_phrasing(self):
+        self.assertEqual(self.m.parse_pay_day(
+            "Pay day (bills paid date): 1st of the month (owner confirmed)."), 1)
+        self.assertEqual(self.m.parse_pay_day("pay-day is the 25th"), 25)
+        self.assertEqual(self.m.parse_pay_day("Salary lands on the 1st."), None)
+
+    def test_parse_pay_day_absent_or_invalid(self):
+        self.assertIsNone(self.m.parse_pay_day(""))
+        self.assertIsNone(self.m.parse_pay_day(None))
+        self.assertIsNone(self.m.parse_pay_day("Pay day: 32nd"))
+
+    def test_wiki_pay_day_sets_plan_horizon(self):
+        model, _ = self.m.build_model(
+            CONFIG, actual_data(), PP_STATUS, TODAY,
+            wiki_text="Pay day (bills paid date): 1st of the month.")
+        self.assertEqual(model["plan"]["next_pay_day"], "2026-04-01")
+        self.assertEqual(model["plan"]["horizon_label"], "pay day")
+
+    def test_wiki_pay_day_overrides_config(self):
+        cfg = dict(CONFIG, pay_day=25)
+        model, _ = self.m.build_model(
+            cfg, actual_data(), PP_STATUS, TODAY,
+            wiki_text="Pay day (bills paid date): 1st of the month.")
+        self.assertEqual(model["plan"]["next_pay_day"], "2026-04-01")
+
+    def test_config_pay_day_still_used_without_wiki(self):
+        cfg = dict(CONFIG, pay_day=25)
+        model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)
+        self.assertEqual(model["plan"]["next_pay_day"], "2026-03-25")
+
+
 class DuplicateBillTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
