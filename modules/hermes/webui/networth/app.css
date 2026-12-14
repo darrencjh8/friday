@@ -399,9 +399,13 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 
 /* Dividend forecast: monthly bars (Equira-style mini bar chart). */
 .div-bars { display: flex; align-items: flex-end; gap: 6px; height: 96px; margin-top: 16px; }
-.div-bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; }
+.div-bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; cursor: pointer; }
 .div-bar .col { width: 100%; max-width: 26px; min-height: 3px; border-radius: 6px 6px 3px 3px; background: var(--accent); }
 .div-bar.dim .col { opacity: .38; }
+.div-bar .amt { display: none; font-size: 10px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.div-bar.on .amt { display: block; }
+.div-bar.on .col { opacity: 1; }
+.div-bar.on .lbl { color: var(--ink); font-weight: 500; }
 .div-bar .lbl { font-size: 10px; color: var(--ink-3); white-space: nowrap; }
 .div-pays { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
 

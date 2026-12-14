@@ -1585,7 +1585,7 @@ async function fillDividendCard(expanded) {
     if (++mo > 11) { mo = 0; y++; }
   }
   const bars = axis.map((m, i) =>
-    `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}${m.partial ? " · incomplete (missing exchange rate)" : ""}"><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
+    `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}${m.partial ? " · incomplete (missing exchange rate)" : ""}"><span class="amt">${esc(money(m.amount_sgd))}</span><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
   const rows = d.holdings.map((h) => {
     const first = h.payments[0];
     const pays = expanded ? `<div class="div-pays">${h.payments.map((p) =>
@@ -1606,6 +1606,12 @@ async function fillDividendCard(expanded) {
     <div class="divider"></div>
     ${rows}
     <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
+  // Tapping a bar reveals its amount; the title attribute only helps on hover.
+  $$(".div-bar", el).forEach((b) => b.addEventListener("click", () => {
+    const was = b.classList.contains("on");
+    $$(".div-bar.on", el).forEach((x) => x.classList.remove("on"));
+    if (!was) b.classList.add("on");
+  }));
 }
 
 /* A year's bills from the plan, known amounts only: monthly bills
