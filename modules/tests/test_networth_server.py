@@ -2094,6 +2094,78 @@ class WikiBillTests(unittest.TestCase):
         self.assertEqual(len(model["plan"]["duplicates"]), 1)
 
 
+class CardFeeTests(unittest.TestCase):
+    PAGE = """## Annual-fee and statement-cycle card facts
+
+| Card | Statement close | Annual-fee fact |
+|---|---|---|
+| Alpha Card | 28th monthly; card opened 2024-07-24 | Live Notion Charge Date 2027-07-28; annual fee S$196.20, expected on the anniversary-month statement. Previous 2026-11-02 date corrected. |
+| Beta Card | 25th monthly | Live Notion Charge Date 2027-02-01; annual fee S$100; status Active. |
+| Gamma Card (MY) | 28th monthly | Live Notion Charge Date 2027-05-01; RM625 incl. SST; RM50,000 trailing-12-month waiver. |
+| Delta Amex (MY) | Calendar month-end | RM50; anniversary month June (user-stated); Notion Charge Date empty, exact fee day unknown. |
+| Epsilon Card (MY) | 19th monthly | RM25; anniversary month March (user-stated); Notion Charge Date empty, exact fee day unknown. |
+| Zeta Card | 30th monthly (month-end when no 30th) | Live Notion Charge Date 2027-02-01; S$196.20; Notion says auto waivable. |
+| NoFee Card | User-stated; no annual-fee reminder | No annual fee (user-stated); excluded from waiver-call list. |
+
+## Cash + banks
+
+| Stray Card | 28th monthly | Live Notion Charge Date 2027-01-28; annual fee S$9. |
+"""
+
+    def setUp(self):
+        self.m = load_module()
+        self.fees = self.m.parse_card_fees(
+            self.PAGE, dt.date(2026, 12, 15), rates={"MYR": 0.3})
+        self.by_name = {f["name"]: f for f in self.fees}
+
+    def test_fee_dates_are_statement_out_in_charge_month(self):
+        self.assertEqual(self.by_name["Alpha Card annual fee"]["due"],
+                         "2027-07-28")
+        self.assertEqual(self.by_name["Beta Card annual fee"]["due"],
+                         "2027-02-25")
+        self.assertEqual(self.by_name["Gamma Card (MY) annual fee"]["due"],
+                         "2027-05-28")
+
+    def test_anniversary_month_used_when_no_charge_date(self):
+        self.assertEqual(self.by_name["Delta Amex (MY) annual fee"]["due"],
+                         "2027-06-30")
+        self.assertEqual(self.by_name["Epsilon Card (MY) annual fee"]["due"],
+                         "2027-03-19")
+
+    def test_statement_day_clamps_to_month_end(self):
+        self.assertEqual(self.by_name["Zeta Card annual fee"]["due"],
+                         "2027-02-28")
+
+    def test_amounts_parsed_and_converted(self):
+        alpha = self.by_name["Alpha Card annual fee"]
+        self.assertEqual(alpha["amount"], 196.2)
+        self.assertEqual(alpha["amount_native"], 196.2)
+        self.assertEqual(alpha["currency"], "SGD")
+        self.assertEqual(alpha["statement_day"], 28)
+        gamma = self.by_name["Gamma Card (MY) annual fee"]
+        self.assertEqual(gamma["amount_native"], 625)
+        self.assertEqual(gamma["currency"], "MYR")
+        self.assertEqual(gamma["amount"], 187.5)
+
+    def test_no_fee_and_out_of_section_rows_skipped(self):
+        names = {f["name"] for f in self.fees}
+        self.assertNotIn("NoFee Card annual fee", names)
+        self.assertNotIn("Stray Card annual fee", names)
+
+    def test_occurrences_stay_in_next_twelve_months(self):
+        for f in self.fees:
+            self.assertEqual(f["occurrences"], [f["due"]])
+
+    def test_fees_join_plan_separately_from_bills(self):
+        model, _ = self.m.build_model(CONFIG, actual_data(), PP_STATUS,
+                                      TODAY, wiki_cards_text=self.PAGE)
+        fees = model["plan"]["card_fees"]
+        self.assertTrue(any(f["name"] == "Beta Card annual fee"
+                            and f["due"] == "2027-02-25" for f in fees))
+        self.assertTrue(all("annual fee" not in b["name"]
+                            for b in model["plan"]["bills"]))
+
+
 class DuplicateBillTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()

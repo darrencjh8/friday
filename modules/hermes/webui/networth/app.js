@@ -1300,57 +1300,30 @@ async function viewPlan(view) {
   setTitle("Calendar");
   const n = store.networth, s = store.summary;
   const plan = s.plan || n.plan || {};
-  const bills = (plan.bills || []).slice().sort((a, b) => a.due.localeCompare(b.due));
-  const upcoming = bills.filter((b) => b.overdue || (daysUntil(b.due) >= 0 && daysUntil(b.due) <= 45));
-  const yearAhead = bills.filter((b) => b.kind === "annual" && daysUntil(b.due) >= 0 && daysUntil(b.due) <= 366);
-  const occ = (b) => (b.occurrences && b.occurrences.length ? b.occurrences : [b.due]);
-  const yearTotal = yearAhead.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0) * occ(b).length, 0);
-  const byMonth = {};
-  yearAhead.forEach((b) => occ(b).forEach((d) => (byMonth[d.slice(0, 7)] = byMonth[d.slice(0, 7)] || []).push({...b, due: d})));
   const covered = plan.covered;
   const retire = n.rows.filter((r) => r.group === "Retirement" && r.counted).sort((a, b) => b.sgd - a.sgd);
   const retireTotal = retire.reduce((a, r) => a + r.sgd, 0);
-  const aff = s.affordability || {};
-
-  const billItem = (b) => `<div class="item">
-    <span class="cal ${daysUntil(b.due) <= 3 ? "soon" : daysUntil(b.due) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(b.due).getMonth()]}</div><div class="d">${parseDate(b.due).getDate()}</div></span>
-    <span class="body"><span class="title">${esc(b.name)}</span>
-    <span class="sub">${b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff") : b.kind === "card" ? "Card statement" : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly"}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(b.due))}</span></span>
-    <span class="trail">${b.amount != null ? amt(b.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}</span></div>`;
 
   view.innerHTML = `${banners()}
-    <div class="grid-2">
-      <section class="card">
-        <div class="hero-label">Due before ${esc(plan.horizon_label === "pay day" ? "pay day" : plan.horizon_label || "next pay day")} (${esc(fmtDate(plan.next_pay_day))})</div>
-        <div class="hero-value md">${mhtml(plan.due_total)}</div>
-        <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
-        <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
-        ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
-      </section>
-      <section class="card">
-        <div class="hero-label">Bills in a year (known amounts)</div>
-        <div class="hero-value md">${mhtml(annualBillsTotal(plan))}</div>
-        <div class="small muted">about ${amt(annualBillsTotal(plan) / 12)} a month · incl. rent share</div>
-      </section>
-    </div>
-    <section class="card" id="divVsBills"><div class="skeleton"></div></section>
-    <h3 class="section-title">Dividend receivables</h3>
-    <section class="card flush" id="divRecv"><div class="skeleton" style="margin:14px 20px"></div></section>
+    <section class="card">
+      <div class="hero-label">Due before ${esc(plan.horizon_label === "pay day" ? "pay day" : plan.horizon_label || "next pay day")} (${esc(fmtDate(plan.next_pay_day))})</div>
+      <div class="hero-value md">${mhtml(plan.due_total)}</div>
+      <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
+      <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
+      ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
+    </section>
+    <h3 class="section-title">Coming up</h3>
+    <section class="card flush" id="combinedCal"><div class="skeleton" style="margin:14px 20px"></div></section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
       <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. Ask Friday to check the wiki's recurring payments page.</div>
       <ul class="small" style="margin:10px 0 0 18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}
-    <h3 class="section-title">Next 45 days</h3>
-    <section class="card flush">${upcoming.length ? upcoming.map(billItem).join("") : `<div class="empty-state"><div class="ok">${icon("tick")}</div><p>Nothing due in the next 45 days.</p></div>`}</section>
-    <h3 class="section-title">Yearly and quarterly bills</h3>
-    <section class="card flush">${Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0), {dp: 2})}</div>${list.map(billItem).join("")}`).join("")
-      : `<div class="empty-state"><p>No yearly bills found. They are read from the wiki's recurring payments page.</p></div>`}</section>
     <h3 class="section-title">Retirement</h3>
     <section class="card flush">
       <div class="group-head"><span>Total</span>${amt(retireTotal)}</div>
       ${retire.map(accountItem).join("") || `<p class="muted small" style="padding:0 18px">No retirement accounts.</p>`}
     </section>
-    <p class="tiny muted" style="margin:12px 4px">Home affordability and the net worth forecast live on <a class="link" href="${MOUNT}/insights" data-link>Insights</a>.</p>`;
-  fillDividendReceivables();
+    <p class="tiny muted" style="margin:12px 4px">Dividends vs bills and the net worth forecast live on <a class="link" href="${MOUNT}/insights" data-link>Insights</a>.</p>`;
+  fillCombinedCalendar();
 }
 
 /* ---------- Categories ---------- */
@@ -1439,6 +1412,7 @@ async function viewInsights(view) {
       <div class="stat"><span class="tile ${ratio == null ? "" : ratio >= 0.5 ? "crit" : ratio >= 0.3 ? "warn" : ""} stat-ic">${icon("alert")}</span><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
     </div>
   </section>
+  <section class="card" id="divVsBills"><div class="skeleton"></div></section>
   <section class="card">
     <div class="card-head"><h2>Home affordability</h2></div>
     ${aff.max_price ? `<div class="grid-2" style="margin-top:0">
@@ -1508,6 +1482,7 @@ async function viewInsights(view) {
     };
   };
   drawFc();
+  fillCombinedCalendar();
 }
 
 /* ---------- More ---------- */
@@ -1679,54 +1654,88 @@ function annualBillsDetails(plan) {
   }
   const cards = [...groups.values()]
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-    .map((g) => `<div class="bill-group"><div class="group-head" style="padding:12px 0 4px"><span>${esc(g.name)}</span><span class="money">${amt(g.total, {dp: 2})}</span></div><dl class="kv">${g.rows.map((r) => `<dt>${esc(r.name)} <span class="muted" style="white-space:nowrap">· ${r.detail}</span></dt><dd>${amt(r.annual, {dp: 2})}</dd>`).join("")}</dl></div>`)
+    .map((g) => `<div class="bill-group"><div class="group-head" style="padding:12px 0 4px"><span>${esc(g.name)}</span><span class="money">${amt(g.total, {dp: 2})}</span></div><dl class="kv">${g.rows.map((r) => `<dt>${esc(r.name)}</dt><dd>${amt(r.annual, {dp: 2})}</dd><dt class="bd-detail">${r.detail}</dt><dd></dd>`).join("")}</dl></div>`)
     .join("");
   return `<details class="explain"><summary>What makes up ${mhtml(annualBillsTotal(plan))} a year?</summary>${cards}<p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
 }
 
-async function fillDividendReceivables() {
+/* Fills whichever of the two dividend/bill blocks the current page has:
+   the "Dividends vs bills" comparison on Insights, and Calendar's combined
+   "Coming up" list — bills, dividend ex-dates and other dated events in one
+   chronological run over the next 12 months (overdue loans first), each
+   tagged by category colour: bill, dividend ex-date, or other. */
+async function fillCombinedCalendar() {
   const d = await fetchDividends();
-  const el = document.getElementById("divRecv");
   const vsCard = document.getElementById("divVsBills");
-  if (!el) return;
-  if (!d || !d.available) {
-    if (vsCard) vsCard.hidden = true;
-    el.innerHTML = `<div class="empty-state"><p>${esc((d && d.reason) || "No dividend data yet.")}</p></div>`;
-    return;
-  }
-  const pays = [];
-  d.holdings.forEach((h) => (h.payments || []).forEach((p) => pays.push({date: p.date, h, p})));
-  pays.sort((a, b) => a.date.localeCompare(b.date));
-  if (!pays.length) {
-    if (vsCard) vsCard.hidden = true;
-    el.innerHTML = `<div class="empty-state"><p>No dividends expected in the next 12 months.</p></div>`;
-    return;
-  }
+  const calEl = document.getElementById("combinedCal");
   const plan = (store.summary && store.summary.plan) || {};
-  const dueBy = pays.filter((x) => plan.next_pay_day && x.date <= plan.next_pay_day);
-  const dueKnown = dueBy.reduce((a, x) => a + (x.p.amount_sgd || 0), 0);
-  const dueIncomplete = dueBy.some((x) => x.p.amount_sgd == null);
-  const annualBills = annualBillsTotal(plan);
-  const coverage = (!d.fx_incomplete && d.expected_12m_sgd != null && annualBills > 0)
-    ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
-  if (vsCard) vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
+  const pays = [];
+  if (d && d.available) (d.holdings || []).forEach((h) => (h.payments || []).forEach((p) => pays.push({date: p.date, h, p})));
+  pays.sort((a, b) => a.date.localeCompare(b.date));
+  if (vsCard && pays.length) {
+    const dueBy = pays.filter((x) => plan.next_pay_day && x.date <= plan.next_pay_day);
+    const dueKnown = dueBy.reduce((a, x) => a + (x.p.amount_sgd || 0), 0);
+    const dueIncomplete = dueBy.some((x) => x.p.amount_sgd == null);
+    const annualBills = annualBillsTotal(plan);
+    const coverage = (!d.fx_incomplete && d.expected_12m_sgd != null && annualBills > 0)
+      ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
+    vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
     <div class="stats tiles">
       <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after US tax</div></div>
       <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
-      <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">incl. rent share</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">about ${amt(annualBills / 12)} a month · incl. rent share</div></div>
       <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
     </div>
     ${annualBillsDetails(plan)}`;
+  } else if (vsCard) vsCard.hidden = true;
+  if (!calEl) return;
+  const events = [];
+  const inWindow = (dt, overdue) => dt && (overdue || daysUntil(dt) >= 0) && daysUntil(dt) <= 366;
+  for (const b of (plan.bills || [])) {
+    const cat = (b.kind === "loan" || b.kind === "card") ? "other" : "bill";
+    const kindText = b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff")
+      : b.kind === "card" ? "Card statement"
+      : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly";
+    const dates = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
+      .filter((dt) => inWindow(dt, b.overdue));
+    for (const dt of dates) events.push({date: dt, cat, title: esc(b.name || "Bill"),
+      sub: `${cat === "bill" ? "Bill" : "Other"} · ${kindText}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""} · ${esc(inDays(dt))}`,
+      trail: `${b.amount != null ? amt(b.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}`});
+  }
+  const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st"
+    : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");
+  for (const f of (plan.card_fees || [])) {
+    const dates = (f.occurrences && f.occurrences.length ? f.occurrences : [f.due])
+      .filter((dt) => inWindow(dt, false));
+    for (const dt of dates) events.push({date: dt, cat: "bill", title: esc(f.name || "Annual fee"),
+      sub: `Bill · Annual fee${f.statement_day ? ` · statement out ${ord(f.statement_day)}` : ""} · ${esc(inDays(dt))}`,
+      trail: `${f.amount != null ? amt(f.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${f.currency === "MYR" && f.amount_native != null ? `<span class="sub">${money(f.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}`});
+  }
+  for (const {date, h, p} of pays) {
+    if (!inWindow(date, false)) continue;
+    events.push({date, cat: "div", title: `${esc(h.name || h.ticker)} · ${esc(h.ticker)}`,
+      sub: `${esc((h.portfolios || []).join(", ") || "—")} · Dividend ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))} · ${esc(inDays(date))}`,
+      trail: `${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}`});
+  }
+  const payLabel = {"pay day": "Pay day", "next statement close": "Next statement close"}[plan.horizon_label];
+  if (payLabel && inWindow(plan.next_pay_day, false))
+    events.push({date: plan.next_pay_day, cat: "other", title: payLabel,
+      sub: `Other · ${esc(inDays(plan.next_pay_day))}`, trail: '<span class="muted small">—</span>'});
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  if (!events.length) {
+    calEl.innerHTML = `<div class="empty-state"><p>Nothing coming up in the next 12 months.</p></div>`;
+    return;
+  }
+  const item = (e) => `<div class="item">
+    <span class="cal cat-${e.cat}"><div class="m">${MONTHS[parseDate(e.date).getMonth()]}</div><div class="d">${parseDate(e.date).getDate()}</div></span>
+    <span class="body"><span class="title">${e.title}</span><span class="sub">${e.sub}</span></span>
+    <span class="trail">${e.trail}</span></div>`;
   const byMonth = {};
-  pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
-  const row = ({date, h, p}) => `<div class="item">
-    <span class="cal ${daysUntil(date) <= 14 ? "near" : ""}"><div class="m">${MONTHS[parseDate(date).getMonth()]}</div><div class="d">${parseDate(date).getDate()}</div></span>
-    <span class="body"><span class="title">${esc(h.name || h.ticker)} · ${esc(h.ticker)}</span>
-    <span class="sub">${esc((h.portfolios || []).join(", ") || "—")} · ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}</span></span>
-    <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
-  el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
-    `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span><span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}${list.some((x) => x.p.amount_sgd == null) ? ` <span class="tiny muted">+ incomplete</span>` : ""}</span></div>${list.map(row).join("")}`).join("")
-    + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>`;
+  events.forEach((e) => { (byMonth[e.date.slice(0, 7)] = byMonth[e.date.slice(0, 7)] || []).push(e); });
+  calEl.innerHTML = `<div class="cal-legend"><span><i class="lg-bill"></i>Bill</span><span><i class="lg-div"></i>Dividend ex-date</span><span><i class="lg-other"></i>Other</span></div>`
+    + Object.entries(byMonth).map(([m, list]) =>
+      `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span></div>${list.map(item).join("")}`).join("")
+    + (pays.length ? `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>` : "");
 }
 
 async function viewDividends(view) {

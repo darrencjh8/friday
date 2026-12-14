@@ -456,6 +456,15 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .cal .d { font: 400 17px var(--mono); padding: 4px 0 5px; }
 .cal.soon .m { background: var(--crit); }
 .cal.near .m { background: var(--accent); }
+.cal.cat-bill .m { background: var(--crit); }
+.cal.cat-div .m { background: var(--good); }
+.cal.cat-other .m { background: var(--accent); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 14px 20px 0; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.cal-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.lg-bill { background: var(--crit); }
+.lg-div { background: var(--good); }
+.lg-other { background: var(--accent); }
+.kv dt.bd-detail { color: var(--ink-3); font-size: 12px; font-weight: 500; }
 .page-enter { animation: enter .22s cubic-bezier(.2,.8,.2,1); }
 @keyframes enter { from { transform: translateY(6px); } }
 .hide-amounts .money, .hide-amounts .amount, .hide-amounts .hero-value, .hide-amounts .stat .value, .hide-amounts .tip b { filter: blur(8px); }
