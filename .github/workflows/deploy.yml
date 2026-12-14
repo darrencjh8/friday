@@ -5,6 +5,7 @@ on:
         branches: [main]
         paths-ignore:
             - ".gitmodules"
+            - "showcase/**"
 
     workflow_dispatch:
         inputs:

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FridayOS — Meet Friday</title>
+<meta name="description" content="FridayOS is your own personal assistant at home: chat, voice, money, home control and building new features in minutes — private, self-hosted, no tech skills needed.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23C29B72'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <a class="nav-brand" href="#top" aria-label="FridayOS home"><span class="dot" aria-hidden="true"></span>FridayOS</a>
+  <nav class="nav-links" aria-label="Sections">
+    <a href="#hermes">Chat</a>
+    <a href="#spotlight">Voice</a>
+    <a href="#money">Money</a>
+    <a href="#coding">Building</a>
+    <a href="design.html">How it&rsquo;s designed</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <!-- ═══ Hero ═══ -->
+  <section class="hero">
+    <div class="blob blob-a" data-plx="0.14" aria-hidden="true"></div>
+    <div class="blob blob-b" data-plx="-0.10" aria-hidden="true"></div>
+    <div class="blob blob-c" data-plx="0.07" aria-hidden="true"></div>
+
+    <img class="hero-mascot" src="assets/friday-anime.webp" alt="Anime illustration of Friday" data-reveal>
+    <h1 class="h-display" data-reveal>Meet Friday.</h1>
+    <p class="lede" data-reveal>One assistant for chat, voice, money, home — and building new things in minutes. No tech skills needed.</p>
+
+    <div class="hero-stage" data-reveal>
+      <div class="hero-phone" data-plx="0.05">
+        <div class="phone phone-hero">
+          <div class="screen static"><img class="shot" src="assets/dots-chat.webp" alt="Real Friday chat screen on Android, with invented demo messages"></div>
+        </div>
+      </div>
+      <div class="chip chip-tl" data-plx="-0.16" aria-hidden="true"><span class="chip-dot good"></span>Overnight tidy-up done</div>
+      <div class="chip chip-tr" data-plx="0.12" aria-hidden="true"><span class="chip-dot accent"></span>Needs your approval</div>
+      <div class="chip chip-bl" data-plx="0.18" aria-hidden="true"><span class="chip-dot warn"></span>2 bills due Friday</div>
+      <div class="chip chip-br" data-plx="-0.08" aria-hidden="true"><span class="chip-dot good"></span>Money updated</div>
+    </div>
+    <p class="caption">Real Friday chat screen. Every message invented.</p>
+
+    <div class="pills" data-reveal aria-label="FridayOS in three words">
+      <span class="pill">Private &amp; self-hosted</span>
+      <span class="pill">No tech skills needed</span>
+      <span class="pill">New features in minutes</span>
+    </div>
+  </section>
+
+  <!-- ═══ Chat ═══ -->
+  <section class="sec" id="hermes">
+    <p class="eyebrow" data-reveal>Chat</p>
+    <h2 class="h2" data-reveal>Just talk.</h2>
+    <p class="lede" data-reveal>A friendly chat on your Android phone. Friday remembers what matters.</p>
+
+    <div class="story">
+      <div class="story-visual">
+        <div class="phone" data-plx="0.04">
+          <div class="screen on"><img class="shot" src="assets/dots-chat.webp" alt=""></div>
+          <div class="screen"><img class="shot" src="assets/dots-working.webp" alt=""></div>
+          <div class="screen"><img class="shot" src="assets/dots-approval.webp" alt=""></div>
+          <div class="screen"><img class="shot" src="assets/dots-takeover.webp" alt=""></div>
+        </div>
+      </div>
+      <div class="story-steps">
+        <article class="step" data-shot="0">
+          <div class="step-shot screen static-lite"><img class="shot" src="assets/dots-chat.webp" alt=""></div>
+          <h3>Ask in plain words</h3>
+          <p>No commands to learn. Type — or send a voice note.</p>
+        </article>
+        <article class="step" data-shot="1">
+          <div class="step-shot screen static-lite"><img class="shot" src="assets/dots-working.webp" alt=""></div>
+          <h3>Watch her work</h3>
+          <p>Each step appears as a small note. Tap to see the full story.</p>
+        </article>
+        <article class="step" data-shot="2">
+          <div class="step-shot screen static-lite"><img class="shot" src="assets/dots-approval.webp" alt=""></div>
+          <h3>You approve big steps</h3>
+          <p>Anything sensitive waits for your tap.</p>
+        </article>
+        <article class="step" data-shot="3">
+          <div class="step-shot screen static-lite"><img class="shot" src="assets/dots-takeover.webp" alt=""></div>
+          <h3>Stuck? She hands you the controls</h3>
+          <p>Sign-ins and codes pause Friday. You take over, then hand back.</p>
+        </article>
+      </div>
+    </div>
+    <a class="dig" href="design.html#overview" data-reveal>See how chat works &rarr;</a>
+  </section>
+
+  <!-- ═══ Voice ═══ -->
+  <section class="sec sec-dark" id="spotlight">
+    <p class="eyebrow" data-reveal>Voice</p>
+    <h2 class="h2" data-reveal>Say it out loud.</h2>
+    <p class="lede" data-reveal>&ldquo;Hey Friday&rdquo; — ask a question, turn on the lights, hear the answer. Your voice is understood on your own computer.</p>
+
+    <div class="spotlight-wrap" data-reveal>
+      <div class="spotlight" data-plx="0.03">
+        <img class="spot-shot-img" src="assets/spotlight-lights.png" alt="Real Spotlight with the anime Friday portrait: chatting with Friday and a note saying Turning on Living room light">
+      </div>
+      <p class="caption">Real Spotlight — chatting, and turning the living-room light on. Same anime Friday. Demo words only.</p>
+    </div>
+    <a class="dig" href="design.html#overview" data-reveal>More about voice &rarr;</a>
+  </section>
+
+  <!-- ═══ Money ═══ -->
+  <section class="sec" id="money">
+    <p class="eyebrow" data-reveal>Money</p>
+    <h2 class="h2" data-reveal>See your money clearly.</h2>
+    <p class="lede" data-reveal>One calm page: what you own, what&rsquo;s due, what&rsquo;s coming.</p>
+
+    <div class="money-stage">
+      <figure class="browser" data-reveal data-plx="0.03">
+        <figcaption class="browser-bar" aria-hidden="true"><span></span><span></span><span></span><em>networth — demo data</em></figcaption>
+        <img src="assets/networth-desk.png" alt="Real Networth money page on a computer screen, with invented demo numbers">
+      </figure>
+      <div class="phone phone-small" data-reveal data-plx="-0.06">
+        <div class="screen static-lite nw-phone"><img class="shot" src="assets/networth-phone.png" alt="Real Networth page on a phone, with demo numbers"></div>
+      </div>
+    </div>
+    <p class="caption">Real Networth pages — computer and phone. Invented amounts only.</p>
+    <a class="dig" href="design.html#overview" data-reveal>How the money page works &rarr;</a>
+  </section>
+
+  <!-- ═══ Building ═══ -->
+  <section class="sec sec-dark" id="coding">
+    <p class="eyebrow" data-reveal>Building</p>
+    <h2 class="h2" data-reveal>Ask. Watch it appear.</h2>
+    <p class="lede" data-reveal>Describe a feature in plain words. Friday plans it, asks anything unclear, builds it in minutes — live only with your approval.</p>
+
+    <div class="flowboard" data-reveal>
+      <div class="pc-head fb-head"><span class="dot small"></span><span>Tasks + Flow · live example</span><span class="fb-sub">fixed steps · nothing skipped</span><span class="pc-live">live</span></div>
+      <div class="fb-scroll">
+        <div class="fb-paseo">
+          <aside class="fb-tasks">
+            <h4>Tasks</h4>
+            <div class="fb-task on"><span class="fb-task-dot run"></span><span><strong>Add a bill reminder</strong><i>Flow · running</i></span><em>now</em></div>
+            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Weekly money tidy-up</strong><i>Flow · done</i></span><em>2h</em></div>
+            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Morning summary</strong><i>Finished</i></span><em>8:00</em></div>
+            <div class="fb-task"><span class="fb-task-dot wait"></span><span><strong>Photo backups check</strong><i>Needs you</i></span><em>●</em></div>
+            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Trip plan — city break</strong><i>Done</i></span><em>Mon</em></div>
+            <p class="fb-tasks-note">Every job Friday runs, in one list.</p>
+          </aside>
+          <section class="fb-flow">
+            <div class="fb-flow-head"><h4>Flow — Add a bill reminder</h4><span class="fb-state run">▶ running</span></div>
+            <ol class="fb-steps">
+              <li class="done"><span class="fb-ic">✓</span><span><strong>Checks first</strong><i>Plan written down.</i></span><em>done</em></li>
+              <li class="done"><span class="fb-ic">✓</span><span><strong>Open questions asked</strong><i>All together, before any work.</i></span><em>done</em></li>
+              <li class="done"><span class="fb-ic">✓</span><span><strong>Plan reviewed</strong><i>A second pair of eyes checks it.</i></span><em>done</em></li>
+              <li class="done"><span class="fb-ic">✓</span><span><strong>You approve the plan</strong><i>Locked until you say so again.</i></span><em>done</em></li>
+              <li class="gate"><span class="fb-ic warn">●</span><span><strong>Approve going live</strong><i>Your go-ahead, every big step.</i><span class="fb-choices"><i>Go live</i><i>Stop here</i></span></span><em>needs you</em></li>
+              <li class="current"><span class="fb-ic run">▶</span><span><strong>Build it</strong><i>Every change saved step by step.</i></span><em>running</em></li>
+              <li class="queued"><span class="fb-ic">4</span><span><strong>Re-check everything</strong><i>Problems loop back to a fix.</i></span><em>queued</em></li>
+              <li class="queued"><span class="fb-ic">5</span><span><strong>You accept — or roll back</strong></span><em>queued</em></li>
+            </ol>
+          </section>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Illustration modelled on the real Tasks + Flow screens. Every name invented.</p>
+    <a class="dig" href="design.html#building" data-reveal>How building works &rarr;</a>
+  </section>
+
+  <!-- ═══ Memory ═══ -->
+  <section class="sec" id="memory">
+    <p class="eyebrow" data-reveal>Memory</p>
+    <h2 class="h2" data-reveal>It remembers,<br><span class="grad">so you don&rsquo;t have to.</span></h2>
+    <p class="lede" data-reveal>Three layers, like a person — essentials always with her, notebooks she looks up, the full archive underneath.</p>
+
+    <div class="mem-card" data-reveal>
+      <img src="assets/friday-anime.webp" alt="Anime Friday portrait">
+      <div class="mem-chips">
+        <span><strong>Always with her</strong> — the essentials</span>
+        <span><strong>Her notebooks</strong> — looked up when needed</span>
+        <span><strong>Deep archive</strong> — older conversations</span>
+      </div>
+    </div>
+    <p class="caption">Illustration. No real memory content is shown.</p>
+    <a class="dig" href="design.html#memory" data-reveal>How memory works &rarr;</a>
+  </section>
+
+  <!-- ═══ Upkeep & privacy ═══ -->
+  <section class="sec" id="upkeep">
+    <p class="eyebrow" data-reveal>Upkeep &amp; privacy</p>
+    <h2 class="h2" data-reveal>Quietly keeps<br><span class="grad">itself running.</span></h2>
+    <p class="lede" data-reveal>Automatic check-ups day and night. Everything lives on your own computer — unplug it, and Friday rests. Nobody else can look over her shoulder.</p>
+
+    <div class="pipeline" data-reveal aria-hidden="true">
+      <span class="pipe">Finds a problem</span><i>→</i>
+      <span class="pipe hot">Shows you</span><i>→</i>
+      <span class="pipe">Fixes it</span><i>→</i>
+      <span class="pipe hot">Live with your approval</span>
+    </div>
+    <a class="dig" href="design.html#privacy" data-reveal>Upkeep &amp; privacy, in detail &rarr;</a>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="foot-brand"><span class="dot" aria-hidden="true"></span>FridayOS</div>
+  <nav aria-label="Footer">
+    <a href="https://github.com/Drevero/Dots-hermes" target="_blank" rel="noopener">Dots upstream · Drevero</a>
+    <a href="https://github.com/NousResearch/hermes-agent" target="_blank" rel="noopener">Hermes Agent · Nous Research</a>
+    <a href="https://github.com/darrencjh8/friday" target="_blank" rel="noopener">Friday on GitHub</a>
+    <a href="design.html">How Friday is designed</a>
+    <a href="#top">Back to top ↑</a>
+  </nav>
+  <p class="foot-fine">App screens are real captures with invented demo data and the anime Friday portrait throughout; the checklist and memory diagrams are illustrations. Dots by Drevero, hardened privately; Hermes Agent by Nous Research.</p>
+</footer>
+
+</body>
+</html>
