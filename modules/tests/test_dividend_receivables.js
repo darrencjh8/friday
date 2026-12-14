@@ -272,7 +272,7 @@ test('dividend forecast bars reveal their amount on tap (mobile has no hover)', 
     document: {getElementById: () => el},
     esc: (x) => String(x), money: (x) => String(x), mhtml: (x) => String(x),
     fmtDate: (x) => x || '', dividendTaxNote: () => '',
-    MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    MONTHS: Array(12).fill('Jan'),
     $$: (s, root) => [...root.querySelectorAll(s)],
   };
   await vm.runInNewContext(fnSrc + '\nfillDividendCard()', context);
