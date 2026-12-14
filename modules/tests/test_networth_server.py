@@ -3472,6 +3472,161 @@ class DividendTests(unittest.TestCase):
         self.assertAlmostEqual(held["next_amount_native"], 300.0)
         self.assertAlmostEqual(held["next_amount_sgd"], 96.0)
 
+    def test_forecast_carries_latest_rate_after_a_raise(self):
+        # A payer that raised its dividend mid-year repeats at the new
+        # rate in every cycle, not at last year's pre-raise amounts.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-01-15", "amount": 0.10},
+            {"date": "2026-04-15", "amount": 0.12},
+            {"date": "2026-07-15", "amount": 0.12},
+            {"date": "2026-10-15", "amount": 0.12}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        self.assertAlmostEqual(out["expected_12m_sgd"], 4 * 12.0)
+
+    def test_seasonal_payer_keeps_same_cycle_amounts(self):
+        # Alternating amounts (Feb/Aug pattern) repeat same-cycle.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-02-15", "amount": 0.08},
+            {"date": "2026-08-15", "amount": 0.09}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        by_date = {p["date"]: p["gross_native"] for p in held["payments"]}
+        self.assertAlmostEqual(by_date["2027-02-15"], 8.0)
+        self.assertAlmostEqual(by_date["2027-08-15"], 9.0)
+
+    def test_small_final_distribution_keeps_cycle_amounts(self):
+        # Quarterly payer whose latest payout is a small final
+        # distribution: earlier cycles keep their own (larger) amounts.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-03-15", "amount": 0.20},
+            {"date": "2026-09-15", "amount": 0.19},
+            {"date": "2026-12-01", "amount": 0.05}]}
+        # 2026-12-01 is today: trailing needs d < today, use Dec 2026-11-30
+        events["AAA.SI"][2] = {"date": "2026-11-30", "amount": 0.05}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        by_date = {p["date"]: p["gross_native"] for p in held["payments"]}
+        self.assertAlmostEqual(by_date["2027-03-15"], 20.0)
+        self.assertAlmostEqual(by_date["2027-09-15"], 19.0)
+        self.assertAlmostEqual(by_date["2027-11-30"], 5.0)
+
+    def test_special_latest_payout_does_not_repeat(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-01-15", "amount": 1.0},
+            {"date": "2026-04-15", "amount": 1.0},
+            {"date": "2026-07-15", "amount": 1.0},
+            {"date": "2026-10-15", "amount": 5.0}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual([p["date"] for p in held["payments"]],
+                         ["2027-01-15", "2027-04-15", "2027-07-15"])
+        self.assertAlmostEqual(out["expected_12m_sgd"], 300.0)
+
+    def test_announced_event_replaces_nearest_shifted_repeat(self):
+        # Announced 48 days before the shifted repeat of the same cycle:
+        # one payment for that cycle, not two.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA.SI": [
+            {"date": "2026-02-19", "amount": 1.0},
+            {"date": "2026-05-21", "amount": 1.0},
+            {"date": "2026-08-20", "amount": 1.0},
+            {"date": "2026-11-19", "amount": 1.0},
+            {"date": "2027-01-02", "amount": 1.1}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual([p["date"] for p in held["payments"]],
+                         ["2027-01-02", "2027-05-21", "2027-08-20",
+                          "2027-11-19"])
+        self.assertTrue(held["payments"][0]["announced"])
+
+    def test_missing_fx_rate_yields_none_not_zero(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
+        events = {"AAA": [{"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(
+            model, self._details(shares=1000, currency="USD"), events,
+            dt.date(2026, 12, 1))
+        self.assertIsNone(out["holdings"][0]["expected_12m_sgd"])
+        self.assertAlmostEqual(out["holdings"][0]["expected_12m_native"],
+                               70.0)
+        # The aggregate must not present a silent zero as the total.
+        self.assertIsNone(out["expected_12m_sgd"])
+        self.assertTrue(out["fx_incomplete"])
+        self.assertEqual(out["monthly"], [{"month": "2027-10",
+                                            "amount_sgd": 0.0,
+                                            "partial": True}])
+
+    def test_excluded_portfolio_shares_do_not_count(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"SGD": 1},
+                 "rows": [{"key": "pp-portfolio:X", "counted": False}]}
+        events = {"AAA.SI": [{"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(model, self._details(), events,
+                                    dt.date(2026, 12, 1))
+        self.assertFalse(out["available"])
+
+    def test_us_dividends_net_of_30pct_withholding(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"USD": 1.3}}
+        events = {"AAA": [
+            {"date": "2026-01-15", "amount": 0.10},
+            {"date": "2026-04-15", "amount": 0.10},
+            {"date": "2026-07-15", "amount": 0.10},
+            {"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(
+            model, self._details(shares=1000, currency="USD"), events,
+            dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        first = held["payments"][0]
+        # Gross 1000 x 0.10 = 100 USD; 30% US withholding leaves 70.
+        self.assertAlmostEqual(first["gross_native"], 100.0)
+        self.assertAlmostEqual(first["tax_native"], 30.0)
+        self.assertAlmostEqual(first["amount_native"], 70.0)
+        self.assertEqual(first["withholding_pct"], 30)
+        self.assertAlmostEqual(first["amount_sgd"], 91.0)
+        self.assertAlmostEqual(out["expected_12m_sgd"], 4 * 91.0)
+
+    def test_suffixed_usd_ticker_not_withheld_and_portfolios_attached(self):
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"USD": 1.3}}
+        events = {"AAA.L": [{"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(
+            model, self._details(shares=1000, ticker="AAA.L",
+                                 currency="USD"),
+            events, dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual(held["payments"][0]["withholding_pct"], 0)
+        self.assertAlmostEqual(held["payments"][0]["amount_native"], 100.0)
+        self.assertEqual(held["portfolios"], ["X"])
+
+    def test_us_share_class_ticker_is_withheld(self):
+        # BRK.B: the one-letter suffix is a US share class, not a
+        # foreign listing suffix, so 30% withholding still applies.
+        m = load_module()
+        model = {"as_of": "2026-12-01", "fx": {"USD": 1.3}}
+        events = {"BRK.B": [{"date": "2026-10-15", "amount": 0.10}]}
+        out = m.dividend_projection(
+            model, self._details(shares=1000, ticker="BRK.B",
+                                 currency="USD"),
+            events, dt.date(2026, 12, 1))
+        held = out["holdings"][0]
+        self.assertEqual(held["payments"][0]["withholding_pct"], 30)
+        self.assertAlmostEqual(held["payments"][0]["amount_native"], 70.0)
+
     def test_unavailable_when_no_events(self):
         m = load_module()
         model = {"as_of": "2026-12-01", "fx": {"SGD": 1}}
