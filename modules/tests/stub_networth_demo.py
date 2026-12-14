@@ -264,6 +264,8 @@ def pp_status():
                        {"name": "Bursa Broker", "last_transaction_date": p(200)}],
         "accounts": [{"name": n, "currency": c, "balance": b,
                       "last_transaction_date": p(20)} for n, c, b in accts],
+        "dividends_ytd_year": TODAY.year,
+        "dividends_ytd": {"SGD": 1717.20, "USD": 121.55, "MYR": 990.0},
     }
 
 

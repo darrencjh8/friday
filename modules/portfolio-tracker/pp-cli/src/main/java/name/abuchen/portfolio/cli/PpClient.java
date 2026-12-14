@@ -988,6 +988,13 @@ public class PpClient {
         result.put("securities_with_holdings", holdings.size());
         result.put("total_securities", client.getSecurities().size());
 
+        // Cash dividends actually credited this calendar year, per
+        // currency (net amounts as recorded; partner repayments of a
+        // shared bill are not dividends and stay out).
+        int year = LocalDate.now().getYear();
+        result.put("dividends_ytd_year", year);
+        result.put("dividends_ytd", dividendsReceived(client, year));
+
         // Last activity per portfolio/account, for data-freshness views.
         List<Map<String, Object>> portfolios = new ArrayList<>();
         for (Portfolio portfolio : client.getPortfolios()) {
@@ -1172,6 +1179,20 @@ public class PpClient {
             history.add(point);
         }
         return history;
+    }
+
+    /** Dividend cash credited in {@code year}, summed per currency. */
+    static Map<String, Double> dividendsReceived(Client client, int year) {
+        Map<String, Double> sums = new LinkedHashMap<>();
+        for (Account account : client.getAccounts()) {
+            for (AccountTransaction t : account.getTransactions()) {
+                if (t.getType() != AccountTransaction.Type.DIVIDENDS) continue;
+                if (t.getDateTime().toLocalDate().getYear() != year) continue;
+                double amount = t.getMonetaryAmount().getAmount() / Values.Amount.divider();
+                sums.merge(t.getCurrencyCode(), amount, Double::sum);
+            }
+        }
+        return sums;
     }
 
     /** ISO date of the newest transaction not after today, or null when there is none. */

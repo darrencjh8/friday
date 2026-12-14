@@ -2385,4 +2385,52 @@ public class PpClientTest {
         assertEquals(5.0, (Double) q2.get("shares_held_display"), 0.001);
     }
 
+    @Test
+    public void testDividendsReceivedSumsYearToDateByCurrency() {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Account account = new Account();
+        account.setCurrencyCode("SGD");
+        client.addAccount(account);
+
+        AccountTransaction div1 = new AccountTransaction();
+        div1.setType(AccountTransaction.Type.DIVIDENDS);
+        div1.setDateTime(LocalDateTime.of(2026, 3, 1, 0, 0));
+        div1.setCurrencyCode("SGD");
+        div1.setAmount(10000L);
+        account.addTransaction(div1);
+
+        // Accounts are single-currency in PP: the USD dividend needs
+        // its own account.
+        Account usdAccount = new Account();
+        usdAccount.setCurrencyCode("USD");
+        client.addAccount(usdAccount);
+        AccountTransaction div2 = new AccountTransaction();
+        div2.setType(AccountTransaction.Type.DIVIDENDS);
+        div2.setDateTime(LocalDateTime.of(2026, 6, 1, 0, 0));
+        div2.setCurrencyCode("USD");
+        div2.setAmount(25050L);
+        usdAccount.addTransaction(div2);
+
+        // Last year and non-dividend credits stay out.
+        AccountTransaction old = new AccountTransaction();
+        old.setType(AccountTransaction.Type.DIVIDENDS);
+        old.setDateTime(LocalDateTime.of(2025, 12, 31, 0, 0));
+        old.setCurrencyCode("SGD");
+        old.setAmount(99900L);
+        account.addTransaction(old);
+
+        AccountTransaction dep = new AccountTransaction();
+        dep.setType(AccountTransaction.Type.DEPOSIT);
+        dep.setDateTime(LocalDateTime.of(2026, 5, 1, 0, 0));
+        dep.setCurrencyCode("SGD");
+        dep.setAmount(77700L);
+        account.addTransaction(dep);
+
+        Map<String, Double> sums = PpClient.dividendsReceived(client, 2026);
+        assertEquals(100.0, sums.get("SGD"), 0.001);
+        assertEquals(250.50, sums.get("USD"), 0.001);
+        assertEquals(2, sums.size());
+    }
+
 }
