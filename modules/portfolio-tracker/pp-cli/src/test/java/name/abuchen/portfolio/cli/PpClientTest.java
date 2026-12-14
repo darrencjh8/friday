@@ -2400,12 +2400,17 @@ public class PpClientTest {
         div1.setAmount(10000L);
         account.addTransaction(div1);
 
+        // Accounts are single-currency in PP: the USD dividend needs
+        // its own account.
+        Account usdAccount = new Account();
+        usdAccount.setCurrencyCode("USD");
+        client.addAccount(usdAccount);
         AccountTransaction div2 = new AccountTransaction();
         div2.setType(AccountTransaction.Type.DIVIDENDS);
         div2.setDateTime(LocalDateTime.of(2026, 6, 1, 0, 0));
         div2.setCurrencyCode("USD");
         div2.setAmount(25050L);
-        account.addTransaction(div2);
+        usdAccount.addTransaction(div2);
 
         // Last year and non-dividend credits stay out.
         AccountTransaction old = new AccountTransaction();
