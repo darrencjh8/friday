@@ -1327,6 +1327,7 @@ async function viewPlan(view) {
         <div class="hero-value md">${mhtml(plan.due_total)}</div>
         <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
         <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
+        <div id="divDueLine" class="small muted" style="margin-top:8px"></div>
         ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
       </section>
       <section class="card">
@@ -1345,58 +1346,13 @@ async function viewPlan(view) {
     <h3 class="section-title">Yearly and quarterly bills</h3>
     <section class="card flush">${Object.keys(byMonth).length ? Object.entries(byMonth).map(([m, list]) => `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span>${amt(list.filter((b) => !b.paid_by_cpf).reduce((a, b) => a + (b.amount || 0), 0), {dp: 2})}</div>${list.map(billItem).join("")}`).join("")
       : `<div class="empty-state"><p>No yearly bills found. They are read from the wiki's recurring payments page.</p></div>`}</section>
-    <div class="grid-2">
-      <div>
-        <h3 class="section-title">Retirement</h3>
-        <section class="card flush">
-          <div class="group-head"><span>Total</span>${amt(retireTotal)}</div>
-          ${retire.map(accountItem).join("") || `<p class="muted small" style="padding:0 18px">No retirement accounts.</p>`}
-        </section>
-      </div>
-      <div>
-        <h3 class="section-title">Where you could be</h3>
-        <section class="card" id="forecast"><div class="skeleton"></div></section>
-        <a class="btn" style="margin-top:12px;width:100%" href="${MOUNT}/insights" data-link>${icon("bulb")}See all insights</a>
-        ${aff.max_price ? `<section class="card"><div class="card-head"><h2>Home purchase budget</h2></div>
-          <div class="small muted">Using CPF OA, CPF IA and cash for a ${Math.round(aff.downpayment_pct * 100)}% down payment plus ${Math.round(aff.costs_pct * 100)}% stamp duty and fees.</div>
-          <dl class="kv" style="margin-top:12px"><dt>Highest price</dt><dd>${amt(aff.max_price)}</dd><dt>Down payment</dt><dd>${amt(aff.downpayment)}</dd><dt>Duty and fees</dt><dd>${amt(aff.costs)}</dd><dt>Loan needed</dt><dd>${amt(aff.loan)}</dd></dl></section>` : ""}
-      </div>
-    </div>`;
+    <h3 class="section-title">Retirement</h3>
+    <section class="card flush">
+      <div class="group-head"><span>Total</span>${amt(retireTotal)}</div>
+      ${retire.map(accountItem).join("") || `<p class="muted small" style="padding:0 18px">No retirement accounts.</p>`}
+    </section>
+    <p class="tiny muted" style="margin:12px 4px">Home affordability and the net worth forecast live on <a class="link" href="${MOUNT}/insights" data-link>Insights</a>.</p>`;
   fillDividendReceivables();
-  try {
-    renderForecast(await getJSON("/forecast"));
-  } catch (e) {
-    $("#forecast").innerHTML = `<p class="muted small">Forecast not available.</p>`;
-  }
-}
-
-/** Forecast card with the editable savings rate and expected return. */
-function renderForecast(f) {
-  const a = f.assumptions || {};
-  const contribNote = a.contribution_source === "config" ? "from your saved setting"
-    : a.contribution_source === "history" ? `based on your recent net-worth change over the last ${a.history_days || "–"} days`
-    : "not set yet — enter your savings rate below";
-  const returnNote = a.return_source === "config" ? "your setting" : "default";
-  const field = (id, label, attrs) => `<label class="small muted" style="display:block;margin-top:10px">${label}
-    <span class="search" style="margin-top:4px"><input id="${id}" ${attrs}></span></label>`;
-  $("#forecast").innerHTML = `<div class="card-head"><h2>Net worth forecast</h2></div>
-    <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
-    <p class="tiny muted" style="margin:10px 0 0">Assumes ${amt(a.annual_contribution)} added a year (${esc(contribNote)}) and ${((a.expected_return || 0) * 100).toFixed(1)}% growth a year (${esc(returnNote)}). A projection, not advice.</p>
-    ${field("fContrib", "Savings rate (S$/year)", `type="number" min="0" step="1" placeholder="e.g. 12000" ${a.contribution_source === "unset" ? "" : `value="${esc(a.annual_contribution)}"`}`)}
-    ${field("fReturn", "Expected return (%/year)", `type="number" step="0.1" value="${((a.expected_return || 0) * 100).toFixed(1)}"`)}
-    <div class="row" style="margin-top:12px;gap:10px"><button class="btn primary" id="fSave">Save</button><span id="fMsg" class="small muted" role="status"></span></div>`;
-  $("#fSave").onclick = async () => {
-    const msg = $("#fMsg");
-    const c = $("#fContrib").value.trim(), r = $("#fReturn").value.trim();
-    if (c === "" || r === "" || isNaN(+c) || isNaN(+r)) { msg.textContent = "Enter a savings rate and a return first."; return; }
-    msg.textContent = "Saving…";
-    try {
-      renderForecast(await postJSON("/forecast",
-        {annual_contribution: +c, expected_return: +r / 100}));
-    } catch (e) {
-      msg.textContent = e.message === "Failed to fetch" ? "Could not save — try again." : e.message;
-    }
-  };
 }
 
 /* ---------- Categories ---------- */
@@ -1673,10 +1629,28 @@ async function fillDividendCard(expanded) {
     <div class="hero-label">Expected in the next 12 months</div>
     <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
     ${d.fx_incomplete ? `<p class="small muted" style="margin:-4px 0 8px">Total incomplete — some currencies have no exchange rate. Native amounts per holding still shown.</p>` : ""}
+    ${(() => { const ab = annualBillsTotal((store.summary || {}).plan); return (!d.fx_incomplete && d.expected_12m_sgd != null && ab > 0) ? `<p class="tiny muted" style="margin:-2px 0 8px">Covers about ${Math.round(100 * d.expected_12m_sgd / ab)}% of a year's known bills.</p>` : ""; })()}
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
     <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
+}
+
+/* A year's bills from the plan, known amounts only: monthly bills
+   annualised plus annual/quarterly occurrences in the next 12 months. */
+function annualBillsTotal(plan) {
+  const bills = (plan && plan.bills) || [];
+  let total = 0;
+  for (const b of bills) {
+    if (b.amount == null || b.paid_by_cpf) continue;
+    if (b.kind === "monthly") total += b.amount * 12;
+    else if (b.kind === "annual") {
+      const occ = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
+        .filter((dt) => daysUntil(dt) >= 0 && daysUntil(dt) <= 366);
+      total += b.amount * occ.length;
+    }
+  }
+  return total;
 }
 
 async function fillDividendReceivables() {
@@ -1694,6 +1668,20 @@ async function fillDividendReceivables() {
     el.innerHTML = `<div class="empty-state"><p>No dividends expected in the next 12 months.</p></div>`;
     return;
   }
+  const plan = (store.summary && store.summary.plan) || {};
+  const dueBy = pays.filter((x) => plan.next_pay_day && x.date <= plan.next_pay_day);
+  const dueKnown = dueBy.reduce((a, x) => a + (x.p.amount_sgd || 0), 0);
+  const dueIncomplete = dueBy.some((x) => x.p.amount_sgd == null);
+  const annualBills = annualBillsTotal(plan);
+  const coverage = (!d.fx_incomplete && d.expected_12m_sgd != null && annualBills > 0)
+    ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
+  const dueLine = document.getElementById("divDueLine");
+  if (dueLine) dueLine.innerHTML = dueBy.length
+    ? `Dividends due by ${esc(fmtDate(plan.next_pay_day))}: <b>${esc(money(dueKnown, {dp: 2}))}</b>${dueIncomplete ? " + more (missing rate)" : ""}${plan.due_total > 0 ? ` — covers ${Math.round(100 * dueKnown / plan.due_total)}% of bills due` : ""}`
+    : "";
+  const summary = `<div style="padding:12px 20px 2px">
+    <div class="row between"><span class="small muted">Expected in the next 12 months</span><b>${d.fx_incomplete ? "incomplete" : esc(money(d.expected_12m_sgd, {dp: 2}))}</b></div>
+    ${coverage != null ? `<div class="small muted" style="margin-top:4px">Covers about ${coverage}% of a year's known bills (${esc(money(annualBills))}, incl. your rent share).</div>` : ""}</div>`;
   const byMonth = {};
   pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
   const row = ({date, h, p}) => `<div class="item">
@@ -1701,9 +1689,9 @@ async function fillDividendReceivables() {
     <span class="body"><span class="title">${esc(h.name || h.ticker)} · ${esc(h.ticker)}</span>
     <span class="sub">${esc((h.portfolios || []).join(", ") || "—")} · ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}</span></span>
     <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
-  el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
+  el.innerHTML = summary + Object.entries(byMonth).map(([m, list]) =>
     `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span><span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}${list.some((x) => x.p.amount_sgd == null) ? ` <span class="tiny muted">+ incomplete</span>` : ""}</span></div>${list.map(row).join("")}`).join("")
-    + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax.</p></details>`;
+    + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>`;
 }
 
 async function viewDividends(view) {
@@ -1726,14 +1714,23 @@ async function viewInvestments(view) {
   // Currency composition: neutral steps by share, the biggest share gets the accent.
   const steps = ["var(--accent)", "var(--ink-2)", "var(--ink-3)", "var(--rule-2)"];
   const stepColor = (i) => steps[Math.min(i, 3)];
+  const securities = ports.filter((r) => r.kind === "portfolio").reduce((a, r) => a + r.sgd, 0);
+  const ppCash = total - securities;
+  const divYtdNative = Object.entries(n.dividends_ytd || {})
+    .filter(([, v]) => v).map(([c, v]) => money(v, {cur: c, dp: 2})).join(" · ");
   view.innerHTML = `
     <section class="card"><div class="hero-label">Held in Portfolio Performance</div>
       <div class="hero-value">${mhtml(total)}</div>
-      <div class="composition">${curs.map(([c, v], i) => `<span style="width:${100 * v / total}%;background:${stepColor(i)}"></span>`).join("")}</div>
+      <div class="small muted">${mhtml(securities)} in holdings${ppCash > 0.5 ? ` · ${mhtml(ppCash)} cash in PP accounts (incl. CPF recorded there)` : ""}</div>
+      <div class="stats tiles" style="margin-top:14px">
+        <div class="stat"><div class="label">Return ${esc(n.dividends_ytd_year || "")} YTD</div><div class="value big" id="ytdRet">–</div><div class="tiny muted">time-weighted, excl. retirement</div></div>
+        <div class="stat"><div class="label">Dividends received YTD</div><div class="value big">${mhtml(n.dividends_ytd_sgd)}</div><div class="tiny muted">${esc(divYtdNative || (n.dividends_ytd_sgd == null ? "rate missing" : "none recorded"))}</div></div>
+      </div>
+      <div class="composition" style="margin-top:14px">${curs.map(([c, v], i) => `<span style="width:${100 * v / total}%;background:${stepColor(i)}"></span>`).join("")}</div>
       <div class="legend" style="margin-top:8px">${curs.map(([c, v], i) => `<span><i style="background:${stepColor(i)}"></i>${esc(c)} ${Math.round(100 * v / total)}%</span>`).join("")}</div>
     </section>
     <section class="card"><div class="card-head"><h2>Against the S&amp;P 500</h2>
-      <div class="segmented" id="bSeg"><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
+      <div class="segmented" id="bSeg"><button data-p="YTD">YTD</button><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
       <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>
     <section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>
@@ -1751,6 +1748,10 @@ async function viewInvestments(view) {
     } catch (e) { $("#bChart").innerHTML = `<div class="empty">Benchmark not available.</div>`; }
   };
   drawB("1Y");
+  getJSON("/benchmark?period=YTD").then((b) => {
+    const el = $("#ytdRet");
+    if (el && b.available) el.innerHTML = `<span class="${b.portfolio_return >= 0 ? "pos" : "neg"}">${b.portfolio_return >= 0 ? "+" : ""}${(b.portfolio_return * 100).toFixed(1)}%</span>`;
+  }).catch(() => {});
   fillDividendCard();
   $$("#bSeg button").forEach((x) => x.onclick = () => { $$("#bSeg button").forEach((y) => y.classList.toggle("on", y === x)); drawB(x.dataset.p); });
 }
@@ -1802,11 +1803,12 @@ async function viewSettings(view) {
       <div class="row between"><div><b>Hide amounts</b><div class="small muted">Blur figures when someone is looking</div></div>
       <div class="segmented" id="hdSeg"><button data-h="0" class="${hidden ? "" : "on"}">Show</button><button data-h="1" class="${hidden ? "on" : ""}">Hide</button></div></div>
       <div class="divider"></div>
-      <div class="row between"><div><b>Currency</b><div class="small muted">Amounts shown in this currency, at today's rates</div></div>
-      <div class="segmented" id="curSeg">${curChoices().map((c) => `<button data-c="${c}" class="${curNow().cur === c ? "on" : ""}">${c}</button>`).join("")}</div></div>
+      <div><b>Currency</b><div class="small muted">Amounts shown in this currency, at today's rates</div>
+      <div class="segmented cur-seg" id="curSeg">${curChoices().map((c) => `<button data-c="${c}" class="${curNow().cur === c ? "on" : ""}">${c}</button>`).join("")}</div></div>
       <div class="divider"></div>
-      <div class="row between"><div><b>Install as an app</b><div class="small muted">Add it to your home screen</div></div>
+      <div class="row between"><div><b>Install as an app</b><div class="small muted" id="installSub">Add it to your home screen</div></div>
       <button class="btn" id="installBtn">Install</button></div>
+      <p class="small muted install-help" id="installHelp" hidden>Open your browser's menu (⋮) and choose <b>Add page to Home screen</b> or <b>Install app</b>. In Samsung Internet: menu → <b>Add page to</b> → <b>Home screen</b>.</p>
       <div class="divider"></div>
       <div class="row between"><div><b>App version</b><div class="small muted" id="appVersion">…</div></div>
       <button class="btn" id="checkUpd">Check for updates</button></div>
@@ -1814,7 +1816,7 @@ async function viewSettings(view) {
       <div class="row between"><div><b>Editing key</b><div class="small muted">${editToken() ? "Saved on this device" : "Needed to change settings from the app"}</div></div>
       <button class="btn" id="tokenBtn">${editToken() ? "Forget" : "Add"}</button></div>
     </section>
-    <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Plan.</p>`;
+    <p class="tiny muted" style="margin:12px 4px">Accounts, statement days, bills to skip and forecast assumptions live in the settings file Friday keeps for this app. Ask Friday to change them; the savings rate and expected return can also be saved from the forecast card on Insights.</p>`;
   $$("#thSeg button").forEach((b) => b.onclick = () => { applyTheme(b.dataset.t); $$("#thSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#hdSeg button").forEach((b) => b.onclick = () => { hidden = b.dataset.h === "1"; pref.set("hide", hidden ? "1" : "0"); applyHidden(); $$("#hdSeg button").forEach((x) => x.classList.toggle("on", x === b)); });
   $$("#curSeg button").forEach((b) => b.onclick = () => setCur(b.dataset.c));
@@ -1825,9 +1827,28 @@ async function viewSettings(view) {
     else if (await askToken()) toast("Editing key saved");
     route();
   };
-  $("#installBtn").onclick = async () => {
-    if (window._bip) { window._bip.prompt(); window._bip = null; }
-    else toast("Use your browser's menu: Add to Home screen");
+  const standalone = matchMedia("(display-mode: standalone)").matches || !!window.navigator.standalone;
+  const installBtn = $("#installBtn");
+  if (standalone) {
+    installBtn.textContent = "Installed";
+    installBtn.disabled = true;
+    $("#installSub").textContent = "You're running the installed app";
+  }
+  installBtn.onclick = async () => {
+    if (window._bip) {
+      const bip = window._bip;
+      window._bip = null;
+      bip.prompt();
+      const choice = await bip.userChoice.catch(() => null);
+      if (choice && choice.outcome === "accepted") {
+        installBtn.textContent = "Installed";
+        installBtn.disabled = true;
+        $("#installSub").textContent = "You're running the installed app";
+        toast("App installed");
+      }
+    } else {
+      $("#installHelp").hidden = !$("#installHelp").hidden;
+    }
   };
 }
 
@@ -1904,7 +1925,19 @@ document.addEventListener("click", (e) => {
   go(url.pathname.slice(MOUNT.length) + url.search);
 });
 window.addEventListener("popstate", route);
-window.addEventListener("scroll", () => $("#topbar").classList.toggle("scrolled", window.scrollY > 4), {passive: true});
+/* The back circle appears once scrolling puts content under the
+   pinned toolbar. IntersectionObserver on a top sentinel is
+   viewport-proof (visual-viewport scrolling included); a plain
+   scroll listener is the fallback where IO is unavailable. */
+function setScrolled(on) { $("#topbar").classList.toggle("scrolled", on); }
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(([e]) => setScrolled(!e.isIntersecting))
+    .observe($("#topSentinel"));
+}
+else {
+  addEventListener("scroll", () => setScrolled(window.scrollY > 4 ||
+    ((window.visualViewport && visualViewport.offsetTop) || 0) > 4), {passive: true});
+}
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window._bip = e; });
 $("#moreBtn").onclick = () => $("#sheetWrap").hidden ? openSheet() : closeSheet();
 document.addEventListener("click", (e) => { if (e.target.closest("[data-close-sheet]")) closeSheet(); });

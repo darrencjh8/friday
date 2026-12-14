@@ -351,6 +351,24 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
     return rows, details, [e.isoformat() for e in ends]
 
 
+def _dividends_ytd_sgd(pp_status, rates):
+    """PP-status dividends_ytd ({currency: amount}) summed in SGD.
+
+    None when PP is unavailable or any currency has no rate, so the
+    UI never presents a partial sum as the received total.
+    """
+    divs = (pp_status or {}).get("dividends_ytd")
+    if divs is None:
+        return None
+    total = 0.0
+    for cc, amount in divs.items():
+        rate = 1.0 if cc == "SGD" else (rates or {}).get(cc)
+        if rate is None:
+            return None
+        total += (amount or 0.0) * rate
+    return round(total, 2)
+
+
 def pp_rows(status):
     """Rows for PP portfolios and non-zero deposit accounts, plus holdings."""
     portfolios = {}
@@ -666,8 +684,39 @@ def possible_duplicate_bills(bills, confirmed=()):
     return out
 
 
+def _rent_share(ledger, rates, today):
+    """Your share of the rent: median monthly net in the Rent category.
+
+    The full rent is paid from your account and partly repaid (shared
+    category), so the share is the last 3 complete months' net spend
+    (bills minus repayments) in Actual Budget, median. None when the
+    ledger has no usable months.
+    """
+    if not ledger:
+        return None
+    by_month = {}
+    for line in ledger:
+        if line.get("category") != "Rent" or line.get("kind") != "expense":
+            continue
+        rate = 1.0 if line.get("currency") in (None, "SGD") \
+            else (rates or {}).get(line.get("currency"))
+        if rate is None:
+            return None
+        month = line["date"][:7]
+        by_month[month] = by_month.get(month, 0.0) - line["amount"] * rate
+    this_month = today.strftime("%Y-%m")
+    nets = [by_month[m] for m in sorted(by_month)
+            if m < this_month and by_month[m] > 100]
+    if not nets:
+        return None
+    recent = sorted(nets[-3:])
+    median = recent[len(recent) // 2] if len(recent) % 2 else \
+        (recent[len(recent) // 2 - 1] + recent[len(recent) // 2]) / 2
+    return round(median, 2)
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None,
-                  confirmed_separate=()):
+                  confirmed_separate=(), ledger=None):
     """Bills due before the next pay day, and whether they are covered.
 
     Card bills come from card accounts + statement_day config; annual bills
@@ -708,6 +757,13 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
         amount = (round(b["amount_native"] * rate, 2)
                   if b["amount_native"] is not None and rate is not None
                   else None)
+        if amount is None and re.search(r"\brent\b", b["name"], re.I):
+            # The wiki lists rent without an amount (it varies); your
+            # share comes from Actual Budget instead.
+            share = _rent_share(ledger, rates, today)
+            if share is not None:
+                amount = share
+                b = {**b, "amount_native": share, "currency": "SGD"}
         bills.append({"name": b["name"], "amount": amount,
                       "amount_native": b["amount_native"],
                       "currency": b["currency"], "due": b["due"],
@@ -1891,7 +1947,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
             errors.append("Could not read bills from the wiki page.")
     confirmed = (parse_confirmed_separate(wiki_text) if wiki_text else ())
     plan = compute_bills(rows, config, today, wiki_bills, rates,
-                         confirmed_separate=confirmed)
+                         confirmed_separate=confirmed, ledger=ledger)
     classify_account_transfers(ledger, rows)
     details["__spending__"] = {"ledger": ledger, "budgets": budgets,
                                "rates": rates}
@@ -1910,6 +1966,10 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         "trend_actual": {"labels": month_labels, "values": trend},
         "trend_networth": networth_trend,
         "trend_investments": trend_investments,
+        "dividends_ytd": {cc: round(v, 2) for cc, v in
+                          ((pp_status or {}).get("dividends_ytd") or {}).items()},
+        "dividends_ytd_year": (pp_status or {}).get("dividends_ytd_year") or today.year,
+        "dividends_ytd_sgd": _dividends_ytd_sgd(pp_status, rates),
         "groups_all": GROUPS_ALL,
         "shared_categories": sorted(config.get("shared_categories") or []),
         "loan_instalments": config.get("loan_instalments") or {},
@@ -3337,7 +3397,9 @@ def benchmark_projection(period, model, spx=None):
     except ValueError:
         as_of = today_local()
     days = {"1M": 30, "6M": 180, "1Y": 365, "2Y": 730}.get(period)
-    if days is not None:
+    if period == "YTD":
+        start = dt.date(as_of.year, 1, 1).isoformat()
+    elif days is not None:
         start = (as_of - dt.timedelta(days=days)).isoformat()
     else:
         period = "All"

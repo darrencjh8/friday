@@ -769,6 +769,41 @@ class ProjectionTests(unittest.TestCase):
         self.assertTrue(plan["covered"])
         self.assertEqual(plan["pay_from_name"], "Bank")
 
+    def test_rent_bill_takes_share_from_actual_ledger(self):
+        # Wiki lists rent without an amount; the share is the median
+        # monthly net in the (shared) Rent category of the AB ledger:
+        # full rent out, partner repayments back in.
+        def line(month, amount):
+            return {"date": month + "-20", "budget": "Darren SGD",
+                    "currency": "SGD", "category": "Rent",
+                    "kind": "expense", "amount": amount}
+        ledger = []
+        for month, repay in (("2026-01", 2141.37), ("2026-02", 1983.38),
+                             ("2026-03", 2050.71)):
+            ledger.append(line(month, -3006.0))
+            ledger.append(line(month, repay))
+        # Current month is ignored (incomplete).
+        ledger.append(line("2026-04", -3006.0))
+        wiki = [{"name": "Rent via Rently", "amount_native": None,
+                 "currency": "SGD", "due": "2026-04-20",
+                 "cadence": "monthly", "approx_date": False,
+                 "paid_by_cpf": False, "payer": "GIRO", "occurrences": None}]
+        plan = self.m.compute_bills([], {"pay_day": 25},
+                                    dt.date(2026, 4, 14), wiki,
+                                    rates={"SGD": 1.0}, ledger=ledger)
+        rent = next(b for b in plan["bills"] if "Rent" in b["name"])
+        # Nets: Jan 864.63, Feb 1022.62, Mar 955.29 -> median 955.29.
+        self.assertAlmostEqual(rent["amount"], 955.29)
+        self.assertEqual(rent["currency"], "SGD")
+
+    def test_dividends_ytd_sgd_conversion(self):
+        rates = {"USD": 1.3}
+        st = {"dividends_ytd": {"SGD": 100.0, "USD": 50.0}}
+        self.assertAlmostEqual(self.m._dividends_ytd_sgd(st, rates), 165.0)
+        st = {"dividends_ytd": {"EUR": 10.0}}
+        self.assertIsNone(self.m._dividends_ytd_sgd(st, rates))
+        self.assertIsNone(self.m._dividends_ytd_sgd(None, rates))
+
     def test_insight_notes_have_routes_and_no_recommendations(self):
         notes = self.m.insight_notes(self.model, self.details, [])
         self.assertTrue(notes)
@@ -801,6 +836,20 @@ class ProjectionTests(unittest.TestCase):
         self.assertAlmostEqual(b["spx_return"], 5200 / 5000 - 1, places=4)
         self.assertAlmostEqual(b["gap"],
                                b["portfolio_return"] - b["spx_return"],
+                               places=4)
+
+    def test_benchmark_ytd_starts_at_year_start(self):
+        model = dict(bench_model(), history=[{"date": "2025-12-15",
+                                              "total": 800.0,
+                                              "groups": {"Investments": 800.0}}]
+                     + bench_model()["history"])
+        spx = [{"date": "2025-12-15", "close": 4800.0}] + SPX
+        b = self.m.benchmark_projection("YTD", model, spx)
+        self.assertTrue(b["available"])
+        self.assertEqual(b["period"], "YTD")
+        self.assertEqual(b["coverage_start"], "2026-01-01")
+        # Base is the first 2026 point (900), not the Dec 2025 point.
+        self.assertAlmostEqual(b["portfolio_return"], 1000 / 900 - 1,
                                places=4)
 
     def test_benchmark_unavailable_reasons(self):
