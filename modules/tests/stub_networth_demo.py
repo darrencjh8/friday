@@ -294,21 +294,21 @@ WIKI = """# Recurring payments
 
 ## Bills
 
-| id | name | amount | currency | cadence | due | payer | handling | notes |
-|---|---|---|---|---|---|---|---|---|
-| fibre-isp | Fibre ISP | 94.35 | MYR | monthly | 2026-03-07 | Card | manual-pay | |
-| water-company | Water Company |  | SGD | monthly | 2026-03-01 | Bank | manual-pay | variable |
-| office-suite | Office suite | 540 | MYR | annual | 2026-11-06 | Card | auto-charge-watch | |
-| cloud-storage | Cloud storage | 239.90 | MYR | annual | 2026-05-23 | Card | auto-charge-watch | |
-| mobile-plan-parent | Mobile plan for parent | 110 | MYR | annual | 2026-12-01 | Card | manual-pay | |
-| gym | Gym | 90 | SGD | monthly | 2026-03-01 | Card | manual-pay | |
-| income-tax-1 | Income tax instalment | 462.12 | SGD | monthly | 2026-10-19 | GIRO | auto-charge-no-action | |
-| income-tax-2 | Income tax instalment | 462.12 | SGD | monthly | 2026-11-17 | GIRO | auto-charge-no-action | |
-| income-tax-3 | Income tax instalment | 462.12 | SGD | monthly | 2026-12-17 | GIRO | auto-charge-no-action | |
-| critical-illness-plan | Critical illness plan | 4712 | MYR | annual | 2026-09-29 | Card | auto-charge-watch | |
-| term-life-ii | Term life (II) | 764.73 | SGD | quarterly | 2026-10-31 | Card | auto-charge-watch | |
-| long-term-care-top-up | Long-term care top-up | 591.22 | SGD | annual | 2026-06-21 | CPF Medisave | auto-charge-record | record in CPF |
-| accident-cover | Accident cover | 224.11 | SGD | annual | 2026-04-01 | Card | auto-charge-watch | |
+| id | name | amount | currency | cadence | due | payer | handling | group | notes |
+|---|---|---|---|---|---|---|---|---|---|
+| fibre-isp | Fibre ISP | 94.35 | MYR | monthly | 2026-03-07 | Card | manual-pay | Phone & internet | |
+| water-company | Water Company |  | SGD | monthly | 2026-03-01 | Bank | manual-pay | Utilities | variable |
+| office-suite | Office suite | 540 | MYR | annual | 2026-11-06 | Card | auto-charge-watch | Subscriptions | Owner's own share RM90 |
+| cloud-storage | Cloud storage | 239.90 | MYR | annual | 2026-05-23 | Card | auto-charge-watch | Subscriptions | |
+| mobile-plan-parent | Mobile plan for parent | 110 | MYR | annual | 2026-12-01 | Card | manual-pay | Family support | |
+| gym | Gym | 90 | SGD | monthly | 2026-03-01 | Card | manual-pay | Subscriptions | |
+| income-tax-1 | Income tax instalment | 462.12 | SGD | monthly | 2026-10-19 | GIRO | auto-charge-no-action | Other | |
+| income-tax-2 | Income tax instalment | 462.12 | SGD | monthly | 2026-11-17 | GIRO | auto-charge-no-action | Other | |
+| income-tax-3 | Income tax instalment | 462.12 | SGD | monthly | 2026-12-17 | GIRO | auto-charge-no-action | Other | |
+| critical-illness-plan | Critical illness plan | 4712 | MYR | annual | 2026-09-29 | Card | auto-charge-watch | Insurance | |
+| term-life-ii | Term life (II) | 764.73 | SGD | quarterly | 2026-10-31 | Card | auto-charge-watch | Insurance | |
+| long-term-care-top-up | Long-term care top-up | 591.22 | SGD | annual | 2026-06-21 | CPF Medisave | auto-charge-record | Insurance | record in CPF |
+| accident-cover | Accident cover | 224.11 | SGD | annual | 2026-04-01 | Card | auto-charge-watch | Insurance | |
 """
 
 

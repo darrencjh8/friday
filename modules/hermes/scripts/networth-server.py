@@ -162,7 +162,7 @@ HTTP_TIMEOUT = 180
 TREND_MONTHS = 24
 RECENT_TXNS = 60
 HISTORY_MAX = 3660
-ACTIVITY_PAGE = 50
+ACTIVITY_PAGE = 20
 SPEND_MONTHS = 12          # months of budgets read for the Spending screen
 WIKI_BILLS = os.environ.get(
     "NETWORTH_WIKI_BILLS",
@@ -715,6 +715,60 @@ def _rent_share(ledger, rates, today):
     return round(median, 2)
 
 
+def _shared_repaid_share(ledger, rates, today, bill_name):
+    """Net cost of a `shared-repaid` bill: median monthly net, like rent.
+
+    Bill lines are matched by payee naming the bill (payee in the bill
+    name or vice versa); repayments (positive lines) in the same
+    categories net against them, attributed to the nearest bill month
+    (`attribute_shared`), so a repayment landing early next month still
+    nets against this month's bill. Months with a bill line, complete
+    months only; zeros count (fully repaid is a real net). None when no
+    usable month exists.
+    """
+    if not ledger or not bill_name:
+        return None
+    low_name = bill_name.lower()
+    bills = {}
+    for line in ledger:
+        if line.get("kind") != "expense":
+            continue
+        payee = (line.get("payee") or "").lower().strip()
+        if not payee or not (payee in low_name or low_name in payee):
+            continue
+        bills.setdefault(line["date"][:7], set()).add(
+            line.get("category") or "")
+    if not bills:
+        return None
+    cats_all = set().union(*bills.values())
+    moved = attribute_shared(ledger, cats_all) if cats_all else {}
+    nets = {}
+    for line in ledger:
+        if line.get("kind") != "expense":
+            continue
+        month = moved.get(id(line), line["date"][:7])
+        cats = bills.get(month)
+        if cats is None or (line.get("category") or "") not in cats:
+            continue
+        payee = (line.get("payee") or "").lower().strip()
+        is_bill = bool(payee) and (payee in low_name or low_name in payee)
+        if not is_bill and not (line.get("amount") or 0) > 0:
+            continue  # another bill in the category, not a repayment
+        rate = 1.0 if line.get("currency") in (None, "SGD") \
+            else (rates or {}).get(line.get("currency"))
+        if rate is None:
+            return None
+        nets[month] = nets.get(month, 0.0) - line["amount"] * rate
+    this_month = today.strftime("%Y-%m")
+    vals = [nets[m] for m in sorted(nets) if m < this_month and m in bills]
+    if not vals:
+        return None
+    recent = sorted(vals[-3:])
+    median = recent[len(recent) // 2] if len(recent) % 2 else \
+        (recent[len(recent) // 2 - 1] + recent[len(recent) // 2]) / 2
+    return round(median, 2)
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                   confirmed_separate=(), ledger=None):
     """Bills due before the next pay day, and whether they are covered.
@@ -764,6 +818,11 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
             if share is not None:
                 amount = share
                 b = {**b, "amount_native": share, "currency": "SGD"}
+        elif b.get("shared_repaid"):
+            # Billed gross, always repaid: net it from Actual like rent.
+            net = _shared_repaid_share(ledger, rates, today, b["name"])
+            if net is not None:
+                amount = net
         bills.append({"name": b["name"], "amount": amount,
                       "amount_native": b["amount_native"],
                       "currency": b["currency"], "due": b["due"],
@@ -771,7 +830,9 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                       else "monthly", "cadence": b["cadence"],
                       "approx_date": b["approx_date"],
                       "paid_by_cpf": b["paid_by_cpf"], "source": "wiki",
-                      "payer": b.get("payer"),
+                      "payer": b.get("payer"), "group": b.get("group") or "Other",
+                      "shared_repaid": bool(b.get("shared_repaid")),
+                      "own_share": bool(b.get("own_share")),
                       "occurrences": b.get("occurrences"), "key": None})
     for b in config.get("bills") or []:
         try:
@@ -1512,7 +1573,9 @@ _CURRENCY = {"sgd": "SGD", "myr": "MYR", "rm": "MYR"}
 _HANDLING = ("manual-pay", "auto-charge-no-action", "auto-charge-watch",
              "auto-charge-record", "not-mine")
 _BILL_COLUMNS = ("id", "name", "amount", "currency", "cadence", "due",
-                 "payer", "handling", "notes")
+                 "payer", "handling", "group", "notes")
+_OWN_SHARE_RE = re.compile(
+    r"own share\s+(?:rm|s\$|\$)?\s*([\d][\d,]*(?:\.\d+)?)", re.I)
 
 
 def _safe_date(y, m, d):
@@ -1666,6 +1729,13 @@ def parse_structured_bills(text, today, skip=()):
                           % (bid, cell("handling")))
             handling = "manual-pay"
         seen.add(bid)
+        notes = cell("notes")
+        own_share = False
+        gross = amount
+        share_match = _OWN_SHARE_RE.search(notes) if amount is not None else None
+        if share_match:
+            own_share = True
+            amount = float(share_match.group(1).replace(",", ""))
         bill = {
             "id": bid, "name": name, "cadence": cadence,
             "due": due.isoformat(), "approx_date": False,
@@ -1673,7 +1743,12 @@ def parse_structured_bills(text, today, skip=()):
             "paid_by_cpf": "medisave" in payer.lower()
             or "cpf" in payer.lower(),
             "section": section, "payer": payer, "handling": handling,
-            "notes": cell("notes")}
+            "group": cell("group").strip() or "Other",
+            "shared_repaid": "shared-repaid" in notes.lower(),
+            "own_share": own_share,
+            "notes": notes}
+        if own_share:
+            bill["amount_gross_native"] = gross
         if occurrences is not None:
             bill["occurrences"] = occurrences
         bills.append(bill)

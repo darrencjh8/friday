@@ -1182,7 +1182,7 @@ async function viewSpending(view) {
           <div class="stat"><div class="label">Income</div><div class="value">${mhtml(sp.income)}</div></div>
         </div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
-        <p class="tiny muted" style="margin:6px 0 0">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p>
+        <details class="explain"><summary>About these totals</summary><p class="tiny muted">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p></details>
       </section>
       ${sp.uncategorised.count ? `<button class="notice warn" id="uncat" style="width:100%;border:0;text-align:left;cursor:pointer">${icon("alert")}<div><b>${sp.uncategorised.count} transaction${sp.uncategorised.count > 1 ? "s" : ""} not categorised</b> (${amt(sp.uncategorised.total)}). They are not in the totals until they get a category in Actual.</div></button>` : ""}
       <div class="grid-2">
@@ -1190,6 +1190,33 @@ async function viewSpending(view) {
           ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 18px">No spending this month.</p>`}
           ${idle.length ? `<div class="group-head"><span>Budgeted, nothing spent yet</span>${amt(idle.reduce((a, c) => a + c.budgeted, 0))}</div>
             <div class="chips" style="padding:0 18px 14px;flex-wrap:wrap">${idle.map((c) => `<span class="pill">${esc(c.name)} · ${amt(c.budgeted)}</span>`).join("")}</div>` : ""}
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
+          <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
+            ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
+          ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
+          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
+        </section>
+      </div>
+        <section class="card">
+          <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
+          <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
+          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
+          ${(sp.excluded_categories || []).length ? `<div class="divider"></div>
+          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Not counted</h2><span class="small muted">money that funds spending booked elsewhere</span></div>
+          <div class="list">${sp.excluded_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
+            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
+          ${Object.keys(sp.merged || {}).length ? `<div class="divider"></div>
+          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Merged categories</h2></div>
+          ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
+            <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
+          <div class="divider"></div>
+          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
+          ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
+            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
         </section>
         <section class="card flush">
           <div class="card-head"><h2>Transactions</h2><span class="small muted">${sp.total_count}</span></div>
@@ -1217,36 +1244,7 @@ async function viewSpending(view) {
             <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.sgd, {dp: 2, sign: t.amount > 0})}</span>
             ${t.currency !== "SGD" ? `<span class="sub">${money(t.amount, {dp: 2, cur: t.currency})}</span>` : ""}</span></div>`).join("")).join("") || `<p class="muted small" style="padding:0 18px 12px">No transactions match.</p>`}
           ${sp.pages > 1 ? `<div class="pager"><button class="btn" id="pgPrev" ${sp.page <= 1 ? "disabled" : ""}>Newer</button><span class="small muted">Page ${sp.page} of ${sp.pages}</span><button class="btn" id="pgNext" ${sp.page >= sp.pages ? "disabled" : ""}>Older</button></div>` : ""}
-        </section>
-      </div>
-      <div class="grid-2">
-        <section class="card">
-          <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
-          <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
-            ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
-          ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
-          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
-        </section>
-        <section class="card">
-          <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
-          <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
-          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
-          ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
-            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
-          ${(sp.excluded_categories || []).length ? `<div class="divider"></div>
-          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Not counted</h2><span class="small muted">money that funds spending booked elsewhere</span></div>
-          <div class="list">${sp.excluded_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
-            <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
-          ${Object.keys(sp.merged || {}).length ? `<div class="divider"></div>
-          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Merged categories</h2></div>
-          ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
-            <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
-          <div class="divider"></div>
-          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
-          ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
-            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
-        </section>
-      </div>`;
+        </section>`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
       {label: "Variable spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
     const setCatKind = async (kind) => {
@@ -1333,7 +1331,6 @@ async function viewPlan(view) {
         <div class="hero-label">Bills in a year (known amounts)</div>
         <div class="hero-value md">${mhtml(annualBillsTotal(plan))}</div>
         <div class="small muted">about ${amt(annualBillsTotal(plan) / 12)} a month · incl. rent share</div>
-        ${annualBillsDetails(plan)}
       </section>
     </div>
     <section class="card" id="divVsBills"><div class="skeleton"></div></section>
@@ -1630,7 +1627,6 @@ async function fillDividendCard(expanded) {
     <div class="hero-label">Expected in the next 12 months</div>
     <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
     ${d.fx_incomplete ? `<p class="small muted" style="margin:-4px 0 8px">Total incomplete — some currencies have no exchange rate. Native amounts per holding still shown.</p>` : ""}
-    ${(() => { const ab = annualBillsTotal((store.summary || {}).plan); return (!d.fx_incomplete && d.expected_12m_sgd != null && ab > 0) ? `<div class="stats tiles" style="margin:2px 0 12px"><div class="stat"><div class="label">Bills covered</div><div class="value big">${Math.round(100 * d.expected_12m_sgd / ab)}%</div><div class="tiny muted">of a year's known bills</div></div><div class="stat"><div class="label">Bills a year</div><div class="value big">${mhtml(ab)}</div><div class="tiny muted">incl. rent share</div></div></div>` : ""; })()}
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
@@ -1644,16 +1640,22 @@ function annualBillsBreakdown(plan) {
   const rows = [];
   for (const b of (plan && plan.bills) || []) {
     if (b.amount == null || b.paid_by_cpf) continue;
+    const base = {name: b.name || "Bill", group: b.group || "Other",
+                  shared_repaid: !!b.shared_repaid, own_share: !!b.own_share};
     if (b.kind === "monthly") {
-      rows.push({name: b.name || "Bill", detail: `${amt(b.amount, {dp: 2})} × 12`,
+      rows.push({...base, detail: `${amt(b.amount, {dp: 2})} × 12`,
                  annual: b.amount * 12});
     } else if (b.kind === "annual") {
       const occ = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
         .filter((dt) => daysUntil(dt) >= 0 && daysUntil(dt) <= 366);
-      if (occ.length) rows.push({name: b.name || "Bill",
+      if (occ.length) rows.push({...base,
         detail: occ.length === 1 ? `${amt(b.amount, {dp: 2})} once` : `${amt(b.amount, {dp: 2})} × ${occ.length}`,
         annual: b.amount * occ.length});
     }
+  }
+  for (const r of rows) {
+    if (r.shared_repaid) r.detail += " · net after repayment";
+    else if (r.own_share) r.detail += " · own share";
   }
   return rows.sort((a, b) => b.annual - a.annual || a.name.localeCompare(b.name));
 }
@@ -1662,11 +1664,24 @@ function annualBillsTotal(plan) {
   return annualBillsBreakdown(plan).reduce((a, b) => a + b.annual, 0);
 }
 
-/* Folded-by-default makeup of the bills-a-year total. */
+/* Folded-by-default makeup of the bills-a-year total, one card per
+   bill group (from the wiki `group` column); group totals sum to the
+   headline total. Biggest group first, rows biggest first within it. */
 function annualBillsDetails(plan) {
   const rows = annualBillsBreakdown(plan);
   if (!rows.length) return "";
-  return `<details class="explain"><summary>What makes up ${mhtml(annualBillsTotal(plan))} a year?</summary><dl class="kv">${rows.map((r) => `<dt>${esc(r.name)} <span class="muted" style="white-space:nowrap">· ${r.detail}</span></dt><dd>${amt(r.annual, {dp: 2})}</dd>`).join("")}</dl><p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
+  const groups = new Map();
+  for (const r of rows) {
+    const g = groups.get(r.group) || {name: r.group, total: 0, rows: []};
+    g.total += r.annual;
+    g.rows.push(r);
+    groups.set(r.group, g);
+  }
+  const cards = [...groups.values()]
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
+    .map((g) => `<div class="bill-group"><div class="group-head" style="padding:12px 0 4px"><span>${esc(g.name)}</span><span class="money">${amt(g.total, {dp: 2})}</span></div><dl class="kv">${g.rows.map((r) => `<dt>${esc(r.name)} <span class="muted" style="white-space:nowrap">· ${r.detail}</span></dt><dd>${amt(r.annual, {dp: 2})}</dd>`).join("")}</dl></div>`)
+    .join("");
+  return `<details class="explain"><summary>What makes up ${mhtml(annualBillsTotal(plan))} a year?</summary>${cards}<p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
 }
 
 async function fillDividendReceivables() {

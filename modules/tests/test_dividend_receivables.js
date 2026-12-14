@@ -88,6 +88,41 @@ test('bills-a-year breakdown is folded, sorted, and excludes CPF bills', async (
   assert.match(html, /120/);
 });
 
+test('breakdown groups bills into cards with reconciling group totals', async () => {
+  const result = await render({available: true, expected_12m_sgd: 100,
+    holdings: [{ticker: 'TEST', currency: 'SGD', payments: [
+      {date: '2026-12-31', amount_native: 100, amount_sgd: 100},
+    ]}]}, {next_pay_day: '2027-01-01', bills: [
+      {kind: 'monthly', amount: 100, name: 'Parent plan', group: 'Family support'},
+      {kind: 'monthly', amount: 10, name: 'Parent fibre', group: 'Family support'},
+      {kind: 'monthly', amount: 50, name: 'Own insurance', group: 'Insurance'},
+    ]});
+  const html = result.divVsBills.innerHTML;
+  // Group cards: biggest group first, group total = its rows' annual sum.
+  assert.match(html, /Family support/);
+  assert.match(html, /Insurance/);
+  assert.ok(html.indexOf('Family support') < html.indexOf('Insurance'));
+  assert.match(html, /1320/); // 1200 + 120
+  assert.match(html, /600/);  // insurance group
+  assert.match(html, /1920/); // grand total
+});
+
+test('stat labels wrap instead of clipping, spending note folded, no duplicate bills tile', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.css'), 'utf8');
+  assert.doesNotMatch(css, /\.stat \.label \{[^}]*white-space: nowrap/);
+  assert.match(src, /<details class="explain"><summary>About these totals<\/summary>/);
+  assert.equal((src.match(/Bills covered/g) || []).length, 1);
+  assert.equal((src.match(/\$\{annualBillsDetails\(plan\)\}/g) || []).length, 1);
+});
+
+test('transactions sit below commitments and investments on Spending', () => {
+  const tx = src.indexOf('<h2>Transactions</h2>');
+  assert.ok(tx > src.indexOf('<h2>Commitments</h2>'), 'transactions below commitments');
+  assert.ok(tx > src.indexOf('<h2>Put into investments</h2>'), 'transactions below investments');
+  assert.match(src, /id="pgPrev"/);
+  assert.match(src, /id="pgNext"/);
+});
+
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
   const result = await render({available: true, fx_incomplete: false, expected_12m_sgd: 100,
     holdings: [{ticker: 'TEST', currency: 'SGD', payments: [{date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]});

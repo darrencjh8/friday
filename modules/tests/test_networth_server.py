@@ -796,6 +796,43 @@ class ProjectionTests(unittest.TestCase):
         self.assertAlmostEqual(rent["amount"], 955.29)
         self.assertEqual(rent["currency"], "SGD")
 
+    def test_shared_repaid_bill_takes_net_share_from_ledger(self):
+        # A `shared-repaid` wiki row is billed gross then repaid in full
+        # (like rent): the Plan amount is the median monthly net of the
+        # matched bill lines minus repayments near them, not the gross.
+        def line(month, amount, payee):
+            return {"date": month + "-16", "budget": "Darren SGD",
+                    "currency": "SGD", "category": "Utilities",
+                    "kind": "expense", "amount": amount, "payee": payee}
+        ledger = []
+        for month, repay in (("2026-01", 29.99), ("2026-02", 20.0)):
+            ledger.append(line(month, -29.99, "WhizComms"))
+            ledger.append(line(month, repay, "Flatmate"))
+        # March's repayment lands on 2 April: it still nets against the
+        # March bill (nearest-bill-month attribution, like rent).
+        ledger.append(line("2026-03", -29.99, "WhizComms"))
+        ledger.append(dict(line("2026-04", 29.99, "Flatmate"),
+                           date="2026-04-02"))
+        # Current month is ignored (incomplete); its bill (28th) is
+        # nearer the March bill than the 2 April repayment is to it,
+        # so the repayment still attributes to March.
+        ledger.append(dict(line("2026-04", -29.99, "WhizComms"),
+                           date="2026-04-28"))
+        wiki = [{"name": "WhizComms broadband", "amount_native": 29.99,
+                 "currency": "SGD", "due": "2026-04-16",
+                 "cadence": "monthly", "approx_date": False,
+                 "paid_by_cpf": False, "payer": "Card",
+                 "occurrences": None, "group": "Phone & internet",
+                 "shared_repaid": True}]
+        plan = self.m.compute_bills([], {"pay_day": 25},
+                                    dt.date(2026, 4, 14), wiki,
+                                    rates={"SGD": 1.0}, ledger=ledger)
+        bill = next(b for b in plan["bills"] if "WhizComms" in b["name"])
+        # Nets: Jan 0.00, Feb 9.99, Mar 0.00 -> median 0.00.
+        self.assertAlmostEqual(bill["amount"], 0.0)
+        self.assertEqual(bill["group"], "Phone & internet")
+        self.assertTrue(bill["shared_repaid"])
+
     def test_dividends_ytd_sgd_conversion(self):
         rates = {"USD": 1.3}
         st = {"dividends_ytd": {"SGD": 100.0, "USD": 50.0}}
@@ -1762,6 +1799,20 @@ class SpendingTests(unittest.TestCase):
         self.assertFalse(feb["month_running"])
         self.assertAlmostEqual(feb["spent"], 70.0)
 
+    def test_transactions_paginate_twenty_per_page(self):
+        tpl = next(l for l in self.ledger if l["category"] == "Food"
+                   and l["kind"] == "expense" and l["currency"] == "SGD")
+        extra = [dict(tpl, date=f"2026-03-{d:02d}", payee=f"Shop{d:02d}")
+                 for d in range(1, 26)]
+        ledger = self.ledger + extra
+        p1 = self.m.spending_projection(ledger, self.budgets, self.rates,
+                                        "2026-03", self.today, page=1)
+        p2 = self.m.spending_projection(ledger, self.budgets, self.rates,
+                                        "2026-03", self.today, page=2)
+        self.assertEqual(p1["total_count"], 30)
+        self.assertEqual((len(p1["transactions"]), p1["pages"]), (20, 2))
+        self.assertEqual(len(p2["transactions"]), 10)
+
     def test_filters_and_unknown_month(self):
         self.assertEqual(self.proj(category="Food")["total_count"], 2)
         self.assertEqual(self.proj(category="__uncategorised__")
@@ -1914,6 +1965,32 @@ class WikiBillTests(unittest.TestCase):
         names = {b["name"] for b in self.bills}
         self.assertNotIn("Fibre (home)", names)
         self.assertNotIn("Suite", names)
+
+    def test_group_shared_repaid_and_own_share_parse(self):
+        page = """## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | group | notes |
+|---|---|---|---|---|---|---|---|---|---|
+| fam-plan | Parent plan | 100 | SGD | monthly | 2026-03-01 | Card | manual-pay | Family support | |
+| fibre-shared | Fibre broadband | 30 | SGD | monthly | 2026-03-01 | Card | manual-pay | Phone & internet | shared-repaid; always repaid |
+| suite | Office suite | 540 | MYR | annual | 2026-11-06 | Card | auto-charge-watch | Subscriptions | Owner's own share RM90 |
+| plain | Plain bill | 10 | SGD | monthly | 2026-03-01 | Card | manual-pay |  | |
+"""
+        bills, errors = self.m.parse_structured_bills(
+            page, dt.date(2026, 3, 15))
+        self.assertEqual(errors, [])
+        by_id = {b["id"]: b for b in bills}
+        self.assertEqual(by_id["fam-plan"]["group"], "Family support")
+        self.assertFalse(by_id["fam-plan"]["shared_repaid"])
+        self.assertTrue(by_id["fibre-shared"]["shared_repaid"])
+        self.assertEqual(by_id["fibre-shared"]["group"], "Phone & internet")
+        # Own share replaces the gross amount for the owner's totals.
+        self.assertEqual(by_id["suite"]["amount_native"], 90.0)
+        self.assertEqual(by_id["suite"]["amount_gross_native"], 540.0)
+        self.assertTrue(by_id["suite"]["own_share"])
+        self.assertEqual(by_id["suite"]["group"], "Subscriptions")
+        self.assertEqual(by_id["plain"]["group"], "Other")
+        self.assertFalse(by_id["plain"]["own_share"])
 
     def test_bills_join_the_plan_in_sgd(self):
         plan = self.m.compute_bills([], {}, dt.date(2026, 3, 15),
