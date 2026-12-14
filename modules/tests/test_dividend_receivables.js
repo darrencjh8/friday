@@ -245,3 +245,48 @@ test('payday comparison describes ex-dates, not cash arrivals', async () => {
   assert.match(result.divVsBills.innerHTML, /ex-date/i);
   assert.doesNotMatch(result.divVsBills.innerHTML, /dividends arriving/i);
 });
+
+test('dividend forecast bars reveal their amount on tap (mobile has no hover)', async () => {
+  const fnSrc = src.slice(src.indexOf('function dividendTaxNote'), src.indexOf('function annualBillsBreakdown('));
+  const makeBar = () => {
+    const classes = new Set(['div-bar']);
+    return {dataset: {}, _on: {},
+      classList: {contains: (c) => classes.has(c), add: (c) => classes.add(c), remove: (c) => classes.delete(c)},
+      addEventListener(ev, fn) { this._on[ev] = fn; },
+      click() { this._on.click && this._on.click(); }};
+  };
+  const el = {_html: '', bars: null,
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; this.bars = null; },
+    querySelectorAll(sel) {
+      if (!this.bars) {
+        const n = (this._html.match(/class="div-bar[" ]/g) || []).length;
+        this.bars = Array.from({length: n}, makeBar);
+      }
+      return sel.includes('.on') ? this.bars.filter((b) => b.classList.contains('on')) : this.bars;
+    }};
+  const context = {
+    fetchDividends: async () => ({available: true, expected_12m_sgd: 300, as_of: '2026-12-01',
+      monthly: [{month: '2026-12', amount_sgd: 100}, {month: '2027-01', amount_sgd: 200}],
+      holdings: []}),
+    document: {getElementById: () => el},
+    esc: (x) => String(x), money: (x) => String(x), mhtml: (x) => String(x),
+    fmtDate: (x) => x || '', dividendTaxNote: () => '',
+    MONTHS: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    $$: (s, root) => [...root.querySelectorAll(s)],
+  };
+  await vm.runInNewContext(fnSrc + '\nfillDividendCard()', context);
+  assert.match(el.innerHTML, /<span class="amt">200<\/span>/, 'each bar carries its amount label');
+  assert.ok(el.bars && el.bars.length >= 12, 'bars wired after render');
+  el.bars[1].click();
+  assert.ok(el.bars[1].classList.contains('on'), 'tapped bar shows its amount');
+  assert.ok(!el.bars[0].classList.contains('on'), 'only one bar shows its amount');
+  el.bars[2].click();
+  assert.ok(el.bars[2].classList.contains('on') && !el.bars[1].classList.contains('on'),
+    'tapping another bar moves the amount');
+  el.bars[2].click();
+  assert.ok(!el.bars[2].classList.contains('on'), 'tapping the same bar again hides the amount');
+  const css = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.css'), 'utf8');
+  assert.match(css, /\.div-bar \.amt \{[^}]*display: none/, 'amount hidden until tapped');
+  assert.match(css, /\.div-bar\.on \.amt \{[^}]*display: block/, 'amount visible on tapped bar');
+});
