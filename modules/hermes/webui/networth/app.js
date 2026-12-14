@@ -1327,15 +1327,15 @@ async function viewPlan(view) {
         <div class="hero-value md">${mhtml(plan.due_total)}</div>
         <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
         <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
-        <div id="divDueLine" class="small muted" style="margin-top:8px"></div>
         ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
       </section>
       <section class="card">
-        <div class="hero-label">Yearly bills in the next 12 months</div>
-        <div class="hero-value md">${mhtml(yearTotal)}</div>
-        <div class="small muted">${yearAhead.length} bills · about ${amt(yearTotal / 12)} a month to set aside</div>
+        <div class="hero-label">Bills in a year (known amounts)</div>
+        <div class="hero-value md">${mhtml(annualBillsTotal(plan))}</div>
+        <div class="small muted">about ${amt(annualBillsTotal(plan) / 12)} a month · incl. rent share</div>
       </section>
     </div>
+    <section class="card" id="divVsBills"><div class="skeleton"></div></section>
     <h3 class="section-title">Dividend receivables</h3>
     <section class="card flush" id="divRecv"><div class="skeleton" style="margin:14px 20px"></div></section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
@@ -1629,7 +1629,7 @@ async function fillDividendCard(expanded) {
     <div class="hero-label">Expected in the next 12 months</div>
     <div class="hero-value md">${mhtml(d.expected_12m_sgd)}</div>
     ${d.fx_incomplete ? `<p class="small muted" style="margin:-4px 0 8px">Total incomplete — some currencies have no exchange rate. Native amounts per holding still shown.</p>` : ""}
-    ${(() => { const ab = annualBillsTotal((store.summary || {}).plan); return (!d.fx_incomplete && d.expected_12m_sgd != null && ab > 0) ? `<p class="tiny muted" style="margin:-2px 0 8px">Covers about ${Math.round(100 * d.expected_12m_sgd / ab)}% of a year's known bills.</p>` : ""; })()}
+    ${(() => { const ab = annualBillsTotal((store.summary || {}).plan); return (!d.fx_incomplete && d.expected_12m_sgd != null && ab > 0) ? `<div class="stats tiles" style="margin:2px 0 12px"><div class="stat"><div class="label">Bills covered</div><div class="value big">${Math.round(100 * d.expected_12m_sgd / ab)}%</div><div class="tiny muted">of a year's known bills</div></div><div class="stat"><div class="label">Bills a year</div><div class="value big">${mhtml(ab)}</div><div class="tiny muted">incl. rent share</div></div></div>` : ""; })()}
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
@@ -1675,13 +1675,14 @@ async function fillDividendReceivables() {
   const annualBills = annualBillsTotal(plan);
   const coverage = (!d.fx_incomplete && d.expected_12m_sgd != null && annualBills > 0)
     ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
-  const dueLine = document.getElementById("divDueLine");
-  if (dueLine) dueLine.innerHTML = dueBy.length
-    ? `Dividends due by ${esc(fmtDate(plan.next_pay_day))}: <b>${esc(money(dueKnown, {dp: 2}))}</b>${dueIncomplete ? " + more (missing rate)" : ""}${plan.due_total > 0 ? ` — covers ${Math.round(100 * dueKnown / plan.due_total)}% of bills due` : ""}`
-    : "";
-  const summary = `<div style="padding:12px 20px 2px">
-    <div class="row between"><span class="small muted">Expected in the next 12 months</span><b>${d.fx_incomplete ? "incomplete" : esc(money(d.expected_12m_sgd, {dp: 2}))}</b></div>
-    ${coverage != null ? `<div class="small muted" style="margin-top:4px">Covers about ${coverage}% of a year's known bills (${esc(money(annualBills))}, incl. your rent share).</div>` : ""}</div>`;
+  const vsCard = document.getElementById("divVsBills");
+  if (vsCard) vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
+    <div class="stats tiles">
+      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">after US tax</div></div>
+      <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">incl. rent share</div></div>
+      <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">Due by ${esc(fmtDate(plan.next_pay_day))}</div><div class="value big">${esc(money(dueKnown, {dp: 2}))}</div><div class="tiny muted">${dueIncomplete ? "plus missing-rate amounts" : "dividends arriving"}</div></div>
+    </div>`;
   const byMonth = {};
   pays.forEach((x) => { (byMonth[x.date.slice(0, 7)] = byMonth[x.date.slice(0, 7)] || []).push(x); });
   const row = ({date, h, p}) => `<div class="item">
@@ -1689,7 +1690,7 @@ async function fillDividendReceivables() {
     <span class="body"><span class="title">${esc(h.name || h.ticker)} · ${esc(h.ticker)}</span>
     <span class="sub">${esc((h.portfolios || []).join(", ") || "—")} · ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}</span></span>
     <span class="trail">${esc(money(p.amount_native, {cur: h.currency, dp: 2}))}${p.amount_sgd != null ? `<span class="sub">${esc(money(p.amount_sgd, {dp: 2}))}</span>` : ""}</span></div>`;
-  el.innerHTML = summary + Object.entries(byMonth).map(([m, list]) =>
+  el.innerHTML = Object.entries(byMonth).map(([m, list]) =>
     `<div class="group-head"><span>${esc(fmtMonth(m, true))}</span><span>${amt(list.reduce((a, x) => a + (x.p.amount_sgd || 0), 0), {dp: 2})}${list.some((x) => x.p.amount_sgd == null) ? ` <span class="tiny muted">+ incomplete</span>` : ""}</span></div>${list.map(row).join("")}`).join("")
     + `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend; the cash itself usually arrives a few weeks later. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>`;
 }
