@@ -303,7 +303,8 @@ services:
             retries: 3
         logging: *default-logging
 
-    # updates.fridayos.fyi through the server's Cloudflare tunnel: the spare phone's battery app
+    # updates.fridayos.fyi through the server's Cloudflare tunnel: the Dots app's signed APK and
+    # latest.json (/android/dots/, read by its silent self-update), the spare phone's battery app
     # (/android/battery/, behind an Access login) and Friday desktop's installer (/desktop/, an
     # Access service token the phone hands the PC). The release workflows copy the files into
     # /home/runner/data/updates on this host; Caddy only serves them.
