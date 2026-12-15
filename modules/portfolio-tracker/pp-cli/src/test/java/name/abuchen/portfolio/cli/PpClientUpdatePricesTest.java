@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
 import java.util.function.Function;
 
 import org.junit.Test;
@@ -270,5 +271,38 @@ public class PpClientUpdatePricesTest {
         assertEquals(Boolean.FALSE, result.get("changed"));
         assertEquals(1, result.get("skipped_securities"));
         assertTrue(sec.getPrices().isEmpty());
+    }
+
+    @Test
+    public void resolverErrorCollectedAndOtherSecurityStillUpdated() {
+        FakeFeed good = new FakeFeed("GOOD");
+        good.historical = List.of(
+                new LatestSecurityPrice(LocalDate.now().minusDays(1), 50_00000000L));
+        Security badSec = security("BAD", "BAD");
+        Security goodSec = security("OKK", "GOOD");
+        Client client = new Client();
+        client.setBaseCurrency("USD");
+        client.addSecurity(badSec);
+        client.addSecurity(goodSec);
+
+        Map<String, Object> result = update(client, id -> {
+            if ("BAD".equals(id)) {
+                throw new ServiceConfigurationError("provider broke");
+            }
+            return good;
+        });
+
+        assertEquals(Boolean.TRUE, result.get("changed"));
+        assertEquals(1, result.get("updated_securities"));
+        assertEquals(1, errorsOf(result).size());
+        assertTrue(errorsOf(result).get(0).contains("BAD"));
+        assertTrue(errorsOf(result).get(0).contains("provider broke"));
+        assertEquals(1, goodSec.getPrices().size());
+    }
+
+    @Test
+    public void realResolverLoadsYahooAndManualFeeds() {
+        assertNotNull(PpClient.quoteFeedProvider("YAHOO"));
+        assertNotNull(PpClient.quoteFeedProvider(QuoteFeed.MANUAL));
     }
 }
