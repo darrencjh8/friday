@@ -121,8 +121,8 @@ section { scroll-margin-top: 84px; }
 .chip-dot.good { background: var(--ink-good); }
 .chip-dot.warn { background: var(--ink-warn); }
 .chip-dot.accent { background: var(--accent); }
-.chip-tl { top: 7%; left: -14px; }
-.chip-tr { top: 13%; right: -10px; }
+.chip-tl { top: 5%; left: 0; }
+.chip-tr { top: 12%; right: 0; }
 .chip-bl { bottom: 20%; left: 1%; }
 .chip-br { bottom: 7%; right: 3%; }
 
@@ -143,20 +143,25 @@ section { scroll-margin-top: 84px; }
 .story { display: grid; grid-template-columns: minmax(300px, 440px) 1fr; gap: clamp(36px, 6vw, 90px); margin-top: 30px; align-items: start; }
 .story-visual { position: sticky; top: 108px; }
 .phone {
-  /* Android frame: squared corners, side buttons, centre punch-hole camera */
-  position: relative; width: min(330px, 82vw); margin-inline: auto;
-  background: #2b2119; border-radius: 38px; padding: 11px;
-  box-shadow: var(--shadow-lg), 3px 0 0 #2b2119;
-  border: 1px solid rgba(255,255,255,.10);
+  /* Android frame (Pixel-style): near-black body, thin bezel, hardware keys */
+  position: relative; width: min(330px, 84vw); margin-inline: auto;
+  background: #17181a; border-radius: 46px; padding: 9px;
+  box-shadow: var(--shadow-lg);
+  border: 1px solid rgba(23,24,26,.9);
 }
-/* No punch-hole camera: the real captures have no status-bar inset, so a
-   camera dot would sit over the centred header portrait. Squared corners
-   plus the side-button shadow read as Android. Aspect tuned so the
-   padded content box matches the 411x891 captures. */
+/* Power + volume keys on the right edge. No punch-hole camera: the real
+   captures have no status-bar inset, so a camera dot would sit over the
+   centred header portrait. Aspect tuned so the padded content box matches
+   the 411x891 captures. */
+.phone::before {
+  content: ""; position: absolute; right: -3px; top: 168px;
+  width: 3px; height: 54px; border-radius: 2px; background: #17181a;
+  box-shadow: 0 64px 0 #17181a;
+}
 .story .phone, .phone-hero, .phone-small { aspect-ratio: 810 / 1690; }
 .phone-tk { width: min(350px, 88vw); margin: 0; aspect-ratio: 810 / 1690; }
 .story .phone .screen {
-  position: absolute; inset: 11px;
+  position: absolute; inset: 9px;
   opacity: 0; transform: scale(1.04); pointer-events: none;
   transition: opacity .7s var(--ease), transform .7s var(--ease);
 }
@@ -166,13 +171,13 @@ section { scroll-margin-top: 84px; }
 .screen {
   display: flex; flex-direction: column; height: 100%;
   background: #fffaf3; color: var(--ink-primary);
-  border-radius: 29px; overflow: hidden;
+  border-radius: 37px; overflow: hidden;
   font-size: 14px; line-height: 1.45; text-align: left;
 }
 .screen.static, .screen.static-lite { position: relative; height: 100%; }
 .story .phone-hero .screen, .phone-hero .screen { height: 100%; }
 .screen .shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.spot-shot-img { width: 100%; height: auto; border-radius: 26px; box-shadow: var(--shadow-md); }
+.spot-shot-img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--ink-separator); box-shadow: var(--shadow-lg); }
 .abar {
   display: flex; justify-content: space-between; align-items: center;
   padding: 7px 20px 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
@@ -397,7 +402,7 @@ section { scroll-margin-top: 84px; }
 
 /* ── Spotlight mock ──────────────────────────────────────────────────── */
 .spotlight-wrap { margin-top: 52px; }
-.spotlight { max-width: 740px; margin-inline: auto; }
+.spotlight { max-width: 1000px; margin-inline: auto; }
 .spot-bar {
   display: flex; align-items: center; gap: 14px; color: var(--ink-primary);
   background: #fff; border: 1px solid var(--ink-separator); border-radius: 22px;
@@ -504,7 +509,7 @@ section { scroll-margin-top: 84px; }
 .browser-bar span:nth-child(2) { background: #febc2e; }
 .browser-bar span:nth-child(3) { background: #28c840; }
 .browser-bar em { font-style: normal; font-family: var(--mono); font-size: 12.5px; color: var(--ink-tertiary); margin-left: 10px; }
-.browser img { width: 100%; height: min(560px, 62vh); object-fit: cover; object-position: top; }
+.browser img { display: block; width: 100%; height: auto; }
 .phone-small { position: absolute; right: clamp(0px, 3vw, 36px); bottom: 0; width: min(215px, 38vw); margin: 0; }
 .phone-small img { aspect-ratio: 390 / 844; object-fit: cover; }
 
@@ -574,8 +579,7 @@ a.card:hover { transform: translateY(-5px); box-shadow: var(--shadow-md); }
   .fb-panel:first-child { border-right: none; border-bottom: 1px solid var(--ink-separator); }
   .money-stage { padding: 0 0 20px; }
   .phone-small { position: relative; right: auto; bottom: auto; margin: 22px auto 0; width: min(200px, 52vw); }
-  .chip-bl, .chip-br { display: none; }
-  .chip-tl { left: 8px; } .chip-tr { right: 8px; }
+  .chip { display: none; }
 }
 @media (max-width: 640px) {
   .nav-links { display: none; }
