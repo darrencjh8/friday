@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Friday is designed — FridayOS</title>
+<meta name="description" content="A high-level tour of FridayOS: how chat, memory, money, building, upkeep and privacy fit together on your own home computer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23C29B72'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="nav">
+  <a class="nav-brand" href="index.html" aria-label="FridayOS home"><span class="dot" aria-hidden="true"></span>FridayOS</a>
+  <nav class="nav-links" aria-label="Design sections">
+    <a href="#overview">Overview</a>
+    <a href="#memory">Memory</a>
+    <a href="#building">Building</a>
+    <a href="#maintenance">Upkeep</a>
+    <a href="#router">Router</a>
+    <a href="#projects">Projects</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <!-- ═══ Design hero ═══ -->
+  <section class="hero">
+    <div class="blob blob-a" data-plx="0.14" aria-hidden="true"></div>
+    <div class="blob blob-b" data-plx="-0.10" aria-hidden="true"></div>
+    <p class="eyebrow" data-reveal>FridayOS · design tour</p>
+    <h1 class="h-display" data-reveal>How Friday<br><span class="grad">is put together.</span></h1>
+    <p class="lede" data-reveal>The high-level design, in plain words with the technical names kept here where they belong. The main tour keeps the selling points; this page is for the curious.</p>
+    <div class="hero-ctas" data-reveal>
+      <a class="btn btn-primary" href="#overview">See the pieces</a>
+      <a class="btn btn-ghost" href="index.html">Back to the main tour</a>
+    </div>
+  </section>
+
+  <!-- ═══ Overview ═══ -->
+  <section class="sec" id="overview">
+    <p class="eyebrow" data-reveal>The big picture</p>
+    <h2 class="h2" data-reveal>One home computer.<br><span class="grad">Six pieces that help each other.</span></h2>
+    <p class="lede" data-reveal>FridayOS runs on the owner&rsquo;s own server at home. Chat apps reach the Hermes agent through a self-hosted relay; memory, money and building tools sit beside it; and a small router decides which AI model answers each job.</p>
+    <div class="grid">
+      <article class="card" data-reveal>
+        <span class="card-tag">Phone &amp; desk</span><h3>Chat apps</h3>
+        <p>Dots on Android and the Spotlight bar on the desktop are two doors into the same agent — same conversation history, same memory, same approvals.</p><span class="card-link dim">Android · Windows desktop</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">The brain</span><h3>Hermes Agent</h3>
+        <p>The agent itself, running on the home server. It plans, calls tools, and runs scheduled jobs — built on <a href="https://github.com/NousResearch/hermes-agent" target="_blank" rel="noopener">Hermes Agent by Nous Research</a>.</p><span class="card-link dim">home server</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Memory</span><h3>Three layers</h3>
+        <p>An always-loaded core, a searchable wiki, and deep episodic recall — all plain Markdown in a private git repo, backed up every six hours.</p><span class="card-link dim">private repo</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Money</span><h3>Networth</h3>
+        <p>Household finance over Actual Budget and Portfolio Performance: receipts categorised into the budget, investments folded into one net-worth picture.</p><span class="card-link dim">tailnet · not public</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Building</span><h3>Playbooks in Paseo</h3>
+        <p>Serious work runs as a written playbook — fixed steps watched live in Paseo&rsquo;s flow-view, with open questions and a human approval at the end.</p><span class="card-link dim">watched live</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Models</span><h3>Codex Router</h3>
+        <p>A local multi-account router (:4100) serving Codex, Claude, OpenCode and Hermes from one endpoint — one native surface per model, no cross-provider fallbacks.</p><span class="card-link dim">one local endpoint</span>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═══ Memory design ═══ -->
+  <section class="sec sec-dark" id="memory">
+    <p class="eyebrow" data-reveal>Memory design</p>
+    <h2 class="h2" data-reveal>Three layers.<br><span class="grad">Searched before answered.</span></h2>
+    <p class="lede" data-reveal>A small always-loaded core, a searchable wiki of topics, and deep episodic recall underneath. The whole memory is plain Markdown in git — linted, versioned, and pushed to a private repo every six hours.</p>
+    <div class="grid">
+      <article class="card" data-reveal>
+        <span class="card-tag">Layer 1</span><h3>Core — always on</h3>
+        <p>A compact <code>MEMORY.md</code> loaded into every session: durable facts and standing rules. Small on purpose, so the essentials are never a search away.</p>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Layer 2</span><h3>Wiki — searched on demand</h3>
+        <p>Topic pages and a Karpathy-style knowledge wiki: concepts, entities, sources. The agent searches here before it answers from memory — and a weekly lint keeps pages honest.</p>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Layer 3</span><h3>Recall — the deep shelf</h3>
+        <p>An episodic recall store (Mnemosyne) plus per-skill snapshots for things like expense tracking. Curator-proof where it counts: owned skills refuse silent rewrites.</p>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Hygiene</span><h3>Checked and backed up</h3>
+        <p>Markdown in git means every change is versioned and reviewable. Linting catches stale or contradictory notes, and the private repo is pushed every six hours.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═══ Building design ═══ -->
+  <section class="sec" id="building">
+    <p class="eyebrow" data-reveal>Building design</p>
+    <h2 class="h2" data-reveal>Fixed steps, watched live.<br><span class="grad">Approval binds the exact result.</span></h2>
+    <p class="lede" data-reveal>Serious work runs as a playbook — a YAML list of steps in order, shown live in Paseo&rsquo;s flow-view. The steps are fixed before anything starts, so no agent has to guess. Unclear steps stop and ask; nobody improvises.</p>
+    <div class="sell-grid">
+      <div class="mini-card" data-reveal><strong>Fixed steps, no guessing</strong><span>The next step is decided by the checklist, not invented mid-run. Loops and retries have written limits, pinned to the approved plan text.</span></div>
+      <div class="mini-card" data-reveal><strong>Context every step</strong><span>Each step loads the owner&rsquo;s skills, standing memory and wiki — the same instructions, every run, whichever agent is driving.</span></div>
+      <div class="mini-card" data-reveal><strong>Questions up front</strong><span>Anything unclear becomes one list of open questions. Unanswered questions block the step; answers are recorded back into the plan.</span></div>
+      <div class="mini-card" data-reveal><strong>Result first, human last</strong><span>Checks and an independent review run before anyone looks. Approval binds one exact commit — change the code, and approval must be asked again.</span></div>
+    </div>
+  </section>
+
+  <!-- ═══ Automated upkeep ═══ -->
+  <section class="sec sec-dark" id="maintenance">
+    <p class="eyebrow" data-reveal>Automated upkeep</p>
+    <h2 class="h2" data-reveal>It maintains itself.<br><span class="grad">You approve before anything ships.</span></h2>
+    <p class="lede" data-reveal>Scheduled jobs (cron) in Hermes, Claude Code and OpenCode keep watch around the clock: fully automated issue discovery, reproduction, fix and deployment — with the owner&rsquo;s approval as the last gate before anything goes live.</p>
+    <div class="sell-grid">
+      <div class="mini-card" data-reveal><strong>Scheduled watchers</strong><span>Jobs in Hermes, Claude Code and OpenCode hunt for issues on a timetable — stale dependencies, failing checks, broken things — day and night.</span></div>
+      <div class="mini-card" data-reveal><strong>Reproduce, then fix</strong><span>Every finding is reproduced before it is touched, so fixes land on a proven cause, not a guess. Each fix runs as a playbook with checks and review.</span></div>
+      <div class="mini-card" data-reveal><strong>Approval before deploy</strong><span>Fixes deploy through CI only after the owner approves that exact commit. You wake up to a summary, not a surprise.</span></div>
+    </div>
+  </section>
+
+  <!-- ═══ Router ═══ -->
+  <section class="sec" id="router">
+    <p class="eyebrow" data-reveal>Codex Router</p>
+    <h2 class="h2" data-reveal>One native surface per model.<br><span class="grad">No cross-provider roulette.</span></h2>
+    <p class="lede" data-reveal>A local multi-account router serving Codex, Claude, OpenCode and Hermes from one endpoint. Every model is exposed once, under its bare name. There is deliberately no GPT &rarr; DeepSeek fallback: agentic transcripts and hidden reasoning are provider-specific and are never converted.</p>
+
+    <div class="router-card" data-reveal>
+      <div class="hops" aria-hidden="true">
+        <span class="hop">gpt-5 flagship</span><span class="hop">reasoning</span><span class="hop">fast mini</span><span class="hop">deep think</span>
+      </div>
+      <p class="router-note">Auto-thinking walks an ordered hop pool and settles on the first surface that answers — peak-hour windows excluded. Mock labels; the real pool is admin-tuned.</p>
+      <div class="router-facts">
+        <div><strong>1</strong><span>surface per model</span></div>
+        <div><strong>0</strong><span>cross-provider fallbacks</span></div>
+        <div><strong>:4100</strong><span>one local endpoint</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ Privacy ═══ -->
+  <section class="sec sec-dark" id="privacy">
+    <p class="eyebrow" data-reveal>Privacy by architecture</p>
+    <h2 class="h2" data-reveal>Local first.<br><span class="grad">Private on purpose.</span></h2>
+    <p class="lede" data-reveal>The privacy promises on the main tour are structural, not settings: everything runs on hardware the owner controls, and the sensitive paths never leave the house.</p>
+    <div class="sell-grid">
+      <div class="mini-card" data-reveal><strong>Self-hosted relay</strong><span>Dots pairs with Hermes through the owner&rsquo;s own relay — never the public one. No third party sits in the middle of the chat.</span></div>
+      <div class="mini-card" data-reveal><strong>Local voice model</strong><span>Spotlight&rsquo;s wake word and speech understanding run on a local model on the owner&rsquo;s machine. Voice is never sent to a cloud to be understood.</span></div>
+      <div class="mini-card" data-reveal><strong>Cards never typed</strong><span>Vault-enabled buying: the browser vault fills card details, the card number, CVC and one-time code are never typed, repeated or written down — and each fill needs a confirmation.</span></div>
+      <div class="mini-card" data-reveal><strong>Hands, not credentials</strong><span>When a browser takeover hits sign-in, 2FA or a captcha, the agent pauses and hands over the page. What the owner types goes to the page only — never to the chat or the model.</span></div>
+    </div>
+  </section>
+
+  <!-- ═══ Subprojects ═══ -->
+  <section class="sec" id="projects">
+    <p class="eyebrow" data-reveal>The fleet</p>
+    <h2 class="h2" data-reveal>Five repos. One Friday.</h2>
+    <div class="grid">
+      <article class="card" data-reveal>
+        <span class="card-tag">Private</span><h3>Hermes Dots</h3>
+        <p>Android messenger and gateway plugin for Hermes — a private hardened fork of <a href="https://github.com/Drevero/Dots-hermes" target="_blank" rel="noopener">Drevero&rsquo;s Dots-hermes</a>, on <a href="https://github.com/NousResearch/hermes-agent" target="_blank" rel="noopener">Hermes Agent by Nous Research</a>. Self-hosted relay; no public relay.</p><span class="card-link dim">private · self-hosted · Android</span>
+      </article>
+      <a class="card" href="https://github.com/darrencjh8/friday" target="_blank" rel="noopener" data-reveal>
+        <span class="card-tag">Public repo</span><h3>Friday</h3>
+        <p>Production deployment: Hermes modules, trackers, Actual Budget sync, and CI for the private repos.</p><span class="card-link">github.com/darrencjh8/friday &#8599;</span>
+      </a>
+      <article class="card" data-reveal>
+        <span class="card-tag">Private</span><h3>Codex Router</h3>
+        <p>Multi-account LiteLLM router with the one-native-surface rule and an auto-thinking hop pool.</p><span class="card-link dim">private repo</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Private</span><h3>Friday Persona</h3>
+        <p>Shared persona, media releases and the experience wiki that keeps every surface sounding like Friday.</p><span class="card-link dim">private repo</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Private</span><h3>Friday Memory</h3>
+        <p>Tier-3 long-term memory: a git-backed Karpathy-style wiki, refreshed weekly and linted for honesty.</p><span class="card-link dim">private repo</span>
+      </article>
+      <article class="card" data-reveal>
+        <span class="card-tag">Tailnet</span><h3>Networth</h3>
+        <p>Household finance dashboard over Actual Budget and Portfolio Performance. Lives on the private network.</p><span class="card-link dim">not public</span>
+      </article>
+    </div>
+    <p class="caption" data-reveal>Simplified tour for orientation — labels are illustrative and private components are described rather than linked. The main tour stays jargon-free by design.</p>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="foot-brand"><span class="dot" aria-hidden="true"></span>FridayOS</div>
+  <p>The high-level design of FridayOS — memory, money, code and chat, on hardware its owner controls.</p>
+  <nav aria-label="Footer">
+    <a href="https://github.com/Drevero/Dots-hermes" target="_blank" rel="noopener">Dots upstream · Drevero</a>
+    <a href="https://github.com/NousResearch/hermes-agent" target="_blank" rel="noopener">Hermes Agent · Nous Research</a>
+    <a href="https://github.com/darrencjh8/friday" target="_blank" rel="noopener">Friday on GitHub</a>
+    <a href="index.html">Back to the main tour</a>
+    <a href="#top">Back to top ↑</a>
+  </nav>
+  <p class="foot-fine">A simplified design tour — private components are described, not linked, and no real accounts, amounts or memory content appear anywhere. Dots by Drevero, hardened privately; Hermes Agent by Nous Research.</p>
+</footer>
+
+</body>
+</html>
