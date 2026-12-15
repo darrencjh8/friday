@@ -111,7 +111,11 @@ section { scroll-margin-top: 84px; }
 .cap strong { display: block; font-size: 16px; letter-spacing: -0.01em; margin-bottom: 3px; }
 .cap span { display: block; font-size: 14px; line-height: 1.45; color: var(--ink-secondary); }
 .hero-ctas { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 30px; }
-.hero-stage { position: relative; max-width: 1020px; margin: 44px auto 0; }
+/* z-index lifts the whole stage (chips included) above the fixed morph
+   clone (z 40). The chips' own z-index cannot: during the reveal the
+   stage's transform/filter makes it a stacking context, trapping them
+   below the clone until the animation ends (~1s). */
+.hero-stage { position: relative; z-index: 41; max-width: 1020px; margin: 44px auto 0; }
 .chip {
   position: absolute; display: flex; align-items: center; gap: 9px;
   background: color-mix(in srgb, var(--ink-raised) 82%, transparent);
@@ -563,8 +567,11 @@ html.morph-on .phone-hero, html.morph-on .story .phone { visibility: hidden; }
 .browser-bar span:nth-child(3) { background: #28c840; }
 .browser-bar em { font-style: normal; font-family: var(--mono); font-size: 12.5px; color: var(--ink-tertiary); margin-left: 10px; }
 .browser img { display: block; width: 100%; height: auto; }
-.phone-small { position: absolute; right: clamp(0px, 3vw, 36px); bottom: 30px; width: min(215px, 38vw); margin: 0; aspect-ratio: auto; }
-.phone-small .screen { height: auto; }
+.phone-small { position: absolute; right: clamp(0px, 3vw, 36px); bottom: 30px; width: min(225px, 38vw); margin: 0; aspect-ratio: auto; }
+/* Inset margin around the capture so its heading clears the rounded
+   screen corners instead of sitting on the bezel. Background matches
+   the capture's own page colour, so the margin blends in. */
+.phone-small .screen { height: auto; padding: 18px 14px; background: #f4f4f5; }
 .phone-small .shot { height: auto; object-fit: contain; }
 .nw-auto {
   margin-top: 40px; background: var(--ink-raised); border: 1px solid var(--ink-separator);
