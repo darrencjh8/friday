@@ -97,6 +97,15 @@ function createMockBridge(responses = {}) {
                 price: 185.3,
             },
         ),
+        updatePrices: vi.fn().mockResolvedValue(
+            responses.priceUpdate || {
+                status: "ok",
+                updated_securities: 2,
+                skipped_securities: 1,
+                changed: true,
+                errors: [],
+            },
+        ),
         importIbkr: vi.fn().mockResolvedValue(
             responses.import || {
                 status: "ok",
@@ -1331,6 +1340,38 @@ describe("ToolRegistry — _computeSyncAll with flex pull", () => {
             expect(t.error).toContain("OneDrive not synced");
             expect(t.error).toContain("/onedrive setup");
         }
+    });
+
+    it("updates security prices after flex import and before push", async () => {
+        pullFlexXml.mockResolvedValue({
+            success: true,
+            xml: "<FlexQueryResponse>...</FlexQueryResponse>",
+        });
+
+        const result = await registry._computeSyncAll();
+
+        expect(bridge.updatePrices).toHaveBeenCalledTimes(1);
+        expect(result.price_update).toMatchObject({
+            status: "ok",
+            updated_securities: 2,
+            changed: true,
+        });
+        const updateOrder = bridge.updatePrices.mock.invocationCallOrder[0];
+        const pushOrder = bridge.push.mock.invocationCallOrder[0];
+        expect(updateOrder).toBeLessThan(pushOrder);
+    });
+
+    it("reports a price update failure as an error leg without aborting the sync", async () => {
+        bridge.updatePrices.mockRejectedValue(new Error("java timeout"));
+        pullFlexXml.mockResolvedValue({ success: false, error: "Not configured" });
+
+        const result = await registry._computeSyncAll();
+
+        expect(result.price_update).toMatchObject({
+            status: "error",
+            detail: "java timeout",
+        });
+        expect(bridge.push).toHaveBeenCalled();
     });
 
     it("syncs balances when bridge is available", async () => {

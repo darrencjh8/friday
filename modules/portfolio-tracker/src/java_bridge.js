@@ -27,6 +27,7 @@ const MUTATING_COMMANDS = new Set([
     "update-delivery",
     "reverse-delivery",
     "import",
+    "update-prices",
 ]);
 
 function acquireWriteLock() {
@@ -65,6 +66,15 @@ export class PpJavaBridge {
      * @returns {Promise<object>}
      */
     async _runCommand(...args) {
+        // Optional trailing { timeout: ms } overrides the default timeout —
+        // a full price sweep touches every feed and the default 30s is too
+        // short for it.
+        let timeoutMs = this._timeout;
+        const last = args[args.length - 1];
+        if (last && typeof last === "object") {
+            timeoutMs = last.timeout ?? this._timeout;
+            args = args.slice(0, -1);
+        }
         const mutating = MUTATING_COMMANDS.has(args[0]);
         this._validateJar();
         const cmdArgs = ["-jar", this._jarPath];
@@ -77,7 +87,7 @@ export class PpJavaBridge {
         return new Promise((resolve, reject) => {
             const proc = spawn("java", cmdArgs, {
                 stdio: ["ignore", "pipe", "pipe"],
-                timeout: this._timeout,
+                timeout: timeoutMs,
             });
 
             let stdout = "";
@@ -118,7 +128,7 @@ export class PpJavaBridge {
                             // Retry the same command
                             const retryProc = spawn("java", cmdArgs, {
                                 stdio: ["ignore", "pipe", "pipe"],
-                                timeout: this._timeout,
+                                timeout: timeoutMs,
                             });
                             let retryStdout = "";
                             let retryStderr = "";
@@ -540,6 +550,26 @@ export class PpJavaBridge {
                     /* cleanup best-effort */
                 }
             }
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Refresh all security prices from their configured quote feeds.
+     * Mutating (saves the PP file when a price changed) and slow — one
+     * network call per security — so it runs under the write lock with a
+     * raised timeout instead of the default.
+     */
+    async updatePrices() {
+        const release = await acquireWriteLock();
+        try {
+            return await this._runCommand(
+                "update-prices",
+                "--file",
+                this._xmlPath,
+                { timeout: 240000 },
+            );
         } finally {
             release();
         }

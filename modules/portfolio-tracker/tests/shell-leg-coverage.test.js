@@ -48,6 +48,7 @@ const REQUIRED = [
     "taxonomy_export",
     "portfolio_status",
     "deposit_matches",
+    "price_update",
 ];
 
 describe("the shell parser covers the same legs as the renderer", () => {

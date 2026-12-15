@@ -144,6 +144,23 @@ export function formatSyncResult(raw) {
         legErrs.push(`⚠️ Portfolio status: ${status.error}`);
     }
 
+    // price_update is the background quote-feed sweep. PpClient reports
+    // per-security failures in errors[] with status "partial" (the same shape
+    // as flex_import), and a bridge failure (e.g. timeout) lands as status
+    // "error" with a detail. Either must surface or stale prices look clean.
+    const priceUpdate = raw.price_update;
+    if (priceUpdate) {
+        if (priceUpdate.status === "error") {
+            legErrs.push(`⚠️ Price update: ${priceUpdate.detail || priceUpdate.error || "failed"}`);
+        } else if (Array.isArray(priceUpdate.errors) && priceUpdate.errors.length > 0) {
+            const n = priceUpdate.errors.length;
+            legErrs.push(
+                `⚠️ Price update: ${n} securit${n === 1 ? "y" : "ies"} failed to update — ` +
+                    `${priceUpdate.errors.join("; ")}`,
+            );
+        }
+    }
+
     // deposit_matches is a list, one entry per IBKR flex deposit handed to the
     // expense tracker's broker-deposit matcher. A failed call leaves the bank's
     // Misc withdrawal unmatched, so it is reported; a match is announced by the

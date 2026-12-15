@@ -10,7 +10,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -29,7 +31,11 @@ import name.abuchen.portfolio.model.SecurityPrice;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Taxonomy;
+import name.abuchen.portfolio.online.Factory;
+import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.QuoteFeedData;
 import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
@@ -104,6 +110,183 @@ public class PpClient {
 
     public void save(Client client) throws IOException {
         HeadlessSave.save(client, clientFile, password);
+    }
+
+    /**
+     * Refresh every security's prices from its configured quote feed, mirroring
+     * the desktop app's price update: MANUAL/null feeds and securities with a
+     * permanent feed error are skipped, historical quotes honour the feed's
+     * update policy, and the latest quote comes from the latest feed (the
+     * security's feed when no separate latest feed is set). Saves only when a
+     * price actually changed. Per-security failures are collected in errors[]
+     * instead of aborting the sweep.
+     */
+    public Map<String, Object> updatePrices() throws IOException {
+        Client client = load();
+        Map<String, Object> result = updatePricesOnClient(client, Factory::getQuoteFeedProvider);
+        if (Boolean.TRUE.equals(result.get("changed"))) {
+            save(client);
+        }
+        @SuppressWarnings("unchecked")
+        List<String> errors = (List<String>) result.get("errors");
+        result.put("status", errors.isEmpty() ? "ok" : "partial");
+        return result;
+    }
+
+    public Map<String, Object> updatePricesOnClient(
+            Client client, Function<String, QuoteFeed> resolver) {
+        int updated = 0;
+        int skipped = 0;
+        boolean changed = false;
+        List<String> errors = new ArrayList<>();
+
+        for (Security sec : client.getSecurities()) {
+            String label = sec.getTickerSymbol() != null && !sec.getTickerSymbol().isEmpty()
+                    ? sec.getTickerSymbol()
+                    : sec.getName() != null ? sec.getName() : sec.getUUID();
+
+            if (sec.getEphemeralData().hasPermanentError()) {
+                skipped++;
+                continue;
+            }
+
+            String histId = sec.getFeed();
+            String latestId = sec.getLatestFeed() != null && !sec.getLatestFeed().isEmpty()
+                    ? sec.getLatestFeed() : histId;
+            boolean histUsable = usableFeedId(histId);
+            boolean latestUsable = usableFeedId(latestId);
+            if (!histUsable && !latestUsable) {
+                skipped++;
+                continue;
+            }
+
+            boolean secChanged = false;
+            boolean attempted = false;
+            boolean failed = false;
+            QuoteFeed histFeed = null;
+
+            if (histUsable) {
+                try {
+                    histFeed = resolver.apply(histId);
+                } catch (Exception e) {
+                    errors.add(label + ": " + messageOf(e));
+                    failed = true;
+                }
+                if (!failed && histFeed != null) {
+                    attempted = true;
+                    try {
+                        QuoteFeedData data = histFeed.getHistoricalQuotes(sec, false);
+                        List<Exception> dataErrors = data == null
+                                ? List.of(new Exception("feed returned no data"))
+                                : data.getErrors();
+                        QuoteFeed.HistoricalUpdatePolicy policy =
+                                histFeed.getHistoricalUpdatePolicy(sec);
+                        if (policy == null) {
+                            policy = QuoteFeed.HistoricalUpdatePolicy.MERGE;
+                        }
+                        Optional<String> identity =
+                                histFeed.getHistoricalDataIdentity(sec);
+                        if (identity == null) {
+                            identity = Optional.empty();
+                        }
+                        Optional<String> stored = sec.getPropertyValue(SecurityProperty.Type.FEED,
+                                QuoteFeed.HISTORICAL_DATA_IDENTITY);
+                        boolean replace = policy == QuoteFeed.HistoricalUpdatePolicy.REPLACE
+                                || (policy == QuoteFeed.HistoricalUpdatePolicy.REPLACE_IF_SOURCE_CHANGED
+                                        && identity.isPresent() && !identity.get().isEmpty()
+                                        && !identity.equals(stored));
+                        if (data == null || data.getPrices().isEmpty()) {
+                            // Nothing to apply; a partial feed must not clear prices.
+                            for (Exception e : dataErrors) {
+                                errors.add(label + ": " + messageOf(e));
+                            }
+                        } else if (replace) {
+                            if (!dataErrors.isEmpty()) {
+                                for (Exception e : dataErrors) {
+                                    errors.add(label + ": " + messageOf(e));
+                                }
+                            } else {
+                                // Compare before/after so a REPLACE feed serving
+                                // identical prices does not re-save every sweep.
+                                List<SecurityPrice> before = new ArrayList<>(sec.getPrices());
+                                sec.removeAllPrices();
+                                sec.addAllPrices(data.getPrices());
+                                secChanged |= !before.equals(sec.getPrices());
+                                if (identity.isPresent()) {
+                                    secChanged |= sec.setPropertyValue(
+                                            SecurityProperty.Type.FEED,
+                                            QuoteFeed.HISTORICAL_DATA_IDENTITY, identity.get());
+                                }
+                            }
+                        } else {
+                            secChanged |= sec.addAllPrices(data.getPrices());
+                            for (Exception e : dataErrors) {
+                                errors.add(label + ": " + messageOf(e));
+                            }
+                        }
+                    } catch (Exception e) {
+                        errors.add(label + ": " + messageOf(e));
+                        failed = true;
+                    }
+                }
+            }
+            if (failed) {
+                continue;
+            }
+
+            if (latestUsable) {
+                QuoteFeed latestFeed = latestId.equals(histId) ? histFeed : null;
+                if (latestFeed == null && !latestId.equals(histId)) {
+                    try {
+                        latestFeed = resolver.apply(latestId);
+                    } catch (Exception e) {
+                        errors.add(label + ": " + messageOf(e));
+                        latestFeed = null;
+                    }
+                }
+                if (latestFeed != null) {
+                    attempted = true;
+                    try {
+                        Security target = sec;
+                        Optional<String> tickerOverride = sec.getPropertyValue(
+                                SecurityProperty.Type.FEED, QuoteFeed.TICKER_SYMBOL_LATEST);
+                        if (tickerOverride.isPresent() && !tickerOverride.get().isEmpty()) {
+                            target = sec.deepCopy();
+                            target.setTickerSymbol(tickerOverride.get());
+                        }
+                        Optional<LatestSecurityPrice> latest =
+                                latestFeed.getLatestQuote(target);
+                        if (latest.isPresent()) {
+                            secChanged |= sec.setLatest(latest.get());
+                        }
+                    } catch (Exception e) {
+                        errors.add(label + ": " + messageOf(e));
+                    }
+                }
+            }
+
+            if (secChanged) {
+                updated++;
+                changed = true;
+            } else if (!attempted) {
+                skipped++;
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("changed", changed);
+        result.put("updated_securities", updated);
+        result.put("skipped_securities", skipped);
+        result.put("errors", errors);
+        return result;
+    }
+
+    private static boolean usableFeedId(String feedId) {
+        return feedId != null && !feedId.isEmpty() && !QuoteFeed.MANUAL.equals(feedId);
+    }
+
+    private static String messageOf(Exception e) {
+        return e.getMessage() != null ? e.getMessage() : e.toString();
     }
 
     public List<Map<String, Object>> listAccounts() throws IOException {

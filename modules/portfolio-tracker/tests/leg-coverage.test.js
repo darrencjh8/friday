@@ -54,6 +54,7 @@ const REQUIRED = [
     "taxonomy_export",
     "portfolio_status",
     "deposit_matches",
+    "price_update",
 ];
 
 describe("the renderer covers every remote leg the payload carries", () => {
@@ -94,6 +95,7 @@ describe("the renderer covers every remote leg the payload carries", () => {
             // A list, not a dict: one entry per flex deposit, with `error` when
             // the expense tracker could not be reached.
             deposit_matches: [{ currency: "SGD", amount_cents: 100, date: "2026-10-26", matched: 0, error: "HTTP 500" }],
+            price_update: { status: "partial", updated_securities: 1, skipped_securities: 0, changed: true, errors: ["BAD: feed down"] },
         };
         for (const leg of REQUIRED) {
             const out = formatSyncResult({

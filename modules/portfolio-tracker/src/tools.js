@@ -1066,6 +1066,7 @@ export class ToolRegistry {
                 pull: null,
                 flex_pull: null,
                 flex_import: null,
+                price_update: null,
                 deposit_matches: [],
                 push: null,
                 taxonomy_export: null,
@@ -1107,6 +1108,7 @@ export class ToolRegistry {
                     pull: pullResult,
                     flex_pull: null,
                     flex_import: null,
+                    price_update: null,
                     deposit_matches: [],
                     push: null,
                     taxonomy_export: null,
@@ -1162,6 +1164,54 @@ export class ToolRegistry {
                     `IBKR flex pull/import failed (continuing): ${e.message}`,
                 );
                 flexPullResult = { success: false, error: e.message };
+            }
+        }
+
+        // Step 1.75: Refresh security prices from their quote feeds, after the
+        // flex import (new securities get prices too) and before the push, so
+        // the updated prices ride the same OneDrive upload. A failure here is
+        // a leg, not an abort: balances and the push still run.
+        let priceUpdateResult = null;
+        if (this._ppBridge && typeof this._ppBridge.updatePrices === "function") {
+            try {
+                const r = await this._ppBridge.updatePrices();
+                priceUpdateResult = {
+                    updated_securities: 0,
+                    skipped_securities: 0,
+                    changed: false,
+                    errors: [],
+                    ...(r || {}),
+                };
+                if (!Array.isArray(priceUpdateResult.errors)) {
+                    priceUpdateResult.errors = [];
+                }
+                if (
+                    priceUpdateResult.errors.length &&
+                    priceUpdateResult.status === "ok"
+                ) {
+                    priceUpdateResult.status = "partial";
+                }
+                if (!priceUpdateResult.status) {
+                    priceUpdateResult.status = priceUpdateResult.errors.length
+                        ? "partial"
+                        : "ok";
+                }
+                console.log(
+                    JSON.stringify({
+                        event: "pp-price-update",
+                        result: priceUpdateResult,
+                    }),
+                );
+            } catch (e) {
+                console.warn(`pp price update failed (continuing): ${e.message}`);
+                priceUpdateResult = {
+                    status: "error",
+                    detail: e.message,
+                    updated_securities: 0,
+                    skipped_securities: 0,
+                    changed: false,
+                    errors: [],
+                };
             }
         }
 
@@ -1469,6 +1519,7 @@ export class ToolRegistry {
                 pull: pullResult,
                 flex_pull: flexPullResult,
                 flex_import: flexImportResult,
+                price_update: priceUpdateResult,
                 deposit_matches: depositMatches,
                 push: pushResult,
             };
@@ -1586,6 +1637,7 @@ export class ToolRegistry {
             pull: pullResult,
             flex_pull: flexPullResult,
             flex_import: flexImportResult,
+            price_update: priceUpdateResult,
             deposit_matches: depositMatches,
             push: pushResult,
             taxonomy_export: taxonomyResult,

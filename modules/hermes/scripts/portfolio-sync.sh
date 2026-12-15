@@ -55,7 +55,7 @@ try:
     # the same way and on their own token expiry. `or '?'` and `or ''` cover an
     # explicit null as well as a missing key, so a null never prints `None`.
     for leg in ('pull', 'push', 'flex_pull', 'flex_import', 'taxonomy_export',
-                'portfolio_status', 'deposit_matches'):
+                'portfolio_status', 'deposit_matches', 'price_update'):
         r = data.get(leg)
         if leg == 'deposit_matches':
             # A list, one entry per flex deposit handed to the expense tracker;
@@ -107,14 +107,19 @@ try:
         # failures in a separate errors[] list, so a dropped import looks like a
         # success here unless the list itself is surfaced.
         item_errors = r.get('errors') or []
-        if leg in ('flex_import', 'taxonomy_export') and item_errors:
+        if leg in ('flex_import', 'taxonomy_export', 'price_update') and item_errors:
             # flex_import: PpClient always sets status:"ok" and reports per-item
             # failures in errors[]. taxonomy_export: status "partial" carries the
-            # per-cell failures there. Both render as an error, not a success.
+            # per-cell failures there. price_update: status "partial" carries the
+            # per-security failures there. All render as an error, not a success.
             n = len(item_errors)
-            noun = 'cell' if leg == 'taxonomy_export' else 'item'
-            verb = 'to write' if leg == 'taxonomy_export' else 'to import'
-            print(f'  {leg}: error ({n} {noun}{"" if n == 1 else "s"} failed {verb} - '
+            if leg == 'taxonomy_export':
+                noun, plural, verb = 'cell', 'cells', 'to write'
+            elif leg == 'price_update':
+                noun, plural, verb = 'security', 'securities', 'to update'
+            else:
+                noun, plural, verb = 'item', 'items', 'to import'
+            print(f'  {leg}: error ({n} {noun if n == 1 else plural} failed {verb} - '
                   f'{"; ".join(str(e) for e in item_errors)})')
             continue
         # The silent-drop route: PpClient skips items at four sites that never
