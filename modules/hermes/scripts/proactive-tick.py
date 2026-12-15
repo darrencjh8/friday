@@ -25,10 +25,15 @@ Sources:
 - calendar: events in the next CALENDAR_DAYS that were added, moved, or
   cancelled since the last tick (the first tick only takes the baseline), and
   once a day the agenda for the next 24 hours, read through gcal.py.
-- tasks: open items on Friday's own Google Tasks list that are due today or
-  earlier, at most once a day each.
+- tasks: open items on Friday's own task list (gtasks) that are due today,
+  overdue, or have no due date, at most once a day each.
 - persona: once a day from PERSONA_HOUR, a slot for one self-initiated message
   of Friday's own (#220 Phase 4); the agent uses it only with a real reason.
+- chats: the owner's chat sessions (sources dots, slack, telegram, webui) that went
+  quiet and have new messages from him, read-only from the session store
+  (state.db). Only the messages after each chat's checkpoint are printed, so
+  nothing already checked is read again; the first scan only sets the baseline,
+  so old chats are never replayed. The agent tracks or offers to close open items.
 - followups: Friday's own follow-ups (#240), `YYYY-MM-DD | note` entries under
   the `followups` key of this job's Hermes cron notepad, offered once a day from
   their date until she deletes them. The notepad is read-only here; the agent
@@ -57,6 +62,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 HOME = os.environ.get("HERMES_HOME", "/opt/data")
 DB = os.path.join(os.environ.get("MNEMOSYNE_DATA_DIR") or os.path.join(HOME, "mnemosyne", "data"), "mnemosyne.db")
@@ -71,6 +77,16 @@ PATCH_MARKER = "# friday-patch: mnemosyne read-only in cron"
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 MAIL_PER_TICK = 20
+# Owner chats only: machine sessions (cron, api_server board and nightly runs) have no
+# open items for him. A chat counts once it has been quiet CHAT_QUIET_SECONDS.
+CHAT_SOURCES = ("dots", "slack", "telegram", "webui")
+CHAT_QUIET_SECONDS = 2 * 3600
+CHATS_PER_TICK = 10
+CHAT_CHARS = 4000
+CHAT_MESSAGE_CHARS = 600
+# What counts as chat text: his and Friday's turns, not tool output or the
+# internal rows Hermes marks with a display_kind (notifications, failed turns).
+CHAT_MESSAGE = "m.role IN ('user', 'assistant') AND m.display_kind IS NULL AND COALESCE(m.content, '') != ''"
 
 
 def task_list():
@@ -301,12 +317,20 @@ def task_line(task):
 
 
 def tasks_source(today, seen, cursors):
+    """Open Friday tasks that need a word, each at most once a day.
+
+    `due:` is due today (the task app already reminds him; context only), `overdue:` is
+    past its date and `no due date:` has none; the prompt reminds him of those
+    two once a day each until he closes or dates them.
+    """
     items = []
     for task in friday_tasks():
         due = parse_date(task.get("due") or "")
         key = f"task:{task.get('id')}"
-        if due and due <= today and seen.get(key) != today.isoformat():
-            items.append((key, "due: " + task_line(task)))
+        if seen.get(key) == today.isoformat() or (due and due > today):
+            continue
+        label = "no due date" if not due else "overdue" if due < today else "due"
+        items.append((key, f"{label}: " + task_line(task)))
     return items
 
 
@@ -400,8 +424,85 @@ def followups_source(today, seen, cursors):
     return items
 
 
+def chats_source(today, seen, cursors):
+    """New messages in owner chats that went quiet, each chat read only once.
+
+    The `chats` cursor holds `checked`, the last message id already shown per
+    session, and `baseline`, the newest message id at the first scan (where
+    every chat not yet checked counts from, so old chats are never replayed).
+    A chat is listed only when it has been quiet CHAT_QUIET_SECONDS and he
+    wrote something after its checkpoint; only the messages after it are
+    printed, and the checkpoint then moves to the last one. A chat where only
+    Friday wrote since (her own offers) is marked checked without a listing.
+    Reads the session store (state.db) read-only.
+    """
+    if not os.path.exists(STATE_DB):
+        return []
+    state = cursors.get("chats")
+    conn = sqlite3.connect(f"file:{STATE_DB}?mode=ro", uri=True, timeout=10)
+    try:
+        if not isinstance(state, dict):  # first scan, or the old time cursor
+            last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+            cursors["chats"] = {"baseline": last, "checked": {}}
+            return []
+        checked = state.setdefault("checked", {})
+        live = {row[0] for row in conn.execute(
+            f"SELECT id FROM sessions WHERE id IN ({','.join('?' * len(checked))})", tuple(checked))} if checked else set()
+        for session_id in set(checked) - live:  # pruned by Hermes: nothing left to check
+            del checked[session_id]
+        active = "COALESCE(s.last_activity_at, s.ended_at, s.started_at)"
+        candidates = conn.execute(
+            f"SELECT DISTINCT s.id, s.source, s.title, {active} AS active FROM sessions s"
+            " JOIN messages m ON m.session_id = s.id"
+            f" WHERE s.source IN ({','.join('?' * len(CHAT_SOURCES))}) AND s.hidden = 0 AND {active} <= ?"
+            f" AND m.id > ? AND {CHAT_MESSAGE} ORDER BY active ASC",
+            (*CHAT_SOURCES, time.time() - CHAT_QUIET_SECONDS, state.get("baseline", 0))).fetchall()
+        items = []
+        for session_id, source, title, active_at in candidates:
+            since = checked.get(session_id, state.get("baseline", 0))
+            rows = conn.execute(
+                f"SELECT m.id, m.role, m.content FROM messages m WHERE m.session_id = ? AND m.id > ? AND {CHAT_MESSAGE}"
+                " ORDER BY m.id", (session_id, since)).fetchall()
+            if not rows:
+                continue
+            if not any(role == "user" for _, role, _ in rows):
+                checked[session_id] = rows[-1][0]
+                continue
+            if len(items) == CHATS_PER_TICK:
+                break  # the rest keep their checkpoint and come next tick
+            checked[session_id] = rows[-1][0]
+            items.append((f"chat:{session_id}:{rows[-1][0]}", chat_item(session_id, source, title, active_at, rows)))
+    finally:
+        conn.close()
+    return items
+
+
+def chat_item(session_id, source, title, active_at, rows):
+    """Header plus the new messages, newest kept when they exceed CHAT_CHARS.
+
+    ponytail: a long new part shows only its latest messages and names where the
+    omitted ones start; the agent reads those with session_search if it needs them.
+    """
+    when = datetime.datetime.fromtimestamp(active_at, SGT).strftime("%Y-%m-%d %H:%M")
+    title = " ".join((title or "untitled").split())[:80]
+    lines, size = [], 0
+    for message_id, role, content in reversed(rows):
+        line = f"[#{message_id} {role}] " + " ".join(str(content).split())[:CHAT_MESSAGE_CHARS]
+        if lines and size + len(line) > CHAT_CHARS:
+            break
+        lines.insert(0, line)
+        size += len(line)
+    header = f"session:{session_id} | {source} | last active {when} | {title} | new from message #{rows[0][0]}"
+    omitted = len(rows) - len(lines)
+    if omitted:
+        header += (f"\n({omitted} earlier new messages omitted: session_search(session_id=\"{session_id}\","
+                   f" around_message_id={rows[0][0]}))")
+    return header + "\n" + "\n".join(lines)
+
+
 SOURCES = {"goals": goals_source, "patch": patch_source, "nightly": nightly_source, "mail": mail_source, "calendar": calendar_source,
-           "tasks": tasks_source, "persona": persona_source, "followups": followups_source}
+           "tasks": tasks_source, "persona": persona_source, "followups": followups_source,
+           "chats": chats_source}
 
 
 def save_state(today, seen, cursors):

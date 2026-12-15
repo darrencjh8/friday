@@ -25,7 +25,21 @@ Use the exact list the user names. Quote list names and titles as shell argument
 
 ## Friday's own list
 
-The standing permission for Friday's own list is defined in the wiki page `entities/friday-agent.md` (**Friday task list**) — read it before acting. On that list only, she may create the list (`gtasks tasklists add -t "<list name from the wiki page>"`), add tasks, and complete them (`gtasks tasks done --id <id> -l "<list name from the wiki page>"`) without a fresh request each time; the `proactive-tick` job does this from new mail. Every other list keeps the ask-first rules above, and nothing here authorizes `rm`, `update`, or `clear`.
+The standing permission for Friday's own list is defined in the wiki page `entities/friday-agent.md` (**Friday task list**) — read it before acting. On that list only, she may create the list (`gtasks tasklists add -t "<list name from the wiki page>"`), add tasks, and complete them (`gtasks tasks done --id <id> -l "<list name from the wiki page>"`) without a fresh request each time; the `proactive-tick` job does this from new mail. Every other list keeps the ask-first rules above, and nothing here authorizes `rm` or `clear`, or `update` beyond setting a due date when he answers a reminder (below).
+
+### Open items from chats
+
+`proactive-tick` also tracks open items it finds in his chats as Friday-list tasks whose note starts with `session:<id>`, and offers to close them in a message that names the task id and ends with a question such as "close it?". The cron job never completes these tasks itself.
+
+- When he answers such an offer with a yes ("yes", "close it", "done", "drop it"), view the Friday list first, check the task with that id is still open and its note starts with `session:`, then run `gtasks tasks done --id <id> -l "<list name from the wiki page>"` and confirm in one line. Find the id in the offer he replied to (a quoted `[Replying to: "..."]` message) or, if there is none, in this conversation; if neither names one, or several offers are open and his yes could mean more than one, ask which.
+- A no, or "keep it", leaves the task open. Never delete or edit it.
+
+### Overdue and undated reminders
+
+`proactive-tick` reminds him once a day of each open Friday-list task that is overdue or has no due date, naming the task id. When he replies to such a reminder:
+
+- "done", "close it" or "drop it": complete it as above (`gtasks tasks done --id <id> -l "<list name from the wiki page>"`), after checking it is still open.
+- A date (for a task with no due date, or a new date for an overdue one): view the Friday list with `--include-completed`, find the task with that id, then set the date with its current number: `gtasks tasks update <number> -l "<list name from the wiki page>" -d YYYY-MM-DD`. Convert a relative date against today (Asia/Singapore) and confirm the date in one line. Change only the due date, and only on the Friday list.
 
 ## Wiki reminder automation (cron only)
 
