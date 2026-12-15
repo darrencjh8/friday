@@ -127,6 +127,11 @@ HISTORY = os.environ.get("NETWORTH_HISTORY",
 # serves the previous figures at once while it reads the sources again.
 LAST_FETCH = os.environ.get("NETWORTH_LAST_FETCH",
                             "/opt/data/networth/last-fetch.json")
+# Confirmed events for the proactive tick (fee charged, dividend paid but
+# untracked in PP); the tick dedupes them against its reminders, networth
+# never notifies anyone itself.
+EVENTS = os.environ.get("NETWORTH_EVENTS",
+                        "/opt/data/networth/events.json")
 SPX_CACHE = os.environ.get("NETWORTH_SPX_CACHE",
                            "/opt/data/networth/spx.json")
 SPX_URL = "https://stooq.com/q/d/l/?s=%5Espx&i=d"
@@ -3244,6 +3249,291 @@ def dividend_projection(model, details, events_by_symbol, today):
 
 
 # --------------------------------------------------------------------------
+# Confirmed events for Hermes (fee charged, dividend paid but untracked)
+# --------------------------------------------------------------------------
+# Written to EVENTS on every rebuild; proactive-tick.py merges them with
+# its other sources and dedupes against the wiki reminders, so the owner
+# is told once. Networth itself never calls Hermes or notifies anyone.
+# Forecasts emit nothing: only a posted Actual charge / an announced
+# Yahoo pay date already past counts as confirmed.
+
+FEE_REFUND_WORDS = ("fee", "annual", "waiver", "refund", "reversal",
+                    "chargeback")
+DIV_LOOKBACK_DAYS = 45
+
+
+def _slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+
+
+def _parse_day(value):
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except (
+        TypeError,
+        ValueError,
+    ):
+        return None
+
+
+def _close(amount, expected, pct=0.005):
+    return abs(amount - expected) <= max(0.02, pct * abs(expected))
+
+
+def _txn_text(txn, payees, categories):
+    payee = (payees or {}).get(txn.get("payee")) or txn.get(
+        "imported_payee") or ""
+    category = (categories or {}).get(txn.get("category")) or ""
+    return payee, category, txn.get("notes") or ""
+
+
+def _fee_events(model, actual_data, wiki_cards_text, today):
+    rates = (model or {}).get("fx") or {}
+    try:
+        fees = parse_card_fees(wiki_cards_text or "",
+                               today - dt.timedelta(days=366), rates)
+    except Exception:  # noqa: BLE001 - fees are optional everywhere
+        return []
+    accounts = {}  # card name -> (budget currency, account id, txns, payees, categories)
+    for entry in actual_data or []:
+        budget_ccy, accts, txns = entry[1], entry[2], entry[3]
+        payees = entry[4] if len(entry) > 4 else {}
+        categories = entry[5] if len(entry) > 5 else {}
+        for a in accts or []:
+            if not a.get("closed"):
+                accounts[a.get("name") or ""] = (
+                    budget_ccy, a.get("id"), txns or [], payees, categories)
+    out = []
+    for fee in fees:
+        card = fee["name"]
+        if card.endswith(" annual fee"):
+            card = card[:-len(" annual fee")]
+        acct = accounts.get(card)
+        if not acct or acct[0] != fee["currency"]:
+            continue
+        _ccy, acct_id, txns, payees, categories = acct
+        for occ_s in fee.get("occurrences") or []:
+            occ = _parse_day(occ_s)
+            if occ is None or occ > today:
+                continue
+            charge = None
+            for t in txns:
+                if t.get("tombstone") or t.get("is_child") \
+                        or t.get("account") != acct_id:
+                    continue
+                try:
+                    amount = float(t["amount"]) / 100.0
+                except (
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ):
+                    continue
+                day = _parse_day(t.get("date"))
+                if amount >= 0 or day is None or day > today \
+                        or not (occ - dt.timedelta(days=2) <= day
+                                <= occ + dt.timedelta(days=5)) \
+                        or not _close(abs(amount), fee["amount_native"]):
+                    continue
+                if charge is None or abs((day - occ).days) \
+                        < abs((charge[0] - occ).days):
+                    charge = (day, abs(amount), t)
+            if charge is None:
+                continue
+            day, amount, txn = charge
+            refunded = False
+            for t in txns:
+                if t.get("tombstone") or t.get("is_child") \
+                        or t.get("account") != acct_id:
+                    continue
+                try:
+                    t_amount = float(t["amount"]) / 100.0
+                except (
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ):
+                    continue
+                t_day = _parse_day(t.get("date"))
+                if t_amount <= 0 or t_day is None \
+                        or not (day < t_day <= day + dt.timedelta(days=90)) \
+                        or not _close(t_amount, fee["amount_native"]):
+                    continue
+                text = " ".join(_txn_text(t, payees, categories)).lower()
+                if any(word in text for word in FEE_REFUND_WORDS):
+                    refunded = True
+                    break
+            if refunded:
+                continue
+            payee = _txn_text(txn, payees, categories)[0]
+            out.append({
+                "key": "networth:fee-charged:%s:%s" % (_slug(card), occ_s),
+                "kind": "fee_charged",
+                "title": "%s annual fee charged" % card,
+                "detail": "%s annual fee of %s %s posted on %s"
+                          " (statement %s)%s. Remember to ask for the "
+                          "waiver."
+                          % (card, round(amount, 2), fee["currency"],
+                             day.isoformat(), occ_s,
+                             (" to %s" % payee) if payee else ""),
+                "date": day.isoformat(), "occurrence": occ_s,
+                "card": card, "amount": round(amount, 2),
+                "currency": fee["currency"],
+            })
+    return out
+
+
+def _dividend_events(details, pp_status, events_by_symbol, today):
+    # Silent until pp-cli reports recent_dividends: without that list an
+    # untracked dividend cannot be told from a tracked one.
+    if not pp_status or "recent_dividends" not in pp_status:
+        return []
+    recent = pp_status.get("recent_dividends") or []
+    by_symbol = {}
+    for detail in (details or {}).values():
+        for h in (detail or {}).get("holdings") or []:
+            ticker = (h.get("ticker") or "").strip()
+            currency = (h.get("currency") or "SGD").upper()
+            symbol = yahoo_symbol(ticker, currency)
+            shares = _shares_of(h)
+            if not symbol or shares is None or shares <= 0:
+                continue
+            agg = by_symbol.setdefault((symbol, currency), {
+                "ticker": ticker, "symbol": symbol,
+                "name": h.get("name") or "", "currency": currency,
+                "shares": 0.0})
+            agg["shares"] += shares
+    out = []
+    for agg in by_symbol.values():
+        symbol, currency = agg["symbol"], agg["currency"]
+        suffix = symbol.rsplit(".", 1)[1] if "." in symbol else ""
+        withheld = (currency == "USD"
+                    and (not suffix or suffix in ("A", "B", "C")))
+        for ev in (events_by_symbol or {}).get(symbol) or []:
+            pay = _parse_day(ev.get("pay_date"))
+            if pay is None or pay > today \
+                    or pay < today - dt.timedelta(days=DIV_LOOKBACK_DAYS):
+                continue
+            try:
+                per_share = float(ev["amount"])
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
+                continue
+            gross = round(per_share * agg["shares"], 2)
+            net = round(gross * 0.70, 2) if withheld else gross
+            tracked = False
+            for r in recent:
+                r_day = _parse_day(r.get("date"))
+                r_ticker = (r.get("ticker") or "").strip()
+                r_ccy = (r.get("currency") or currency).upper()
+                try:
+                    r_amount = float(r.get("amount"))
+                except (
+                    TypeError,
+                    ValueError,
+                ):
+                    continue
+                if r_day is None or abs((r_day - pay).days) > 3 \
+                        or r_ccy != currency \
+                        or not _close(r_amount, net, pct=0.02) \
+                        or not (r_ticker == agg["ticker"]
+                                or yahoo_symbol(r_ticker, r_ccy) == symbol):
+                    continue
+                tracked = True
+                break
+            if tracked:
+                continue
+            out.append({
+                "key": "networth:dividend:%s:%s:%.2f"
+                       % (_slug(agg["ticker"]), pay.isoformat(), net),
+                "kind": "dividend_received",
+                "title": "%s dividend received (%s %.2f), not yet in PP"
+                         % (agg["ticker"], currency, net),
+                "detail": "%s paid %s %.2f on %s; no matching dividend "
+                          "in Portfolio Performance yet."
+                          % (agg["ticker"], currency, net, pay.isoformat()),
+                "date": pay.isoformat(),
+                "ex_date": (_parse_day(ev.get("date")) or pay).isoformat(),
+                "ticker": agg["ticker"], "symbol": symbol,
+                "name": agg["name"], "shares": agg["shares"],
+                "per_share": per_share, "amount": net,
+                "amount_native": net, "currency": currency,
+            })
+    return out
+
+
+def detect_events(model, details, actual_data, pp_status,
+                  wiki_cards_text, events_by_symbol, today):
+    """Confirmed events since the last rebuild window, stable-keyed.
+
+    Fees: a wiki annual-fee occurrence (last 366 days) with a matching
+    outflow on the card's Actual account and no later waiver/refund.
+    Dividends: an announced pay date in the last DIV_LOOKBACK_DAYS with
+    no matching recent PP dividend. Sorted by key for a stable file.
+    """
+    events = _fee_events(model, actual_data, wiki_cards_text, today)
+    events += _dividend_events(details, pp_status, events_by_symbol, today)
+    events.sort(key=lambda e: (e.get("date") or "", e.get("key") or ""))
+    return events
+
+
+def write_events(path, events, generated_at):
+    """Atomically replace the events file the proactive tick reads."""
+    _atomic_write_json(path, {"version": 1, "generated_at": generated_at,
+                              "events": list(events)})
+
+
+def _cached_dividend_events(symbol):
+    """Dividend events already known (memory/disk cache), never a fetch:
+    a rebuild must not wait on Yahoo; /api/dividends warms the cache."""
+    hit = _div_cache.get(symbol)
+    if hit:
+        return hit[1]
+    try:
+        with open(_div_cache_path(symbol)) as f:
+            return json.load(f).get("events") or []
+    except Exception:  # noqa: BLE001 - cold cache: no events known yet
+        return []
+
+
+def _cached_pay_dates(symbols):
+    """Announced pay dates already known, never a fetch (see above)."""
+    hit = _pay_cache.get("all")
+    pairs = hit[1] if hit else {}
+    if not pairs:
+        try:
+            with open(os.path.join(DIV_CACHE_DIR, "pay-dates.json")) as f:
+                pairs = json.load(f).get("pairs") or {}
+        except Exception:  # noqa: BLE001 - cold cache: no pay dates known
+            pairs = {}
+    return {s: pairs[s] for s in symbols if s in pairs}
+
+
+def _write_detected_events(model, details, actual_data, pp_status,
+                           wiki_cards_text, today, generated_at):
+    """Refresh the events file from cached dividend data only. Fail-soft."""
+    symbols = set()
+    for detail in (details or {}).values():
+        for h in (detail or {}).get("holdings") or []:
+            sym = yahoo_symbol(h.get("ticker"),
+                               (h.get("currency") or "SGD").upper())
+            if sym:
+                symbols.add(sym)
+    events = {s: [dict(e) for e in _cached_dividend_events(s)]
+              for s in sorted(symbols)}
+    for sym, pair in _cached_pay_dates(sorted(symbols)).items():
+        for ev in events.get(sym) or []:
+            if ev.get("date") == pair["ex_date"]:
+                ev["pay_date"] = pair["pay_date"]
+    write_events(EVENTS, detect_events(
+        model, details, actual_data, pp_status, wiki_cards_text, events,
+        today), generated_at)
+
+
+# --------------------------------------------------------------------------
 # Model cache (stale-while-revalidate)
 # --------------------------------------------------------------------------
 
@@ -3351,6 +3641,12 @@ def _rebuild_locked(now, raw, pull_pp):
         history = load_history(HISTORY)
     model["history"] = history
     model["generated_at"] = now_local().isoformat(timespec="seconds")
+    try:  # confirmed events for Hermes; never fail the build over them
+        _write_detected_events(model, details, actual_data, pp,
+                               wiki_cards_text, today_local(),
+                               model["generated_at"])
+    except Exception:  # noqa: BLE001 - logged, model still served above
+        sys.stderr.write("networth: events write failed\n")
     body = json.dumps(model)
     with _lock:
         _cache.update(at=now, body=body, details=details,

@@ -2433,4 +2433,50 @@ public class PpClientTest {
         assertEquals(2, sums.size());
     }
 
+    @Test
+    public void testRecentDividendsListsLast90DaysWithTicker() {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Security sec = new Security();
+        sec.setName("Fund");
+        sec.setTickerSymbol("ES3");
+        sec.setCurrencyCode("SGD");
+        client.addSecurity(sec);
+        Account account = new Account();
+        account.setCurrencyCode("SGD");
+        client.addAccount(account);
+
+        LocalDate today = LocalDate.now();
+        AccountTransaction recent = new AccountTransaction();
+        recent.setType(AccountTransaction.Type.DIVIDENDS);
+        recent.setDateTime(today.minusDays(5).atStartOfDay());
+        recent.setCurrencyCode("SGD");
+        recent.setAmount(10000L);
+        recent.setSecurity(sec);
+        account.addTransaction(recent);
+
+        // Older than the window and non-dividend credits stay out.
+        AccountTransaction old = new AccountTransaction();
+        old.setType(AccountTransaction.Type.DIVIDENDS);
+        old.setDateTime(today.minusDays(120).atStartOfDay());
+        old.setCurrencyCode("SGD");
+        old.setAmount(99900L);
+        old.setSecurity(sec);
+        account.addTransaction(old);
+
+        AccountTransaction dep = new AccountTransaction();
+        dep.setType(AccountTransaction.Type.DEPOSIT);
+        dep.setDateTime(today.minusDays(1).atStartOfDay());
+        dep.setCurrencyCode("SGD");
+        dep.setAmount(77700L);
+        account.addTransaction(dep);
+
+        java.util.List<Map<String, Object>> rows = PpClient.recentDividends(client);
+        assertEquals(1, rows.size());
+        assertEquals(today.minusDays(5).toString(), rows.get(0).get("date"));
+        assertEquals("ES3", rows.get(0).get("ticker"));
+        assertEquals("SGD", rows.get(0).get("currency"));
+        assertEquals(100.0, (Double) rows.get(0).get("amount"), 0.001);
+    }
+
 }

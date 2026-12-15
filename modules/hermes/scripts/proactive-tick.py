@@ -29,6 +29,11 @@ Sources:
   overdue, or have no due date, at most once a day each.
 - persona: once a day from PERSONA_HOUR, a slot for one self-initiated message
   of Friday's own (#220 Phase 4); the agent uses it only with a real reason.
+- networth-events: confirmed networth events (card annual fee charged,
+  dividend paid but not yet in Portfolio Performance) from
+  `/opt/data/networth/events.json`, each once ever (persisted in cursors);
+  a fee already covered by a wiki `waiver_check` reminder in
+  `/opt/data/reminders/reminders.json` is recorded silently, never told.
 - chats: the owner's chat sessions (sources dots, slack, telegram, webui) that went
   quiet and have new messages from him, read-only from the session store
   (state.db). Only the messages after each chat's checkpoint are printed, so
@@ -71,6 +76,10 @@ NOTIFY_PAGE = os.path.join(HOME, "home", "wiki", "concepts", "notify-preferences
 FRIDAY_AGENT_PAGE = os.path.join(HOME, "home", "wiki", "entities", "friday-agent.md")
 STATE_DB = os.path.join(HOME, "state.db")
 NOTEPAD = os.path.join(HOME, "cron", "notepad.db")
+NETWORTH_EVENTS = os.environ.get("NETWORTH_EVENTS",
+                                 os.path.join(HOME, "networth", "events.json"))
+REMINDERS = os.path.join(HOME, "reminders", "reminders.json")
+NETWORTH_FRESH_DAYS = 45
 JOBS = os.path.join(HOME, "cron", "jobs.json")
 PATCH_GLOB = os.path.join(HOME, "installs/*/environments/*/venv/lib/python3*/site-packages/mnemosyne_hermes/__init__.py")
 PATCH_MARKER = "# friday-patch: mnemosyne read-only in cron"
@@ -500,9 +509,73 @@ def chat_item(session_id, source, title, active_at, rows):
     return header + "\n" + "\n".join(lines)
 
 
+def _waiver_covered(event, reminders):
+    """A wiki waiver_check reminder already covers this fee's card+date."""
+    occurrence = event.get("occurrence") or event.get("date") or ""
+    card_words = {w for w in re.split(r"[^a-z0-9]+",
+                                      (event.get("card") or "").lower()) if len(w) > 2}
+    for item in reminders:
+        if item.get("type") != "waiver_check":
+            continue
+        if (item.get("action_date") or "")[:10] != occurrence[:10]:
+            continue
+        text = f"{item.get('key') or ''} {item.get('title') or ''}".lower()
+        if card_words & set(re.split(r"[^a-z0-9]+", text)):
+            return True
+    return False
+
+
+def networth_events_source(today, seen, cursors):
+    """Confirmed networth events, each told once ever (cursors, not seen).
+
+    `seen` keeps only today's entries, so the emitted keys live in
+    cursors: the events file repeats a fee for a year, and once told (or
+    suppressed as waiver-covered / stale) it must never resurface.
+    """
+    if not os.path.exists(NETWORTH_EVENTS):
+        return []
+    with open(NETWORTH_EVENTS, encoding="utf-8") as handle:
+        data = json.load(handle)
+    events = data.get("events") if isinstance(data, dict) else data
+    reminders = []
+    try:
+        with open(REMINDERS, encoding="utf-8") as handle:
+            snapshot = json.load(handle)
+        reminders = snapshot.get("items") or []
+    except (
+        OSError,
+        ValueError,
+        AttributeError,
+    ):
+        reminders = []  # no snapshot yet: nothing covers the fee
+    emitted = cursors.setdefault("networth_events", [])
+    items = []
+    for event in events or []:
+        key = event.get("key") or ""
+        if not key or key in emitted:
+            continue
+        emitted.append(key)
+        day = parse_date(event.get("date") or "")
+        if event.get("kind") == "fee_charged" and (
+                (day and day < today - datetime.timedelta(days=NETWORTH_FRESH_DAYS))
+                or _waiver_covered(event, reminders)):
+            continue  # recorded silently: stale, or the waiver lane owns it
+        fields = " ".join(f"{k}={event[k]}" for k in
+                          ("ticker", "amount", "currency", "shares",
+                           "per_share", "ex_date") if event.get(k) is not None)
+        text = (f"networth confirmed event key={key} kind={event.get('kind')} "
+                f"date={event.get('date')} {fields}")
+        if event.get("title"):
+            text += f"\n{event['title']}"
+        if event.get("detail"):
+            text += f"\n{event['detail']}"
+        items.append((key, text))
+    return items
+
+
 SOURCES = {"goals": goals_source, "patch": patch_source, "nightly": nightly_source, "mail": mail_source, "calendar": calendar_source,
            "tasks": tasks_source, "persona": persona_source, "followups": followups_source,
-           "chats": chats_source}
+           "chats": chats_source, "networth-events": networth_events_source}
 
 
 def save_state(today, seen, cursors):
