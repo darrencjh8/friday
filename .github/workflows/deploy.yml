@@ -100,6 +100,16 @@ jobs:
                   token: ${{ secrets.SUBMODULE_PAT }}
                   path: modules/codex-router
 
+            # friday-os is the canonical home of the Hermes skill payload and
+            # the dev-loop driver checkout the container refreshes.
+            - &checkout-friday-os
+              uses: actions/checkout@v4
+              with:
+                  repository: darrencjh8/friday-os
+                  ref: main
+                  token: ${{ secrets.SUBMODULE_PAT }}
+                  path: modules/friday-os
+
             # dots-link (Friday's link page) is built from hermes-dots web/ at a pinned
             # commit, so every update to it is a reviewed bump of modules/hermes-dots.sha.
             - &read-hermes-dots-pin
@@ -415,6 +425,23 @@ jobs:
                   path: /tmp/router-sha/codex-router-sha.txt
                   if-no-files-found: error
 
+            - name: Record deployed Friday OS revision
+              if: >-
+                  success() &&
+                  (steps.changes.outputs.components == 'all' || contains(format(' {0} ', steps.changes.outputs.components), ' hermes '))
+              run: |
+                  mkdir -p /tmp/friday-os-sha
+                  git -C modules/friday-os rev-parse HEAD > /tmp/friday-os-sha/friday-os-sha.txt
+
+            - uses: actions/upload-artifact@v4
+              if: >-
+                  success() &&
+                  (steps.changes.outputs.components == 'all' || contains(format(' {0} ', steps.changes.outputs.components), ' hermes '))
+              with:
+                  name: friday-os-sha
+                  path: /tmp/friday-os-sha/friday-os-sha.txt
+                  if-no-files-found: error
+
     # Deploys hermes alone to the friday-laptop runner when HERMES_TARGET is
     # friday-laptop; the deploy job above then leaves hermes out. Otherwise it
     # is skipped and hermes deploys with everything else on the server.
@@ -441,10 +468,11 @@ jobs:
             HERMES_SERVER_SSH_KEY: ${{ secrets.HERMES_SERVER_SSH_KEY }}
         steps:
             - *checkout-friday
-            # deploy.sh syncs the codex-router skills into the Hermes container
+            # deploy.sh syncs the friday-os skills into the Hermes container
             # and refreshes its checkout there; the compose file it validates
             # names the hermes-dots build context.
             - *checkout-codex-router
+            - *checkout-friday-os
             - *read-hermes-dots-pin
             - *checkout-hermes-dots
             - *detect-changes
@@ -465,3 +493,16 @@ jobs:
               if: always() && steps.changes.outputs.hermes == 'true'
               env: *tooling-env
               run: *tooling-run
+
+            - name: Record deployed Friday OS revision
+              if: success() && steps.changes.outputs.hermes == 'true'
+              run: |
+                  mkdir -p /tmp/friday-os-sha
+                  git -C modules/friday-os rev-parse HEAD > /tmp/friday-os-sha/friday-os-sha.txt
+
+            - uses: actions/upload-artifact@v4
+              if: success() && steps.changes.outputs.hermes == 'true'
+              with:
+                  name: friday-os-sha
+                  path: /tmp/friday-os-sha/friday-os-sha.txt
+                  if-no-files-found: error

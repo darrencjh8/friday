@@ -1,11 +1,11 @@
 #!/bin/sh
 #
-# Advance the Hermes container's own codex-router checkout.
+# Advance the Hermes container's own friday-os checkout.
 #
-# Dev-loop sessions inside the container drive the gate from their codex-router
-# checkout (`codex/skills/dev-loop/scripts/loop.py`), so a checkout pinned to an
+# Dev-loop sessions inside the container drive the gate from their friday-os
+# checkout (`.agents/skills/dev-loop/scripts/loop.py`), so a checkout pinned to an
 # old revision keeps running an old gate no matter what the reconciled skill roots
-# hold. Measured 2026-09-25: /workspace/codex-router sat at 2e0fcfc, six commits
+# hold. Measured 2026-09-25: /workspace/friday-os sat at 2e0fcfc, six commits
 # behind origin/main, while the roots were current, so the deployed driver never
 # reached a session (darren-openclaw#613).
 #
@@ -13,7 +13,7 @@
 # hook, with no argument so it tracks origin/main and a recreated container heals
 # itself.
 #
-# Usage: refresh-codex-router-checkout.sh [TARGET_REV]
+# Usage: refresh-friday-os-checkout.sh [TARGET_REV]  (FRIDAY_OS_CHECKOUT overrides the path)
 #   TARGET_REV is any commit reachable from the fetched branch head. Without it the
 #   script advances to the fetched head.
 #
@@ -26,10 +26,10 @@
 # shellcheck shell=sh
 set -eu
 
-CHECKOUT=${CODEX_ROUTER_CHECKOUT:-/workspace/codex-router}
+CHECKOUT=${FRIDAY_OS_CHECKOUT:-${CODEX_ROUTER_CHECKOUT:-/workspace/friday-os}}
 BRANCH=main
 TARGET_REV=${1:-}
-LOCK_WAIT_SECONDS=${CODEX_ROUTER_LOCK_WAIT_SECONDS:-120}
+LOCK_WAIT_SECONDS=${FRIDAY_OS_LOCK_WAIT_SECONDS:-${CODEX_ROUTER_LOCK_WAIT_SECONDS:-120}}
 
 # `flock` takes seconds, so anything else would be reported as contention rather
 # than as a bad setting.
@@ -41,7 +41,7 @@ if [ "$LOCK_WAIT_SECONDS" -le 0 ]; then
 fi
 
 if [ ! -d "$CHECKOUT/.git" ]; then
-    echo "refresh-codex-router-checkout: no checkout at $CHECKOUT; skipping"
+    echo "refresh-friday-os-checkout: no checkout at $CHECKOUT; skipping"
     exit 0
 fi
 
@@ -55,12 +55,12 @@ head_line() {
 # deploy recreates this container, which starts the boot hook on the same checkout
 # while the deploy is still running this script.
 if ! command -v flock >/dev/null 2>&1; then
-    echo "refresh-codex-router-checkout: flock is required and missing; refusing to run unlocked" >&2
+    echo "refresh-friday-os-checkout: flock is required and missing; refusing to run unlocked" >&2
     exit 1
 fi
-exec 9>"$CHECKOUT/.git/codex-router-checkout.lock"
+exec 9>"$CHECKOUT/.git/friday-os-checkout.lock"
 if ! flock -w "$LOCK_WAIT_SECONDS" 9; then
-    echo "refresh-codex-router-checkout: another writer held $CHECKOUT for ${LOCK_WAIT_SECONDS}s; giving up" >&2
+    echo "refresh-friday-os-checkout: another writer held $CHECKOUT for ${LOCK_WAIT_SECONDS}s; giving up" >&2
     exit 1
 fi
 
@@ -72,11 +72,11 @@ cd "$CHECKOUT"
 # A failing `git status` is not an empty one: without this, a held index lock would
 # read as "clean" and the run would fail later with a misleading divergence message.
 status_out=$(git status --porcelain) || {
-    echo "refresh-codex-router-checkout: $CHECKOUT: git status failed; leaving it alone" >&2
+    echo "refresh-friday-os-checkout: $CHECKOUT: git status failed; leaving it alone" >&2
     exit 1
 }
 if [ -n "$status_out" ]; then
-    echo "refresh-codex-router-checkout: $CHECKOUT is dirty; leaving it alone (HEAD $(head_line))"
+    echo "refresh-friday-os-checkout: $CHECKOUT is dirty; leaving it alone (HEAD $(head_line))"
     exit 0
 fi
 # The assignment form matters: on an unborn HEAD `rev-parse` prints HEAD *and*
@@ -85,7 +85,7 @@ fi
 # the unborn and the detached case on the one notice below.
 branch_name=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || branch_name=HEAD
 if [ "$branch_name" != "$BRANCH" ]; then
-    echo "refresh-codex-router-checkout: $CHECKOUT is on '$branch_name', not $BRANCH; leaving it alone (HEAD $(head_line))"
+    echo "refresh-friday-os-checkout: $CHECKOUT is on '$branch_name', not $BRANCH; leaving it alone (HEAD $(head_line))"
     exit 0
 fi
 
@@ -106,7 +106,7 @@ else
     CREDENTIAL_HELPER='!gh auth git-credential'
 fi
 if ! timeout --kill-after=10 120 git -c "credential.helper=$CREDENTIAL_HELPER" fetch --quiet origin "$BRANCH"; then
-    echo "refresh-codex-router-checkout: could not fetch origin $BRANCH" >&2
+    echo "refresh-friday-os-checkout: could not fetch origin $BRANCH" >&2
     exit 1
 fi
 # Read FETCH_HEAD once, while the lock still means this process is the only writer
@@ -118,25 +118,25 @@ if [ -n "$TARGET_REV" ]; then
     # Reachability from the fetched head is the contract, not local object
     # presence: a commit only this checkout holds must not be installed.
     if ! git merge-base --is-ancestor "$TARGET_REV" "$fetched" 2>/dev/null; then
-        echo "refresh-codex-router-checkout: target $TARGET_REV is not on origin/$BRANCH" >&2
+        echo "refresh-friday-os-checkout: target $TARGET_REV is not on origin/$BRANCH" >&2
         exit 1
     fi
     # Boot can already have advanced past the revision a later deploy pins, and
     # that is the same end state: nothing to move.
     if git merge-base --is-ancestor "$TARGET_REV" HEAD 2>/dev/null; then
-        echo "refresh-codex-router-checkout: $CHECKOUT already contains $TARGET_REV"
-        echo "refresh-codex-router-checkout: $CHECKOUT is at $(head_line)"
+        echo "refresh-friday-os-checkout: $CHECKOUT already contains $TARGET_REV"
+        echo "refresh-friday-os-checkout: $CHECKOUT is at $(head_line)"
         exit 0
     fi
     if ! git merge --ff-only --quiet "$TARGET_REV"; then
-        echo "refresh-codex-router-checkout: $CHECKOUT cannot fast-forward to $TARGET_REV" >&2
+        echo "refresh-friday-os-checkout: $CHECKOUT cannot fast-forward to $TARGET_REV" >&2
         exit 1
     fi
 else
     if ! git merge --ff-only --quiet "$fetched"; then
-        echo "refresh-codex-router-checkout: $CHECKOUT cannot fast-forward to $fetched" >&2
+        echo "refresh-friday-os-checkout: $CHECKOUT cannot fast-forward to $fetched" >&2
         exit 1
     fi
 fi
 
-echo "refresh-codex-router-checkout: $CHECKOUT is at $(git rev-parse --short HEAD)"
+echo "refresh-friday-os-checkout: $CHECKOUT is at $(git rev-parse --short HEAD)"

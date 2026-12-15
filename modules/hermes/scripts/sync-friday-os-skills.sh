@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# Reconcile codex-router's canonical skills into every skill root the Hermes
-# container reads. `darrencjh8/codex-router` `codex/skills` is the single source
+# Reconcile friday-os's canonical skills into every skill root the Hermes
+# container reads. `darrencjh8/friday-os` `.agents/skills` is the single source
 # of truth for the skills it owns; this script replaces whatever copy is in the
 # runtime roots and leaves openclaw-owned skills and unrelated siblings alone.
 #
@@ -18,8 +18,8 @@
 #     deploy both run this script, and they must not swap the same staging and
 #     destination paths concurrently.
 #
-# Usage: sync-codex-router-skills.sh [SOURCE] [STAGE_NEW]
-#   SOURCE defaults to /opt/data/.codex-router-skills, staged by the deploy.
+# Usage: sync-friday-os-skills.sh [SOURCE] [STAGE_NEW]
+#   SOURCE defaults to /opt/data/.friday-os-skills, staged by the deploy.
 #   STAGE_NEW, when given, is moved onto SOURCE under the lock before the
 #   reconcile, so the deploy's staged swap cannot race the boot hook.
 #
@@ -28,27 +28,38 @@
 
 set -eu
 
-SOURCE=${1:-/opt/data/.codex-router-skills}
+SOURCE=${1:-/opt/data/.friday-os-skills}
 # Optional second argument: a freshly staged tree to move onto SOURCE under the
 # lock before reconciling. The deploy stages there, so the swap happens inside
 # the same critical section as every other writer.
 STAGE_NEW=${2:-}
 PRIMARY_HOME=${HERMES_SKILL_PRIMARY_HOME:-/opt/data}
 SECONDARY_HOME=${HERMES_SKILL_SECONDARY_HOME:-/opt/data/home}
-MANAGED_FILE=${HERMES_SKILL_MANAGED_FILE:-$PRIMARY_HOME/.codex-router-managed-skills}
+MANAGED_FILE=${HERMES_SKILL_MANAGED_FILE:-$PRIMARY_HOME/.friday-os-managed-skills}
+# One-time legacy fallback: until the first renamed run writes the new list,
+# prune against the codex-router-era managed list so no retired skill is lost
+# track of. Writes always go to $MANAGED_FILE above.
+PREVIOUS_MANAGED_FILE=$MANAGED_FILE
+if [ ! -f "$PREVIOUS_MANAGED_FILE" ] && [ -f "$PRIMARY_HOME/.codex-router-managed-skills" ]; then
+    PREVIOUS_MANAGED_FILE="$PRIMARY_HOME/.codex-router-managed-skills"
+fi
 LOCK_WAIT_SECONDS=${HERMES_SKILL_LOCK_WAIT_SECONDS:-120}
 # Skills never installed into Hermes. hermes-api is how agents outside Hermes
 # call Hermes, so inside Hermes it would only call itself; codex-router's own
-# Hermes installer excludes it as well. An excluded skill that an earlier run
-# installed is pruned like a retired one.
-EXCLUDED=${HERMES_SKILL_EXCLUDE:-hermes-api}
+# Hermes installer excludes it as well. The four friday-os-only skills are
+# repo-workflow skills for a coding agent in a friday-os checkout (flow-run,
+# submodule ops, local SDK paths), so they stay checkout-only. An excluded
+# skill that an earlier run installed is pruned like a retired one.
+EXCLUDED=${HERMES_SKILL_EXCLUDE:-hermes-api cross-repo-feature playbook sync-submodules verify-ui-locally}
 # Ledger roots to refresh. `install-agents.sh` records under the secondary home;
-# `install-hermes.sh` takes `CODEX_ROUTER_SKILL_STATE_DIR`. Refresh whichever
-# exist so no ledger is left pointing at pre-reconcile bytes.
-STATE_DIRS=${HERMES_MANIFEST_STATE_DIRS:-${CODEX_ROUTER_SKILL_STATE_DIR:-} $SECONDARY_HOME/.local/state/codex-router $PRIMARY_HOME/.local/state/codex-router}
+# `install-hermes.sh` takes `CODEX_ROUTER_SKILL_STATE_DIR` (now
+# `FRIDAY_OS_SKILL_STATE_DIR`; the old name still works). The codex-router
+# state dirs stay listed so a legacy ledger is refreshed too. Refresh
+# whichever exist so no ledger is left pointing at pre-reconcile bytes.
+STATE_DIRS=${HERMES_MANIFEST_STATE_DIRS:-${FRIDAY_OS_SKILL_STATE_DIR:-${CODEX_ROUTER_SKILL_STATE_DIR:-} $SECONDARY_HOME/.local/state/friday-os $PRIMARY_HOME/.local/state/friday-os $SECONDARY_HOME/.local/state/codex-router $PRIMARY_HOME/.local/state/codex-router}}
 
 if [ ! -d "$SOURCE" ] && [ -z "$STAGE_NEW" ]; then
-    echo "sync-codex-router-skills: no source at $SOURCE; skipping" >&2
+    echo "sync-friday-os-skills: no source at $SOURCE; skipping" >&2
     exit 0
 fi
 
@@ -58,7 +69,7 @@ fi
 valid_name() {
     case "$1" in
         ''|.|..|*[!A-Za-z0-9._-]*)
-            echo "sync-codex-router-skills: refusing unsafe skill name: $1" >&2
+            echo "sync-friday-os-skills: refusing unsafe skill name: $1" >&2
             return 1
             ;;
     esac
@@ -77,7 +88,7 @@ mkdir -p "$PRIMARY_HOME" "$SECONDARY_HOME"
 # bounded debounce without proof of death. After any reclaim the fallback
 # refuses to remove a lock it no longer owns.
 LOCK_MODE=${HERMES_SKILL_LOCK_MODE:-auto}
-LOCK_BASE=${HERMES_SKILL_LOCK_BASE:-$PRIMARY_HOME/.codex-router-skills.lock}
+LOCK_BASE=${HERMES_SKILL_LOCK_BASE:-$PRIMARY_HOME/.friday-os-skills.lock}
 MKDIR_LOCK="$LOCK_BASE.d"
 USE_FLOCK=false
 if [ "$LOCK_MODE" != mkdir ] && command -v flock >/dev/null 2>&1; then
@@ -186,20 +197,20 @@ done
 if [ "$LOCK_OWNED" != true ]; then
     # Fail closed: a caller that treats a skip as success would report a green
     # deploy while every skill root keeps stale bytes.
-    echo "sync-codex-router-skills: could not acquire the reconcile lock within ${LOCK_WAIT_SECONDS}s" >&2
+    echo "sync-friday-os-skills: could not acquire the reconcile lock within ${LOCK_WAIT_SECONDS}s" >&2
     exit 1
 fi
 
 if [ -n "$STAGE_NEW" ]; then
     if [ ! -d "$STAGE_NEW" ]; then
-        echo "sync-codex-router-skills: no staged tree at $STAGE_NEW" >&2
+        echo "sync-friday-os-skills: no staged tree at $STAGE_NEW" >&2
         exit 1
     fi
     rm -rf "${SOURCE:?}"
     mv "${STAGE_NEW:?}" "${SOURCE:?}"
 fi
 if [ ! -d "$SOURCE" ]; then
-    echo "sync-codex-router-skills: no source at $SOURCE; skipping" >&2
+    echo "sync-friday-os-skills: no source at $SOURCE; skipping" >&2
     exit 0
 fi
 
@@ -213,13 +224,13 @@ fi
 # (`rm -f` already tolerates an unmatched glob.)
 sweep() {
     sweep_error=$(rm -f "$@" 2>&1) || \
-        printf 'sync-codex-router-skills: could not sweep %s: %s\n' "$*" "$sweep_error" >&2
+        printf 'sync-friday-os-skills: could not sweep %s: %s\n' "$*" "$sweep_error" >&2
 }
-sweep "${PRIMARY_HOME:?}"/.codex-router-managed-skills.new.*
-sweep "${PRIMARY_HOME:?}"/.codex-router-modes.*
-CURRENT="$PRIMARY_HOME/.codex-router-managed-skills.new.$$"
+sweep "${PRIMARY_HOME:?}"/.friday-os-managed-skills.new.*
+sweep "${PRIMARY_HOME:?}"/.friday-os-modes.*
+CURRENT="$PRIMARY_HOME/.friday-os-managed-skills.new.$$"
 : > "$CURRENT"
-MODES_TMP="$PRIMARY_HOME/.codex-router-modes.$$"
+MODES_TMP="$PRIMARY_HOME/.friday-os-modes.$$"
 
 # Compare the permission bits of a canonical tree with an installed copy.
 # `diff -r` compares contents only, so without this a canonical permission
@@ -258,7 +269,7 @@ done
 
 # Prune a skill the canonical source no longer publishes. The managed-name list
 # is kept outside the staged source, which the deploy replaces wholesale.
-if [ -f "$MANAGED_FILE" ]; then
+if [ -f "$PREVIOUS_MANAGED_FILE" ]; then
     # A *fully empty* staged source must never be read as "every skill was
     # retired": that would delete every managed skill and still exit 0. A
     # partial source (some managed skills present, others absent) would still
@@ -267,8 +278,8 @@ if [ -f "$MANAGED_FILE" ]; then
     # checkout in one `docker cp`, so a partial source is unreachable. Compare
     # against the recorded managed set only if a future producer can stage a
     # subset.
-    if [ ! -s "$CURRENT" ] && [ -s "$MANAGED_FILE" ]; then
-        echo "sync-codex-router-skills: source $SOURCE has no skills while $(wc -l < "$MANAGED_FILE") are managed; refusing to prune" >&2
+    if [ ! -s "$CURRENT" ] && [ -s "$PREVIOUS_MANAGED_FILE" ]; then
+        echo "sync-friday-os-skills: source $SOURCE has no skills while $(wc -l < "$PREVIOUS_MANAGED_FILE") are managed; refusing to prune" >&2
         exit 1
     fi
     while IFS= read -r previous || [ -n "$previous" ]; do
@@ -279,9 +290,9 @@ if [ -f "$MANAGED_FILE" ]; then
         fi
         for target in $TARGETS; do
             rm -rf "${target:?}/${previous:?}"
-            rm -rf "${target:?}/${previous:?}.codex-router.bak"
+            rm -rf "${target:?}/${previous:?}.codex-router.bak" "${target:?}/${previous:?}.friday-os.bak"
         done
-    done < "$MANAGED_FILE"
+    done < "$PREVIOUS_MANAGED_FILE"
 fi
 
 # Copy exactly the canonical set built above, so its filters (SKILL.md, a safe
@@ -316,10 +327,11 @@ for target in $TARGETS; do
     # managed-name file above does.
     while IFS= read -r name; do
         [ -n "$name" ] || continue
-        bak="$target/$name.codex-router.bak"
-        if [ -e "$bak" ]; then
-            rm -rf "${bak:?}"
-        fi
+        for bak in "$target/$name.codex-router.bak" "$target/$name.friday-os.bak"; do
+            if [ -e "$bak" ]; then
+                rm -rf "${bak:?}"
+            fi
+        done
     done < "$CURRENT"
 done
 
@@ -330,7 +342,7 @@ chown_error=$(chown -R hermes:hermes \
     "$PRIMARY_HOME/skills" "$PRIMARY_HOME/.agents/skills" "$SECONDARY_HOME/.agents/skills" \
     2>&1) || {
     rc=$?
-    echo "sync-codex-router-skills: chown failed (exit $rc) on the skill roots: $chown_error" >&2
+    echo "sync-friday-os-skills: chown failed (exit $rc) on the skill roots: $chown_error" >&2
 }
 
 for state in $STATE_DIRS; do
@@ -373,11 +385,11 @@ for manifest_file in sorted(state.glob("manifests/*/*.json")):
     manifest["canonical_source"] = str(canonical)
     manifest_file.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(
-        f"sync-codex-router-skills: refreshed {manifest_file} "
+        f"sync-friday-os-skills: refreshed {manifest_file} "
         f"({str(previous)[:12]} -> {manifest['installed_hash'][:12]})"
     )
 PY
 done
 
 mv "$CURRENT" "$MANAGED_FILE"
-echo "sync-codex-router-skills: reconciled $(basename "$SOURCE") into the Hermes skill roots"
+echo "sync-friday-os-skills: reconciled $(basename "$SOURCE") into the Hermes skill roots"

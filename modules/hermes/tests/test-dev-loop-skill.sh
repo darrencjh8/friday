@@ -1,16 +1,16 @@
 #!/bin/bash
 # Contract tests for the Hermes skill roots.
 #
-# codex-router owns the skills it publishes (dev-loop, code-reviewer, ...). The
+# friday-os owns the skills it publishes (dev-loop, code-reviewer, ...). The
 # Hermes image must not bake a second copy of them: the deploy stages
-# codex-router's `codex/skills` and the reconciler is the only writer. This
+# friday-os's `.agents/skills` and the reconciler is the only writer. This
 # suite pins that contract instead of pinning the removed duplicate.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODULE_DIR="$SCRIPT_DIR/.."
 SKILL_DIR="$MODULE_DIR/skills"
-SYNC_SCRIPT="$MODULE_DIR/scripts/sync-codex-router-skills.sh"
+SYNC_SCRIPT="$MODULE_DIR/scripts/sync-friday-os-skills.sh"
 SEED_SCRIPT="$MODULE_DIR/50-seed-defaults"
 DEPLOY_SCRIPT="$SCRIPT_DIR/../../deploy.sh"
 REPO_RULES="$SCRIPT_DIR/../../../AGENTS.md"
@@ -22,12 +22,12 @@ fail=0
 ok() { printf 'PASS %s\n' "$1"; }
 nope() { printf 'FAIL %s\n' "$1"; fail=1; }
 
-echo "=== codex-router-owned skills are not baked twice ==="
+echo "=== friday-os-owned skills are not baked twice ==="
 for owned in dev-loop code-reviewer; do
     if [ -e "$SKILL_DIR/$owned" ]; then
         nope "modules/hermes/skills/$owned is not a second copy"
     else
-        ok "modules/hermes/skills/$owned is owned by codex-router, not baked here"
+        ok "modules/hermes/skills/$owned is owned by friday-os, not baked here"
     fi
 done
 
@@ -44,31 +44,31 @@ for root in 'PRIMARY_HOME/skills' 'PRIMARY_HOME/.agents/skills' 'SECONDARY_HOME/
         && ok "reconciler covers $root" \
         || nope "reconciler covers $root"
 done
-grep -Fq -- 'codex-router' "$SYNC_SCRIPT" && ok "reconciler documents codex-router as the source" \
-    || nope "reconciler documents codex-router as the source"
+grep -Fq -- 'friday-os' "$SYNC_SCRIPT" && ok "reconciler documents friday-os as the source" \
+    || nope "reconciler documents friday-os as the source"
 
 echo "=== boot and deploy both run the reconciler ==="
-grep -Fq -- 'sync-codex-router-skills.sh' "$SEED_SCRIPT" \
+grep -Fq -- 'sync-friday-os-skills.sh' "$SEED_SCRIPT" \
     && ok "50-seed-defaults reconciles skills on boot" \
     || nope "50-seed-defaults reconciles skills on boot"
-grep -Fq -- 'sync-codex-router-skills.sh' "$DEPLOY_SCRIPT" \
-    && ok "deploy.sh stages and reconciles the codex-router payload" \
-    || nope "deploy.sh stages and reconciles the codex-router payload"
-grep -Fq -- 'modules/codex-router/codex/skills' "$DEPLOY_SCRIPT" \
-    && ok "deploy.sh stages the canonical codex-router checkout" \
-    || nope "deploy.sh stages the canonical codex-router checkout"
+grep -Fq -- 'sync-friday-os-skills.sh' "$DEPLOY_SCRIPT" \
+    && ok "deploy.sh stages and reconciles the friday-os payload" \
+    || nope "deploy.sh stages and reconciles the friday-os payload"
+grep -Fq -- 'modules/friday-os/.agents/skills' "$DEPLOY_SCRIPT" \
+    && ok "deploy.sh stages the canonical friday-os checkout" \
+    || nope "deploy.sh stages the canonical friday-os checkout"
 grep -Eq 'should_deploy "codex-router".*should_deploy "hermes"' "$DEPLOY_SCRIPT" \
     && ok "deploy.sh syncs on a router-only and a hermes deploy" \
     || nope "deploy.sh syncs on a router-only and a hermes deploy"
 # The docker staging path itself is integration-only (needs a running
 # container); the reconciler's staged swap is executed by
-# test-codex-router-skills-sync.sh, and the host-side moves and failure
+# test-friday-os-skills-sync.sh, and the host-side moves and failure
 # accounting are pinned here.
 for expected in \
-    'tar -C "$SKILLS_SRC" -cf - . | docker exec -i hermes sh -c '"'"'mkdir -p /opt/data/.codex-router-skills.new && tar -xf - --no-same-owner -C /opt/data/.codex-router-skills.new'"'"'' \
-    'docker exec -i hermes sh -c '"'"'cat > /tmp/sync-codex-router-skills.sh'"'"' < "$SKILLS_SYNC"' \
-    'docker exec hermes sh /tmp/sync-codex-router-skills.sh /opt/data/.codex-router-skills /opt/data/.codex-router-skills.new' \
-    'rm -rf /opt/data/.codex-router-skills.new' \
+    'tar -C "$SKILLS_SRC" -cf - . | docker exec -i hermes sh -c '"'"'mkdir -p /opt/data/.friday-os-skills.new && tar -xf - --no-same-owner -C /opt/data/.friday-os-skills.new'"'"'' \
+    'docker exec -i hermes sh -c '"'"'cat > /tmp/sync-friday-os-skills.sh'"'"' < "$SKILLS_SYNC"' \
+    'docker exec hermes sh /tmp/sync-friday-os-skills.sh /opt/data/.friday-os-skills /opt/data/.friday-os-skills.new' \
+    'rm -rf /opt/data/.friday-os-skills.new' \
     'failed=$((failed + 1))'; do
     grep -Fq -- "$expected" "$DEPLOY_SCRIPT" \
         && ok "deploy.sh block contains: $expected" \

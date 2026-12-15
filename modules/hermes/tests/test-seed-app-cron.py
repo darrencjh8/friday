@@ -72,7 +72,7 @@ class SeedAppCronTests(unittest.TestCase):
     def test_boot_app_precedes_pat(self) -> None:
         text = SEED.read_text()
         block = text[text.index("Configure gh CLI authentication"):]
-        block = block[:block.index("# The container's own codex-router checkout")]
+        block = block[:block.index("# The container's own friday-os checkout")]
         self.assertIn("GH_APP_ID", block)
         self.assertIn("github-auth.sh", block)
         # The fallback PAT arrives as the root-only secret file, not as an
@@ -96,17 +96,17 @@ class SeedAppCronTests(unittest.TestCase):
 
     def test_boot_refresh_scopes_pat_instead_of_ambient_gh_token(self) -> None:
         text = SEED.read_text()
-        refresh = text[text.index("# The container's own codex-router checkout"):]
+        refresh = text[text.index("# The container's own friday-os checkout"):]
         refresh = refresh[:refresh.index("python3 -c '")]
         # The scoped credential is read from the secret file, never from an
         # ambient FRIDAY_PAT, and `su -m` passes the prefix assignment through.
         self.assertIn('GH_TOKEN="$(cat /run/secrets/friday_pat)"', refresh)
         self.assertNotIn("FRIDAY_PAT", refresh)
         self.assertIn(
-            "GH_TOKEN=\"$(cat /run/secrets/friday_pat)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-codex-router-checkout.sh'",
+            "GH_TOKEN=\"$(cat /run/secrets/friday_pat)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-friday-os-checkout.sh'",
             refresh,
         )
-        self.assertIn("/opt/hermes-defaults/scripts/refresh-codex-router-checkout.sh", refresh)
+        self.assertIn("/opt/hermes-defaults/scripts/refresh-friday-os-checkout.sh", refresh)
 
     def test_seed_idempotence_runs_against_existing_jobs_file(self) -> None:
         text = (ROOT / "tests/test-50-seed-defaults.sh").read_text()
@@ -131,10 +131,10 @@ class SeedAppCronTests(unittest.TestCase):
         # The scoped PAT and the App credential share one helper, so the boot
         # refresh must still pass an explicit GH_TOKEN to the same script path.
         text = SEED.read_text()
-        refresh = text[text.index("# The container's own codex-router checkout"):]
+        refresh = text[text.index("# The container's own friday-os checkout"):]
         self.assertIn("GH_TOKEN=\"$(cat /run/secrets/friday_pat)\"", refresh)
-        self.assertIn("refresh-codex-router-checkout.sh", refresh)
-        self.assertIn('|| echo "WARNING: could not advance the codex-router checkout', refresh)
+        self.assertIn("refresh-friday-os-checkout.sh", refresh)
+        self.assertIn('|| echo "WARNING: could not advance the friday-os checkout', refresh)
 
     def test_portfolio_sync_runs_after_ibkr_flex_statement(self) -> None:
         # IBKR builds the prior day's Flex statement around 00:15 New York
