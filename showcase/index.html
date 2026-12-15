@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Friday — one assistant who knows you</title>
-<meta name="description" content="Friday is one assistant that knows you — your money, your home, your research, and the tools it builds for you. Private, on your own computer.">
+<meta name="description" content="Friday is one assistant that knows you — your finances, your home, your research, and the tools it builds for you. Private, on your own computer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23C29B72'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
@@ -16,8 +16,9 @@
   <nav class="nav-links" aria-label="Sections">
     <a href="#hermes">Chat</a>
     <a href="#spotlight">Voice</a>
-    <a href="#money">Money</a>
+    <a href="#finance">Finance</a>
     <a href="#coding">Building</a>
+    <a href="#router">Router</a>
     <a href="design.html">How it&rsquo;s designed</a>
   </nav>
 </header>
@@ -38,7 +39,7 @@
     <div class="caps" data-reveal>
       <div class="cap"><strong>Long-term memory</strong><span>She remembers what matters to you.</span></div>
       <div class="cap"><strong>Builds software</strong><span>New tools, made for you — with your approval.</span></div>
-      <div class="cap"><strong>Money, handled</strong><span>Finances, investments and bills, tracked automatically.</span></div>
+      <div class="cap"><strong>Finance, handled</strong><span>Accounts, investments and bills, tracked automatically.</span></div>
       <div class="cap"><strong>And more</strong><span>Home control, research and everyday help.</span></div>
     </div>
 
@@ -116,23 +117,39 @@
     <a class="dig" href="design.html#overview" data-reveal>More about voice &rarr;</a>
   </section>
 
-  <!-- ═══ Money ═══ -->
-  <section class="sec" id="money">
-    <p class="eyebrow" data-reveal>Money</p>
-    <h2 class="h2" data-reveal>See your money clearly.</h2>
+  <!-- ═══ Finance ═══ -->
+  <section class="sec" id="finance">
+    <p class="eyebrow" data-reveal>Finance</p>
+    <h2 class="h2" data-reveal>See your finances clearly.</h2>
     <p class="lede" data-reveal>One calm page: what you own, what&rsquo;s due, what&rsquo;s coming.</p>
 
     <div class="money-stage">
       <figure class="browser" data-reveal data-plx="0.03">
         <figcaption class="browser-bar" aria-hidden="true"><span></span><span></span><span></span><em>Networth</em></figcaption>
-        <img src="assets/networth-desk.png" alt="Networth money page on a computer screen">
+        <img src="assets/networth-desk.png" alt="Networth finance page on a computer screen">
       </figure>
-      <div class="phone phone-small" data-reveal data-plx="-0.06">
-        <div class="screen static-lite nw-phone"><img class="shot" src="assets/networth-phone.png" alt="Networth money page on a phone"></div>
+      <div class="phone phone-small" data-reveal>
+        <div class="screen static-lite nw-phone"><img class="shot" src="assets/networth-phone.png" alt="Networth finance page on a phone"></div>
       </div>
     </div>
     <p class="caption">Networth, on computer and phone.</p>
-    <a class="dig" href="design.html#overview" data-reveal>How the money page works &rarr;</a>
+
+    <div class="nw-auto" data-reveal>
+      <div class="nw-auto-head">
+        <span class="nw-auto-eyebrow">How it watches</span>
+        <strong>Your calendar dates, tracked on their own</strong>
+        <p>Every finance date in your calendar &mdash; paydays, bills, repayments, dividends &mdash; is picked up automatically and watched in Networth. Nothing to type in.</p>
+      </div>
+      <ul class="nw-auto-list">
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Payday lands<em>auto-tracked &#10003;</em></li>
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Bill due dates<em>auto-tracked &#10003;</em></li>
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Loan repayments<em>auto-tracked &#10003;</em></li>
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Dividends paid<em>auto-tracked &#10003;</em></li>
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Subscriptions renew<em>auto-tracked &#10003;</em></li>
+        <li><span class="nw-auto-dot" aria-hidden="true"></span>Rent or mortgage due<em>auto-tracked &#10003;</em></li>
+      </ul>
+    </div>
+    <a class="dig" href="design.html#overview" data-reveal>How the finance page works &rarr;</a>
   </section>
 
   <!-- ═══ Building ═══ -->
@@ -141,37 +158,32 @@
     <h2 class="h2" data-reveal>Ask. Watch it appear.</h2>
     <p class="lede" data-reveal>Need something Friday can&rsquo;t do yet? Describe it in plain words. She plans it, asks anything unclear, then builds it — live only with your approval.</p>
 
-    <div class="flowboard" data-reveal>
-      <div class="pc-head fb-head"><span class="dot small"></span><span>Tasks + Flow · live example</span><span class="fb-sub">fixed steps · nothing skipped</span><span class="pc-live">live</span></div>
-      <div class="fb-scroll">
-        <div class="fb-paseo">
-          <aside class="fb-tasks">
-            <h4>Tasks</h4>
-            <div class="fb-task on"><span class="fb-task-dot run"></span><span><strong>Add a bill reminder</strong><i>Flow · running</i></span><em>now</em></div>
-            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Weekly money tidy-up</strong><i>Flow · done</i></span><em>2h</em></div>
-            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Morning summary</strong><i>Finished</i></span><em>8:00</em></div>
-            <div class="fb-task"><span class="fb-task-dot wait"></span><span><strong>Photo backups check</strong><i>Needs you</i></span><em>●</em></div>
-            <div class="fb-task"><span class="fb-task-dot done"></span><span><strong>Trip plan — city break</strong><i>Done</i></span><em>Mon</em></div>
-            <p class="fb-tasks-note">Every job Friday runs, in one list.</p>
-          </aside>
-          <section class="fb-flow">
-            <div class="fb-flow-head"><h4>Flow — Add a bill reminder</h4><span class="fb-state run">▶ running</span></div>
-            <ol class="fb-steps">
-              <li class="done"><span class="fb-ic">✓</span><span><strong>Checks first</strong><i>Plan written down.</i></span><em>done</em></li>
-              <li class="done"><span class="fb-ic">✓</span><span><strong>Open questions asked</strong><i>All together, before any work.</i></span><em>done</em></li>
-              <li class="done"><span class="fb-ic">✓</span><span><strong>Plan reviewed</strong><i>A second pair of eyes checks it.</i></span><em>done</em></li>
-              <li class="done"><span class="fb-ic">✓</span><span><strong>You approve the plan</strong><i>Locked until you say so again.</i></span><em>done</em></li>
-              <li class="gate"><span class="fb-ic warn">●</span><span><strong>Approve going live</strong><i>Your go-ahead, every big step.</i><span class="fb-choices"><i>Go live</i><i>Stop here</i></span></span><em>needs you</em></li>
-              <li class="current"><span class="fb-ic run">▶</span><span><strong>Build it</strong><i>Every change saved step by step.</i></span><em>running</em></li>
-              <li class="queued"><span class="fb-ic">4</span><span><strong>Re-check everything</strong><i>Problems loop back to a fix.</i></span><em>queued</em></li>
-              <li class="queued"><span class="fb-ic">5</span><span><strong>You accept — or roll back</strong></span><em>queued</em></li>
-            </ol>
-          </section>
-        </div>
+    <figure class="browser flow-real" data-reveal>
+      <figcaption class="browser-bar" aria-hidden="true"><span></span><span></span><span></span><em>Flows</em></figcaption>
+      <img src="assets/flow-real.png" alt="A real Friday build plan, listing each step in order and pausing for approval">
+    </figure>
+    <p class="caption">A real build plan, step by step — she waits for your approval at each big step.</p>
+    <a class="dig" href="design.html#building" data-reveal>How building works &rarr;</a>
+  </section>
+
+  <!-- ═══ Router ═══ -->
+  <section class="sec" id="router">
+    <p class="eyebrow" data-reveal>Router</p>
+    <h2 class="h2" data-reveal>Every job gets<br><span class="grad">the right brain.</span></h2>
+    <p class="lede" data-reveal>Friday can talk to several AI models. Each is reached through its own native door &mdash; never quietly swapped for a different one mid-thought.</p>
+
+    <div class="router-card" data-reveal>
+      <div class="hops" aria-hidden="true">
+        <span class="hop">gpt-5 flagship</span><span class="hop">reasoning</span><span class="hop">fast mini</span><span class="hop">deep think</span>
+      </div>
+      <p class="router-note">She tries them in a set order and settles on the first that answers. Nothing is silently downgraded.</p>
+      <div class="router-facts">
+        <div><strong>1</strong><span>door per model</span></div>
+        <div><strong>0</strong><span>silent swaps</span></div>
+        <div><strong>Local</strong><span>runs on your own computer</span></div>
       </div>
     </div>
-    <p class="caption">Tasks + Flow board — every job she runs, and how each is built.</p>
-    <a class="dig" href="design.html#building" data-reveal>How building works &rarr;</a>
+    <a class="dig" href="design.html#router" data-reveal>How routing works &rarr;</a>
   </section>
 
   <!-- ═══ Memory ═══ -->

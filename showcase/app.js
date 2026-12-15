@@ -57,11 +57,13 @@
 
   /* ── Hero→story phone morph ──
      One fixed clone of the story phone starts exactly over the hero phone
-     and, while scrolling into Just talk, lerps (position + width) into the
-     sticky story slot — the same screen travelling between sections. The
-     real phones stay in flow underneath, hidden by html.morph-on. Progress
-     follows the story phone's rise to its sticky top (108px), so the morph
-     phone roughly hovers in place during the handover, then locks on. */
+     and, while scrolling into Just talk, travels into the sticky story slot
+     — the same screen moving between sections. The path is axis-separated:
+     first it settles down at the right (hero side, clear of the section
+     text), then it slides left into the slot. The real phones stay in flow
+     underneath, hidden by html.morph-on. Progress follows the story phone's
+     rise to its sticky top (108px), so the morph phone roughly hovers in
+     place during the handover, then locks on. */
   var heroPhone = document.querySelector(".phone-hero");
   var storyPhone = document.querySelector(".story .phone");
   var wideMq = window.matchMedia("(min-width: 921px)");
@@ -97,10 +99,12 @@
       var b = storyPhone.getBoundingClientRect();
       var vh = window.innerHeight;
       var p = Math.min(1, Math.max(0, (vh - b.top) / Math.max(1, vh - 108)));
-      morph.style.width = (a.width + (b.width - a.width) * p) + "px";
+      var py = Math.min(1, p / 0.55);
+      var px = Math.max(0, Math.min(1, (p - 0.55) / 0.45));
+      morph.style.width = (a.width + (b.width - a.width) * py) + "px";
       morph.style.transform = "translate3d(" +
-        (a.left + (b.left - a.left) * p) + "px," +
-        (a.top + (b.top - a.top) * p) + "px,0)";
+        (a.left + (b.left - a.left) * px) + "px," +
+        (a.top + (b.top - a.top) * py) + "px,0)";
     };
     var onMorphScroll = function () {
       if (!morphTicking) { morphTicking = true; window.requestAnimationFrame(placeMorph); }
