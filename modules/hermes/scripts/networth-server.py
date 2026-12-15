@@ -143,6 +143,9 @@ DIV_YAHOO_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%s"
 DIV_PAY_URL = ("https://query2.finance.yahoo.com/v7/finance/quote"
                "?symbols=%s&fields=exDividendDate,dividendDate&crumb=%s")
 CACHE_SECONDS = int(os.environ.get("NETWORTH_CACHE_SECONDS", "600"))
+# Unattended rebuild cadence: the timer thread rebuilds (and so
+# re-detects fee/dividend events) even when nobody opens the app.
+REFRESH_SECONDS = int(os.environ.get("NETWORTH_REFRESH_SECONDS", "3600"))
 # Comma-separated client IPs allowed besides loopback and the container's
 # default gateway (host-loopback traffic arrives from it). Empty: allow all.
 ALLOWED_CLIENTS = {ip.strip() for ip in os.environ.get(
@@ -2992,6 +2995,18 @@ def fetch_dividend_pay_dates(symbols):
     return {s: merged[s] for s in symbols if s in merged}
 
 
+def _held_symbols(details):
+    """Sorted Yahoo symbols for every holding in `details`."""
+    symbols = set()
+    for detail in (details or {}).values():
+        for h in (detail or {}).get("holdings") or []:
+            sym = yahoo_symbol(h.get("ticker"),
+                               (h.get("currency") or "SGD").upper())
+            if sym:
+                symbols.add(sym)
+    return sorted(symbols)
+
+
 _div_cache = {}
 
 
@@ -3688,6 +3703,43 @@ def current_model(refresh=False, clock=time.time):
     if refresh:
         return _do_rebuild(now, pull_pp=True)
     return _do_rebuild(now, reuse_cached=True)
+
+
+def _auto_refresh():
+    """One unattended pass: warm the dividend caches, then rebuild.
+
+    The event detector reads the caches only, so warming first means
+    the rebuild it triggers sees fresh ex/pay dates. Both fetchers
+    are 24 h TTL-guarded and fail-soft (stale cache served); a
+    failure here never blocks the rebuild. Runs hourly from the
+    timer thread so events land even when nobody opens the app.
+    """
+    try:
+        symbols = _held_symbols(_cache.get("details") or {})
+        for sym in symbols:
+            try:
+                fetch_dividend_events(sym)
+            except Exception:  # noqa: BLE001 - logged inside the fetcher
+                pass
+        if symbols:
+            try:
+                fetch_dividend_pay_dates(symbols)
+            except Exception:  # noqa: BLE001 - logged inside the fetcher
+                pass
+    except Exception as exc:  # noqa: BLE001 - timer thread must survive
+        sys.stderr.write("networth: auto refresh warm failed: %s\n"
+                         % type(exc).__name__)
+    try:
+        current_model()
+    except Exception as exc:  # noqa: BLE001 - timer thread must survive
+        sys.stderr.write("networth: auto refresh rebuild failed: %s\n"
+                         % type(exc).__name__)
+
+
+def _refresh_loop():
+    while True:
+        time.sleep(REFRESH_SECONDS)
+        _auto_refresh()
 
 
 def account_detail(key):
@@ -4421,14 +4473,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == "/api/dividends":
                 model = _current_model_dict(self._refresh_flag(q))
                 details = _cache.get("details") or {}
-                symbols = set()
-                for detail in details.values():
-                    for h in (detail or {}).get("holdings") or []:
-                        sym = yahoo_symbol(
-                            h.get("ticker"),
-                            (h.get("currency") or "SGD").upper())
-                        if sym:
-                            symbols.add(sym)
+                symbols = _held_symbols(details)
                 events = {s: [dict(e) for e in fetch_dividend_events(s)]
                           for s in sorted(symbols)}
                 for sym, pair in fetch_dividend_pay_dates(
@@ -4601,6 +4646,7 @@ def main():
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
     if not warm_start():
         threading.Thread(target=current_model, daemon=True).start()
+    threading.Thread(target=_refresh_loop, daemon=True).start()
     print("networth server on %s:%d" % (args.host, args.port), flush=True)
     server.serve_forever()
 

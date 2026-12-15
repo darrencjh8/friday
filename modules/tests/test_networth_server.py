@@ -1611,6 +1611,37 @@ class PpPullOnRefreshTests(unittest.TestCase):
         self.assertIs(self.m._cache["raw"][1], pp2)
 
 
+class AutoRefreshTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load_module()
+        self.order = []
+        self.m._cache.update(at=0.0, body=None, details={
+            "actual:x:PP": {"holdings": [
+                {"ticker": "ES3", "currency": "SGD"},
+                {"ticker": "AAPL", "currency": "USD"},
+                {"ticker": None, "currency": "SGD"}]},
+        }, raw=None, rebuilding=False)
+        self.m.fetch_dividend_events = (
+            lambda s: self.order.append(("events", s)) or [])
+        self.m.fetch_dividend_pay_dates = (
+            lambda syms: self.order.append(("pay", tuple(syms))) or {})
+        self.m.current_model = (
+            lambda **kw: self.order.append(("rebuild", kw)) or "{}")
+
+    def test_auto_refresh_warms_caches_then_rebuilds(self):
+        self.m._auto_refresh()
+        self.assertEqual(self.order, [
+            ("events", "AAPL"), ("events", "ES3.SI"),
+            ("pay", ("AAPL", "ES3.SI")), ("rebuild", {})])
+
+    def test_auto_refresh_swallows_fetch_failure(self):
+        def boom(sym):
+            raise RuntimeError("yahoo down")
+        self.m.fetch_dividend_events = boom
+        self.m._auto_refresh()  # must not raise
+        self.assertEqual(self.order[-1], ("rebuild", {}))
+
+
 class SWRTests(unittest.TestCase):
     def setUp(self):
         self.m = load_module()
