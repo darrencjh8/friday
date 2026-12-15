@@ -55,6 +55,62 @@
     steps.forEach(function (st) { stepIO.observe(st); });
   }
 
+  /* ── Hero→story phone morph ──
+     One fixed clone of the story phone starts exactly over the hero phone
+     and, while scrolling into Just talk, lerps (position + width) into the
+     sticky story slot — the same screen travelling between sections. The
+     real phones stay in flow underneath, hidden by html.morph-on. Progress
+     follows the story phone's rise to its sticky top (108px), so the morph
+     phone roughly hovers in place during the handover, then locks on. */
+  var heroPhone = document.querySelector(".phone-hero");
+  var storyPhone = document.querySelector(".story .phone");
+  var wideMq = window.matchMedia("(min-width: 921px)");
+  if (!reduced && heroPhone && storyPhone) {
+    var morph = storyPhone.cloneNode(true);
+    morph.removeAttribute("data-plx");
+    morph.removeAttribute("style");
+    morph.classList.add("morph-phone");
+    morph.setAttribute("aria-hidden", "true");
+    document.body.appendChild(morph);
+    var morphShots = morph.querySelectorAll(".screen");
+    var numSteps = steps ? steps.length : 0;
+    var setMorphShot = function (idx) {
+      morphShots.forEach(function (s, i) { s.classList.toggle("on", i === idx); });
+    };
+    setMorphShot(0);
+    if (numSteps && "IntersectionObserver" in window) {
+      var morphIO = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) setMorphShot(parseInt(en.target.dataset.shot, 10) || 0);
+        });
+      }, { rootMargin: "-42% 0px -42% 0px" });
+      steps.forEach(function (st) { morphIO.observe(st); });
+    }
+    var morphTicking = false;
+    var placeMorph = function () {
+      morphTicking = false;
+      var on = wideMq.matches;
+      document.documentElement.classList.toggle("morph-on", on);
+      morph.style.display = on ? "" : "none";
+      if (!on) return;
+      var a = heroPhone.getBoundingClientRect();
+      var b = storyPhone.getBoundingClientRect();
+      var vh = window.innerHeight;
+      var p = Math.min(1, Math.max(0, (vh - b.top) / Math.max(1, vh - 108)));
+      morph.style.width = (a.width + (b.width - a.width) * p) + "px";
+      morph.style.transform = "translate3d(" +
+        (a.left + (b.left - a.left) * p) + "px," +
+        (a.top + (b.top - a.top) * p) + "px,0)";
+    };
+    var onMorphScroll = function () {
+      if (!morphTicking) { morphTicking = true; window.requestAnimationFrame(placeMorph); }
+    };
+    window.addEventListener("scroll", onMorphScroll, { passive: true });
+    window.addEventListener("resize", onMorphScroll, { passive: true });
+    window.addEventListener("load", onMorphScroll);
+    placeMorph();
+  }
+
   /* ── Spotlight mock: typewriter cycling canned questions ── */
   var pairs = [
     ["summarise this document", "TL;DR — three action items, one deadline on Friday. The full summary is in your chat."],
