@@ -88,11 +88,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a3 # v4
 
-      # Robolectric downloads its android-all jars into ~/.m2 at test time (setup-gradle
-      # only caches ~/.gradle), so every run re-fetched ~130 MB from Maven Central —
-      # which intermittently throttles GitHub runner IPs and fails the whole suite at
-      # MavenArtifactFetcher (IOException). Cache the artifacts; the key tracks the
-      # Robolectric version in the version catalog / build file.
+      # the robolectric android-all jars land in ~/.m2 at test time (the gradle
+      # cache above covers only ~/.gradle), so every run re-fetched ~130 MB from
+      # the central repo — which intermittently throttles runner IPs and fails
+      # the whole suite in the artifact fetcher. cache them; the key tracks the
+      # robolectric version in the version catalog / build file.
       - uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
