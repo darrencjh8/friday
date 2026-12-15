@@ -1,10 +1,15 @@
 package name.abuchen.portfolio.cli;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -33,7 +38,6 @@ import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Taxonomy;
-import name.abuchen.portfolio.online.Factory;
 import name.abuchen.portfolio.online.QuoteFeed;
 import name.abuchen.portfolio.online.QuoteFeedData;
 import name.abuchen.portfolio.model.Transaction;
@@ -119,11 +123,13 @@ public class PpClient {
      * update policy, and the latest quote comes from the latest feed (the
      * security's feed when no separate latest feed is set). Saves only when a
      * price actually changed. Per-security failures are collected in errors[]
-     * instead of aborting the sweep.
+     * instead of aborting the sweep. Throwable is caught per security because
+     * a broken provider class surfaces as an Error (for example a service
+     * configuration error or a missing class), not an Exception.
      */
     public Map<String, Object> updatePrices() throws IOException {
         Client client = load();
-        Map<String, Object> result = updatePricesOnClient(client, Factory::getQuoteFeedProvider);
+        Map<String, Object> result = updatePricesOnClient(client, PpClient::quoteFeedProvider);
         if (Boolean.TRUE.equals(result.get("changed"))) {
             save(client);
         }
@@ -168,7 +174,7 @@ public class PpClient {
             if (histUsable) {
                 try {
                     histFeed = resolver.apply(histId);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     errors.add(label + ": " + messageOf(e));
                     failed = true;
                 }
@@ -224,7 +230,7 @@ public class PpClient {
                                 errors.add(label + ": " + messageOf(e));
                             }
                         }
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         errors.add(label + ": " + messageOf(e));
                         failed = true;
                     }
@@ -239,7 +245,7 @@ public class PpClient {
                 if (latestFeed == null && !latestId.equals(histId)) {
                     try {
                         latestFeed = resolver.apply(latestId);
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         errors.add(label + ": " + messageOf(e));
                         latestFeed = null;
                     }
@@ -259,7 +265,7 @@ public class PpClient {
                         if (latest.isPresent()) {
                             secChanged |= sec.setLatest(latest.get());
                         }
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         errors.add(label + ": " + messageOf(e));
                     }
                 }
@@ -281,11 +287,78 @@ public class PpClient {
         return result;
     }
 
+    private static volatile Map<String, QuoteFeed> quoteFeedsById;
+    private static volatile String quoteFeedLoadError;
+
+    /**
+     * Feed lookup that instantiates providers one by one instead of going
+     * through PP's Factory: its ServiceLoader aborts the whole list when a
+     * single provider class cannot load (the OAuth provider needs Eclipse
+     * secure storage and can never authenticate headless anyway), which
+     * would take down every working feed with it. Providers that fail to
+     * instantiate are skipped and named in the error for their securities.
+     */
+    static QuoteFeed quoteFeedProvider(String feedId) {
+        Map<String, QuoteFeed> feeds = quoteFeedsById;
+        if (feeds == null) {
+            synchronized (PpClient.class) {
+                feeds = quoteFeedsById;
+                if (feeds == null) {
+                    feeds = loadQuoteFeeds();
+                    quoteFeedsById = feeds;
+                }
+            }
+        }
+        QuoteFeed feed = feeds.get(feedId);
+        if (feed == null) {
+            throw new IllegalStateException("no quote feed provider available for feed id "
+                    + feedId
+                    + (quoteFeedLoadError != null ? " (" + quoteFeedLoadError + ")" : ""));
+        }
+        return feed;
+    }
+
+    private static Map<String, QuoteFeed> loadQuoteFeeds() {
+        Map<String, QuoteFeed> loaded = new LinkedHashMap<>();
+        List<String> failed = new ArrayList<>();
+        String servicePath = "/META-INF/services/" + QuoteFeed.class.getName();
+        try (InputStream in = PpClient.class.getResourceAsStream(servicePath)) {
+            if (in == null) {
+                throw new IOException("quote feed service file not found: " + servicePath);
+            }
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(in, StandardCharsets.UTF_8));
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                int comment = line.indexOf('#');
+                if (comment >= 0) {
+                    line = line.substring(0, comment);
+                }
+                String providerClass = line.trim();
+                if (providerClass.isEmpty()) {
+                    continue;
+                }
+                try {
+                    QuoteFeed feed = (QuoteFeed) Class.forName(providerClass)
+                            .getDeclaredConstructor().newInstance();
+                    loaded.put(feed.getId(), feed);
+                } catch (Throwable e) {
+                    failed.add(providerClass + ": " + messageOf(e));
+                }
+            }
+        } catch (Throwable e) {
+            failed.add(servicePath + ": " + messageOf(e));
+        }
+        if (!failed.isEmpty()) {
+            quoteFeedLoadError = "unavailable providers: " + String.join("; ", failed);
+        }
+        return Collections.unmodifiableMap(loaded);
+    }
+
     private static boolean usableFeedId(String feedId) {
         return feedId != null && !feedId.isEmpty() && !QuoteFeed.MANUAL.equals(feedId);
     }
 
-    private static String messageOf(Exception e) {
+    private static String messageOf(Throwable e) {
         return e.getMessage() != null ? e.getMessage() : e.toString();
     }
 
