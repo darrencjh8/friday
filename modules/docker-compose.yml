@@ -233,6 +233,7 @@ services:
             - TAXONOMY_NAMES=${TAXONOMY_NAMES:-Sector,Geography,Asset Class}
             - PP_XML_PATH=/data/onedrive/Portfolio/Portfolio.portfolio
             - PP_TOKEN_FILE=/app/data/pp/token_storage
+            - EOD_API_KEY=${EOD_API_KEY:-}
             - PP_OFFSET_MAP=${PP_OFFSET_MAP:-}
             # Signs Hermes email-intake's /process/portfolio requests (#783).
             - HERMES_WEBHOOK_SECRET=${HERMES_WEBHOOK_SECRET}
