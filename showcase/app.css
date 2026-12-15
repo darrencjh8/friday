@@ -106,9 +106,12 @@ section { scroll-margin-top: 84px; }
 .blob-a { width: 560px; height: 560px; top: -180px; left: -120px; background: radial-gradient(circle, #ecdcc4, transparent 65%); }
 .blob-b { width: 640px; height: 640px; top: 6%; right: -200px; background: radial-gradient(circle, #e2cdb0, transparent 65%); }
 .blob-c { width: 380px; height: 380px; bottom: -140px; left: 38%; background: radial-gradient(circle, #f2e6d5, transparent 65%); }
-.hero-mascot { width: min(190px, 42vw); margin: 4px auto 28px; border-radius: 28px; box-shadow: var(--shadow-md); }
+.caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; max-width: 1020px; margin: 32px auto 0; text-align: left; }
+.cap { background: color-mix(in srgb, var(--ink-raised) 82%, transparent); border: 1px solid var(--ink-separator); border-radius: 20px; padding: 16px 18px; box-shadow: 0 10px 26px -16px rgba(17,17,20,.18); }
+.cap strong { display: block; font-size: 16px; letter-spacing: -0.01em; margin-bottom: 3px; }
+.cap span { display: block; font-size: 14px; line-height: 1.45; color: var(--ink-secondary); }
 .hero-ctas { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 30px; }
-.hero-stage { position: relative; max-width: 1020px; margin: 58px auto 0; }
+.hero-stage { position: relative; max-width: 1020px; margin: 44px auto 0; }
 .chip {
   position: absolute; display: flex; align-items: center; gap: 9px;
   background: color-mix(in srgb, var(--ink-raised) 82%, transparent);
@@ -159,6 +162,27 @@ section { scroll-margin-top: 84px; }
   box-shadow: 0 64px 0 #17181a;
 }
 .story .phone, .phone-hero, .phone-small { aspect-ratio: 810 / 1690; }
+/* Sticky story phone: never taller than the viewport, so its foot is not
+   clipped away on shorter PC screens. Width follows from the aspect ratio. */
+.story .phone { width: min(330px, 84vw, calc((100vh - 140px) * 0.4793)); width: min(330px, 84vw, calc((100svh - 140px) * 0.4793)); }
+/* Hero on wide screens: two columns (copy left, phone right) so the whole
+   hero — headline, cards and phone — fits above the fold on a PC instead
+   of the phone being sliced by the viewport bottom. The phone width is
+   also capped by viewport height, like the sticky story phone. */
+@media (min-width: 921px) {
+  .hero { padding: 118px 24px 64px; text-align: left; }
+  .hero-inner {
+    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(320px, 0.95fr);
+    gap: clamp(36px, 5vw, 72px); align-items: center;
+    max-width: 1180px; margin-inline: auto;
+  }
+  .hero .h-display { font-size: clamp(2.9rem, 4.6vw, 4.7rem); }
+  .hero .lede { margin-inline: 0; }
+  .hero .caps { margin: 30px 0 0; grid-template-columns: repeat(2, 1fr); }
+  .hero .pills { justify-content: flex-start; margin-top: 26px; }
+  .hero-stage { margin: 0; max-width: none; }
+  .phone-hero { width: min(330px, 84vw, calc((100vh - 210px) * 0.4793)); width: min(330px, 84vw, calc((100svh - 210px) * 0.4793)); }
+}
 .phone-tk { width: min(350px, 88vw); margin: 0; aspect-ratio: 810 / 1690; }
 .story .phone .screen {
   position: absolute; inset: 9px;
@@ -177,7 +201,10 @@ section { scroll-margin-top: 84px; }
 .screen.static, .screen.static-lite { position: relative; height: 100%; }
 .story .phone-hero .screen, .phone-hero .screen { height: 100%; }
 .screen .shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.spot-shot-img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--ink-separator); box-shadow: var(--shadow-lg); }
+/* Spotlight capture: white page background keyed to transparent in the
+   PNG itself, so it sits on the section ground with no box around it.
+   No CSS border/shadow here — the panel's own baked-in shadow remains. */
+.spot-shot-img { display: block; width: 100%; height: auto; }
 .abar {
   display: flex; justify-content: space-between; align-items: center;
   padding: 7px 20px 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
@@ -583,6 +610,7 @@ a.card:hover { transform: translateY(-5px); box-shadow: var(--shadow-md); }
 }
 @media (max-width: 640px) {
   .nav-links { display: none; }
+  .caps { grid-template-columns: 1fr 1fr; }
   .hero { padding-top: 130px; }
   .chip { font-size: 12.5px; padding: 8px 13px; }
   .router-facts { grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
