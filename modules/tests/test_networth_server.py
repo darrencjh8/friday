@@ -30,6 +30,9 @@ def load_module():
     # Never touch the real data dir from a test.
     mod.LAST_FETCH = os.path.join(tempfile.gettempdir(),
                                   "networth-test-%d-last-fetch.json" % id(mod))
+    mod.EVENTS = os.path.join(tempfile.gettempdir(),
+                              "networth-test-%d-events.json" % id(mod))
+    mod.DIV_CACHE_DIR = tempfile.mkdtemp(prefix="networth-test-divcache-")
     return mod
 
 
@@ -3918,3 +3921,101 @@ class DividendTests(unittest.TestCase):
                                     dt.date(2026, 12, 1))
         self.assertFalse(out["available"])
         self.assertEqual(out["holdings"], [])
+
+
+WIKI_CARDS_EVENTS = """
+## Annual-fee and statement-cycle table
+
+| Card | Statement | Facts |
+| --- | --- | --- |
+| Alpha Card | 28th monthly | Charge Date 2025-07-28; annual fee S$196.20. |
+"""
+
+
+class DetectEventsTests(unittest.TestCase):
+    """networth -> Hermes confirmed events (fee charged, dividend paid)."""
+
+    def setUp(self):
+        self.m = load_module()
+        self.today = dt.date(2026, 8, 10)
+
+    def _actual(self, txns):
+        accounts = [{"id": "card1", "name": "Alpha Card"}]
+        return [("Main", "SGD", accounts, txns, {"p1": "Alpha"})]
+
+    def _model(self):
+        return {"as_of": "2026-08-10", "fx": {"SGD": 1.0},
+                "rows": [{"key": "actual:Main:Alpha Card", "name": "Alpha Card",
+                          "group": "Credit cards", "currency": "SGD"}]}
+
+    def _detect(self, txns, pp=None, details=None, events=None):
+        return self.m.detect_events(
+            self._model(), details or {}, self._actual(txns),
+            pp if pp is not None else {"recent_dividends": []},
+            WIKI_CARDS_EVENTS, events or {}, self.today)
+
+    def test_fee_charged_detected(self):
+        # Occurrence 2026-07-28 (statement day in charge month); txn 07-29.
+        txns = [{"account": "card1", "date": "2026-07-29",
+                 "amount": -19620, "payee": "p1", "notes": ""}]
+        events = self._detect(txns)
+        self.assertEqual(len(events), 1, events)
+        ev = events[0]
+        self.assertEqual(ev["kind"], "fee_charged")
+        self.assertEqual(ev["key"],
+                         "networth:fee-charged:alpha-card:2026-07-28")
+        self.assertEqual(ev["date"], "2026-07-29")
+        self.assertAlmostEqual(ev["amount"], 196.20)
+
+    def test_fee_not_detected_without_matching_txn(self):
+        txns = [{"account": "card1", "date": "2026-07-29",
+                 "amount": -5000, "payee": "p1", "notes": "groceries"}]
+        self.assertEqual(self._detect(txns), [])
+
+    def test_fee_suppressed_when_refunded(self):
+        txns = [{"account": "card1", "date": "2026-07-29",
+                 "amount": -19620, "payee": "p1", "notes": "annual fee"},
+                {"account": "card1", "date": "2026-08-05",
+                 "amount": 19620, "payee": "p1",
+                 "notes": "annual fee waiver reversal"}]
+        self.assertEqual(self._detect(txns), [])
+
+    def test_dividend_untracked_detected(self):
+        details = {"pp-portfolio:X": {"holdings": [
+            {"ticker": "ES3", "currency": "SGD", "shares": 1000}]}}
+        events = {"ES3.SI": [{"date": "2026-07-20", "amount": 0.10,
+                              "pay_date": "2026-08-01"}]}
+        out = self._detect([], details=details, events=events)
+        self.assertEqual(len(out), 1, out)
+        self.assertEqual(out[0]["kind"], "dividend_received")
+        self.assertEqual(out[0]["ticker"], "ES3")
+        self.assertEqual(out[0]["date"], "2026-08-01")
+        self.assertAlmostEqual(out[0]["amount"], 100.0)
+
+    def test_dividend_tracked_in_pp_suppressed(self):
+        details = {"pp-portfolio:X": {"holdings": [
+            {"ticker": "ES3", "currency": "SGD", "shares": 1000}]}}
+        events = {"ES3.SI": [{"date": "2026-07-20", "amount": 0.10,
+                              "pay_date": "2026-08-01"}]}
+        pp = {"recent_dividends": [
+            {"ticker": "ES3", "currency": "SGD", "amount": 100.0,
+             "date": "2026-08-01"}]}
+        self.assertEqual(self._detect([], pp=pp, details=details,
+                                      events=events), [])
+
+    def test_dividend_silent_without_pp_recent_list(self):
+        details = {"pp-portfolio:X": {"holdings": [
+            {"ticker": "ES3", "currency": "SGD", "shares": 1000}]}}
+        events = {"ES3.SI": [{"date": "2026-07-20", "amount": 0.10,
+                              "pay_date": "2026-08-01"}]}
+        self.assertEqual(self._detect([], pp={}, details=details,
+                                      events=events), [])
+
+    def test_write_events_roundtrip(self):
+        path = os.path.join(tempfile.mkdtemp(), "events.json")
+        self.m.write_events(path, [{"key": "k1", "kind": "fee_charged"}],
+                            "2026-08-10T09:00:00")
+        with open(path) as f:
+            data = json.load(f)
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["events"][0]["key"], "k1")

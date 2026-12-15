@@ -994,6 +994,7 @@ public class PpClient {
         int year = LocalDate.now().getYear();
         result.put("dividends_ytd_year", year);
         result.put("dividends_ytd", dividendsReceived(client, year));
+        result.put("recent_dividends", recentDividends(client));
 
         // Last activity per portfolio/account, for data-freshness views.
         List<Map<String, Object>> portfolios = new ArrayList<>();
@@ -1193,6 +1194,32 @@ public class PpClient {
             }
         }
         return sums;
+    }
+
+    /**
+     * Dividend account transactions in the last 90 days, oldest first, so
+     * networth can tell a tracked dividend from one paid but not yet
+     * recorded. Amounts are major units in the transaction currency.
+     */
+    static List<Map<String, Object>> recentDividends(Client client) {
+        LocalDate today = LocalDate.now();
+        LocalDate from = today.minusDays(90);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Account account : client.getAccounts()) {
+            for (AccountTransaction t : account.getTransactions()) {
+                if (t.getType() != AccountTransaction.Type.DIVIDENDS) continue;
+                LocalDate day = t.getDateTime().toLocalDate();
+                if (day.isBefore(from) || day.isAfter(today)) continue;
+                Map<String, Object> row = new HashMap<>();
+                row.put("date", day.toString());
+                row.put("ticker", t.getSecurity() == null ? null : t.getSecurity().getTickerSymbol());
+                row.put("amount", t.getMonetaryAmount().getAmount() / Values.Amount.divider());
+                row.put("currency", t.getCurrencyCode());
+                out.add(row);
+            }
+        }
+        out.sort(java.util.Comparator.comparing(row -> (String) row.get("date")));
+        return out;
     }
 
     /** ISO date of the newest transaction not after today, or null when there is none. */
