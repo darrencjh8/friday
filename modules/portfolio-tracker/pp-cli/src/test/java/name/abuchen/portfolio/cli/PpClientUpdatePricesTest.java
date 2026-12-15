@@ -20,6 +20,7 @@ import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.online.QuoteFeed;
 import name.abuchen.portfolio.online.QuoteFeedData;
 import name.abuchen.portfolio.online.QuoteFeedException;
+import name.abuchen.portfolio.online.impl.EODHistoricalDataQuoteFeed;
 
 /**
  * Headless price update against an injected feed resolver: no network,
@@ -304,5 +305,30 @@ public class PpClientUpdatePricesTest {
     public void realResolverLoadsYahooAndManualFeeds() {
         assertNotNull(PpClient.quoteFeedProvider("YAHOO"));
         assertNotNull(PpClient.quoteFeedProvider(QuoteFeed.MANUAL));
+        assertNotNull(PpClient.quoteFeedProvider("EODHISTORICALDATA"));
+    }
+
+    @Test
+    public void eodFeedReceivesTrimmedApiKey() throws Exception {
+        EODHistoricalDataQuoteFeed feed = new EODHistoricalDataQuoteFeed();
+        PpClient.applyApiKey(feed, " test-key ");
+        assertEquals("test-key", apiKeyOf(feed));
+
+        PpClient.applyApiKey(feed, "   ");
+        assertNull(apiKeyOf(feed));
+
+        PpClient.applyApiKey(feed, null);
+        assertNull(apiKeyOf(feed));
+    }
+
+    @Test
+    public void apiKeyIsIgnoredForOtherFeeds() {
+        PpClient.applyApiKey(new FakeFeed("other-feed"), "test-key");
+    }
+
+    private static Object apiKeyOf(EODHistoricalDataQuoteFeed feed) throws Exception {
+        java.lang.reflect.Field field = EODHistoricalDataQuoteFeed.class.getDeclaredField("apiKey");
+        field.setAccessible(true);
+        return field.get(feed);
     }
 }

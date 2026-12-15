@@ -41,6 +41,7 @@ import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Taxonomy;
 import name.abuchen.portfolio.online.QuoteFeed;
 import name.abuchen.portfolio.online.QuoteFeedData;
+import name.abuchen.portfolio.online.impl.EODHistoricalDataQuoteFeed;
 import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
@@ -363,6 +364,7 @@ public class PpClient {
                 try {
                     QuoteFeed feed = (QuoteFeed) Class.forName(providerClass)
                             .getDeclaredConstructor().newInstance();
+                    applyApiKey(feed, System.getenv("EOD_API_KEY"));
                     loaded.put(feed.getId(), feed);
                 } catch (Throwable e) {
                     failed.add(providerClass + ": " + messageOf(e));
@@ -375,6 +377,16 @@ public class PpClient {
             quoteFeedLoadError = "unavailable providers: " + String.join("; ", failed);
         }
         return Collections.unmodifiableMap(loaded);
+    }
+
+    // the eod feed takes a key only through its setter (desktop wiring
+    // reads it from preferences); headless, feed it from the environment.
+    static void applyApiKey(QuoteFeed feed,
+            String apiKey) {
+        if (feed instanceof EODHistoricalDataQuoteFeed eodFeed) {
+            String key = (apiKey == null || apiKey.isBlank()) ? null : apiKey.trim();
+            eodFeed.setApiKey(key);
+        }
     }
 
     private static boolean usableFeedId(String feedId) {
