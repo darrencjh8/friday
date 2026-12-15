@@ -207,6 +207,12 @@
     {"detector": "Presidio", "name": "PII name", "value": "Real Networth", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/index.html"},
     {"detector": "Presidio", "name": "PII name", "value": "Real Spotlight", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/index.html"},
     {"detector": "Presidio", "name": "PII name", "value": "Roboto, \"Helvetica Neue\", Arial", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/app.css"},
-    {"detector": "Presidio", "name": "PII name", "value": "SF Mono\", Menlo, Consolas", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/app.css"}
+    {"detector": "Presidio", "name": "PII name", "value": "SF Mono\", Menlo, Consolas", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/app.css"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "owner.name@gmail.com", "commit": "b31667a16082718f116af2fa435b22fac2ac9980", "file": "modules/hermes/tests/test-persona-commit.sh"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "owner.name@gmail.com", "commit": "5add1d7600df31700de7b9084ee2006fe519ce14", "file": "modules/hermes/tests/test-experience-commit.sh"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "192.168.1.20", "commit": "b31667a16082718f116af2fa435b22fac2ac9980", "file": "modules/hermes/tests/test-persona-commit.sh"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "1796609001500", "commit": "10698c979e85385c9d7f121e2790fb1847bd7739", "file": "modules/expense-tracker/tests/webhook-signature.test.js"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "laptop.tailnet.ts.net", "commit": "*", "file": "modules/tests/test_jev_pii_eval.py"},
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "office-laptop.tailnet.ts.net", "commit": "*", "file": "scripts/jev-pii-eval.py"}
   ]
 }
