@@ -567,7 +567,7 @@ html.morph-on .phone-hero, html.morph-on .story .phone { visibility: hidden; }
 .browser-bar span:nth-child(3) { background: #28c840; }
 .browser-bar em { font-style: normal; font-family: var(--mono); font-size: 12.5px; color: var(--ink-tertiary); margin-left: 10px; }
 .browser img { display: block; width: 100%; height: auto; }
-.phone-small { position: absolute; right: clamp(0px, 3vw, 36px); bottom: 30px; width: min(225px, 38vw); margin: 0; aspect-ratio: auto; }
+.phone-small { position: absolute; right: clamp(0px, 3vw, 36px); bottom: 30px; width: min(310px, 40vw); margin: 0; aspect-ratio: auto; }
 /* Inset margin around the capture so its heading clears the rounded
    screen corners instead of sitting on the bezel. Background matches
    the capture's own page colour, so the margin blends in. */
@@ -652,7 +652,7 @@ a.card:hover { transform: translateY(-5px); box-shadow: var(--shadow-md); }
   .fb-bottom { grid-template-columns: 1fr; }
   .fb-panel:first-child { border-right: none; border-bottom: 1px solid var(--ink-separator); }
   .money-stage { padding: 0; }
-  .phone-small { position: relative; right: auto; bottom: auto; margin: 22px auto 0; width: min(200px, 52vw); }
+  .phone-small { position: relative; right: auto; bottom: auto; margin: 22px auto 0; width: min(260px, 64vw); }
   .nw-auto-list { grid-template-columns: 1fr; }
   .chip { display: none; }
 }
