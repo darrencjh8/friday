@@ -36,6 +36,7 @@ friday/
 │   ├── onedrive-sync/                # Legacy config dir; referenced only for the OAuth token path
 │   └── tests/                        # Python tests for compose + workflow wiring
 ├── specs/                            # Spec-Kit feature specs (001-gateway … 030-spec-drift)
+├── showcase/                         # Public tour page (index.html + design.html) deployed to the github.io site; see README "Showcase page"
 ├── docs/                             # Design notes and verification records
 ├── scripts/                          # Host and runner helper scripts
 ├── .github/workflows/                # deploy, test, codex-router sync/recovery, secrets scan

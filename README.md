@@ -82,6 +82,10 @@ graph TB
 
 Both trackers expose a **Streamable HTTP MCP server at `/mcp`** in addition to the REST `/tools/*` endpoints. Hermes registers them under `mcp_servers` in `modules/hermes/config.yaml`. The `fetch_pp_*`, `pp-*`, `insert_pp_transaction` and other names above are REST `/tools/*` routes; the portfolio MCP server exposes 12 `portfolio_*` tools (for example `portfolio_sync`, `portfolio_onedrive_pull`, `portfolio_query_security`).
 
+## Showcase page
+
+The `showcase/` folder is the public FridayOS tour page, live at <https://darrencjh8.github.io/friday/> (longer technical tour at `/design.html` on the same site). It is static HTML/CSS/JS with no build step and synthetic demo data only — no real accounts, amounts, or paths. `.github/workflows/showcase-pages.yml` deploys it to the github.io site on merge to `main` whenever `showcase/**` changes. There is deliberately no custom domain or `CNAME`: the fridayos.fyi Cloudflare route was dropped by the owner on 2026-12-15, so do not re-add one without his say-so.
+
 ## Repository structure
 
 ```
@@ -121,6 +125,7 @@ friday/
 │   ├── onedrive-sync/                # Legacy config dir; referenced only for the OAuth token path
 │   └── tests/                        # Python tests for compose + workflow wiring
 ├── specs/                            # Spec-Kit feature specs (001-gateway … 030-spec-drift)
+├── showcase/                         # Public tour page (index.html + design.html), deployed to the github.io site by .github/workflows/showcase-pages.yml
 ├── docs/                             # Design notes and verification records
 ├── scripts/                          # Host and runner helper scripts
 ├── .github/workflows/                # deploy, test, codex-router sync/recovery, secrets scan
@@ -200,6 +205,7 @@ Other workflows:
 - `.github/workflows/migrate-hermes.yml` — manual, one-off copy of `/home/runner/data/hermes` between the server and the laptop for the Hermes cutover (`to-laptop`) or its rollback (`to-server`); `dry_run` (default) only archives, copies and verifies. See `docs/operations.md`.
 - `.github/workflows/codex-router-ci.yml` — runs the separate `darrencjh8/codex-router` unit suite against a named, reviewed commit SHA (`workflow_dispatch` with `router_ref`, or a `codex-router-ci` `repository_dispatch`).
 - `.github/workflows/secrets-scan.yml` and `.gitleaks.toml` — secret scanning.
+- `.github/workflows/showcase-pages.yml` — deploys `showcase/` to the github.io site (<https://darrencjh8.github.io/friday/>) on merge to `main`; see "Showcase page" above.
 
 ## Documentation index
 
