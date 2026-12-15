@@ -14,6 +14,7 @@
 <header class="nav">
   <a class="nav-brand" href="index.html" aria-label="FridayOS home"><span class="dot" aria-hidden="true"></span>FridayOS</a>
   <nav class="nav-links" aria-label="Design sections">
+    <a href="index.html">&larr; Main tour</a>
     <a href="#overview">Overview</a>
     <a href="#memory">Memory</a>
     <a href="#building">Building</a>
@@ -26,7 +27,7 @@
 <main id="top">
 
   <!-- ═══ Design hero ═══ -->
-  <section class="hero">
+  <section class="hero hero-simple">
     <div class="blob blob-a" data-plx="0.14" aria-hidden="true"></div>
     <div class="blob blob-b" data-plx="-0.10" aria-hidden="true"></div>
     <p class="eyebrow" data-reveal>FridayOS · design tour</p>
@@ -75,7 +76,7 @@
   <section class="sec sec-dark" id="memory">
     <p class="eyebrow" data-reveal>Memory design</p>
     <h2 class="h2" data-reveal>Three layers.<br><span class="grad">Searched before answered.</span></h2>
-    <p class="lede" data-reveal>A small always-loaded core, a searchable wiki of topics, and deep episodic recall underneath. The whole memory is plain Markdown in git — linted, versioned, and pushed to a private repo every six hours.</p>
+    <p class="lede" data-reveal>Long-term memory, in three tiers — a small always-loaded core, a searchable wiki of topics, and deep episodic recall underneath. The whole memory is plain Markdown in git — linted, versioned, and pushed to a private repo every six hours.</p>
     <div class="grid">
       <article class="card" data-reveal>
         <span class="card-tag">Layer 1</span><h3>Core — always on</h3>
@@ -124,17 +125,17 @@
   <!-- ═══ Router ═══ -->
   <section class="sec" id="router">
     <p class="eyebrow" data-reveal>Codex Router</p>
-    <h2 class="h2" data-reveal>One native surface per model.<br><span class="grad">No cross-provider roulette.</span></h2>
-    <p class="lede" data-reveal>A local multi-account router serving Codex, Claude, OpenCode and Hermes from one endpoint. Every model is exposed once, under its bare name. There is deliberately no GPT &rarr; DeepSeek fallback: agentic transcripts and hidden reasoning are provider-specific and are never converted.</p>
+    <h2 class="h2" data-reveal>One native surface per model.<br><span class="grad">Same routine, any provider.</span></h2>
+    <p class="lede" data-reveal>A local multi-account router serving Codex, Claude, OpenCode and Hermes from one endpoint. Every model is exposed once, under its bare name, reached natively: agentic transcripts and hidden reasoning are provider-specific and are never converted.</p>
 
     <div class="router-card" data-reveal>
       <div class="hops" aria-hidden="true">
-        <span class="hop">gpt-5 flagship</span><span class="hop">reasoning</span><span class="hop">fast mini</span><span class="hop">deep think</span>
+        <span class="hop">claude opus 5.5</span><span class="hop">gpt 6.3 astea</span><span class="hop">deepseek</span><span class="hop">muse wonder</span>
       </div>
-      <p class="router-note">Auto-thinking walks an ordered hop pool and settles on the first surface that answers — peak-hour windows excluded. Mock labels; the real pool is admin-tuned.</p>
+      <p class="router-note">Auto-thinking walks one ordered pool — claude opus 5.5, gpt 6.3 astea, deepseek, muse wonder — and settles on the first surface that answers, whatever the maker. The routine never changes; peak-hour windows are excluded.</p>
       <div class="router-facts">
         <div><strong>1</strong><span>surface per model</span></div>
-        <div><strong>0</strong><span>cross-provider fallbacks</span></div>
+        <div><strong>0</strong><span>silent swaps</span></div>
         <div><strong>:4100</strong><span>one local endpoint</span></div>
       </div>
     </div>
