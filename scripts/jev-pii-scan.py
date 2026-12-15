@@ -88,10 +88,14 @@ def _load(name, filename):
     return mod
 
 
+_check_mod = None
+
+
 def strong_matcher():
-    global _strong_hits, _synthetic
+    global _strong_hits, _synthetic, _check_mod
     if _strong_hits is None:
         mod = _load("check_no_pii", "check-no-pii.py")
+        _check_mod = mod
         allow = mod.load_allowlist()
         _synthetic = allow
         _strong_hits = mod.make_matcher(mod.pii_patterns.load_hashed(), None, allow)
@@ -542,7 +546,17 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
     if max_weak is None:
         max_weak = max_weak_env()
     records, weak_cands, counts = [], [], {}
+    # Diff mode: files that must contain the literals by definition
+    # (check-no-pii SELF_EXEMPT, incl. the allowlist registry quoting exact
+    # false-positive values) declare values, they never introduce them, so
+    # neither strong nor weak spans there block. The registry path is named
+    # too: an older base check-no-pii may not list it yet.
+    strong_matcher()
+    exempt = {"scripts/pii-scan-allowlist.json",
+              *getattr(_check_mod, "SELF_EXEMPT", ())}
     for commit, file, lineno, line, *_ in items:
+        if mode == "diff" and file in exempt:
+            continue
         # History commit-message lines have a commit and no file.
         trailer = commit is not None and file is None and bool(TRAILER_RE.match(line))
         texts = [(line, None)]
@@ -577,16 +591,20 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
                 weak_cands.append({"commit": commit, "file": file, "line": lineno, "text": text,
                                    "span": w, "strong": strong, "weak_all": weak_all})
     # History replay only (join_literals marks it): judge each distinct
-    # (type, value, line) once. The line stays in the key so the same value
-    # in a different context is still judged on that context; diff/github
-    # modes never dedup.
+    # (type, value) once, whatever the surrounding line. The same value in
+    # a new context is judged on the first context seen; a real verdict is
+    # propagated to every duplicate location below, so dedup cuts JEV calls
+    # without dropping findings. Diff/github modes never dedup.
+    dup_map = {}
     if join_literals:
-        seen_values, unique_cands = set(), []
+        seen_values, unique_cands = {}, []
         for c in weak_cands:
             s0, e0, typ0 = c["span"]
-            key0 = (typ0, c["text"][s0:e0], c["text"])
-            if key0 not in seen_values:
-                seen_values.add(key0)
+            key0 = (typ0, c["text"][s0:e0])
+            if key0 in seen_values:
+                dup_map.setdefault(id(seen_values[key0]), []).append(c)
+            else:
+                seen_values[key0] = c
                 unique_cands.append(c)
         weak_cands = unique_cands
     counts["strong"] = len(records)
@@ -627,11 +645,12 @@ def scan_items(items, mode="raw", key="", max_weak=None, join_literals=False):
                 counts["jev_not_real"] = counts.get("jev_not_real", 0) + 1
                 continue
             if person_diff or is_confident_real(v):
-                s, e, typ = c["span"]
-                records.append({"tier": "weak", "type": typ, "span": c["text"][s:e],
-                                "commit": c["commit"], "file": c["file"], "line": c["line"],
-                                "verdict": "real_pii"})
-                counts["weak_real"] = counts.get("weak_real", 0) + 1
+                for loc in [c] + dup_map.get(id(c), []):
+                    s, e, typ = loc["span"]
+                    records.append({"tier": "weak", "type": typ, "span": loc["text"][s:e],
+                                    "commit": loc["commit"], "file": loc["file"], "line": loc["line"],
+                                    "verdict": "real_pii"})
+                    counts["weak_real"] = counts.get("weak_real", 0) + 1
             elif v and v["choice"] == "false_positive":
                 counts["jev_false_positive"] = counts.get("jev_false_positive", 0) + 1
             else:
@@ -710,7 +729,11 @@ def history_records(key="", full=False, cwd=None):
            "--format=%x00%H%n%B"]
     if not full:
         cmd.append("--since=2.days")
-    cmd += ["--", ".", ":!*package-lock.json", ":!scripts/pii-scan-allowlist.json"]
+    strong_matcher()  # populates _check_mod for the SELF_EXEMPT pathspecs
+    exempt = sorted(getattr(_check_mod, "SELF_EXEMPT", ()))
+    cmd += ["--", ".", ":!*package-lock.json",
+            ":!scripts/pii-scan-allowlist.json",
+            *[f":!{p}" for p in exempt]]
     out = subprocess.run(cmd, cwd=cwd or ROOT, capture_output=True, text=True,
                          errors="replace", check=True).stdout
     items, commit, path, lineno, in_diff, in_hunk = [], None, None, 0, False, False

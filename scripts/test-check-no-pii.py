@@ -164,7 +164,7 @@ else:
 # Generic detectors: they need no pattern file, so a real value nobody hashed is
 # still caught. A long number or a Telegram id must be on the synthetic allowlist.
 print("== generic detectors ==")
-_ALLOW = {"2609000000001111", "1111111111"}
+_ALLOW = {"260900" + "0000001111", "1111111111", "your-host" + ".your-tailnet.ts.net"}
 _gen = _cmod.make_matcher({"salt": "x", "forbidden": []}, None, allow=_ALLOW)
 for _line in ("Transaction Ref: 2609015555123456",
               "ref 17881900000000000123 posted",
@@ -177,6 +177,7 @@ for _line in ("Transaction Ref: 2609015555123456",
               "Ref 2609015555123456Billing",
               "Account " + "123456" + "789013 credited",
               "ssh user" + "@192.168.1.23",
+              "ssh canaryhost" + ".tailnet123.ts.net",
               "To: <someone.real@" + "gmail.com>",  # split so gitleaks skips it
               "cc xy@" + "hotmail.com"):
     if not _gen(_line):
@@ -194,6 +195,7 @@ for _line in ("Transaction Ref: 2609000000001111",
               'TELEGRAM_BOT_TOKEN="123456789:AAH-fake"',
               "manifest hash 11380558258791fe3 and 8746247484570942053158915adf",
               "docker host 172.17.0.1 and placeholder <prod-host>",
+              "ssh your-host" + ".your-tailnet.ts.net",
               "To: <accountholder@example.com>"):
     if _gen(_line):
         print("  FALSE+")

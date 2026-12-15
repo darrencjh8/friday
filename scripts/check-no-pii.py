@@ -125,10 +125,15 @@ TELEGRAM_ID_RE = re.compile(
 ALNUM_REF_RE = re.compile(
     r"(?<![0-9A-Za-z])(?:[A-Z]{2,4}[0-9]{12,}[A-Z0-9]*|[0-9]{12,}[A-Z][A-Za-z0-9]*)")
 PRIVATE_IP_RE = re.compile(r"(?<![0-9.])192\.168\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9])")
+# a tailnet (magicdns) name is a private hostname wherever it appears; only
+# the documented placeholder (allowlisted) may pass.
+TAILNET_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9.-])[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*\.ts\.net(?![A-Za-z0-9])")
 PERSONAL_EMAIL_RE = re.compile(
     r"(?i)[A-Za-z0-9._%+-]+@(?:gmail|googlemail|hotmail|yahoo|outlook|live|icloud|me|msn)\.[a-z.]+")
 REF_LABEL = "unlisted bank reference (synthetic? add to scripts/pii-synthetic-numbers.txt)"
 IP_LABEL = "home LAN IP (use a placeholder like <prod-host>)"
+TAILNET_LABEL = "private tailnet hostname (use your-host.your-tailnet.ts.net)"
 EMAIL_LABEL = "personal email address (use @example.com)"
 LONG_LABEL ="unlisted long number (synthetic? add to scripts/pii-synthetic-numbers.txt)"
 TELEGRAM_LABEL = "unlisted Telegram id (synthetic? add to scripts/pii-synthetic-numbers.txt)"
@@ -162,6 +167,8 @@ def _generic_matcher(allow: set[str]):
                 found.append((m.start(), m.end(), REF_LABEL))
         found += [(m.start(), m.end(), IP_LABEL) for m in PRIVATE_IP_RE.finditer(line)
                   if m.group() not in allow]
+        found += [(m.start(), m.end(), TAILNET_LABEL) for m in TAILNET_RE.finditer(line)
+                  if m.group() not in allow and m.group().lower() not in allow]
         found += [(m.start(), m.end(), EMAIL_LABEL) for m in PERSONAL_EMAIL_RE.finditer(line)
                   if m.group() not in allow]
         for m in TELEGRAM_ID_RE.finditer(line):
@@ -210,6 +217,9 @@ SELF_EXEMPT = {
     "scripts/hash-pii-patterns.py",
     "scripts/pii-patterns.hashed.json",
     "scripts/pii-synthetic-numbers.txt",
+    # The suppression registry itself: entries quote the exact false-positive
+    # values, including shapes the generic detectors flag.
+    "scripts/pii-scan-allowlist.json",
 }
 TEXT_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".json", ".yaml",
             ".yml", ".md", ".txt", ".sh", ".bash", ".sql", ".toml", ".java",

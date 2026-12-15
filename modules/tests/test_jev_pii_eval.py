@@ -95,7 +95,7 @@ class JevPiiEvalTest(unittest.TestCase):
 
     def _repo(self, tmp):
         sha = _make_repo(tmp, {"lines.txt":
-                               "fixture account ending 4242 via laptop.tailnet.ts.net\n"
+                               "fixture account ending 4242 via +65 9123 4567\n"
                                "Payment for Wei Ling Tan\n"})
         return sha, _allowlist(tmp, sha)
 
@@ -202,7 +202,7 @@ class JevPiiEvalTest(unittest.TestCase):
 
     def test_no_duplicate_scoring_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
-            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via laptop.tailnet.ts.net\n"})
+            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via +65 9123 4567\n"})
             fd, allow = tempfile.mkstemp(suffix=".json")
             os.write(fd, json.dumps({"entries": [
                 {"detector": "CustomRegex", "name": "PII account suffix", "value": "4242",
@@ -234,10 +234,10 @@ class JevPiiEvalTest(unittest.TestCase):
 
     def test_overlap_after_discard_still_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
-            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via laptop.tailnet.ts.net\n"})
+            sha = _make_repo(tmp, {"lines.txt": "fixture account ending 4242 via +65 9123 4567\n"})
             fd, allow = tempfile.mkstemp(suffix=".json")
             os.write(fd, json.dumps({"entries": [
-                {"detector": "CustomRegex", "name": "PII tailnet", "value": "laptop.tailnet.ts.net",
+                {"detector": "CustomRegex", "name": "PII phone", "value": "+65 9123 4567",
                  "commit": sha, "file": "lines.txt"},
                 {"detector": "CustomRegex", "name": "PII account suffix", "value": "4242",
                  "commit": sha, "file": "lines.txt"},
@@ -245,7 +245,7 @@ class JevPiiEvalTest(unittest.TestCase):
             os.close(fd)
             candidates, _b = ev.build_candidates(tmp, allow)
         labelled = [c for c in candidates if not c["labelled_real"] and c["file"] == "lines.txt"]
-        self.assertEqual(sorted(c["type"] for c in labelled), ["account-suffix", "tailnet-host"])
+        self.assertEqual(sorted(c["type"] for c in labelled), ["account-suffix", "sg-phone"])
 
     def test_max_calls_validated(self):
         saved = os.environ.get("JEV_API_KEY")
