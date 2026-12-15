@@ -36,6 +36,10 @@ agent:
 
 display:
     show_reasoning: false
+    # While Hermes is working, the next message steers into the running turn
+    # instead of interrupting it (Hermes' built-in /busy mode; a follow-up
+    # that cannot steer queues as the next turn, never an interrupt).
+    busy_input_mode: steer
     platforms:
         dots:
             # The app shows tools in its own overlay, not as chat bubbles.
