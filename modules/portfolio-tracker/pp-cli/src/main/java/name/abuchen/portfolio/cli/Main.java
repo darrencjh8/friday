@@ -107,6 +107,9 @@ public class Main {
                         params.get("account-id")
                     );
                     break;
+                case "update-prices":
+                    result = ppc.updatePrices();
+                    break;
                 case "import":
                     result = ppc.importIbkr(
                             new File(require(params, "ibkr-xml")),
@@ -210,6 +213,7 @@ public class Main {
         System.out.println("  transactions --file <path>             Dump all transaction hashes");
         System.out.println("  status      --file <path>              Portfolio performance summary");
         System.out.println("  query       --file <path> --search <t> Query security by ticker/ISIN");
+        System.out.println("  update-prices --file <path>          Refresh all security prices from their quote feeds");
         System.out.println("  --help, -h                             Show this help");
     }
 }
