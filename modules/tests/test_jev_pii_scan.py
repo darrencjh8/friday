@@ -120,7 +120,7 @@ class JevPiiScanTest(unittest.TestCase):
         cases = {
             "sg-phone": f"call {SGPHONE}",
             "nric-shape": f"holder {NRIC}",
-            "tailnet-host": f"ssh {TAILNET}",
+            # tailnet-host is STRONG now (covered by test_tailnet_host_is_strong)
             "caps-name": f"payee {CAPSNAME} paid",
             "card-luhn": "card 4111 1111 1111 1111",  # grouped: not STRONG contiguous
         }
@@ -299,6 +299,19 @@ class JevPiiScanTest(unittest.TestCase):
                 f"@@ -0,0 +1 @@\n+\"value\": \"{PERSONNAME}\" jevfplow\n")
         code, _r, _c = scan.scan_diff(diff, mode="block", enforce=True, key="k")
         self.assertEqual(code, 0)
+
+    def test_strong_allowlist_file_excluded_in_diff(self):
+        # The registry quotes exact false-positive values, strong-shaped
+        # included; in diff mode it declares values, never introduces them.
+        diff = ("diff --git a/scripts/pii-scan-allowlist.json b/scripts/pii-scan-allowlist.json\n"
+                "--- a/scripts/pii-scan-allowlist.json\n"
+                "+++ b/scripts/pii-scan-allowlist.json\n"
+                f"@@ -0,0 +1 @@\n+\"value\": \"{GMAIL}\"\n")
+        code, _r, _c = scan.scan_diff(diff, mode="block", enforce=True, key="k")
+        self.assertEqual(code, 0)
+        # The same strong value in a normal file still blocks.
+        code, _r, _c = scan.scan_diff(self._diff(f"mail {GMAIL}"), mode="block", enforce=True, key="k")
+        self.assertEqual(code, 1)
 
     def test_wiring_block_mode_enforced(self):
         workflow = open(os.path.join(ROOT, ".github/workflows/secrets-scan.yml"),
@@ -514,6 +527,10 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertIn("git -C .pr -c core.quotepath=off diff", job)
         self.assertIn("set -o pipefail", job)
         self.assertIn("quotepath=off", job)
+        # Per-commit scan: a value introduced and removed inside the PR must
+        # block even though the net diff (and tip tree) never shows it.
+        self.assertIn("rev-list", job)
+        self.assertIn("git -C .pr -c core.quotepath=off show", job)
 
     def test_text_scan_workflow_wiring(self):
         path = os.path.join(ROOT, ".github/workflows/pii-text-scan.yml")
@@ -608,8 +625,9 @@ class JevPiiScanTest(unittest.TestCase):
 
     def test_uppercase_tailnet_detected_and_masked(self):
         upper = TAILNET.upper()
-        _s, weak = scan.candidates_for_line(f"ssh {upper}")
-        self.assertIn("tailnet-host", {w[2] for w in weak})
+        strong, weak = scan.candidates_for_line(f"ssh {upper}")
+        self.assertIn(upper, [f"ssh {upper}"[s:e] for s, e, _ in strong])
+        self.assertNotIn("tailnet-host", {w[2] for w in weak})
         line = f"ssh {upper} account ending 4242 jevreal"
         scan.scan_items([("f", "t.md", 1, line, None)], mode="diff", key="k")
         states = [c.get("state", "") for c in FakeJev.calls]
@@ -653,6 +671,41 @@ class JevPiiScanTest(unittest.TestCase):
         self.assertEqual([r for r in records if r["tier"] == "weak"], [])
         records, _o, _c = self._run_with_probs({"real_pii": 0.9})
         self.assertTrue(any(r["tier"] == "weak" for r in records))
+
+    def test_tailnet_host_is_strong(self):
+        line = f"ssh {TAILNET}"
+        strong, _weak = scan.candidates_for_line(line)
+        self.assertIn(TAILNET, [line[s:e] for s, e, _ in strong])
+
+    def test_history_dedupe_by_value_verdict_propagates(self):
+        # Same weak value in different line contexts: judged once, and a
+        # real verdict reaches every location (history mode only).
+        items = [("c1", "a.md", 1, "payment account ending 4242 jevreal one", None),
+                 ("c2", "b.md", 2, "other account ending 4242 jevreal two", None)]
+        records, _o, _c = scan.scan_items(items, mode="raw", key="k", join_literals=True)
+        suffix_calls = [c for c in FakeJev.calls if "4242" in c.get("state", "")]
+        self.assertEqual(len(suffix_calls), 1, FakeJev.calls)
+        locations = {(r["commit"], r["file"]) for r in records
+                     if r["tier"] == "weak" and r["type"] == "account-suffix"}
+        self.assertEqual(locations, {("c1", "a.md"), ("c2", "b.md")}, records)
+
+    def test_history_records_exclude_self_exempt_files(self):
+        # The tip checker exempts its own detector-test files; history mode
+        # must too, or every intentional test literal re-reports forever.
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp, check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=tmp, check=True)
+            os.makedirs(os.path.join(tmp, "scripts"))
+            with open(os.path.join(tmp, "scripts", "test-check-no-pii.py"), "w") as fh:
+                fh.write(f"mail {GMAIL}\n")
+            with open(os.path.join(tmp, "a.txt"), "w") as fh:
+                fh.write(f"mail {GMAIL}\n")
+            subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+            subprocess.run(["git", "commit", "-qm", "init"], cwd=tmp, check=True)
+            records, _o, _c = scan.history_records(key="", full=True, cwd=tmp)
+        files = {r["SourceMetadata"]["Data"]["Git"].get("file") for r in records if r["Raw"] == GMAIL}
+        self.assertEqual(files, {"a.txt"}, records)
 
     def test_history_message_diff_git_line_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:

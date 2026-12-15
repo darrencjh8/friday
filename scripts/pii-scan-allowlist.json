@@ -180,6 +180,7 @@
     {"detector": "Presidio", "name": "PII name", "value": "Routes (GET", "commit": "cd38363a76b13dc2337ed086f193d9e65146745d", "file": "modules/friday-updates/README.md"},
     {"detector": "Presidio", "name": "PII name", "value": "Cloudflare Access", "commit": "cd38363a76b13dc2337ed086f193d9e65146745d", "file": "modules/friday-updates/src/index.js"},
     {"detector": "Presidio", "name": "PII name", "value": "Routes (GET", "commit": "cd38363a76b13dc2337ed086f193d9e65146745d", "file": "modules/friday-updates/src/index.js"},
+    {"detector": "Presidio", "name": "PII name", "value": "Alex Tan", "commit": "8efefbc954a29010e094f47636d1092c4584cb95", "file": "modules/expense-tracker/tests/bank-movement.test.js"},
     {"detector": "Presidio", "name": "PII name", "value": "Actual Budget", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/design.html"},
     {"detector": "Presidio", "name": "PII name", "value": "Anime Friday", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/index.html"},
     {"detector": "Presidio", "name": "PII name", "value": "BlinkMacSystemFont, \"SF Pro Text", "commit": "e8d2d4e91c7e49589330b85a3c315e07ee3bdeb4", "file": "showcase/app.css"},

@@ -41,8 +41,9 @@ def _load(name, filename):
 
 
 scan = _load("jev_pii_scan", "jev-pii-scan.py")
+# tailnet-host is STRONG now (check-no-pii), so JEV never adjudicates it.
 TYPES = ("account-suffix", "balance-amount", "sg-phone", "nric-shape",
-         "card-luhn", "tailnet-host", "caps-name", "person-name")
+         "card-luhn", "caps-name", "person-name")
 
 
 class EvalRefused(RuntimeError):
@@ -87,8 +88,6 @@ def canaries():
         ("nric-shape", False, f"Fixture NRIC {nric} (example only)."),
         ("card-luhn", True, f"Card {card} was charged for this purchase."),
         ("card-luhn", False, f"Fixture card {card} (example only)."),
-        ("tailnet-host", True, "ssh office-laptop.tailnet.ts.net to continue."),
-        ("tailnet-host", False, "Fixture host office-laptop.tailnet.ts.net (example)."),
         ("caps-name", True, "account holder MARY LIM confirmed the transfer."),
         ("caps-name", False, "Fixture product FILTER VIEW example."),
         ("person-name", True, f"account holder {holder} confirmed the transfer."),

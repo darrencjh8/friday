@@ -1812,7 +1812,7 @@ describe("DBS FAST transfer to an own account at another bank", () => {
   const alert =
     "Transaction Ref: REF-DBS-FAST Dear Customer, We refer to your FAST Interbank Funds Transfer transaction dated 02 Dec. " +
     "We are pleased to confirm that the transaction was completed. Date & Time: 02 Dec 00:10 (SGT) Amount: SGD996.92 " +
-    "From: POSB Cashback A/C ending 4380 To: Alex Tan A/C ending 9001 If unauthorised, please call our DBS hotline. " +
+    "From: POSB Cashback A/C ending 4380 To: Wei Ling Tan A/C ending 9001 If unauthorised, please call our DBS hotline. " +
     "To view transaction details, please login to digibank Thank you for banking with us. Yours faithfully DBS Bank Ltd";
 
   it("does not read the DBS footer as the destination's bank", () => {
@@ -1824,7 +1824,7 @@ describe("DBS FAST transfer to an own account at another bank", () => {
       direction: "outgoing",
       amount_cents: -99692,
       own_account: { bank: "DBS", suffix: "4380" },
-      counterparty: { name: "Alex Tan", suffix: "9001", bank: null },
+      counterparty: { name: "Wei Ling Tan", suffix: "9001", bank: null },
     });
   });
 
