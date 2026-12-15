@@ -165,6 +165,24 @@ section { scroll-margin-top: 84px; }
 /* Sticky story phone: never taller than the viewport, so its foot is not
    clipped away on shorter PC screens. Width follows from the aspect ratio. */
 .story .phone { width: min(330px, 84vw, calc((100vh - 140px) * 0.4793)); width: min(330px, 84vw, calc((100svh - 140px) * 0.4793)); }
+/* Hero on wide screens: two columns (copy left, phone right) so the whole
+   hero — headline, cards and phone — fits above the fold on a PC instead
+   of the phone being sliced by the viewport bottom. The phone width is
+   also capped by viewport height, like the sticky story phone. */
+@media (min-width: 921px) {
+  .hero { padding: 118px 24px 64px; text-align: left; }
+  .hero-inner {
+    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(320px, 0.95fr);
+    gap: clamp(36px, 5vw, 72px); align-items: center;
+    max-width: 1180px; margin-inline: auto;
+  }
+  .hero .h-display { font-size: clamp(2.9rem, 4.6vw, 4.7rem); }
+  .hero .lede { margin-inline: 0; }
+  .hero .caps { margin: 30px 0 0; grid-template-columns: repeat(2, 1fr); }
+  .hero .pills { justify-content: flex-start; margin-top: 26px; }
+  .hero-stage { margin: 0; max-width: none; }
+  .phone-hero { width: min(330px, 84vw, calc((100vh - 210px) * 0.4793)); width: min(330px, 84vw, calc((100svh - 210px) * 0.4793)); }
+}
 .phone-tk { width: min(350px, 88vw); margin: 0; aspect-ratio: 810 / 1690; }
 .story .phone .screen {
   position: absolute; inset: 9px;
@@ -183,7 +201,10 @@ section { scroll-margin-top: 84px; }
 .screen.static, .screen.static-lite { position: relative; height: 100%; }
 .story .phone-hero .screen, .phone-hero .screen { height: 100%; }
 .screen .shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.spot-shot-img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--ink-separator); box-shadow: var(--shadow-lg); }
+/* Spotlight capture: white page background keyed to transparent in the
+   PNG itself, so it sits on the section ground with no box around it.
+   No CSS border/shadow here — the panel's own baked-in shadow remains. */
+.spot-shot-img { display: block; width: 100%; height: auto; }
 .abar {
   display: flex; justify-content: space-between; align-items: center;
   padding: 7px 20px 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 700;
