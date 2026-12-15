@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -298,7 +299,29 @@ public class PpClient {
      * would take down every working feed with it. Providers that fail to
      * instantiate are skipped and named in the error for their securities.
      */
+    private static volatile HeadlessPpFeed headlessPpFeed;
+
     static QuoteFeed quoteFeedProvider(String feedId) {
+        if (HeadlessPpFeed.feedId.equals(feedId)) {
+            // PP's own provider needs Eclipse secure storage (OSGi) and can
+            // never authenticate headless; the headless twin mirrors its
+            // wire protocol with a file-backed refresh token instead.
+            HeadlessPpFeed feed = headlessPpFeed;
+            if (feed == null) {
+                synchronized (PpClient.class) {
+                    feed = headlessPpFeed;
+                    if (feed == null) {
+                        feed = new HeadlessPpFeed(
+                                PpOauth.tokenFile(),
+                                PpOauth.accountsBaseUrl,
+                                HeadlessPpFeed.apiBaseUrl,
+                                HttpClient.newHttpClient());
+                        headlessPpFeed = feed;
+                    }
+                }
+            }
+            return feed;
+        }
         Map<String, QuoteFeed> feeds = quoteFeedsById;
         if (feeds == null) {
             synchronized (PpClient.class) {

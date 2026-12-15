@@ -21,6 +21,13 @@ public class Main {
             String command = args[0];
             Map<String, String> params = parseArgs(args);
 
+            if (command.equals("pp-oauth-login")) {
+                // No portfolio file needed (and none may exist on the login
+                // machine), so this runs before PpClient construction.
+                System.out.println(GSON.toJson(PpOauth.login(params)));
+                return;
+            }
+
             File file = new File(params.getOrDefault("file", "/data/portfolio.xml"));
             String password = params.get("password");
             PpClient ppc = password != null
@@ -214,6 +221,9 @@ public class Main {
         System.out.println("  status      --file <path>              Portfolio performance summary");
         System.out.println("  query       --file <path> --search <t> Query security by ticker/ISIN");
         System.out.println("  update-prices --file <path>          Refresh all security prices from their quote feeds");
+        System.out.println("  pp-oauth-login [--token-file <path>] [--code <url-or-code>]");
+        System.out.println("              One-time browser login for PP-feed (\"PP\") securities; writes a");
+        System.out.println("              refresh-token file (PP_TOKEN_FILE env, default ~/.portfolio-performance/token_storage)");
         System.out.println("  --help, -h                             Show this help");
     }
 }
