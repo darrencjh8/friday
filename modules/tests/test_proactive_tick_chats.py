@@ -224,6 +224,11 @@ class TestPromptAndSkill(unittest.TestCase):
         self.assertIn("close it", skill)
         self.assertIn("gtasks tasks done --id <id>", skill)
 
+    def test_chat_reminder_is_created_at_once_not_raised_as_a_board_request(self):
+        skill = SKILL.read_text(encoding="utf-8")
+        self.assertIn('gtasks tasks add -l "<reminder list name from the wiki page>" -t "<title>" -d YYYY-MM-DD', skill)
+        self.assertNotIn("For a user reminder request, raise", skill)
+
 
 if __name__ == "__main__":
     unittest.main()
