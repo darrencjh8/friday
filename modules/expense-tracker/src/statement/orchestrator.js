@@ -11,6 +11,7 @@ import { LLMClient, DeepSeekClient } from "../orchestrator.js";
 import { extractEmailContent } from "../extractors.js";
 import { logger, redactSensitive } from "../logging.js";
 import { STATEMENT_PROMPT } from "./prompts.js";
+import { CANONICAL_SUFFIX_RE } from "../suffix-facts.js";
 
 const MAX_TOOL_ITERATIONS = 20;
 
@@ -246,7 +247,7 @@ export class StatementProcessor {
       return { action: "completed", details: notice };
     }
 
-    const messages = this._buildMessages(emailText);
+    const messages = this._buildMessages(emailText, await this._cardAccounts(emailText));
     const toolSchemas = this._tools.getToolSchemas();
 
     // The summary notify follows a recorded statement or a prior-record hit
@@ -398,12 +399,37 @@ export class StatementProcessor {
     }
   }
 
-  _buildMessages(statementContent) {
+  /**
+   * The wiki suffix facts ("Card ending NNNN belongs to <account>") for the
+   * card numbers printed on this statement. Card product names often differ from
+   * the Actual account name, so without these the model cannot find the account.
+   */
+  async _cardAccounts(text) {
+    const printed = new Set(String(text).match(/\b\d{4}\b/g) || []);
+    if (!printed.size) return [];
+    let facts = [];
+    try {
+      facts = (await this._tools.executeTool("list_facts", {}))?.facts || [];
+    } catch (e) {
+      logger.warn({ event: "statement_card_facts_failed", error: e.message });
+    }
+    return facts.filter((f) => {
+      const m = CANONICAL_SUFFIX_RE.exec(String(f).trim());
+      return m && printed.has(m[1].slice(-4));
+    });
+  }
+
+  _buildMessages(statementContent, cardAccounts = []) {
+    const known = cardAccounts.length
+      ? `Known card accounts (from the wiki; use these to pick each card's account):\n` +
+        cardAccounts.map((f) => `- ${f}`).join("\n") +
+        "\n\n"
+      : "";
     return [
       { role: "system", content: STATEMENT_PROMPT },
       {
         role: "user",
-        content: `Process this credit card statement:\n\n${statementContent.slice(0, 60000)}`,
+        content: `${known}Process this credit card statement:\n\n${statementContent.slice(0, 60000)}`,
       },
     ];
   }
