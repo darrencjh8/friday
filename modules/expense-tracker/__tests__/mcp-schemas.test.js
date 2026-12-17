@@ -228,6 +228,24 @@ describe("MCP Zod schemas — budget_id rejects empty string", () => {
             expect(r.success).toBe(false);
         });
 
+        test("rejects a non-integer amount", () => {
+            const r = schemas.update_transaction.safeParse({
+                id: "txn-1",
+                budget_id: "My Budget",
+                amount: 1.52,
+            });
+            expect(r.success).toBe(false);
+        });
+
+        test("accepts an integer amount in cents", () => {
+            const r = schemas.update_transaction.safeParse({
+                id: "txn-1",
+                budget_id: "My Budget",
+                amount: 152,
+            });
+            expect(r.success).toBe(true);
+        });
+
         test("accepts a null category_id, which the handler uses to clear (#421)", () => {
             const r = schemas.update_transaction.safeParse({
                 id: "txn-1",

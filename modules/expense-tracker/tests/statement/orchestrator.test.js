@@ -247,6 +247,90 @@ describe("StatementProcessor", () => {
       });
     });
 
+    it("returns an actual-api 400 tool error to the model instead of aborting", async () => {
+      const validationError =
+        'actual-api 400 {"error":"Amount must be an integer number of cents"}';
+      processor._llm.chat = vi
+        .fn()
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              finish_reason: "tool_calls",
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call-1",
+                    function: {
+                      name: "update_transaction",
+                      arguments:
+                        '{"id":"txn-1","budget_id":"My Budget","amount":1.52}',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [
+            { finish_reason: "stop", message: { content: "Corrected." } },
+          ],
+        });
+      mockTools.executeTool.mockRejectedValueOnce(new Error(validationError));
+
+      const rawEmail = Buffer.from(
+        "From: bank@example.com\r\nSubject: Statement\r\n\r\nContent.",
+      );
+      const result = await processor.processStatement("msg-1", rawEmail, null);
+
+      expect(result.action).toBe("completed");
+      const toolMessage = processor._llm.chat.mock.calls[1][0].find(
+        (m) => m.role === "tool" && m.tool_call_id === "call-1",
+      );
+      expect(JSON.parse(toolMessage.content)).toEqual({
+        error: validationError,
+      });
+      const notifyCalls = mockTools.executeTool.mock.calls.filter(
+        ([name]) => name === "notify_user",
+      );
+      expect(notifyCalls).toHaveLength(0);
+    });
+
+    it("still aborts on a non-validation tool failure", async () => {
+      processor._llm.chat = vi.fn().mockResolvedValueOnce({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: "call-1",
+                  function: {
+                    name: "fetch_accounts",
+                    arguments: "{}",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+      mockTools.executeTool.mockRejectedValueOnce(new Error("fetch failed"));
+
+      const rawEmail = Buffer.from(
+        "From: bank@example.com\r\nSubject: Statement\r\n\r\nContent.",
+      );
+      const result = await processor.processStatement("msg-1", rawEmail, null);
+
+      expect(result.action).toBe("error");
+      expect(processor._llm.chat).toHaveBeenCalledTimes(1);
+      expect(mockTools.executeTool).toHaveBeenCalledWith("notify_user", {
+        message: "Failed processing statement: Error: fetch failed",
+      });
+    });
+
     it("returns error on unexpected finish_reason", async () => {
       processor._llm.chat = vi.fn().mockResolvedValue({
         choices: [
