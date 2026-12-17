@@ -4050,3 +4050,98 @@ class DetectEventsTests(unittest.TestCase):
             data = json.load(f)
         self.assertEqual(data["version"], 1)
         self.assertEqual(data["events"][0]["key"], "k1")
+
+
+def _cb_holding(ticker, ccy, shares, price, avg, eff, net, portfolio="IBKR",
+                first="2022-01-03", run="2022-01-03"):
+    return {"ticker": ticker, "name": ticker + " Co", "currency": ccy,
+            "shares_display": shares, "latest_price": price,
+            "market_value": shares * price, "price_date": "2026-03-14",
+            "by_portfolio": [{"portfolio_name": portfolio, "shares": shares,
+                              "market_value": shares * price}],
+            "cost_basis": {"avg_cost": avg, "effective_cost": eff,
+                           "net_cash": net, "dividends": 0.0,
+                           "premiums": 0.0, "first_buy": first,
+                           "run_start": run}}
+
+
+class CostBasisTests(unittest.TestCase):
+    PP = {
+        "holdings": [
+            # 10 x 120, avg 110, 950 still in: +200 total, +100 unrealized.
+            _cb_holding("AAA", "USD", 10, 120.0, 110.0, 95.0, 950.0),
+            # 100 x 2, every cent back and 50 more: all cash out.
+            _cb_holding("BBB", "SGD", 100, 2.0, 1.5, -0.5, -50.0,
+                        first="2019-05-01", run="2023-02-01"),
+            # Losing USD holding: 10 x 50 against 80 avg/eff.
+            _cb_holding("CCC", "USD", 10, 50.0, 80.0, 80.0, 800.0),
+            # A held fund without cost data (older pp-cli): left out.
+            {"ticker": "OLD", "name": "Old", "currency": "SGD",
+             "shares_display": 1, "latest_price": 1.0, "market_value": 1.0},
+        ],
+        "closed_positions": [
+            {"name": "Gone", "ticker": "GONE", "currency": "GBP",
+             "realized": 30.0},
+            {"name": "Done", "ticker": "DONE", "currency": "USD",
+             "realized": -20.0}],
+        "cost_basis_warnings": ["X: sold more than held on 2020-01-01"],
+    }
+
+    def setUp(self):
+        self.m = load_module()
+
+    def test_groups_holdings_and_totals(self):
+        cb = self.m.cost_basis_projection(
+            self.PP, {"USD": 1.3, "GBP": 1.7}, TODAY)
+        self.assertTrue(cb["available"])
+        self.assertEqual([g["currency"] for g in cb["groups"]],
+                         ["SGD", "USD", "GBP"])
+        usd = cb["groups"][1]
+        self.assertEqual([h["ticker"] for h in usd["holdings"]],
+                         ["AAA", "CCC"])
+        aaa = usd["holdings"][0]
+        self.assertAlmostEqual(aaa["unrealized"], 100.0)
+        self.assertAlmostEqual(aaa["total"], 250.0)
+        self.assertAlmostEqual(aaa["realized"], 150.0)
+        self.assertAlmostEqual(aaa["pct_vs_eff"], 120.0 / 95.0 - 1)
+        self.assertEqual(aaa["where"], [{"portfolio": "IBKR", "shares": 10}])
+        # USD: totals 250 + (500-800) = -50, closed DONE -20 -> -70.
+        self.assertAlmostEqual(usd["total"], -70.0)
+        self.assertAlmostEqual(usd["closed_realized"], -20.0)
+        sgd = cb["groups"][0]["holdings"][0]
+        self.assertTrue(sgd["all_cash_out"])
+        self.assertIsNone(sgd["pct_vs_eff"])
+        self.assertEqual(sgd["run_start"], "2023-02-01")
+        gbp = cb["groups"][2]
+        self.assertEqual(gbp["holdings"], [])
+        self.assertAlmostEqual(gbp["total"], 30.0)
+        # SGD totals: SGD 250, USD -70 x 1.3, GBP 30 x 1.7.
+        self.assertAlmostEqual(cb["sgd"]["total"], 250 - 91 + 51)
+        self.assertEqual(cb["sgd"]["missing"], [])
+        self.assertEqual(cb["warnings"], self.PP["cost_basis_warnings"])
+
+    def test_missing_rate_is_reported_not_summed(self):
+        cb = self.m.cost_basis_projection(self.PP, {"USD": 1.3}, TODAY)
+        self.assertEqual(cb["sgd"]["missing"], ["GBP"])
+        self.assertAlmostEqual(cb["sgd"]["total"], 250 - 91)
+
+    def test_unavailable_without_cost_data(self):
+        cb = self.m.cost_basis_projection(None, {}, TODAY)
+        self.assertFalse(cb["available"])
+        cb = self.m.cost_basis_projection({"holdings": []}, {}, TODAY)
+        self.assertFalse(cb["available"])
+
+    def test_route_serves_projection_from_cached_status(self):
+        self.m._cache["body"] = json.dumps({"as_of": TODAY.isoformat()})
+        self.m._cache["raw"] = ([], self.PP, [])
+        self.m._cache["spending"] = {"rates": {"USD": 1.3, "GBP": 1.7}}
+        self.m.current_model = lambda refresh=False: self.m._cache["body"]
+        server = HTTPServer(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:%d/api/cost-basis" % server.server_port
+        with urllib.request.urlopen(url, timeout=5) as r:
+            data = json.loads(r.read())
+        self.assertTrue(data["available"])
+        self.assertEqual(len(data["groups"]), 3)

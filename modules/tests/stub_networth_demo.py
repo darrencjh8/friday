@@ -236,6 +236,17 @@ def pp_status():
          "price_date": p(110), "by_portfolio": [
              {"portfolio_name": "Bursa Broker", "shares": 3000, "market_value": 31080}]},
     ]
+    # Cost basis per holding (pp-cli `cost_basis`), all made up.
+    cost = {"VWRA": (118.4, 104.2, "2021-03-08", "2021-03-08", 412.5, 0),
+            "ES3": (3.31, -0.05, "2016-07-01", "2020-04-02", 5120.0, 0),
+            "WORLD": (241.0, 236.9, "2023-09-14", "2023-09-14", 0, 0),
+            "1155.KL": (8.95, 6.1, "2018-01-15", "2018-01-15", 7420.0, 960.0)}
+    for h in holdings:
+        avg, eff, first, run, div, prem = cost[h["ticker"]]
+        h["cost_basis"] = {"avg_cost": avg, "effective_cost": eff,
+                           "net_cash": round(eff * h["shares_display"], 2),
+                           "dividends": div, "premiums": prem,
+                           "first_buy": first, "run_start": run}
     accts = [("CPF OA", "SGD", 48210.55), ("CPF SA", "SGD", 39120.10),
              ("CPF MA", "SGD", 41870.00), ("Broker One cash", "USD", 820.4),
              ("Mirror savings", "SGD", 42000)]
@@ -259,6 +270,12 @@ def pp_status():
         "history": history,
         "summary": {"fx_rates_used": {"USD": 1.3, "MYR": 0.31, "SGD": 1}},
         "holdings": holdings,
+        "closed_positions": [
+            {"name": "UK retailer", "ticker": "UKR", "currency": "GBP",
+             "realized": -310.0},
+            {"name": "Chipmaker", "ticker": "CHIP", "currency": "USD",
+             "realized": 1840.0}],
+        "cost_basis_warnings": [],
         "portfolios": [{"name": "Broker One", "last_transaction_date": p(9)},
                        {"name": "SRS Portfolio", "last_transaction_date": p(40)},
                        {"name": "CPF Investment", "last_transaction_date": p(75)},
