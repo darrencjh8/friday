@@ -290,6 +290,70 @@ def test_names_failure_prints_only_the_exception_type():
     assert "RuntimeError" in out.getvalue()
 
 
+ALLOW_COMMIT = "c" * 40
+
+
+def allowlist_file(value=VALUE):
+    """A one-entry allowlist excusing value under the diff gate's detector."""
+    handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    json.dump({"entries": [{"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": value,
+                            "commit": "d" * 40, "file": "modules/tests/fixture.sh"}]}, handle)
+    handle.close()
+    return handle.name
+
+
+def collect_with(lines, touched, value=VALUE):
+    allowed = {("CheckNoPii", "PII strong (check-no-pii)", value, "d" * 40, "modules/tests/fixture.sh")}
+    skipped = {}
+    found = alert.collect(lines, None, allowed, skipped, touches_allowlist=lambda commit: commit in touched)
+    return found, skipped
+
+
+def test_allowlist_change_quoting_allowlisted_value_in_its_message_is_counted_not_listed():
+    found, skipped = collect_with([finding(file=None, commit=ALLOW_COMMIT)], touched={ALLOW_COMMIT})
+    assert found == {}
+    assert skipped == {"allowlist_message": 1}
+
+
+def test_allowlisted_value_in_message_of_other_commit_still_reports():
+    found, _ = collect_with([finding(file=None, commit="e" * 40)], touched={ALLOW_COMMIT})
+    assert ("PII email", VALUE) in found
+
+
+def test_unlisted_value_in_allowlist_change_message_still_reports():
+    found, _ = collect_with([finding(raw="new@example.com", file=None, commit=ALLOW_COMMIT)], touched={ALLOW_COMMIT})
+    assert ("PII email", "new@example.com") in found
+
+
+def test_allowlisted_value_in_a_file_of_an_allowlist_change_still_reports():
+    found, _ = collect_with([finding(file="notes.txt", commit=ALLOW_COMMIT)], touched={ALLOW_COMMIT})
+    assert ("PII email", VALUE) in found
+
+
+def test_git_error_means_not_an_allowlist_change():
+    assert alert.commit_touches_allowlist("0" * 40) is False
+
+
+def test_allowlist_message_note_rides_on_an_email_sent_for_another_finding():
+    message = alert.compose({("PII email", "new@example.com"): ["x notes.txt:1"]}, 0, {"allowlist_message": 1},
+                            "sender@example.com", "owner@example.com")
+    assert "Left out 1 allowlisted value(s)" in message.get_content()
+    assert alert.compose({}, 2, {"allowlist_message": 1}, "sender@example.com", "owner@example.com") is None
+
+
+def test_run_with_only_an_allowlist_change_message_hit_sends_nothing():
+    path = allowlist_file()
+    saved = alert.commit_touches_allowlist
+    alert.commit_touches_allowlist = lambda commit: commit == ALLOW_COMMIT
+    try:
+        code, out, sent = run([finding(file=None, commit=ALLOW_COMMIT)], env={**ENV, "PII_SCAN_ALLOWLIST": path})
+    finally:
+        alert.commit_touches_allowlist = saved
+        os.unlink(path)
+    assert code == 0 and sent == []
+    assert VALUE not in out
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

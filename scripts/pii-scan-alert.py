@@ -56,6 +56,11 @@ SCANNER_TEST_FILES = {
 OVERFLOW_NAME = "PII unscanned overflow"
 OVERFLOW_ATTACHMENT = "unchecked-candidates.txt"
 CARD_NAME = "PII card"
+# The registry's path as git names it. A commit that changes the registry
+# usually says in its message which values it allowlists, so a message hit
+# in such a commit whose value is already allowlisted (by any entry) is the
+# allowlist documenting itself, not a leak. Counted, not listed.
+ALLOWLIST_FILE = "scripts/pii-scan-allowlist.json"
 
 # JEV adjudication (issue #205): same SystemOne contract as
 # scripts/jev_drift_audit.py, with its calibrated gates. Only the names in
@@ -160,6 +165,17 @@ def recent_commits() -> set[str]:
     return set(log.stdout.split())
 
 
+def commit_touches_allowlist(commit: str) -> bool:
+    """True when commit changes the allowlist registry. A git error is False,
+    so the hit is reported rather than suppressed."""
+    try:
+        files = subprocess.run(["git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", commit],
+                               capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return ALLOWLIST_FILE in files
+
+
 def luhn_ok(value: str) -> bool:
     """True when value's digits are 13-19 long and pass the card checksum."""
     digits = [int(c) for c in value if c.isdigit()]
@@ -204,12 +220,17 @@ def _name_covered(value: str, allow_token_lists: list[list[str]]) -> bool:
 
 
 def collect(lines, recent: set[str] | None, allowed: set[tuple],
-            skipped: dict[str, int] | None = None) -> dict[tuple[str, str], list[str]]:
+            skipped: dict[str, int] | None = None,
+            touches_allowlist=None) -> dict[tuple[str, str], list[str]]:
     """Map (detector, value) to its locations; recent=None keeps every commit.
 
     skipped, when given, counts what was left out for a reason the email
-    states: "card_checksum" for card-shaped numbers no real card could have.
+    states: "card_checksum" for card-shaped numbers no real card could have,
+    "allowlist_message" for allowlisted values quoted in the commit message
+    of a commit that changes the allowlist.
     """
+    touches_allowlist = touches_allowlist or commit_touches_allowlist
+    allowed_values = {entry[2] for entry in allowed}
     name_allow = [_name_tokens(v) for (d, n, v, c, _f) in allowed
                   if d == "Presidio" and n == "PII name" and c != ANY_COMMIT]
     found: dict[tuple[str, str], list[str]] = {}
@@ -226,6 +247,10 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple],
         if not git.get("file") and raw in git.get("email", ""):
             continue
         if recent is not None and git["commit"] not in recent:
+            continue
+        if not git.get("file") and raw in allowed_values and touches_allowlist(git["commit"]):
+            if skipped is not None:
+                skipped["allowlist_message"] = skipped.get("allowlist_message", 0) + 1
             continue
         name = (hit.get("ExtraData") or {}).get("name") or hit["DetectorName"]
         if (hit["DetectorName"] == "Presidio" and name == "PII name"
@@ -279,6 +304,9 @@ def compose(found, suppressed: int, skipped: dict[str, int], user: str, to: str)
                      f"They are listed in the attached {OVERFLOW_ATTACHMENT}.")
     if skipped.get("card_checksum"):
         notes.append(f"Left out {skipped['card_checksum']} card-shaped number(s) that fail the card checksum.")
+    if skipped.get("allowlist_message"):
+        notes.append(f"Left out {skipped['allowlist_message']} allowlisted value(s) quoted in the commit message "
+                     "of an allowlist change.")
     if suppressed:
         notes.append(f"JEV adjudication suppressed {suppressed} finding(s) as false positives.")
     if notes:
