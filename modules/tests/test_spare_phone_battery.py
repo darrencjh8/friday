@@ -148,6 +148,13 @@ class ComposeWiringTest(unittest.TestCase):
         self.assertIn("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}", workflow)
         self.assertIn("spare-phone-battery", (ROOT / "modules" / "deploy.sh").read_text())
 
+    def test_hermes_on_the_laptop_can_read_the_last_report(self):
+        # Plain text: the laptop file uses compose's own !reset tag, which safe_load refuses.
+        laptop = (ROOT / "modules" / "docker-compose.laptop.yml").read_text()
+        self.assertIn('- "spare-phone-battery:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"', laptop)
+        skill = (ROOT / "modules" / "hermes" / "skills" / "phone-battery" / "SKILL.md").read_text()
+        self.assertIn("curl -s http://spare-phone-battery:8765/battery", skill)
+
 
 if __name__ == "__main__":
     unittest.main()

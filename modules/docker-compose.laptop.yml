@@ -21,6 +21,7 @@ services:
             - "actual-api:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"
             - "whisper:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"
             - "dots-link:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"
+            - "spare-phone-battery:${SERVER_LAN_HOST:?SERVER_LAN_HOST is required on the hermes runner}"
         # The ports the server's tailscale serve entries proxy to, added to the
         # 127.0.0.1 bindings in the base file.
         ports:
