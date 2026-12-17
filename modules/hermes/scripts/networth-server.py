@@ -35,6 +35,7 @@ GET /api/spending          month of real spending: ?month=&category=&q=&page=
 GET /api/spending-ytd      variable spending and budget, January to this month
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/dividends         expected dividends, next 12 months, per holding
+GET /api/cost-basis        cost basis and lifetime P&L per holding (pp-status)
 GET /api/forecast          net worth projections at 5/10/20 years
 POST /api/forecast         save forecast assumptions (Bearer edit key: the
                            router manager key, checked against
@@ -3264,6 +3265,104 @@ def dividend_projection(model, details, events_by_symbol, today):
 
 
 # --------------------------------------------------------------------------
+# Cost basis (pp-status `cost_basis`, moved from the former sheet)
+# --------------------------------------------------------------------------
+
+CB_CURRENCY_ORDER = ("MYR", "SGD", "USD")
+
+
+def cost_basis_projection(pp_status, rates, today):
+    """Cost basis per holding and lifetime P&L per currency.
+
+    Pure. pp-status computes avg and effective cost per security in its own
+    currency on every read of the PP file, so this updates with each
+    portfolio sync. Per holding: unrealized = (price - avg) x shares;
+    total = market value - net cash still in; realized = total -
+    unrealized (trading gains, dividends and premiums less taxes). Closed
+    positions add their realized P&L to their currency. The SGD summary
+    converts each currency total at today's rates (an approximation);
+    currencies without a rate are listed in `missing`, never summed.
+    """
+    groups = {}
+
+    def group(cc):
+        return groups.setdefault(cc, {
+            "currency": cc, "holdings": [], "unrealized": 0.0,
+            "realized": 0.0, "closed_realized": 0.0, "total": 0.0})
+
+    for h in (pp_status or {}).get("holdings") or []:
+        cb = h.get("cost_basis")
+        price = h.get("latest_price")
+        shares = h.get("shares_display")
+        if not cb or price is None or not shares:
+            continue
+        cc = h.get("currency") or "SGD"
+        eff, avg, net = cb["effective_cost"], cb["avg_cost"], cb["net_cash"]
+        value = price * shares
+        unrealized = (price - avg) * shares
+        total = value - net
+        g = group(cc)
+        g["holdings"].append({
+            "ticker": h.get("ticker") or "", "name": h.get("name") or "",
+            "shares": shares, "price": price,
+            "price_date": h.get("price_date"),
+            "avg_cost": avg, "effective_cost": eff, "net_cash": net,
+            "market_value": round(value, 2),
+            "unrealized": round(unrealized, 2),
+            "realized": round(total - unrealized, 2),
+            "total": round(total, 2),
+            "all_cash_out": eff <= 0,
+            "pct_vs_eff": None if eff <= 0 else price / eff - 1,
+            "dividends": cb.get("dividends") or 0.0,
+            "premiums": cb.get("premiums") or 0.0,
+            "first_buy": cb.get("first_buy"),
+            "run_start": cb.get("run_start"),
+            "where": [{"portfolio": s["portfolio_name"], "shares": s["shares"]}
+                      for s in h.get("by_portfolio") or []]})
+        g["unrealized"] += unrealized
+        g["realized"] += total - unrealized
+        g["total"] += total
+    for c in (pp_status or {}).get("closed_positions") or []:
+        g = group(c.get("currency") or "SGD")
+        g["closed_realized"] += c.get("realized") or 0.0
+        g["realized"] += c.get("realized") or 0.0
+        g["total"] += c.get("realized") or 0.0
+
+    # All cash out first (largest profit first), then % vs effective cost.
+    def order(h):
+        if h["all_cash_out"]:
+            return (0, -h["shares"] * (h["price"] - h["effective_cost"]))
+        return (1, -h["pct_vs_eff"])
+
+    sgd = {"total": 0.0, "unrealized": 0.0, "realized": 0.0, "missing": []}
+    out = []
+    for cc in sorted(groups, key=lambda c: (
+            CB_CURRENCY_ORDER.index(c) if c in CB_CURRENCY_ORDER
+            else len(CB_CURRENCY_ORDER), c)):
+        g = groups[cc]
+        g["holdings"].sort(key=order)
+        rate = 1.0 if cc == "SGD" else rates.get(cc)
+        if rate is None:
+            sgd["missing"].append(cc)
+        else:
+            for k in ("total", "unrealized", "realized"):
+                sgd[k] += g[k] * rate
+        for k in ("unrealized", "realized", "closed_realized", "total"):
+            g[k] = round(g[k], 2)
+        out.append(g)
+    for k in ("total", "unrealized", "realized"):
+        sgd[k] = round(sgd[k], 2)
+    return {
+        "available": bool(out),
+        "reason": None if out else
+            "No cost data from Portfolio Performance yet",
+        "as_of": today.isoformat(),
+        "groups": out, "sgd": sgd,
+        "rates": {cc: rates[cc] for cc in groups if cc in rates},
+        "warnings": list((pp_status or {}).get("cost_basis_warnings") or [])}
+
+
+# --------------------------------------------------------------------------
 # Confirmed events for Hermes (fee charged, dividend paid but untracked)
 # --------------------------------------------------------------------------
 # Written to EVENTS on every rebuild; proactive-tick.py merges them with
@@ -4483,6 +4582,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             ev["pay_date"] = pair["pay_date"]
                 self._json(dividend_projection(
                     model, details, events,
+                    dt.date.fromisoformat(model["as_of"])))
+            elif path == "/api/cost-basis":
+                model = _current_model_dict(self._refresh_flag(q))
+                raw = _cache.get("raw") or (None,) * 3
+                sp = _cache.get("spending") or {"rates": {}}
+                self._json(cost_basis_projection(
+                    raw[1], sp["rates"],
                     dt.date.fromisoformat(model["as_of"])))
             elif path == "/api/forecast":
                 model = _current_model_dict(self._refresh_flag(q))

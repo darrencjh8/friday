@@ -1191,6 +1191,13 @@ public class PpClient {
         double equityValue = 0;
         Map<String, Double> currencyTotals = new LinkedHashMap<>();
         Map<String, Double> equityCurrencies = new LinkedHashMap<>();
+        List<String> costWarnings = new ArrayList<>();
+        List<Map<String,
+                Object>> closedPositions = new ArrayList<>();
+        Map<String,
+                Map<String,
+                Object>> costBasis =
+                costBasis(client, closedPositions, costWarnings);
 
         for (Security security : client.getSecurities()) {
             Map<String, Object> h = new HashMap<>();
@@ -1265,6 +1272,7 @@ public class PpClient {
                 split.add(p);
             }
             h.put("by_portfolio", split);
+            h.put("cost_basis", costBasis.get(security.getUUID()));
 
             totalValue += marketValue;
             equityValue += marketValue;
@@ -1278,6 +1286,8 @@ public class PpClient {
         result.put("holdings", holdings);
         result.put("securities_with_holdings", holdings.size());
         result.put("total_securities", client.getSecurities().size());
+        result.put("closed_positions", closedPositions);
+        result.put("cost_basis_warnings", costWarnings);
 
         // Cash dividends actually credited this calendar year, per
         // currency (net amounts as recorded; partner repayments of a
@@ -1511,6 +1521,159 @@ public class PpClient {
         }
         out.sort(java.util.Comparator.comparing(row -> (String) row.get("date")));
         return out;
+    }
+
+    /** Note marks an option premium booked as a dividend ("XXX 100 P | ..."). */
+    private static boolean isPremium(String note) {
+        String n = note == null ? "" : note.toLowerCase();
+        return n.contains("put") || n.contains("call") || n.contains("option")
+                || n.contains("premium") || n.contains(" p |") || n.contains(" c |");
+    }
+
+    /**
+     * Amount of t in the security's currency: its own amount when the
+     * currencies match, else scaled by the gross-value forex unit. Null (and
+     * a warning) when there is no rate to convert with.
+     */
+    private static Double inSecurityCurrency(Transaction t, Security sec, List<String> warnings) {
+        double amount = t.getAmount() / Values.Amount.divider();
+        String ccy = sec.getCurrencyCode();
+        if (ccy == null || ccy.equals(t.getCurrencyCode())) return amount;
+        Optional<Transaction.Unit> gross = t.getUnit(Transaction.Unit.Type.GROSS_VALUE);
+        if (gross.isPresent() && gross.get().getForex() != null
+                && ccy.equals(gross.get().getForex().getCurrencyCode())
+                && gross.get().getAmount().getAmount() != 0) {
+            return amount * gross.get().getForex().getAmount() / gross.get().getAmount().getAmount();
+        }
+        warnings.add(sec.getName() + " " + t.getDateTime().toLocalDate() + ": "
+                + t.getCurrencyCode() + " to " + ccy + " has no exchange rate, left out");
+        return null;
+    }
+
+    private static double round(double v, int places) {
+        double f = Math.pow(10, places);
+        return Math.round(v * f) / f;
+    }
+
+    /**
+     * Cost basis per security, in the security's own currency (the logic of
+     * the former tracker sheet):
+     * avg_cost — moving average of the shares held, fees included; sales
+     * don't change it. effective_cost — (buys incl. fees - sales - dividends
+     * - option premiums + taxes/fees) / shares held; below 0 means all cash
+     * is already out. Transfers between portfolios don't count.
+     * Securities sold out land in `closed` with realized = -(net cash).
+     */
+    static Map<String,
+            Map<String,
+            Object>> costBasis(Client client,
+            List<Map<String,
+            Object>> closed, List<String> warnings) {
+        Map<Security, List<Transaction>> bySec = new LinkedHashMap<>();
+        for (Portfolio p : client.getPortfolios())
+            for (PortfolioTransaction t : p.getTransactions())
+                if (t.getSecurity() != null)
+                    bySec.computeIfAbsent(t.getSecurity(), k -> new ArrayList<>()).add(t);
+        for (Account a : client.getAccounts())
+            for (AccountTransaction t : a.getTransactions())
+                if (t.getSecurity() != null)
+                    bySec.computeIfAbsent(t.getSecurity(), k -> new ArrayList<>()).add(t);
+
+        Map<String, Map<String, Object>> out = new HashMap<>();
+        for (Map.Entry<Security, List<Transaction>> e : bySec.entrySet()) {
+            Security sec = e.getKey();
+            List<Transaction> txs = e.getValue();
+            // Date order; on the same day buys come before everything else.
+            txs.sort((x, y) -> {
+                int c = x.getDateTime().toLocalDate().compareTo(y.getDateTime().toLocalDate());
+                return c != 0 ? c : Boolean.compare(!isAcquisition(x), !isAcquisition(y));
+            });
+            double shares = 0, cost = 0, buys = 0, sells = 0, div = 0, prem = 0, tax = 0;
+            String first = null, run = null;
+            boolean any = false;
+            for (Transaction t : txs) {
+                String date = t.getDateTime().toLocalDate().toString();
+                if (t instanceof PortfolioTransaction) {
+                    PortfolioTransaction pt = (PortfolioTransaction) t;
+                    double q = pt.getShares() / Values.Share.divider();
+                    switch (pt.getType()) {
+                        case BUY:
+                        case DELIVERY_INBOUND: {
+                            Double amt = inSecurityCurrency(t, sec, warnings);
+                            any = true;
+                            if (first == null) first = date;
+                            if (shares <= 1e-6) run = date;
+                            if (amt != null) { buys += amt; cost += amt; }
+                            shares += q;
+                            break;
+                        }
+                        case SELL:
+                        case DELIVERY_OUTBOUND: {
+                            any = true;
+                            if (pt.getType() == PortfolioTransaction.Type.SELL) {
+                                Double amt = inSecurityCurrency(t, sec, warnings);
+                                if (amt != null) sells += amt;
+                            }
+                            if (q > shares + 1e-6)
+                                warnings.add(sec.getName() + ": sold more than held on " + date);
+                            if (shares > 1e-9) {
+                                double left = Math.max(shares - q, 0);
+                                cost *= left / shares;
+                                shares = left;
+                            }
+                            break;
+                        }
+                        default:
+                            break; // transfers between portfolios
+                    }
+                } else {
+                    AccountTransaction at = (AccountTransaction) t;
+                    AccountTransaction.Type ty = at.getType();
+                    if (ty != AccountTransaction.Type.DIVIDENDS && ty != AccountTransaction.Type.TAXES
+                            && ty != AccountTransaction.Type.TAX_REFUND && ty != AccountTransaction.Type.FEES
+                            && ty != AccountTransaction.Type.FEES_REFUND)
+                        continue; // buy/sell cash legs: the portfolio side counts
+                    Double amt = inSecurityCurrency(t, sec, warnings);
+                    if (amt == null) continue;
+                    any = true;
+                    if (ty == AccountTransaction.Type.DIVIDENDS) {
+                        if (isPremium(at.getNote())) prem += amt; else div += amt;
+                    } else if (ty == AccountTransaction.Type.TAXES || ty == AccountTransaction.Type.FEES) {
+                        tax += amt;
+                    } else {
+                        tax -= amt;
+                    }
+                }
+            }
+            if (!any) continue;
+            double net = buys - sells - div - prem + tax;
+            if (shares <= 1e-9) {
+                Map<String, Object> c = new HashMap<>();
+                c.put("name", sec.getName());
+                c.put("ticker", sec.getTickerSymbol());
+                c.put("currency", sec.getCurrencyCode());
+                c.put("realized", round(-net, 2));
+                c.put("first_buy", first);
+                closed.add(c);
+                continue;
+            }
+            Map<String, Object> cb = new HashMap<>();
+            cb.put("avg_cost", round(cost / shares, 4));
+            cb.put("effective_cost", round(net / shares, 4));
+            cb.put("net_cash", round(net, 2));
+            cb.put("dividends", round(div, 2));
+            cb.put("premiums", round(prem, 2));
+            cb.put("first_buy", first);
+            cb.put("run_start", run);
+            out.put(sec.getUUID(), cb);
+        }
+        return out;
+    }
+
+    private static boolean isAcquisition(Transaction t) {
+        if (!(t instanceof PortfolioTransaction)) return false;
+        PortfolioTransaction.Type ty = ((PortfolioTransaction) t).getType();
+        return ty == PortfolioTransaction.Type.BUY || ty == PortfolioTransaction.Type.DELIVERY_INBOUND;
     }
 
     /** ISO date of the newest transaction not after today, or null when there is none. */

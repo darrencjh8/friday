@@ -2479,4 +2479,94 @@ public class PpClientTest {
         assertEquals(100.0, (Double) rows.get(0).get("amount"), 0.001);
     }
 
+
+    // ---- Cost basis (moved from the former sheet) ----
+
+    private static PortfolioTransaction ptx(int y, int m, int d, String ccy, long amount,
+            Security sec, long shares, PortfolioTransaction.Type type) {
+        return new PortfolioTransaction(LocalDateTime.of(y, m, d, 0, 0), ccy, amount, sec,
+                shares, type, 0, 0);
+    }
+
+    private static AccountTransaction atx(int y, int m, int d, AccountTransaction.Type type,
+            Security sec, long amount, String note) {
+        AccountTransaction t = new AccountTransaction();
+        t.setType(type);
+        t.setDateTime(LocalDateTime.of(y, m, d, 0, 0));
+        t.setCurrencyCode("USD");
+        t.setAmount(amount);
+        t.setSecurity(sec);
+        t.setNote(note);
+        return t;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testGetStatusReportsCostBasis() throws Exception {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Security sec = new Security();
+        sec.setName("HeldCo");
+        sec.setTickerSymbol("HELD");
+        sec.setCurrencyCode("USD");
+        sec.addPrice(new SecurityPrice(LocalDate.now().minusDays(1), 120_00000000L));
+        client.addSecurity(sec);
+        Security gone = new Security();
+        gone.setName("GoneCo");
+        gone.setTickerSymbol("GONE");
+        gone.setCurrencyCode("USD");
+        gone.addPrice(new SecurityPrice(LocalDate.now().minusDays(1), 1_00000000L));
+        client.addSecurity(gone);
+
+        Portfolio pf = new Portfolio();
+        pf.setName("Broker");
+        client.addPortfolio(pf);
+        // First buy paid from an SGD account: 1350 SGD = 1000 USD.
+        PortfolioTransaction b1 = ptx(2022, 3, 1, "SGD", 1350_00L, sec, 10_00000000L,
+                PortfolioTransaction.Type.BUY);
+        b1.addUnit(new Transaction.Unit(Transaction.Unit.Type.GROSS_VALUE,
+                Money.of("SGD", 1350_00L), Money.of("USD", 1000_00L), new java.math.BigDecimal("1.35")));
+        pf.addTransaction(b1);
+        pf.addTransaction(ptx(2023, 1, 1, "USD", 1200_00L, sec, 10_00000000L, PortfolioTransaction.Type.BUY));
+        pf.addTransaction(ptx(2024, 1, 1, "USD", 700_00L, sec, 5_00000000L, PortfolioTransaction.Type.SELL));
+        pf.addTransaction(ptx(2021, 1, 1, "USD", 100_00L, gone, 1_00000000L, PortfolioTransaction.Type.BUY));
+        pf.addTransaction(ptx(2021, 6, 1, "USD", 150_00L, gone, 1_00000000L, PortfolioTransaction.Type.SELL));
+
+        Account cash = new Account();
+        cash.setName("Cash USD");
+        cash.setCurrencyCode("USD");
+        client.addAccount(cash);
+        cash.addTransaction(atx(2024, 2, 1, AccountTransaction.Type.DIVIDENDS, sec, 50_00L, "Q1 dividend"));
+        cash.addTransaction(atx(2024, 3, 1, AccountTransaction.Type.DIVIDENDS, sec, 30_00L, "HELD 100 P | premium"));
+        cash.addTransaction(atx(2024, 3, 2, AccountTransaction.Type.TAXES, sec, 5_00L, null));
+
+        PpClient ppClient = new PpClient(File.createTempFile("pp-cb-", ".xml")) {
+            @Override
+            public Client load() { return client; }
+        };
+        Map<String, Object> result = ppClient.getStatus();
+
+        Map<String, Object> cb = null;
+        for (Map<String, Object> h : (List<Map<String, Object>>) result.get("holdings")) {
+            if ("HELD".equals(h.get("ticker"))) cb = (Map<String, Object>) h.get("cost_basis");
+        }
+        assertNotNull("HELD holding has cost_basis", cb);
+        // Moving average: 2200 for 20 shares, the sale keeps 110 a share.
+        assertEquals(110.0, (Double) cb.get("avg_cost"), 0.001);
+        // 2200 bought - 700 sold - 50 dividends - 30 premiums + 5 tax = 1425 over 15 shares.
+        assertEquals(1425.0, (Double) cb.get("net_cash"), 0.001);
+        assertEquals(95.0, (Double) cb.get("effective_cost"), 0.001);
+        assertEquals(50.0, (Double) cb.get("dividends"), 0.001);
+        assertEquals(30.0, (Double) cb.get("premiums"), 0.001);
+        assertEquals("2022-03-01", cb.get("first_buy"));
+        assertEquals("2022-03-01", cb.get("run_start"));
+
+        List<Map<String, Object>> closed = (List<Map<String, Object>>) result.get("closed_positions");
+        assertEquals(1, closed.size());
+        assertEquals("GONE", closed.get(0).get("ticker"));
+        assertEquals("USD", closed.get(0).get("currency"));
+        assertEquals(50.0, (Double) closed.get(0).get("realized"), 0.001);
+        assertTrue(((List<?>) result.get("cost_basis_warnings")).isEmpty());
+    }
+
 }

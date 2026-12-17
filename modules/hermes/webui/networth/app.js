@@ -536,6 +536,7 @@ const TABS = [
 const SIDE_EXTRA = [
   ["/refresh", "To update", "upload"], ["/investments", "Investments", "trend"],
   ["/dividends", "Dividends", "bank"],
+  ["/cost-basis", "Cost basis", "trend"],
   ["/categories", "Categories", "spending"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
@@ -606,6 +607,7 @@ const ROUTES = [
   [/^\/refresh$/, viewRefresh, "/more"],
   [/^\/investments$/, viewInvestments, "/more"],
   [/^\/dividends$/, viewDividends, "/more"],
+  [/^\/cost-basis$/, viewCostBasis, "/more"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
   [/^\/categories$/, viewCategories, "/more"],
@@ -1496,6 +1498,7 @@ async function viewMore(view) {
     ${item("/refresh", "upload", "To update", due ? due + " accounts need a fresh statement or price" : "Everything is up to date", due)}
     ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
     ${item("/dividends", "bank", "Dividends", "Expected payouts, ex-dates and forecast")}
+    ${item("/cost-basis", "trend", "Cost basis", "Effective cost and lifetime profit per holding")}
     ${item("/categories", "spending", "Categories", "How each category counts, merges, shared costs")}
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
@@ -1756,6 +1759,67 @@ async function viewDividends(view) {
   setTitle("Dividends", "/more");
   view.innerHTML = `<section class="card"><div id="divBody"><div class="skeleton"></div></div></section>`;
   fillDividendCard(true);
+}
+
+/* ---------- Cost basis ---------- */
+
+/** "Held since Mar 2022 · 3 yrs" from a yyyy-mm-dd first-buy date. */
+function sinceLabel(s) {
+  if (!s) return "";
+  const d = parseDate(s), now = new Date();
+  const mo = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth();
+  const span = mo >= 12 ? Math.round(mo / 12 * 10) / 10 + " yrs" : Math.max(mo, 0) + " mo";
+  return `Held since ${MONTHS[d.getMonth()]} ${d.getFullYear()} · ${span}`;
+}
+
+async function viewCostBasis(view) {
+  setTitle("Cost basis", "/more");
+  view.innerHTML = `<section class="card"><div class="skeleton"></div><div class="skeleton"></div></section>`;
+  let cb;
+  try { cb = await getJSON("/cost-basis"); }
+  catch (e) { view.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load cost basis: ${esc(e.message)}</div></div>`; return; }
+  if (!cb.available) { view.innerHTML = `<section class="card empty-state">${esc(cb.reason || "No cost data yet.")}</section>`; return; }
+  const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
+  const stat = (label, v, cur, sub) => `<div class="stat"><div class="label">${label}</div><div class="value big ${cls(v)}">${mhtml(v, {cur, sign: true})}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div>`;
+  const tile = (h, cur) => {
+    const m = (v, dp = 2) => mhtml(v, {cur, dp, sign: true});
+    const head = h.all_cash_out ? "All cash out" : (h.pct_vs_eff >= 0 ? "+" : "") + (h.pct_vs_eff * 100).toFixed(1) + "% vs eff";
+    const tone = h.all_cash_out ? "pos" : cls(h.pct_vs_eff);
+    const reentered = h.run_start && h.run_start !== h.first_buy ? ` · Re-entered ${MONTHS[parseDate(h.run_start).getMonth()]} ${parseDate(h.run_start).getFullYear()}` : "";
+    const extra = [h.dividends ? "Dividends " + money(h.dividends, {cur, dp: 2}) : "", h.premiums ? "Premiums " + money(h.premiums, {cur, dp: 2}) : ""].filter(Boolean).join(" · ");
+    return `<div class="stat" title="${esc(h.name)}">
+      <div class="label">${esc(h.ticker || h.name)}</div>
+      <div class="value big ${tone}" style="font-size:19px;white-space:normal">${esc(head)}</div>
+      <div class="tiny">Eff ${mhtml(h.effective_cost, {cur, dp: 2})} / Price ${mhtml(h.price, {cur, dp: 2})}</div>
+      <div class="tiny">Avg ${mhtml(h.avg_cost, {cur, dp: 2})} · ${esc(String(+h.shares.toFixed(4)))} sh</div>
+      <div class="tiny">Realized <span class="${cls(h.realized)}">${m(h.realized, 0)}</span> / Unrealized <span class="${cls(h.unrealized)}">${m(h.unrealized, 0)}</span></div>
+      ${extra ? `<div class="tiny muted">${esc(extra)}</div>` : ""}
+      <div class="tiny muted">${esc(sinceLabel(h.first_buy) + reentered)}</div>
+    </div>`;
+  };
+  const rates = Object.entries(cb.rates || {}).filter(([c]) => c !== "SGD").map(([c, r]) => `${c} ${(+r).toFixed(4)}`).join(" · ");
+  const missing = (cb.sgd.missing || []).length ? ` Not counted (no rate): ${cb.sgd.missing.join(", ")}.` : "";
+  view.innerHTML = `
+    <section class="card"><div class="card-head"><h2>All currencies in SGD</h2></div>
+      <div class="stats tiles">
+        ${stat("Total lifetime P&amp;L", cb.sgd.total)}
+        ${stat("Unrealized", cb.sgd.unrealized)}
+        ${stat("Lifetime realized", cb.sgd.realized, undefined, "incl. closed positions")}
+      </div>
+      <p class="tiny muted" style="margin:10px 2px 0">At today's rates (${esc(rates || "SGD only")}), an approximation.${esc(missing)} Prices from Portfolio Performance; updated with every portfolio sync.</p>
+    </section>
+    ${(cb.warnings || []).length ? `<div class="notice warn">${icon("alert")}<div><b>Data warnings</b><br>${cb.warnings.map(esc).join("<br>")}</div></div>` : ""}
+    ${cb.groups.map((g) => `
+      <h3 class="section-title">${esc(g.currency)}</h3>
+      <section class="card">
+        <div class="stats tiles">
+          ${stat("Total lifetime P&amp;L", g.total, g.currency)}
+          ${stat("Unrealized", g.unrealized, g.currency)}
+          ${stat("Lifetime realized", g.realized, g.currency, g.closed_realized ? money(g.closed_realized, {cur: g.currency, sign: true}) + " from closed positions" : "")}
+        </div>
+        ${g.holdings.length ? `<div class="stats tiles" style="margin-top:10px">${g.holdings.map((h) => tile(h, g.currency)).join("")}</div>` : `<p class="tiny muted" style="margin:10px 2px 0">Only closed positions.</p>`}
+      </section>`).join("")}
+    <p class="tiny muted" style="margin:14px 4px">Effective cost = (buys incl. fees − sales − dividends − option premiums + taxes) ÷ shares held; below 0 means all cash is out. Avg cost is the moving average incl. fees (sales don't change it). Each holding in its own currency.</p>`;
 }
 
 async function viewInvestments(view) {
