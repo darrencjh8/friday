@@ -27,6 +27,15 @@ Why: some statements are scanned, so their pages are pictures with no text layer
 Other readers return those pages blank, and the file then looks like it holds only the terms pages (#266).
 `pdftext` OCRs those pages, which takes about 10 seconds per scanned page.
 
+Statement passwords are already stored: Bitwarden Secrets Manager holds them as
+`STMT_PW_*` secrets, and email intake unlocks statement emails with them on its own.
+Never tell the owner a statement password cannot be saved, and never ask for one that
+intake already used. A password the owner types in chat only opens the file for this turn.
+
 Pages are separated by a form feed. When a page reads
 `[PDF_PAGE_N_IMAGE_ONLY: ...]`, OCR could not read that scanned page. Tell the owner
 the page is a scanned image that could not be read. Do not ask for "a clearer PDF".
+
+One unreadable page does not block the rest. When reconciling a statement, match and
+book every line you can read, then name the unreadable page and anything it may hold.
+Do not stop with "nothing changed" because one page is missing.
