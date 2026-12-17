@@ -302,7 +302,16 @@ export class StatementProcessor {
             args = JSON.parse(func.arguments || "{}");
           } catch {}
 
-          const result = await this._tools.executeTool(name, args);
+          let result;
+          try {
+            result = await this._tools.executeTool(name, args);
+          } catch (e) {
+            const message = String(e?.message ?? e);
+            // A 400 is Actual's request validation; hand it back to the model
+            // so it can correct the arguments instead of aborting the run.
+            if (!message.startsWith("actual-api 400")) throw e;
+            result = { error: message };
+          }
           // A recorded statement, or a prior record for this period, both
           // come back with the journal row id.
           if (

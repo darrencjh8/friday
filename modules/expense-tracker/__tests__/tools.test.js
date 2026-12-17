@@ -243,6 +243,19 @@ describe("ToolRegistry — budget_id validation", () => {
             expect(result).toEqual({ error: "amount_cents is required" });
         });
 
+        test("rejects a fractional amount_cents before calling Actual Budget", async () => {
+            const result = await registry.executeTool("insert_transaction", {
+                budget_id: "My Budget",
+                account_id: "acc-1",
+                date: "2026-06-17",
+                amount_cents: 1.52,
+            });
+            expect(result).toEqual({
+                error: "amount_cents must be an integer number of cents (got 1.52)",
+            });
+            expect(mockFetch).not.toHaveBeenCalled();
+        });
+
         test("amount_cents of 0 is accepted (valid value)", async () => {
             // 0 is falsy but valid — the check uses `!args.amount_cents && args.amount_cents !== 0`
             // Mock fetch so the API call doesn't throw
@@ -414,34 +427,20 @@ describe("ToolRegistry — budget_id validation", () => {
 
         test("a rejected fractional amount leaves the dedup journal empty (#517)", async () => {
             const recordSpy = vi.spyOn(registry._dedup, "record");
-            mockFetch
-                .mockResolvedValueOnce({
-                    ok: true,
-                    json: () => [{ id: "payee-1", name: "Deposit" }],
-                })
-                .mockResolvedValueOnce({
-                    ok: false,
-                    status: 400,
-                    json: () => ({
-                        error: "Amount must be an integer number of cents",
-                    }),
-                });
 
-            await expect(
-                registry.executeTool("insert_transaction", {
-                    budget_id: "My Budget",
-                    account_id: "acc-1",
-                    date: "2026-06-17",
-                    amount_cents: 12.34,
-                    imported_description: "Deposit",
-                }),
-            ).rejects.toThrow("actual-api 400");
+            const result = await registry.executeTool("insert_transaction", {
+                budget_id: "My Budget",
+                account_id: "acc-1",
+                date: "2026-06-17",
+                amount_cents: 12.34,
+                imported_description: "Deposit",
+            });
 
-            // The fraction itself must reach the API: a rounding or coercion
-            // change would still reject here, so pin the posted value.
-            expect(mockFetch).toHaveBeenCalledTimes(2);
-            const postBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-            expect(postBody.amount).toBe(12.34);
+            expect(result).toEqual({
+                error: "amount_cents must be an integer number of cents (got 12.34)",
+            });
+            // Refused before any request: no coercion or rounding to cents.
+            expect(mockFetch).not.toHaveBeenCalled();
             // A rejected insert must not be recorded as processed.
             expect(recordSpy).not.toHaveBeenCalled();
         });
@@ -589,6 +588,34 @@ describe("ToolRegistry — budget_id validation", () => {
                 id: "txn-1",
             });
             expect(result).toEqual({ error: "budget_id is required" });
+        });
+
+        test("rejects a fractional amount before calling Actual Budget", async () => {
+            const result = await registry.executeTool("update_transaction", {
+                id: "txn-1",
+                budget_id: "My Budget",
+                amount: 1.52,
+            });
+            expect(result).toEqual({
+                error: "amount must be an integer number of cents (got 1.52)",
+            });
+            expect(mockFetch).not.toHaveBeenCalled();
+        });
+
+        test("normalises a quoted integer amount to number cents", async () => {
+            mockFetch.mockResolvedValueOnce({
+                ok: true,
+                json: () => ({ status: "updated", id: "txn-1" }),
+            });
+
+            await registry.executeTool("update_transaction", {
+                id: "txn-1",
+                budget_id: "My Budget",
+                amount: "152",
+            });
+
+            const patchBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+            expect(patchBody.amount).toBe(152);
         });
 
         test("treats a blank payee_name as absent when another field is present (#511)", async () => {

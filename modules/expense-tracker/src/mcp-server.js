@@ -45,7 +45,7 @@ export const toolShapes = {
     payee_name: z.string().min(1).optional(),
     payee_id: z.string().min(1).optional(),
     notes: z.string().optional(),
-    amount: z.number().optional(),
+    amount: z.number().int().optional(),
     date: z.string().optional(),
     category_id: z.string().nullable().optional(),
     account_id: z.string().optional(),

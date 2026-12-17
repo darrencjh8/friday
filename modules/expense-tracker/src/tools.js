@@ -890,7 +890,10 @@ const TOOLS = [
         payee_name: { type: "string" },
         payee_id: { type: "string" },
         notes: { type: "string" },
-        amount: { type: "number" },
+        amount: {
+          type: "integer",
+          description: "Amount in integer cents, negative for spending",
+        },
         date: { type: "string" },
         category_id: { type: ["string", "null"] },
         account_id: { type: "string" },
@@ -1494,6 +1497,11 @@ export class ToolRegistry {
     // normalise it here too, or the POST body and the dedup journal would carry
     // a string that hashes differently from the same row's number.
     const amountCents = normalizeAmountCents(args.amount_cents);
+    if (!isBookableAmountCents(amountCents)) {
+      return {
+        error: `amount_cents must be an integer number of cents (got ${JSON.stringify(amountCents)})`,
+      };
+    }
 
     // The payee is either one explicit ID or one resolved name. A caller-supplied
     // ID is sent alone, because its name is validated from that same ID while the
@@ -2899,6 +2907,13 @@ export class ToolRegistry {
     } = args;
     if (!budget_id) return { error: "budget_id is required" };
     const budgetId = budget_id;
+    if (amount !== undefined && !isBookableAmountCents(amount)) {
+      return {
+        error: `amount must be an integer number of cents (got ${JSON.stringify(amount)})`,
+      };
+    }
+    const amountCents =
+      amount === undefined ? undefined : Number(amount);
 
     // Reject the pair before any network call: the ID would win and the name
     // would be ignored silently. A blank name counts as absent. Issue #421, #487.
@@ -2996,7 +3011,7 @@ export class ToolRegistry {
       if (transferError) return { error: transferError };
     }
     if (notes !== undefined) fields.notes = notes;
-    if (amount !== undefined) fields.amount = amount;
+    if (amountCents !== undefined) fields.amount = amountCents;
     if (date !== undefined) fields.date = date;
     if (category_id === null) {
       let effectivePayee = updatedPayee;
