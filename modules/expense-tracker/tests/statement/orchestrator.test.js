@@ -151,6 +151,36 @@ describe("StatementProcessor", () => {
       expect(mockTools.executeTool).toHaveBeenCalledWith("mark_email_read", {});
     });
 
+    it("tells the model which account each card on the statement belongs to (wiki suffix facts)", async () => {
+      // A multi-card statement whose card name does not resemble its Actual account name.
+      extractEmailContent.mockResolvedValue(
+        "4000 00XX XXXX 5555 EXAMPLE PLUS VISA 49.08\n" +
+          "4111 11XX XXXX 9876 EXAMPLE VISA CASHBACK 1,057.50\n",
+      );
+      mockTools.executeTool.mockImplementation(async (name) =>
+        name === "list_facts"
+          ? {
+              facts: [
+                "Card ending 9876 belongs to Example Duo Visa",
+                "Card ending 1111 belongs to Some Other Card",
+                "Coffee Bean maps to Coffee payee",
+              ],
+            }
+          : { result: "ok" },
+      );
+      const mockChat = vi.fn().mockResolvedValue({
+        choices: [{ finish_reason: "stop", message: { content: "done" } }],
+      });
+      processor._llm.chat = mockChat;
+
+      await processor.processStatement("msg-1", Buffer.from("Subject: stmt\r\n\r\nbody"), null);
+
+      const user = mockChat.mock.calls[0][0][1].content;
+      expect(user).toContain("Card ending 9876 belongs to Example Duo Visa");
+      expect(user).not.toContain("1111");
+      expect(user).not.toContain("Coffee Bean");
+    });
+
     it("handles tool calls and iterates", async () => {
       const mockChat = vi
         .fn()

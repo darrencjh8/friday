@@ -42,9 +42,14 @@ Only process transactions found in the LAST user message.
 RULES:
 1. First, extract ALL transactions from the LAST user message statement text.
 2. Identify: statement period (start/end dates), account name, currency.
+   One statement can cover several cards. Treat each card number that has
+   transactions as its own account and run steps 4-7 for each one. Pick each
+   card's account from "Known card accounts" when given (match the last 4
+   digits), otherwise by name from fetch_accounts.
 3. Call fetch_accounts + fetch_categories + fetch_payees + fetch_statement_history in parallel.
 4. If fetch_statement_history returns a record for this (account, period):
-   → This statement was ALREADY processed. Mark the email read and stop.
+   → This card was ALREADY processed. Skip that card and go on with the others;
+     when every card is done, mark the email read and stop.
      Do NOT re-process and do NOT notify the user.
 5. Call fetch_unreconciled_transactions(account_id, date_from, date_to).
    This returns all uncleared AB transactions in the statement's date range.
