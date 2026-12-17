@@ -1781,34 +1781,34 @@ async function viewCostBasis(view) {
   if (!cb.available) { view.innerHTML = `<section class="card empty-state">${esc(cb.reason || "No cost data yet.")}</section>`; return; }
   const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
   const stat = (label, v, cur, sub) => `<div class="stat"><div class="label">${label}</div><div class="value big ${cls(v)}">${mhtml(v, {cur, sign: true})}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div>`;
-  const gstat = (label, v, cur, sub) => `<div class="cb-gs"><div class="cb-k">${label}</div><div class="cb-gv ${cls(v)}">${mhtml(v, {cur, sign: true})}</div>${sub ? `<div class="cb-sub">${sub}</div>` : ""}</div>`;
+  const gstat = (label, v, cur) => `<div class="cb-gs"><span class="cb-k">${label}</span><span class="cb-gv ${cls(v)}">${mhtml(v, {cur, sign: true})}</span></div>`;
   const tile = (h, cur) => {
-    const metric = (k, v, vcls = "") => `<span class="cb-m"><span class="cb-k">${k}</span><span class="cb-v ${vcls}">${v}</span></span>`;
-    const pct = h.all_cash_out ? "" : (h.pct_vs_eff >= 0 ? "+" : "") + (h.pct_vs_eff * 100).toFixed(1) + "%";
+    const cell = (k, v, vcls = "") => `<span class="cb-cell"><span class="cb-k">${k}</span><span class="cb-v ${vcls}">${v}</span></span>`;
+    const pct = (h.pct_vs_eff >= 0 ? "+" : "") + (h.pct_vs_eff * 100).toFixed(1) + "%";
     const ret = h.all_cash_out
-      ? `<span class="cb-ret"><b class="pos">All cash out</b></span>`
+      ? `<span class="pill good">All cash out</span>`
       : `<span class="cb-ret"><b class="${cls(h.pct_vs_eff)}">${pct}</b><i>vs eff</i></span>`;
     const reentered = h.run_start && h.run_start !== h.first_buy
-      ? `<span class="cb-tag">Re-entered ${MONTHS[parseDate(h.run_start).getMonth()]} ${parseDate(h.run_start).getFullYear()}</span>` : "";
+      ? `<span class="pill accent cb-tag">Re-entered ${MONTHS[parseDate(h.run_start).getMonth()]} ${parseDate(h.run_start).getFullYear()}</span>` : "";
     const realized = Math.round(h.realized), unrealized = Math.round(h.unrealized);
-    const extra = [
-      h.dividends ? metric("Dividends", mhtml(h.dividends, {cur, dp: 2})) : "",
-      h.premiums ? metric("Premiums", mhtml(h.premiums, {cur, dp: 2})) : "",
-    ].filter(Boolean).join("");
-    return `<div class="cb-tile" title="${esc(h.name)}">
+    const extraVal = (v) => v ? mhtml(v, {cur, dp: 2}) : '<span class="muted">–</span>';
+    return `<div class="stat cb-tile" title="${esc(h.name)}">
       <div class="cb-top"><span class="cb-ticker">${esc(h.ticker || h.name)}</span>${ret}</div>
-      <div class="cb-grid">
-        ${metric("Eff", mhtml(h.effective_cost, {cur, dp: 2}))}
-        ${metric("Price", mhtml(h.price, {cur, dp: 2}))}
-        ${metric("Avg", mhtml(h.avg_cost, {cur, dp: 2}))}
-        ${metric("Shares", esc(String(+h.shares.toFixed(4))))}
+      <div class="cb-cells">
+        ${cell("Eff", mhtml(h.effective_cost, {cur, dp: 2}))}
+        ${cell("Price", mhtml(h.price, {cur, dp: 2}))}
+        ${cell("Avg", mhtml(h.avg_cost, {cur, dp: 2}))}
+        ${cell("Shares", esc(String(+h.shares.toFixed(4))))}
       </div>
-      <div class="cb-grid cb-pnl">
-        ${metric("Realized", mhtml(realized, {cur, sign: true}), cls(realized))}
-        ${metric("Unrealized", mhtml(unrealized, {cur, sign: true}), cls(unrealized))}
+      <div class="cb-cells cb-pnl">
+        ${cell("Realized", mhtml(realized, {cur, sign: true}), cls(realized))}
+        ${cell("Unrealized", mhtml(unrealized, {cur, sign: true}), cls(unrealized))}
       </div>
-      ${extra ? `<div class="cb-grid cb-extra">${extra}</div>` : ""}
-      <div class="cb-foot"><span>${esc(sinceLabel(h.first_buy))}</span>${reentered}</div>
+      <div class="cb-cells cb-extra">
+        ${cell("Dividends", extraVal(h.dividends))}
+        ${cell("Premiums", extraVal(h.premiums))}
+      </div>
+      <div class="cb-foot">${reentered}<span>${esc(sinceLabel(h.first_buy))}</span></div>
     </div>`;
   };
   const rates = Object.entries(cb.rates || {}).filter(([c]) => c !== "SGD").map(([c, r]) => `${c} ${(+r).toFixed(4)}`).join(" · ");
@@ -1831,15 +1831,15 @@ async function viewCostBasis(view) {
     ${(cb.warnings || []).length ? `<div class="notice warn">${icon("alert")}<div><b>Data warnings</b><br>${cb.warnings.map(esc).join("<br>")}</div></div>` : ""}
     ${cb.groups.map((g) => `
       <section class="card">
-        <div class="cb-cur-head">
-          <h2>${esc(g.currency)}</h2>
+        <div class="card-head cb-cur-head">
+          <div class="cb-cur-title"><h2>${esc(g.currency)}</h2>${g.closed_realized ? `<span class="cb-closed">incl. ${esc(money(g.closed_realized, {cur: g.currency, sign: true}))} from closed positions</span>` : ""}</div>
           <div class="cb-gstats">
             ${gstat("Total lifetime P&amp;L", g.total, g.currency)}
             ${gstat("Unrealized", g.unrealized, g.currency)}
-            ${gstat("Lifetime realized", g.realized, g.currency, g.closed_realized ? esc(money(g.closed_realized, {cur: g.currency, sign: true})) + " from closed positions" : "")}
+            ${gstat("Lifetime realized", g.realized, g.currency)}
           </div>
         </div>
-        ${g.holdings.length ? `<div class="cb-holdings">${g.holdings.map((h) => tile(h, g.currency)).join("")}</div>` : `<p class="tiny muted" style="margin:12px 2px 0">Only closed positions.</p>`}
+        ${g.holdings.length ? `<div class="cb-holdings">${g.holdings.map((h) => tile(h, g.currency)).join("")}</div>` : `<p class="small muted" style="margin:4px 2px 0">Only closed positions.</p>`}
       </section>`).join("")}`;
 }
 
