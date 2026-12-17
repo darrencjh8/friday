@@ -175,6 +175,15 @@ describe("ProcessingService (#783)", () => {
     expect(orchestrator.processEmail).toHaveBeenCalledTimes(2);
   });
 
+  it("a statement run that ends in error is released for retry, not stored as final", async () => {
+    const stmt = () =>
+      service.processStatement({ request_id: "req-s0000009", evidence: { raw_email_b64: raw("Subject: stmt\n\nbody") } });
+    statements.processStatement.mockResolvedValueOnce({ action: "error", details: "actual-api 400" });
+    expect(await stmt()).toMatchObject({ status: STATUS.FAILED, reason: "error", action: "error" });
+    expect((await stmt()).status).toBe(STATUS.PROCESSED);
+    expect(statements.processStatement).toHaveBeenCalledTimes(2);
+  });
+
   it("runs one request at a time", async () => {
     let active = 0;
     let peak = 0;

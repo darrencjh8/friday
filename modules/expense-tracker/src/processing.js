@@ -234,7 +234,9 @@ export class ProcessingService {
     }
 
     const action = outcome?.action || "error";
-    if (action === "llm_unavailable") {
+    // A statement run that crashed (action "error") is released too: a rerun reconciles against what is
+    // already booked, and storing the failure as final left the statement stuck for good.
+    if (action === "llm_unavailable" || (kind === "statement" && action === "error")) {
       // Nothing was booked; like the old watcher, leave it retryable (#694).
       this._journal.release(requestId);
       return { request_id: requestId, kind, status: STATUS.FAILED, reason: "error", action, messages };
