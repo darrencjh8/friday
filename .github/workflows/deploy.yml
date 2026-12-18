@@ -109,7 +109,7 @@ jobs:
               id: friday_os_token
               uses: actions/create-github-app-token@v3
               with:
-                  app-id: ${{ vars.GH_APP_ID }}
+                  client-id: ${{ vars.GH_APP_CLIENT_ID }}
                   private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
                   owner: ${{ github.repository_owner }}
                   repositories: friday-os

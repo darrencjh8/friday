@@ -11,9 +11,9 @@ permissions:
 jobs:
   update-digest:
     runs-on: ubuntu-latest
-    # GH_APP_ID and GH_APP_PRIVATE_KEY are scoped to this environment, not the
-    # repository, so without it the App token step fails with "appId option is
-    # required" and the digest PR is never opened.
+    # GH_APP_CLIENT_ID and GH_APP_PRIVATE_KEY are scoped to this environment, not
+    # the repository, so without it the App token step fails and the digest PR
+    # is never opened.
     environment: darren-prod
     steps:
       - uses: actions/checkout@v5
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/create-github-app-token@v3
         id: app-token
         with:
-          app-id: ${{ vars.GH_APP_ID }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
