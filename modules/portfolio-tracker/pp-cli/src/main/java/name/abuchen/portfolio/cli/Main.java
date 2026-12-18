@@ -93,6 +93,14 @@ public class Main {
                             params.getOrDefault("notes", "")
                     );
                     break;
+                case "create-account":
+                    result = ppc.createAccount(
+                            require(params, "type"),
+                            require(params, "name"),
+                            params.get("currency"),
+                            params.get("reference-account-id")
+                    );
+                    break;
                 case "taxonomy":
                     String namesRaw = require(params, "names");
                     List<String> names = Arrays.asList(namesRaw.split(","));
@@ -215,6 +223,9 @@ public class Main {
         System.out.println("              [--notes <text>]");
         System.out.println("  balance     --file <path> --account-id <id> --amount <n>");
         System.out.println("              --currency <CODE> --date <YYYY-MM-DD> [--notes <text>]");
+        System.out.println("  create-account --file <path> --type <deposit|securities> --name <text>");
+        System.out.println("              [--currency <CODE>]              (deposit: required)");
+        System.out.println("              [--reference-account-id <id>]    (securities: required, links its cash account)");
         System.out.println("  taxonomy    --file <path> --names <tax1,tax2,...>");
         System.out.println("  portfolio   --file <path>              Dump full portfolio structure");
         System.out.println("  transactions --file <path>             Dump all transaction hashes");
