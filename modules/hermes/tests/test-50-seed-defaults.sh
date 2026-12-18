@@ -2099,7 +2099,7 @@ import sys
 content = open(sys.argv[1], encoding="utf-8").read()
 match = re.search(
     r"(mkdir -p /opt/data/logs 2>/dev/null \|\| true\n"
-    r"if true 2>/opt/data/logs/codex-router-skills-sync\.log; then\n.*?\nfi)",
+    r"if true 2>/opt/data/logs/friday-os-skills-sync\.log; then\n.*?\nfi)",
     content,
     re.DOTALL,
 )
@@ -2112,12 +2112,12 @@ PY
 
 probe_root="$TMPDIR/probe"
 mkdir -p "$probe_root/hermes-defaults/scripts" "$probe_root/data/logs"
-cat > "$probe_root/hermes-defaults/scripts/sync-codex-router-skills.sh" <<'STUB'
+cat > "$probe_root/hermes-defaults/scripts/sync-friday-os-skills.sh" <<'STUB'
 #!/bin/sh
 printf 'stub reconcile ran\n' >> "$PROBE_MARKER"
 printf 'stub reconcile stderr\n' >&2
 STUB
-chmod +x "$probe_root/hermes-defaults/scripts/sync-codex-router-skills.sh"
+chmod +x "$probe_root/hermes-defaults/scripts/sync-friday-os-skills.sh"
 
 # The hook hardcodes absolute paths, so run the extracted block against the temp
 # fixtures. It is executed as a file, never sourced: a special-builtin redirect
@@ -2133,7 +2133,7 @@ else
     probe_shell=sh
 fi
 
-probe_log="$probe_root/data/logs/codex-router-skills-sync.log"
+probe_log="$probe_root/data/logs/friday-os-skills-sync.log"
 probe_marker="$TMPDIR/probe-marker"
 
 # Healthy log path: the reconcile must run and its stderr must land in the log.

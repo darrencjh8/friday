@@ -1204,25 +1204,25 @@ hermes_here() {
   [ "${HERMES_TARGET:-server}" = server ] || [[ ":${COMPOSE_FILE:-}:" == *":docker-compose.laptop.yml:"* ]]
 }
 
-# ---- codex-router skill payload ----
-# codex-router owns the skills it publishes (dev-loop, code-reviewer, ...). The
-# deploy.yml checkout always provides modules/codex-router, so stage its
-# canonical tree onto the Hermes volume and reconcile every runtime skill root
-# on any deploy that touches either side. The same script runs at boot
-# (50-seed-defaults), so a restart cannot resurrect a stale copy.
+# ---- friday-os skill payload ----
+# friday-os owns the skills it publishes (dev-loop, code-reviewer, ...). The
+# deploy.yml checkout always provides modules/friday-os, so stage its
+# canonical tree (.agents/skills) onto the Hermes volume and reconcile every
+# runtime skill root on any deploy that touches either side. The same script
+# runs at boot (50-seed-defaults), so a restart cannot resurrect a stale copy.
 if should_deploy "codex-router" || should_deploy "hermes"; then
-  SKILLS_SRC="$ROOT/modules/codex-router/codex/skills"
-  SKILLS_SYNC="$ROOT/modules/hermes/scripts/sync-codex-router-skills.sh"
-  # In CI the codex-router checkout and this script are asserted to exist, so a
+  SKILLS_SRC="$ROOT/modules/friday-os/.agents/skills"
+  SKILLS_SYNC="$ROOT/modules/hermes/scripts/sync-friday-os-skills.sh"
+  # In CI the friday-os checkout and this script are asserted to exist, so a
   # missing one is a hard failure rather than a green deploy with stale skills.
   if [ ! -d "$SKILLS_SRC" ]; then
-    echo "  (codex-router skills not checked out; skipping skill sync)" >&2
+    echo "  (friday-os skills not checked out; skipping skill sync)" >&2
     [ -n "${GITHUB_ACTIONS:-}" ] && failed=$((failed + 1))
   elif [ ! -f "$SKILLS_SYNC" ]; then
     echo "  (skill reconciler missing; skipping skill sync)" >&2
     [ -n "${GITHUB_ACTIONS:-}" ] && failed=$((failed + 1))
   elif ! hermes_here; then
-    # ponytail: a codex-router-only deploy reaches the laptop's hermes at its next deploy.
+    # ponytail: a router-only deploy reaches the laptop's hermes at its next deploy.
     echo "  (hermes runs on the laptop; its own deploy syncs the skills)"
   elif ! docker inspect hermes >/dev/null 2>&1; then
     echo "  (hermes container not present; skipping skill sync)" >&2
@@ -1234,45 +1234,48 @@ if should_deploy "codex-router" || should_deploy "hermes"; then
       sleep 2
     done
     echo ""
-    echo "--- Codex Router Skills ---"
+    echo "--- Friday OS Skills ---"
     sync_ok=false
     if [ "$ready" = true ]; then
-      docker exec hermes rm -rf /opt/data/.codex-router-skills.new 2>/dev/null || true
+      docker exec hermes rm -rf /opt/data/.friday-os-skills.new 2>/dev/null || true
+      # Retire the codex-router-era staging tree once; the reconciler prunes
+      # against the legacy managed list, so no installed skill is stranded.
+      docker exec hermes rm -rf /opt/data/.codex-router-skills /opt/data/.codex-router-skills.new 2>/dev/null || true
       # The reconciler owns the staged swap and the reconcile under one lock, so
       # the boot hook and this run can never race on the same tree.
       # Streamed through docker exec instead of the cp subcommand, which Docker
       # Desktop on the laptop cannot do into the WSL bind mount behind /opt/data.
-      if tar -C "$SKILLS_SRC" -cf - . | docker exec -i hermes sh -c 'mkdir -p /opt/data/.codex-router-skills.new && tar -xf - --no-same-owner -C /opt/data/.codex-router-skills.new' \
-          && docker exec -i hermes sh -c 'cat > /tmp/sync-codex-router-skills.sh' < "$SKILLS_SYNC" \
-          && docker exec hermes sh /tmp/sync-codex-router-skills.sh /opt/data/.codex-router-skills /opt/data/.codex-router-skills.new; then
+      if tar -C "$SKILLS_SRC" -cf - . | docker exec -i hermes sh -c 'mkdir -p /opt/data/.friday-os-skills.new && tar -xf - --no-same-owner -C /opt/data/.friday-os-skills.new' \
+          && docker exec -i hermes sh -c 'cat > /tmp/sync-friday-os-skills.sh' < "$SKILLS_SYNC" \
+          && docker exec hermes sh /tmp/sync-friday-os-skills.sh /opt/data/.friday-os-skills /opt/data/.friday-os-skills.new; then
         sync_ok=true
       fi
       # Always clear the staged copies, including after a failure that left the
       # tmp script or an unconsumed staging tree behind.
-      docker exec hermes rm -f /tmp/sync-codex-router-skills.sh 2>/dev/null || true
-      docker exec hermes rm -rf /opt/data/.codex-router-skills.new 2>/dev/null || true
+      docker exec hermes rm -f /tmp/sync-friday-os-skills.sh 2>/dev/null || true
+      docker exec hermes rm -rf /opt/data/.friday-os-skills.new 2>/dev/null || true
     fi
     if [ "$sync_ok" = true ]; then
-      echo -e "  ${GREEN}✓ codex-router skills reconciled into the Hermes roots${NC}"
+      echo -e "  ${GREEN}✓ friday-os skills reconciled into the Hermes roots${NC}"
     else
-      echo -e "  ${RED}✗ codex-router skill sync failed${NC}"
+      echo -e "  ${RED}✗ friday-os skill sync failed${NC}"
       failed=$((failed + 1))
     fi
   fi
 fi
 
-# ---- Hermes container codex-router checkout ----
+# ---- Hermes container friday-os checkout ----
 # Dev-loop sessions in the container drive the gate from the container's own
-# codex-router checkout (`codex/skills/dev-loop/scripts/loop.py`), so the skill
+# friday-os checkout (`.agents/skills/dev-loop/scripts/loop.py`), so the skill
 # roots alone do not change which driver runs: the checkout has to advance too.
 # Measured 2026-09-25: the reconciled roots were current while
-# /workspace/codex-router sat six commits behind origin/main, so the deployed
+# /workspace/friday-os sat six commits behind origin/main, so the deployed
 # driver never reached a session. Two arms are enough here: should_deploy returns 0
 # as soon as any component is `all`, so a full deploy reaches this block as well.
 if should_deploy "codex-router" || should_deploy "hermes"; then
-  CHECKOUT_SCRIPT="$ROOT/modules/hermes/scripts/refresh-codex-router-checkout.sh"
-  if [ ! -d "$ROOT/modules/codex-router" ]; then
-    echo "  (codex-router checkout not present; skipping container checkout refresh)" >&2
+  CHECKOUT_SCRIPT="$ROOT/modules/hermes/scripts/refresh-friday-os-checkout.sh"
+  if [ ! -d "$ROOT/modules/friday-os" ]; then
+    echo "  (friday-os checkout not present; skipping container checkout refresh)" >&2
     [ -n "${GITHUB_ACTIONS:-}" ] && failed=$((failed + 1))
   elif [ ! -f "$CHECKOUT_SCRIPT" ]; then
     echo "  (checkout refresh script missing; skipping container checkout refresh)" >&2
@@ -1285,31 +1288,31 @@ if should_deploy "codex-router" || should_deploy "hermes"; then
       if docker exec hermes true 2>/dev/null; then CHECKOUT_READY=true; break; fi
       sleep 2
     done
-    CHECKOUT_TARGET=$(git -C "$ROOT/modules/codex-router" rev-parse HEAD 2>/dev/null || true)
+    CHECKOUT_TARGET=$(git -C "$ROOT/modules/friday-os" rev-parse HEAD 2>/dev/null || true)
     echo ""
-    echo "--- Hermes Codex Router Checkout ---"
+    echo "--- Hermes Friday OS Checkout ---"
     CHECKOUT_OUTPUT=""
     if [ "$CHECKOUT_READY" != true ]; then
       echo -e "  ${RED}✗ hermes container did not become ready for the checkout refresh${NC}"
       failed=$((failed + 1))
-    elif docker exec -i hermes sh -c 'cat > /tmp/refresh-codex-router-checkout.sh' < "$CHECKOUT_SCRIPT" \
+    elif docker exec -i hermes sh -c 'cat > /tmp/refresh-friday-os-checkout.sh' < "$CHECKOUT_SCRIPT" \
         && [ -n "$CHECKOUT_TARGET" ] \
-        && CHECKOUT_OUTPUT=$(docker exec -e CODEX_ROUTER_LOCK_WAIT_SECONDS=300 -e GH_TOKEN="${FRIDAY_PAT:-}" -u hermes hermes sh /tmp/refresh-codex-router-checkout.sh "$CHECKOUT_TARGET" 2>&1); then
+        && CHECKOUT_OUTPUT=$(docker exec -e FRIDAY_OS_LOCK_WAIT_SECONDS=300 -e GH_TOKEN="${FRIDAY_PAT:-}" -u hermes hermes sh /tmp/refresh-friday-os-checkout.sh "$CHECKOUT_TARGET" 2>&1); then
       printf '%s\n' "$CHECKOUT_OUTPUT"
       # The success line comes from the script's own report, not from the exit
       # code: four outcomes exit 0 without advancing anything, and reporting those
       # as current is the failure this block exists to prevent.
       if printf '%s' "$CHECKOUT_OUTPUT" | grep -q "is at "; then
-        echo -e "  ${GREEN}✓ hermes codex-router checkout is at this deploy's revision${NC}"
+        echo -e "  ${GREEN}✓ hermes friday-os checkout is at this deploy's revision${NC}"
       else
-        echo -e "  ${YELLOW}⏭ hermes codex-router checkout left alone${NC}"
+        echo -e "  ${YELLOW}⏭ hermes friday-os checkout left alone${NC}"
       fi
     else
       printf '%s\n' "$CHECKOUT_OUTPUT"
-      echo -e "  ${RED}✗ hermes codex-router checkout could not be advanced${NC}"
+      echo -e "  ${RED}✗ hermes friday-os checkout could not be advanced${NC}"
       failed=$((failed + 1))
     fi
-    docker exec hermes rm -f /tmp/refresh-codex-router-checkout.sh 2>/dev/null || true
+    docker exec hermes rm -f /tmp/refresh-friday-os-checkout.sh 2>/dev/null || true
   fi
 fi
 

@@ -9,6 +9,7 @@ import yaml
 
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/deploy.yml"
 SYNC_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/sync-codex-router.yml"
+SYNC_FRIDAY_OS_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/sync-friday-os-skills.yml"
 DEPLOY_ROUTER_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/deploy-codex-router.yml"
 COMPOSE_FILE = Path(__file__).parents[1] / "docker-compose.yml"
 TEST_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/test.yml"
@@ -17,7 +18,7 @@ ROUTER_CI_WORKFLOW = Path(__file__).parents[2] / ".github/workflows/codex-router
 DEPLOY_SCRIPT = Path(__file__).parents[1] / "deploy.sh"
 HERMES_CONFIG = Path(__file__).parents[1] / "hermes/config.yaml"
 HERMES_DOCKERFILE = Path(__file__).parents[1] / "hermes/Dockerfile"
-BEHAVIOUR_SUITE = Path(__file__).parents[1] / "hermes/tests/test-refresh-codex-router-checkout.sh"
+BEHAVIOUR_SUITE = Path(__file__).parents[1] / "hermes/tests/test-refresh-friday-os-checkout.sh"
 
 
 class DeployWorkflowRouterTests(unittest.TestCase):
@@ -49,6 +50,26 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertIn("actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=100&page=$page", workflow)
         self.assertIn("for run_id in $run_ids; do", workflow)
         self.assertIn("cat /tmp/router-sha/codex-router-sha.txt", workflow)
+
+    def test_checks_out_friday_os_main_and_records_its_revision(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+
+        checkout = "repository: darrencjh8/friday-os\n                  ref: main\n                  token: ${{ secrets.SUBMODULE_PAT }}\n                  path: modules/friday-os"
+        self.assertIn(checkout, workflow)
+        # Both jobs that run deploy.sh's skill block need the checkout: the
+        # server deploy job defines the anchor, the laptop hermes job reuses it.
+        self.assertIn("&checkout-friday-os", workflow)
+        self.assertIn("- *checkout-friday-os", workflow)
+        self.assertIn("name: friday-os-sha", workflow)
+        self.assertIn("git -C modules/friday-os rev-parse HEAD > /tmp/friday-os-sha/friday-os-sha.txt", workflow)
+
+    def test_sync_friday_os_reads_newest_artifact_and_dispatches_hermes(self):
+        workflow = SYNC_FRIDAY_OS_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn("repos/darrencjh8/friday-os/commits/main", workflow)
+        self.assertIn("-n friday-os-sha", workflow)
+        self.assertIn("cat /tmp/friday-os-sha/friday-os-sha.txt", workflow)
+        self.assertIn("--ref main -f components=hermes", workflow)
 
     def test_pins_expense_tracker_litellm_routing_in_deploy_workflow(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -206,14 +227,14 @@ class DeployWorkflowRouterTests(unittest.TestCase):
 
     def test_hermes_container_checkout_is_refreshed(self):
         # Dev-loop sessions in the Hermes container drive the gate from their own
-        # checkout (`codex/skills/dev-loop/scripts/loop.py`), so a checkout pinned
+        # checkout (`.agents/skills/dev-loop/scripts/loop.py`), so a checkout pinned
         # to an old revision runs an old gate no matter what the skill roots hold.
         # Measured 2026-09-25: the reconciled roots were current while
-        # /workspace/codex-router sat at 2e0fcfc, six commits behind origin/main,
+        # /workspace/friday-os sat at 2e0fcfc, six commits behind origin/main,
         # so the shipped driver never reached a session. Two writers must advance
         # it: the deploy to the revision it checked out, and boot to main.
         deploy_script = DEPLOY_SCRIPT.read_text(encoding="utf-8")
-        checkout_block = deploy_script.split("# ---- Hermes container codex-router checkout ----", 1)[1].split(
+        checkout_block = deploy_script.split("# ---- Hermes container friday-os checkout ----", 1)[1].split(
             "# Hermes gateway", 1
         )[0]
 
@@ -224,15 +245,15 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertNotIn('should_deploy "all"', checkout_block)
         # Deterministic target: the revision this deploy checked out, never
         # whatever main happens to be at deploy time.
-        self.assertIn('git -C "$ROOT/modules/codex-router" rev-parse HEAD', checkout_block)
-        self.assertIn("modules/hermes/scripts/refresh-codex-router-checkout.sh", checkout_block)
+        self.assertIn('git -C "$ROOT/modules/friday-os" rev-parse HEAD', checkout_block)
+        self.assertIn("modules/hermes/scripts/refresh-friday-os-checkout.sh", checkout_block)
         # The checkout belongs to the container's hermes user; root writes would
         # leave its objects unwritable for the sessions that create worktrees.
         # The owner, plus a lock wait longer than the boot fetch bound: a saturating
         # fetch during a hermes recreate must not turn into a red deploy. The PAT
         # goes in as well, because the gate runs before the workflow installs gh and
         # a refresh that needs the gh binary cannot pass without it.
-        self.assertIn("docker exec -e CODEX_ROUTER_LOCK_WAIT_SECONDS=300 -e GH_TOKEN=\"${FRIDAY_PAT:-}\" -u hermes hermes", checkout_block)
+        self.assertIn("docker exec -e FRIDAY_OS_LOCK_WAIT_SECONDS=300 -e GH_TOKEN=\"${FRIDAY_PAT:-}\" -u hermes hermes", checkout_block)
         self.assertIn("failed=$((failed + 1))", checkout_block)
         # A hermes deploy recreates the container, so the block must wait for it
         # rather than run docker exec against a container that is still starting.
@@ -240,23 +261,23 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertIn("docker exec hermes true", checkout_block)
         # The copy, the run, the removal and the outcome report are the block's
         # behaviour, so they are pinned rather than left to wording.
-        self.assertIn("docker exec -i hermes sh -c 'cat > /tmp/refresh-codex-router-checkout.sh' < \"$CHECKOUT_SCRIPT\"", checkout_block)
-        self.assertIn("docker exec -e CODEX_ROUTER_LOCK_WAIT_SECONDS=300 -e GH_TOKEN=\"${FRIDAY_PAT:-}\" -u hermes hermes sh /tmp/refresh-codex-router-checkout.sh", checkout_block)
-        self.assertIn("docker exec hermes rm -f /tmp/refresh-codex-router-checkout.sh", checkout_block)
+        self.assertIn("docker exec -i hermes sh -c 'cat > /tmp/refresh-friday-os-checkout.sh' < \"$CHECKOUT_SCRIPT\"", checkout_block)
+        self.assertIn("docker exec -e FRIDAY_OS_LOCK_WAIT_SECONDS=300 -e GH_TOKEN=\"${FRIDAY_PAT:-}\" -u hermes hermes sh /tmp/refresh-friday-os-checkout.sh", checkout_block)
+        self.assertIn("docker exec hermes rm -f /tmp/refresh-friday-os-checkout.sh", checkout_block)
         # The recovery recipe is pasted into an interactive shell, where history
         # expansion rewrites an unquoted `!gh`; the outer single quotes are what
         # keep the helper intact, so the runnable form is pinned verbatim.
         deploy_doc = (Path(__file__).parents[2] / "DEPLOY.md").read_text(encoding="utf-8")
         self.assertIn(
-            "docker exec -u hermes hermes sh -c 'git -C /workspace/codex-router "
+            "docker exec -u hermes hermes sh -c 'git -C /workspace/friday-os "
             "-c credential.helper=\"!gh auth git-credential\" fetch origin main",
             deploy_doc,
             "the recovery command must be paste-safe: outer single quotes, inner double quotes",
         )
-        self.assertIn("--- Hermes Codex Router Checkout ---", checkout_block)
-        self.assertIn("hermes codex-router checkout is at this deploy's revision", checkout_block)
-        self.assertIn("hermes codex-router checkout left alone", checkout_block)
-        self.assertIn("hermes codex-router checkout could not be advanced", checkout_block)
+        self.assertIn("--- Hermes Friday OS Checkout ---", checkout_block)
+        self.assertIn("hermes friday-os checkout is at this deploy's revision", checkout_block)
+        self.assertIn("hermes friday-os checkout left alone", checkout_block)
+        self.assertIn("hermes friday-os checkout could not be advanced", checkout_block)
         # The success line is printed from the script's own output, not the exit code,
         # so the four exit-0 skip outcomes cannot report success on a stale checkout.
         # Pin the discriminating line verbatim, so a revert to exit-code-only success
@@ -264,7 +285,7 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertIn('if printf \'%s\' "$CHECKOUT_OUTPUT" | grep -q "is at "; then', checkout_block)
         self.assertIn("CHECKOUT_OUTPUT=", checkout_block)
 
-        refresh = Path(__file__).parents[1] / "hermes/scripts/refresh-codex-router-checkout.sh"
+        refresh = Path(__file__).parents[1] / "hermes/scripts/refresh-friday-os-checkout.sh"
         self.assertTrue(refresh.is_file(), "refresh script is shipped")
         self.assertTrue(refresh.stat().st_mode & 0o111, "refresh script is executable")
         refresh_body = refresh.read_text(encoding="utf-8")
@@ -283,7 +304,7 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         # Two writers can overlap (a hermes deploy recreates the container while
         # the boot hook runs), so they serialize on a lock with a bounded wait.
         self.assertIn("flock", refresh_body)
-        self.assertIn("CODEX_ROUTER_LOCK_WAIT_SECONDS", refresh_body)
+        self.assertIn("FRIDAY_OS_LOCK_WAIT_SECONDS", refresh_body)
         # A hung fetch would hold the lock past its bound and block both callers.
         self.assertIn("timeout --kill-after=10 120", refresh_body)
         # The safety claim is the absence of the destructive alternatives: this
@@ -306,19 +327,19 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         # `su -m` preserves the environment, so the prefix assignment reaches the
         # su'd shell: the single-quoted body stays unexpanded and lint-clean.
         self.assertIn(
-            "GH_TOKEN=\"$(cat /run/secrets/friday_pat)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-codex-router-checkout.sh'",
+            "GH_TOKEN=\"$(cat /run/secrets/friday_pat)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-friday-os-checkout.sh'",
             boot,
         )
         # A boot hook may not fail the boot: the refresh call carries a fallback
         # that reports the failure and lets the boot continue.
-        self.assertIn('|| echo "WARNING: could not advance the codex-router checkout', boot)
+        self.assertIn('|| echo "WARNING: could not advance the friday-os checkout', boot)
         # Placement matters twice over. test-50-seed-defaults.sh extracts and
         # executes the skills probe block and asserts its log exactly, so the call
         # must sit after that block's fi; and the fetch needs a credential, which
         # the auth block installs through the shared helper, so it must also sit
         # after that block.
-        probe_end = boot.index("sync-codex-router-skills.sh 2>/dev/null || true\nfi")
-        call_index = boot.index("refresh-codex-router-checkout.sh", probe_end)
+        probe_end = boot.index("sync-friday-os-skills.sh 2>/dev/null || true\nfi")
+        call_index = boot.index("refresh-friday-os-checkout.sh", probe_end)
         self.assertGreater(call_index, probe_end)
         auth_index = boot.index("Configure gh CLI authentication")
         self.assertGreater(call_index, auth_index)

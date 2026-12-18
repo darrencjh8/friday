@@ -1,10 +1,10 @@
 #!/bin/bash
-# Contract + behaviour tests for scripts/refresh-codex-router-checkout.sh.
+# Contract + behaviour tests for scripts/refresh-friday-os-checkout.sh.
 #
 # Dev-loop sessions inside the Hermes container drive the gate from the
 # container's own codex-router checkout (`codex/skills/dev-loop/scripts/loop.py`),
 # so a checkout pinned to an old revision keeps running an old gate whatever the
-# reconciled skill roots hold. Measured 2026-09-25: /workspace/codex-router sat at
+# reconciled skill roots hold. Measured 2026-09-25: /workspace/friday-os sat at
 # 2e0fcfc, six commits behind origin/main, while the skill roots were current.
 #
 # The refresh must therefore advance a clean checkout, never touch a dirty one (a
@@ -15,7 +15,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODULE_DIR="$SCRIPT_DIR/.."
-SCRIPT="$MODULE_DIR/scripts/refresh-codex-router-checkout.sh"
+SCRIPT="$MODULE_DIR/scripts/refresh-friday-os-checkout.sh"
 DEPLOY_SCRIPT="$SCRIPT_DIR/../../deploy.sh"
 SEED_SCRIPT="$MODULE_DIR/50-seed-defaults"
 
@@ -29,16 +29,16 @@ echo "=== the script ships and parses ==="
 sh -n "$SCRIPT" && ok "refresh script parses as POSIX sh" || nope "refresh script parses as POSIX sh"
 
 echo "=== both writers call the refresh ==="
-grep -Fq -- 'refresh-codex-router-checkout.sh' "$DEPLOY_SCRIPT" \
+grep -Fq -- 'refresh-friday-os-checkout.sh' "$DEPLOY_SCRIPT" \
     && ok "deploy.sh runs the refresh" || nope "deploy.sh runs the refresh"
-grep -Fq -- 'docker exec -e CODEX_ROUTER_LOCK_WAIT_SECONDS=300 -e GH_TOKEN="${FRIDAY_PAT:-}" -u hermes hermes' "$DEPLOY_SCRIPT" \
+grep -Fq -- 'docker exec -e FRIDAY_OS_LOCK_WAIT_SECONDS=300 -e GH_TOKEN="${FRIDAY_PAT:-}" -u hermes hermes' "$DEPLOY_SCRIPT" \
     && ok "deploy.sh runs it as the checkout's owner" || nope "deploy.sh runs it as the checkout's owner"
 # The router-or-hermes scope itself is asserted against the new block in
 # test_deploy_workflow_router.py: matching it here also matched the sibling
 # skills block, so it passed before the block existed.
-grep -Fq -- 'refresh-codex-router-checkout.sh' "$SEED_SCRIPT" \
+grep -Fq -- 'refresh-friday-os-checkout.sh' "$SEED_SCRIPT" \
     && ok "the boot hook refreshes the checkout" || nope "the boot hook refreshes the checkout"
-grep -Eq "GH_TOKEN=\"\\\$\\(cat /run/secrets/friday_pat\\)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-codex-router-checkout\.sh'" "$SEED_SCRIPT" \
+grep -Eq "GH_TOKEN=\"\\\$\\(cat /run/secrets/friday_pat\\)\" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-friday-os-checkout\.sh'" "$SEED_SCRIPT" \
     && ok "the boot hook scopes the PAT for the baked refresh" || nope "the boot hook scopes the PAT for the baked refresh"
 
 echo "=== the fetch authenticates with the caller's PAT, not with gh ==="
@@ -116,7 +116,7 @@ run_refresh() {
     # Always through `sh`, never the shebang: the deploy runs `sh <path>`, so a
     # bash-only body must fail here rather than in production.
     rc=0
-    out=$(CODEX_ROUTER_CHECKOUT="$checkout" sh "$SCRIPT" "$@" 2>&1) || rc=$?
+    out=$(FRIDAY_OS_CHECKOUT="$checkout" sh "$SCRIPT" "$@" 2>&1) || rc=$?
 }
 
 # The deploy decides success from this script's report, not from its exit code:
@@ -295,11 +295,11 @@ git -C "$checkout" remote set-url origin "$origin"
 (
     flock -w 5 9
     sleep 5
-) 9>"$checkout/.git/codex-router-checkout.lock" &
+) 9>"$checkout/.git/friday-os-checkout.lock" &
 lock_holder=$!
 sleep 1
 rc=0
-out=$(CODEX_ROUTER_CHECKOUT="$checkout" CODEX_ROUTER_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
+out=$(FRIDAY_OS_CHECKOUT="$checkout" FRIDAY_OS_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
 wait "$lock_holder" 2>/dev/null || true
 if [ "$rc" -ne 0 ] && [ "$(git -C "$checkout" rev-parse HEAD)" = "$diverged_head" ] \
     && printf '%s' "$out" | grep -q "giving up"; then
@@ -315,7 +315,7 @@ git clone -q "$origin" "$sandbox/lockval"
 advance_origin seventh
 lockval_head=$(git -C "$sandbox/lockval" rev-parse HEAD)
 rc=0
-out=$(CODEX_ROUTER_CHECKOUT="$sandbox/lockval" CODEX_ROUTER_LOCK_WAIT_SECONDS=soon sh "$SCRIPT" 2>&1) || rc=$?
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/lockval" FRIDAY_OS_LOCK_WAIT_SECONDS=soon sh "$SCRIPT" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$(git -C "$sandbox/lockval" rev-parse HEAD)" != "$lockval_head" ]; then
     ok "a non-integer lock bound falls back to the default and still advances"
 else
@@ -327,7 +327,7 @@ fi
 git init -q "$sandbox/unborn"
 git -C "$sandbox/unborn" symbolic-ref HEAD refs/heads/main
 rc=0
-out=$(CODEX_ROUTER_CHECKOUT="$sandbox/unborn" CODEX_ROUTER_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/unborn" FRIDAY_OS_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q "on 'HEAD'"; then
     ok "an unborn checkout is skipped without aborting"
 else
@@ -337,7 +337,7 @@ expect_classified "the deploy leaves an unborn checkout alone" "$out" alone
 
 # Absent: a container that has not created the checkout yet is not an error.
 rc=0
-out=$(CODEX_ROUTER_CHECKOUT="$sandbox/absent" CODEX_ROUTER_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/absent" FRIDAY_OS_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ]; then
     ok "an absent checkout is skipped and exits 0"
 else

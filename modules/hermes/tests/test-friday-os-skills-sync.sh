@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for modules/hermes/scripts/sync-codex-router-skills.sh — the single
+# Tests for modules/hermes/scripts/sync-friday-os-skills.sh — the single
 # writer for codex-router-owned skills in the Hermes container.
 # No `set -e`: an unexpected failure must print a FAIL line and let the rest of
 # the suite run instead of aborting everything after it. The suite still exits
@@ -13,7 +13,7 @@ ok()   { echo -e "  ${GREEN}PASS${NC} $1"; pass=$((pass+1)); }
 nope() { echo -e "  ${RED}FAIL${NC} $1 — $2"; fail=$((fail+1)); }
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SYNC="$SCRIPT_DIR/../scripts/sync-codex-router-skills.sh"
+SYNC="$SCRIPT_DIR/../scripts/sync-friday-os-skills.sh"
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
@@ -225,7 +225,7 @@ fresh_fixture
 run "$SOURCE" >/dev/null
 # Hand-edited state: no trailing newline after the final name. The last entry
 # must still take part in the retirement sweep.
-printf 'dev-loop\ncode-reviewer' > "$PRIMARY/.codex-router-managed-skills"
+printf 'dev-loop\ncode-reviewer' > "$PRIMARY/.friday-os-managed-skills"
 rm -rf "$SOURCE/code-reviewer"
 run "$SOURCE" >/dev/null
 if [[ ! -e "$PRIMARY/skills/code-reviewer" \
@@ -240,11 +240,11 @@ fi
 echo "=== stale staging litter is swept before the next run ==="
 fresh_fixture
 mkdir -p "$PRIMARY"
-printf 'orphan\n' > "$PRIMARY/.codex-router-managed-skills.new.99999"
-printf 'orphan\n' > "$PRIMARY/.codex-router-managed-skills.new.88888.tmp"
+printf 'orphan\n' > "$PRIMARY/.friday-os-managed-skills.new.99999"
+printf 'orphan\n' > "$PRIMARY/.friday-os-managed-skills.new.88888.tmp"
 run "$SOURCE" >/dev/null
 if [[ -z "$(find "$PRIMARY" -maxdepth 1 -name '*.new.*' 2>/dev/null)" \
-      && -s "$PRIMARY/.codex-router-managed-skills" ]]; then
+      && -s "$PRIMARY/.friday-os-managed-skills" ]]; then
     ok "swept stale .new staging files and kept the current managed-name file"
 else
     nope "swept stale .new staging files and kept the current managed-name file" \
@@ -257,8 +257,8 @@ echo "=== litter the sweep cannot remove is reported, not swallowed ==="
 # still succeed, but that failure must not be discarded. Both sweep patterns are
 # covered: a partial fix that reports one and swallows the other fails here.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-managed-skills.new.77777" \
-         "$PRIMARY/.codex-router-modes.77777"
+mkdir -p "$PRIMARY/.friday-os-managed-skills.new.77777" \
+         "$PRIMARY/.friday-os-modes.77777"
 sweep_dir_rc=0
 # Capture stderr alone: the boot hook keeps this breadcrumb only through its
 # stderr redirect, so a report that moved to stdout must fail here. `2>&1
@@ -266,10 +266,10 @@ sweep_dir_rc=0
 # discard, in that order.
 sweep_dir_err=$(run "$SOURCE" 2>&1 >/dev/null) || sweep_dir_rc=$?
 if [[ "$sweep_dir_rc" -eq 0 \
-      && "$sweep_dir_err" == *"could not sweep"*"codex-router-managed-skills.new.77777"* \
-      && "$sweep_dir_err" == *"could not sweep"*"codex-router-modes.77777"* \
-      && -d "$PRIMARY/.codex-router-managed-skills.new.77777" \
-      && -d "$PRIMARY/.codex-router-modes.77777" \
+      && "$sweep_dir_err" == *"could not sweep"*"friday-os-managed-skills.new.77777"* \
+      && "$sweep_dir_err" == *"could not sweep"*"friday-os-modes.77777"* \
+      && -d "$PRIMARY/.friday-os-managed-skills.new.77777" \
+      && -d "$PRIMARY/.friday-os-modes.77777" \
       && -f "$PRIMARY/skills/dev-loop/SKILL.md" ]]; then
     ok "reported unremovable staging and modes litter and still reconciled"
 else
@@ -279,8 +279,8 @@ fi
 
 echo "=== a busy lock fails closed, not silently ==="
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
-echo $$ > "$PRIMARY/.codex-router-skills.lock.d/pid"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
+echo $$ > "$PRIMARY/.friday-os-skills.lock.d/pid"
 lock_rc=0
 lock_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -288,7 +288,7 @@ lock_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=1 \
     sh "$SYNC" "$SOURCE" 2>&1) || lock_rc=$?
-rm -rf "$PRIMARY/.codex-router-skills.lock.d"
+rm -rf "$PRIMARY/.friday-os-skills.lock.d"
 if [[ "$lock_rc" -ne 0 && "$lock_output" == *"could not acquire"* && ! -e "$PRIMARY/skills/dev-loop" ]]; then
     ok "a mkdir lock held by a live process exits non-zero without writing"
 else
@@ -299,7 +299,7 @@ echo "=== a live flock holder blocks a second writer ==="
 fresh_fixture
 mkdir -p "$PRIMARY"
 if command -v flock >/dev/null 2>&1; then
-    ( flock -n 9 || exit 1; sleep 5 ) 9>"$PRIMARY/.codex-router-skills.lock" &
+    ( flock -n 9 || exit 1; sleep 5 ) 9>"$PRIMARY/.friday-os-skills.lock" &
     holder=$!
     sleep 1
     flock_rc=0
@@ -322,19 +322,19 @@ fi
 echo "=== the lock is released after a successful run ==="
 fresh_fixture
 run "$SOURCE" >/dev/null
-if [[ ! -e "$PRIMARY/.codex-router-skills.lock.d" ]]; then
+if [[ ! -e "$PRIMARY/.friday-os-skills.lock.d" ]]; then
     ok "released the lock on exit"
 else
-    nope "released the lock on exit" "lock dir survived: $(find "$PRIMARY/.codex-router-skills.lock.d" 2>/dev/null)"
+    nope "released the lock on exit" "lock dir survived: $(find "$PRIMARY/.friday-os-skills.lock.d" 2>/dev/null)"
 fi
 # The default (flock) path never creates .lock.d, so exercise the fallback
 # explicitly before asserting its release.
 HERMES_SKILL_LOCK_MODE=mkdir run "$SOURCE" >/dev/null
-if [[ ! -e "$PRIMARY/.codex-router-skills.lock.d" ]]; then
+if [[ ! -e "$PRIMARY/.friday-os-skills.lock.d" ]]; then
     ok "released the mkdir fallback lock on exit"
 else
     nope "released the mkdir fallback lock on exit" \
-        "$(find "$PRIMARY/.codex-router-skills.lock.d" 2>/dev/null)"
+        "$(find "$PRIMARY/.friday-os-skills.lock.d" 2>/dev/null)"
 fi
 # A second run must not stall on a lock the first run left behind.
 if run "$SOURCE" >/dev/null; then
@@ -345,10 +345,10 @@ fi
 
 echo "=== a lock left by a dead process is reclaimed ==="
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
 # 4194305 is one past /proc/sys/kernel/pid_max (4194304), so no live pid can
 # ever name it, and the reclaim path must clear the lock.
-echo 4194305 > "$PRIMARY/.codex-router-skills.lock.d/pid"
+echo 4194305 > "$PRIMARY/.friday-os-skills.lock.d/pid"
 stale_rc=0
 stale_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -357,7 +357,7 @@ stale_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_WAIT_SECONDS=5 \
     sh "$SYNC" "$SOURCE" 2>&1) || stale_rc=$?
 if [[ "$stale_rc" -eq 0 && -f "$PRIMARY/skills/dev-loop/SKILL.md" \
-      && ! -e "$PRIMARY/.codex-router-skills.lock.d" ]]; then
+      && ! -e "$PRIMARY/.friday-os-skills.lock.d" ]]; then
     ok "reclaimed a fallback lock whose holder is gone"
 else
     nope "reclaimed a fallback lock whose holder is gone" "rc=$stale_rc out=$stale_output"
@@ -370,8 +370,8 @@ echo "=== a live lock is never reclaimed ==="
 # needs privilege to out-rank the holder's user or to hide /proc, neither of
 # which the suite has.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
-echo $$ > "$PRIMARY/.codex-router-skills.lock.d/pid"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
+echo $$ > "$PRIMARY/.friday-os-skills.lock.d/pid"
 ep_rc=0
 ep_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -379,7 +379,7 @@ ep_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=1 \
     sh "$SYNC" "$SOURCE" 2>&1) || ep_rc=$?
-ep_pid=$(cat "$PRIMARY/.codex-router-skills.lock.d/pid" 2>/dev/null)
+ep_pid=$(cat "$PRIMARY/.friday-os-skills.lock.d/pid" 2>/dev/null)
 if [[ "$ep_rc" -ne 0 && "$ep_pid" == "$$" \
       && "$ep_output" == *"could not acquire"* ]]; then
     ok "left a live holder's lock in place instead of reclaiming it"
@@ -387,15 +387,15 @@ else
     nope "left a live holder's lock in place instead of reclaiming it" \
         "rc=$ep_rc pid=${ep_pid:-none} out=$ep_output"
 fi
-rm -rf "$PRIMARY/.codex-router-skills.lock.d"
+rm -rf "$PRIMARY/.friday-os-skills.lock.d"
 
 echo "=== a corrupt pid file is reclaimed ==="
 # A truncated write (`echo $$ > pid` failing on ENOSPC) leaves an empty file.
 # `/proc//stat` resolves to `/proc/stat`, which is readable, so the empty pid
 # must be handled before the /proc probe or the lock is stuck forever.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
-: > "$PRIMARY/.codex-router-skills.lock.d/pid"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
+: > "$PRIMARY/.friday-os-skills.lock.d/pid"
 corrupt_rc=0
 corrupt_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -403,7 +403,7 @@ corrupt_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=5 \
     sh "$SYNC" "$SOURCE" 2>&1) || corrupt_rc=$?
-if [[ "$corrupt_rc" -eq 0 && ! -e "$PRIMARY/.codex-router-skills.lock.d" \
+if [[ "$corrupt_rc" -eq 0 && ! -e "$PRIMARY/.friday-os-skills.lock.d" \
       && -f "$PRIMARY/skills/dev-loop/SKILL.md" ]]; then
     ok "reclaimed a lock whose pid file is empty"
 else
@@ -414,7 +414,7 @@ echo "=== a lock dir with no pid file is reclaimed ==="
 # A holder killed between `mkdir` and writing its pid leaves an ownerless lock
 # directory; without a reclaim the fallback stays wedged until a manual rm.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
 nopid_rc=0
 nopid_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -422,7 +422,7 @@ nopid_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=6 \
     sh "$SYNC" "$SOURCE" 2>&1) || nopid_rc=$?
-if [[ "$nopid_rc" -eq 0 && ! -e "$PRIMARY/.codex-router-skills.lock.d" \
+if [[ "$nopid_rc" -eq 0 && ! -e "$PRIMARY/.friday-os-skills.lock.d" \
       && -f "$PRIMARY/skills/dev-loop/SKILL.md" ]]; then
     ok "reclaimed a lock directory with no pid file"
 else
@@ -435,8 +435,8 @@ echo "=== a padded pid file still names a live holder ==="
 # dead pid below, since this padded live pid is refused by the non-digit branch
 # even without it.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
-printf ' %s \n' "$$" > "$PRIMARY/.codex-router-skills.lock.d/pid"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
+printf ' %s \n' "$$" > "$PRIMARY/.friday-os-skills.lock.d/pid"
 pad_rc=0
 pad_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -444,7 +444,7 @@ pad_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=1 \
     sh "$SYNC" "$SOURCE" 2>&1) || pad_rc=$?
-pad_pid=$(cat "$PRIMARY/.codex-router-skills.lock.d/pid" 2>/dev/null)
+pad_pid=$(cat "$PRIMARY/.friday-os-skills.lock.d/pid" 2>/dev/null)
 if [[ "$pad_rc" -ne 0 && "$pad_pid" == " $$ " \
       && "$pad_output" == *"could not acquire"* ]]; then
     ok "refused to reclaim a whitespace-padded live pid"
@@ -452,15 +452,15 @@ else
     nope "refused to reclaim a whitespace-padded live pid" \
         "rc=$pad_rc pid=[${pad_pid:-none}] out=$pad_output"
 fi
-rm -rf "$PRIMARY/.codex-router-skills.lock.d"
+rm -rf "$PRIMARY/.friday-os-skills.lock.d"
 
 echo "=== a padded dead pid is recognised as dead ==="
 # This is the case that pins the whitespace strip: a padded *live* pid is left
 # alone by the non-digit branch either way, but only a stripped dead pid can be
 # probed and reclaimed, so removing the strip turns this into a timeout.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
-printf ' 4194305 \n' > "$PRIMARY/.codex-router-skills.lock.d/pid"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
+printf ' 4194305 \n' > "$PRIMARY/.friday-os-skills.lock.d/pid"
 pdead_rc=0
 pdead_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
@@ -468,7 +468,7 @@ pdead_output=$(HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_LOCK_MODE=mkdir \
     HERMES_SKILL_LOCK_WAIT_SECONDS=5 \
     sh "$SYNC" "$SOURCE" 2>&1) || pdead_rc=$?
-if [[ "$pdead_rc" -eq 0 && ! -e "$PRIMARY/.codex-router-skills.lock.d" \
+if [[ "$pdead_rc" -eq 0 && ! -e "$PRIMARY/.friday-os-skills.lock.d" \
       && -f "$PRIMARY/skills/dev-loop/SKILL.md" ]]; then
     ok "reclaimed a whitespace-padded dead pid"
 else
@@ -485,7 +485,7 @@ echo "=== the ownerless-lock debounce restarts for each new lock ==="
 # The second lock is supplied by the sleep shim below, so the case no longer
 # depends on a background watcher winning a scheduling race.
 fresh_fixture
-mkdir -p "$PRIMARY/.codex-router-skills.lock.d"
+mkdir -p "$PRIMARY/.friday-os-skills.lock.d"
 # The second lock is presented deterministically: a PATH shim for `sleep`
 # recreates the ownerless lock on the first sleep that observes it absent, which
 # is exactly the sleep after the run's first reclaim and therefore immediately
@@ -506,7 +506,7 @@ dbg_once="$ROOT/dbg-second-lock"
 dbg_rc=0
 PATH="$shim_dir:$PATH" \
     SHIM_ONCE="$dbg_once" \
-    SHIM_LOCK="$PRIMARY/.codex-router-skills.lock.d" \
+    SHIM_LOCK="$PRIMARY/.friday-os-skills.lock.d" \
     HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     HERMES_SKILL_SECONDARY_HOME="$SECONDARY" \
     HERMES_MANIFEST_STATE_DIRS="$STATE" \
@@ -517,7 +517,7 @@ dbg_trace=$(awk '/^\+ missing_pid=[0-9]+$/ {v=$0; sub(/.*=/, "", v); if (v == 0)
     "$ROOT/trace" 2>/dev/null)
 dbg_resets=${dbg_trace% *}
 dbg_peak=${dbg_trace#* }
-rm -rf "$PRIMARY/.codex-router-skills.lock.d"
+rm -rf "$PRIMARY/.friday-os-skills.lock.d"
 # The counter must re-arm once per lock and its peak must be the debounce limit,
 # so a latched counter (no reset after the first reclaim) and any change to the
 # limit both fail here. One initial `0` plus one reset per lock is three zero
@@ -554,7 +554,7 @@ fi
 echo "=== a corrupt managed-name file cannot escape the roots ==="
 fresh_fixture
 mkdir -p "$PRIMARY"
-printf '../escape\n' > "$PRIMARY/.codex-router-managed-skills"
+printf '../escape\n' > "$PRIMARY/.friday-os-managed-skills"
 mkdir -p "$ROOT/escape"
 printf 'keep\n' > "$ROOT/escape/keep.txt"
 run "$SOURCE" >/dev/null
@@ -595,7 +595,7 @@ if HERMES_SKILL_PRIMARY_HOME="$PRIMARY" \
     && [[ -f "$ROOT/final/dev-loop/SKILL.md" ]] \
     && [[ ! -e "$ROOT/staged" ]] \
     && [[ -f "$PRIMARY/skills/dev-loop/SKILL.md" ]] \
-    && [[ ! -e "$PRIMARY/.codex-router-skills.lock.d" ]]; then
+    && [[ ! -e "$PRIMARY/.friday-os-skills.lock.d" ]]; then
     ok "swapped the staged tree, reconciled the roots, released the lock"
 else
     nope "swapped the staged tree, reconciled the roots, released the lock" \
@@ -633,11 +633,11 @@ mkdir -p "$SOURCE/hermes-api"
 printf 'outside-only skill\n' > "$SOURCE/hermes-api/SKILL.md"
 # Simulate a copy installed before the exclusion existed.
 for target in "${TARGETS[@]}"; do mkdir -p "$target/hermes-api"; done
-printf 'hermes-api\n' > "$PRIMARY/.codex-router-managed-skills"
+printf 'hermes-api\n' > "$PRIMARY/.friday-os-managed-skills"
 run "$SOURCE" >/dev/null
 leftover=$(for target in "${TARGETS[@]}"; do [[ -e "$target/hermes-api" ]] && echo "$target"; done)
 if [[ -z "$leftover" && -f "$PRIMARY/skills/dev-loop/SKILL.md" ]] \
-    && ! grep -qx hermes-api "$PRIMARY/.codex-router-managed-skills"; then
+    && ! grep -qx hermes-api "$PRIMARY/.friday-os-managed-skills"; then
     ok "excluded hermes-api from every root and the managed list"
 else
     nope "excluded hermes-api from every root and the managed list" "left in: $leftover"

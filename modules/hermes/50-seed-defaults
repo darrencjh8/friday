@@ -178,15 +178,15 @@ cp -r /opt/hermes-defaults/skills/* /opt/data/skills/
 # pruned by name here: ikea became home.
 rm -rf /opt/data/skills/ikea
 chown -R hermes:hermes /opt/data/skills 2>/dev/null || true
-# codex-router owns the skills it publishes (dev-loop, code-reviewer, ...). The
-# deploy stages its canonical tree at /opt/data/.codex-router-skills and this
+# friday-os owns the skills it publishes (dev-loop, code-reviewer, ...). The
+# deploy stages its canonical tree at /opt/data/.friday-os-skills and this
 # reconciliation replaces whatever copy an older seed or hand-install left in
 # any runtime skill root. A no-op until a deploy has staged a source.
-# ponytail: the canonical source lives in the codex-router repository, which is
+# ponytail: the canonical source lives in the friday-os repository, which is
 # absent from this image's build context (deploy.yml checks it out only in the
 # deploy job), so a fresh volume has these skills absent until the first deploy
 # stages the tree and the next boot reconciles it. Bake the payload in only if
-# codex-router ever enters the build context.
+# friday-os ever enters the build context.
 # A reconcile that refuses (partial source) or times out on the lock must not
 # fail the boot, but it must not vanish either: keep stderr in the boot log so
 # stale skills leave a breadcrumb instead of only being visible to the deploy.
@@ -197,15 +197,15 @@ chown -R hermes:hermes /opt/data/skills 2>/dev/null || true
 # but it runs under `with-contenv`, so the guard must hold either way. The probe
 # decides only where stderr goes; the reconcile runs on either branch.
 mkdir -p /opt/data/logs 2>/dev/null || true
-if true 2>/opt/data/logs/codex-router-skills-sync.log; then
-    /opt/hermes-defaults/scripts/sync-codex-router-skills.sh 2>>/opt/data/logs/codex-router-skills-sync.log || true
+if true 2>/opt/data/logs/friday-os-skills-sync.log; then
+    /opt/hermes-defaults/scripts/sync-friday-os-skills.sh 2>>/opt/data/logs/friday-os-skills-sync.log || true
 else
-    /opt/hermes-defaults/scripts/sync-codex-router-skills.sh 2>/dev/null || true
+    /opt/hermes-defaults/scripts/sync-friday-os-skills.sh 2>/dev/null || true
 fi
 # seed-scripts:begin
 # Prune scripts that were seeded earlier but are no longer baked into the image,
 # using a manifest of what the seed installed (same idea as MANAGED_FILE in
-# sync-codex-router-skills.sh). Only names listed in the previous manifest can be
+# sync-friday-os-skills.sh). Only names listed in the previous manifest can be
 # removed, so operator-added scripts survive; a first boot with no manifest
 # prunes nothing; an empty baked set never prunes (looks like a broken image).
 mkdir -p /opt/data/scripts
@@ -700,23 +700,23 @@ with open(jobs_path + ".tmp", "w") as f:
 os.replace(jobs_path + ".tmp", jobs_path)
 PYEOF
 
-# The container's own codex-router checkout is the driver dev-loop sessions
-# execute (`codex/skills/dev-loop/scripts/loop.py`), so it must not stay pinned
+# The container's own friday-os checkout is the driver dev-loop sessions
+# execute (`.agents/skills/dev-loop/scripts/loop.py`), so it must not stay pinned
 # to an old revision while the reconciled skill roots move. No target: track
-# origin/main. Scope the fallback PAT to this legacy checkout refresh only;
+# origin/main. Scope the fallback PAT to this checkout refresh only;
 # ambient GH_TOKEN would override the App account for every other gh invocation.
 refresh_log=/dev/null
-if true 2>>/opt/data/logs/codex-router-skills-sync.log; then
-    refresh_log=/opt/data/logs/codex-router-skills-sync.log
+if true 2>>/opt/data/logs/friday-os-skills-sync.log; then
+    refresh_log=/opt/data/logs/friday-os-skills-sync.log
 fi
 if [ -f /run/secrets/friday_pat ] && [ -s /run/secrets/friday_pat ] && [ -r /run/secrets/friday_pat ]; then
     # The prefix assignment lands in su's environment, which `-m` preserves, so
     # the script sees GH_TOKEN without expanding anything inside the single quotes.
-    GH_TOKEN="$(cat /run/secrets/friday_pat)" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-codex-router-checkout.sh' >>"$refresh_log" 2>&1 \
-        || echo "WARNING: could not advance the codex-router checkout in /workspace" >&2
+    GH_TOKEN="$(cat /run/secrets/friday_pat)" su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-friday-os-checkout.sh' >>"$refresh_log" 2>&1 \
+        || echo "WARNING: could not advance the friday-os checkout in /workspace" >&2
 else
-    su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-codex-router-checkout.sh' >>"$refresh_log" 2>&1 \
-        || echo "WARNING: could not advance the codex-router checkout in /workspace" >&2
+    su -m -s /bin/sh hermes -c '/opt/hermes-defaults/scripts/refresh-friday-os-checkout.sh' >>"$refresh_log" 2>&1 \
+        || echo "WARNING: could not advance the friday-os checkout in /workspace" >&2
 fi
 
 # Pull the shared persona repo into /workspace/friday-persona and copy its SOUL.md
@@ -2129,7 +2129,7 @@ except json.JSONDecodeError as error:
 
 PROMPT = """Audit the repository side of the private wiki at ${WIKI_PATH:-/opt/data/home/wiki} using its SCHEMA.md and the llm-wiki skill. Do not write to either wiki, including raw snapshots and the log: wiki writes require a current `agent:hermes` board issue.
 
-1. Repos. Fetch (do not checkout/modify) origin/main for /workspace/friday, /workspace/codex-router, and /workspace/friday-memory. Compare with the baselines recorded on the repo entity pages. Use only the completed baseline on each repo entity page: the SHA in its latest completed-fetch baseline section (each page's own heading for it; never rely on a remembered heading); ignore partial or un-promoted fetched heads and any older comparison SHA. The newest raw/articles/repo-freshness-* file is frozen history from before the board-only write rule — do not use it as the baseline. Inspect diffs, not just commit subjects. A merged commit is not evidence that production runs it.
+1. Repos. Fetch (do not checkout/modify) origin/main for /workspace/friday, /workspace/friday-os, /workspace/codex-router, and /workspace/friday-memory. Compare with the baselines recorded on the repo entity pages. Use only the completed baseline on each repo entity page: the SHA in its latest completed-fetch baseline section (each page's own heading for it; never rely on a remembered heading); ignore partial or un-promoted fetched heads and any older comparison SHA. The newest raw/articles/repo-freshness-* file is frozen history from before the board-only write rule — do not use it as the baseline. Inspect diffs, not just commit subjects. A merged commit is not evidence that production runs it.
 2. For each evidence-backed wiki change, search `darrencjh8/friday-os` for a duplicate, including closed issues, then raise one concise issue labelled `agent:hermes` and `status:ready`. Do not file duplicates — a closed issue for the same diff still counts as a duplicate. Name the target page and proposed change, and include the source, what was checked live, and when. Include the new baseline (the fetched HEAD SHA for each repo) in the proposed page change, so the recorded baseline advances when the write lands. No proof means no write. Never disclose account data, secrets, or persona content.
 3. Keep raise-only reporting for public repo documentation mismatches unchanged: file those with `agent:friday` and `status:ready`; never fix them, edit code or live state, open a PR, deploy, or close the issue.
 4. If you filed an issue or a repo fetch failed, send a Dots note formatted as Markdown with a "🔎 *Repo docs · <YYYY-MM-DD>*" heading and one row per issue or failure:
