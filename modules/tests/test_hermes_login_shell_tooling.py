@@ -42,6 +42,8 @@ class LoginShellToolingTests(unittest.TestCase):
         dockerfile = DOCKERFILE.read_text(encoding="utf-8")
         self.assertIn(PROFILE_SNIPPET, dockerfile)
         self.assertIn(PROFILE_PATH_ENTRY, dockerfile)
+        # The base image no longer carries the entry, so the image must set it.
+        self.assertIn('ENV PATH="$PATH:/opt/data/.local/bin"', dockerfile)
         self.assertRegex(Path(PROFILE_SNIPPET).name, RUN_PARTS_NAME)
 
     def test_compose_pins_the_gh_config_directory_the_helper_writes(self):

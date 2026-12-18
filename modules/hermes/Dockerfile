@@ -134,6 +134,9 @@ RUN chmod +x /etc/s6-overlay/s6-rc.d/sysstat/run \
     && touch /etc/s6-overlay/s6-rc.d/user/contents.d/sysstat
 # Debian's /etc/profile replaces PATH before it sources /etc/profile.d, so a
 # login shell (`bash -lc`, `sh -lc`) loses the image PATH entry for the
-# persisted volume directory and cannot see gh or ntn. Put it back for them;
-# non-login shells already inherit it from the image environment.
+# persisted volume directory and cannot see gh or ntn. Put it back for them.
 RUN printf 'PATH="$PATH:/opt/data/.local/bin"\n' > /etc/profile.d/90-hermes-local-bin.sh
+# The upstream image dropped /opt/data/.local/bin from its own PATH (stable
+# digest d4d5a7c), so non-login shells and Hermes itself lost gh and ntn too.
+# Own the entry here instead of relying on the base image.
+ENV PATH="$PATH:/opt/data/.local/bin"
