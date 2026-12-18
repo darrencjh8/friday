@@ -54,12 +54,13 @@ class DeployWorkflowRouterTests(unittest.TestCase):
     def test_checks_out_friday_os_main_and_records_its_revision(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
-        checkout = "repository: darrencjh8/friday-os\n                  ref: main\n                  token: ${{ secrets.SUBMODULE_PAT }}\n                  path: modules/friday-os"
+        checkout = "repository: darrencjh8/friday-os\n                  ref: main\n                  token: ${{ steps.friday_os_token.outputs.token }}\n                  path: modules/friday-os"
         self.assertIn(checkout, workflow)
         # Both jobs that run deploy.sh's skill block need the checkout: the
         # server deploy job defines the anchor, the laptop hermes job reuses it.
         self.assertIn("&checkout-friday-os", workflow)
         self.assertIn("- *checkout-friday-os", workflow)
+        self.assertIn("- *friday-os-token\n            - *checkout-friday-os", workflow)
         self.assertIn("name: friday-os-sha", workflow)
         self.assertIn("git -C modules/friday-os rev-parse HEAD > /tmp/friday-os-sha/friday-os-sha.txt", workflow)
 
