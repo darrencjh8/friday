@@ -102,12 +102,24 @@ jobs:
 
             # friday-os is the canonical home of the Hermes skill payload and
             # the dev-loop driver checkout the container refreshes.
+            # SUBMODULE_PAT is not granted friday-os, so the Hermes app (already
+            # installed there) mints a read-only token for this checkout.
+            - &friday-os-token
+              name: Mint a friday-os read token
+              id: friday_os_token
+              uses: actions/create-github-app-token@v3
+              with:
+                  app-id: ${{ vars.GH_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+                  owner: ${{ github.repository_owner }}
+                  repositories: friday-os
+                  permission-contents: read
             - &checkout-friday-os
               uses: actions/checkout@v4
               with:
                   repository: darrencjh8/friday-os
                   ref: main
-                  token: ${{ secrets.SUBMODULE_PAT }}
+                  token: ${{ steps.friday_os_token.outputs.token }}
                   path: modules/friday-os
 
             # dots-link (Friday's link page) is built from hermes-dots web/ at a pinned
@@ -473,6 +485,7 @@ jobs:
             # and refreshes its checkout there; the compose file it validates
             # names the hermes-dots build context.
             - *checkout-codex-router
+            - *friday-os-token
             - *checkout-friday-os
             - *read-hermes-dots-pin
             - *checkout-hermes-dots
