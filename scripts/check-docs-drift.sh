@@ -351,6 +351,8 @@ grep -q "\*\*$mcp_on MCP tools\*\*" specs/002-expense-tracking/spec.md || fail "
 pt_mcp=$(grep -c 'server\.tool(' modules/portfolio-tracker/src/mcp-server.js)
 [ "$pt_mcp" -eq 13 ] || fail "check 6: portfolio MCP count is $pt_mcp, expected 13"
 grep -q "13 MCP tools" specs/003-portfolio-tracker/CONTEXT.md || fail "check 6: specs/003 CONTEXT.md does not say 13 MCP tools"
+grep -qF "exposes 13 \`portfolio_*\` tools" README.md || fail "check 6: README.md does not say exposes 13 portfolio_* tools"
+grep -qF "exposes 13 \`portfolio_*\` tools" docs/architecture.md || fail "check 6: docs/architecture.md does not say exposes 13 portfolio_* tools"
 
 # ---------------------------------------------------------------- check 7
 # test.yml job names vs docs/testing.md.
