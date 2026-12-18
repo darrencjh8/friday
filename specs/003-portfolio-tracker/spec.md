@@ -292,7 +292,7 @@ no LLM involvement. The orchestrator is preserved for:
 | `portfolio_query_security` | `search: string` | Security by ticker/ISIN/name incl. shares, price, market value, cost basis |
 | `portfolio_taxonomy` | `names?: string[]` (default `["Regions (Liquid)"]`) | Taxonomy breakdown with per-cell children (liquid/illiquid split) |
 | `portfolio_correct_delivery` | `action, transaction_id, expected_security_id, expected_shares?, shares?, price?, fees?, taxes?, notes?, confirm?` | Pull → correct a provisional delivery via Java CLI → push. `{pull, correct, push}` |
-| `portfolio_create_account` | `type: deposit\|securities, name, currency_code?, reference_account_id?` | Pull → create a deposit account (currency) or a securities account linked to a deposit reference account → push. Idempotent by name. `{pull, create, push}` |
+| `portfolio_create_account` | `type: deposit\|securities, name, currency_code?, reference_account_id?` | Pull → create a deposit account (currency) or a securities account linked to a deposit reference account → push. Idempotent by name; an existing securities account given a different reference account is re-linked (`relinked`). `{pull, create, push}` |
 
 ### Memory (added for encrypted PDF pipeline — see `specs/004-statement-reconciliation/delta-portfolio-pdf-decryption.md`)
 

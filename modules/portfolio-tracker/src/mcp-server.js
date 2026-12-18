@@ -514,7 +514,7 @@ export function createTools(server, registry) {
     );
     server.tool(
         "portfolio_create_account",
-        "Pull from OneDrive → create a PP account → push back. type=deposit makes a cash account (currency_code required). type=securities makes a securities account (portfolio) linked to an existing deposit account as its reference account (reference_account_id required; get ids from portfolio_get_all). Idempotent by name: an existing account returns status 'exists'.",
+        "Pull from OneDrive → create a PP account → push back. type=deposit makes a cash account (currency_code required). type=securities makes a securities account (portfolio) linked to an existing deposit account as its reference account (reference_account_id required; get ids from portfolio_get_all). Idempotent by name: an existing account returns status 'exists'; an existing securities account given a different reference_account_id is re-linked to it (status 'relinked').",
         {
             type: z.enum(["deposit", "securities"]),
             name: z.string().trim().min(1),

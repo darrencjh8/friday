@@ -425,7 +425,9 @@ public class PpClient {
      * reference account, which PP uses for the cash leg of its buys and sells.
      * Idempotent by name (trimmed, case-insensitive) within each kind: an
      * existing account of the same name is returned with status "exists" and
-     * the file is not saved, so a retried call never makes a duplicate.
+     * the file is not saved, so a retried call never makes a duplicate. The
+     * one exception: an existing securities account whose reference account
+     * differs from the one given is re-linked to it (status "relinked").
      */
     public Map<String, Object> createAccount(String type, String name, String currencyCode,
             String referenceAccountId) throws IOException {
@@ -470,11 +472,19 @@ public class PpClient {
         Account reference = findAccount(client, referenceAccountId);
         for (Portfolio p : client.getPortfolios()) {
             if (p.getName() != null && p.getName().trim().equalsIgnoreCase(trimmed)) {
-                response.put("status", "exists");
+                Account previous = p.getReferenceAccount();
+                boolean relink = previous != reference;
+                if (relink) {
+                    p.setReferenceAccount(reference);
+                    save(client);
+                    response.put("previous_reference_account_id",
+                            previous != null ? previous.getUUID() : null);
+                }
+                response.put("status", relink ? "relinked" : "exists");
                 response.put("id", p.getUUID());
                 response.put("name", p.getName());
-                response.put("reference_account_id", p.getReferenceAccount() != null
-                        ? p.getReferenceAccount().getUUID() : null);
+                response.put("reference_account_id", reference.getUUID());
+                response.put("reference_account_name", reference.getName());
                 return response;
             }
         }

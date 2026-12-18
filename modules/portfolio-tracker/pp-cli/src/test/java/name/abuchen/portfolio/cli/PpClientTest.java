@@ -2610,6 +2610,42 @@ public class PpClientTest {
     }
 
     @Test
+    public void testCreateAccountRelinksExistingSecuritiesAccount() throws Exception {
+        Client client = new Client();
+        Account sgd = new Account();
+        sgd.setName("sgd");
+        sgd.setCurrencyCode("SGD");
+        client.addAccount(sgd);
+        Account myr = new Account();
+        myr.setName("myr");
+        myr.setCurrencyCode("MYR");
+        client.addAccount(myr);
+        Portfolio p = new Portfolio();
+        p.setName("broker");
+        p.setReferenceAccount(sgd);
+        client.addPortfolio(p);
+
+        int[] saves = {0};
+        File tmp = File.createTempFile("pp-relink-", ".xml");
+        PpClient ppc = new PpClient(tmp) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { saves[0]++; }
+        };
+
+        Map<String, Object> r = ppc.createAccount("securities", "broker", null, myr.getUUID());
+        assertEquals("relinked", r.get("status"));
+        assertEquals(p.getUUID(), r.get("id"));
+        assertEquals(sgd.getUUID(), r.get("previous_reference_account_id"));
+        assertSame(myr, p.getReferenceAccount());
+        assertEquals(1, client.getPortfolios().size());
+        assertEquals(1, saves[0]);
+
+        // Same link again: nothing to do, nothing saved.
+        assertEquals("exists", ppc.createAccount("securities", "broker", null, myr.getUUID()).get("status"));
+        assertEquals(1, saves[0]);
+    }
+
+    @Test
     public void testCreateAccountRejectsBadInput() throws Exception {
         Client client = new Client();
         File tmp = File.createTempFile("pp-create-bad-", ".xml");
