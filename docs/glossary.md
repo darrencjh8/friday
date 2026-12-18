@@ -14,7 +14,7 @@ agent calls, so they are written exactly as they appear in code.
 | **IBKR** | Interactive Brokers. Flex Queries (XML) and PDF trade confirmations are the inbound portfolio formats. |
 | **LiteLLM** | The proxy library the `codex-router` service runs on, which multiplexes several provider accounts behind one OpenAI-compatible endpoint. |
 | **codex-router** | A **separate repository**, `darrencjh8/codex-router`, checked out into `modules/codex-router` at deploy time. It is not part of this repository and is absent from a plain clone. In compose it runs as two interchangeable colours, `codex-router-a` and `codex-router-b`, behind the `codex-router` front (`modules/codex-router-front/`), which owns `:4100`; a deploy rolls one colour at a time. |
-| **MCP** | Model Context Protocol. Both trackers expose a Streamable HTTP MCP server at `/mcp` alongside their REST `/tools/*` endpoints. **The two surfaces are not interchangeable** — portfolio-tracker publishes 22 REST tools but only 13 MCP tools with wholly different, `portfolio_`-prefixed names, and expense-tracker's read-only lookups are REST-only. Each tracker also has a third surface its own code drives — the orchestrator's internal LLM calls — which is on neither. See [the tool surfaces below](#tool-surfaces-rest-vs-mcp) before calling a tool by name. |
+| **MCP** | The model context protocol. Both trackers expose a Streamable HTTP MCP server at `/mcp` alongside their REST `/tools/*` endpoints. **The two surfaces are not interchangeable** — portfolio-tracker publishes 22 REST tools but only 14 MCP tools with wholly different, `portfolio_`-prefixed names, and expense-tracker's read-only lookups are REST-only. Each tracker also has a third surface its own code drives — the orchestrator's internal LLM calls — which is on neither. See [the tool surfaces below](#tool-surfaces-rest-vs-mcp) before calling a tool by name. |
 | **Spec-Kit** | The scaffolding in `.specify/` that produces the `specs/NNN-name/` layout: `spec.md`, `plan.md`, `tasks.md`. |
 
 ## Email pipeline
@@ -112,14 +112,14 @@ payee share a name, a bare `payee_name` selects the *transfer* payee, so pass
 `payee_id` to be explicit. `submit_decision` submits the final structured
 decision for an email once every required field is filled.
 
-### portfolio-tracker — MCP surface (13 tools)
+### portfolio-tracker — MCP surface (14 tools)
 
 The MCP names are **`portfolio_`-prefixed** and are a completely different set
 from the REST tool names — the same job has a different identifier on each
-surface. All thirteen:
+surface. All fourteen:
 
 `portfolio_sync` · `portfolio_get_all` · `portfolio_insert_transaction` ·
-`portfolio_query_security` · `portfolio_taxonomy` · `portfolio_correct_delivery` · `portfolio_search_memory` ·
+`portfolio_query_security` · `portfolio_taxonomy` · `portfolio_correct_delivery` · `portfolio_create_account` · `portfolio_search_memory` ·
 `portfolio_learn_fact` · `portfolio_onedrive_status` ·
 `portfolio_onedrive_pull` · `portfolio_onedrive_push` ·
 `portfolio_onedrive_auth_url` · `portfolio_onedrive_auth_complete`
@@ -133,6 +133,7 @@ How they map to the REST names:
 | `portfolio_insert_transaction` | `insert_pp_transaction` |
 | `portfolio_query_security` | `query_pp_security` |
 | `portfolio_taxonomy` | `query_pp_taxonomies` |
+| `portfolio_create_account` | none (MCP only; calls the bridge directly) |
 | `portfolio_onedrive_pull` / `portfolio_onedrive_push` | `pp-pull` / `pp-push` |
 | `portfolio_onedrive_status` | OneDrive authorisation state |
 | `portfolio_onedrive_auth_url` / `portfolio_onedrive_auth_complete` | the device-auth pair |
@@ -141,7 +142,7 @@ How they map to the REST names:
 ### portfolio-tracker — REST tools (all 22)
 
 All **twenty-two** of these, exactly. The two surfaces share no **name**: none of
-the 13 MCP tool names is also a REST route name. They do share six
+the 14 MCP tool names is also a REST route name. They do share six
 **handlers** — every name the six dispatch sites pass to
 `registry.executeTool` (`mcp-server.js:362, 394, 405, 419, 430, 437`) is
 itself one of the 22 routes below: `insert_pp_transaction`, `fetch_pp_portfolio`,

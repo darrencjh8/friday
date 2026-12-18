@@ -852,4 +852,81 @@ describe("MCP handlers — bridge pull/push routing (handler capture)", () => {
         expect(registry.executeTool).not.toHaveBeenCalled();
         expect(registry._ppBridge.push).not.toHaveBeenCalled();
     });
+
+    describe("portfolio_create_account", () => {
+        const withCreate = (create) => {
+            const registry = stubRegistry();
+            registry._ppBridge.createAccount = vi.fn(create);
+            return registry;
+        };
+
+        it("pulls, creates a linked securities account, then pushes", async () => {
+            const registry = withCreate(async () => ({ status: "created", id: "p-1" }));
+            const out = parse(
+                await capture(registry).portfolio_create_account({
+                    type: "securities",
+                    name: "broker",
+                    reference_account_id: "acc-cash",
+                }),
+            );
+            expect(registry._ppBridge.pull).toHaveBeenCalled();
+            expect(registry._ppBridge.createAccount).toHaveBeenCalledWith({
+                type: "securities",
+                name: "broker",
+                currencyCode: undefined,
+                referenceAccountId: "acc-cash",
+            });
+            expect(registry._ppBridge.push).toHaveBeenCalled();
+            expect(out.create.status).toBe("created");
+        });
+
+        it("refuses a deposit account without a currency, touching nothing", async () => {
+            const registry = withCreate(async () => ({}));
+            const out = parse(
+                await capture(registry).portfolio_create_account({ type: "deposit", name: "broker-myr" }),
+            );
+            expect(out.error).toMatch(/currency_code/);
+            expect(registry._ppBridge.pull).not.toHaveBeenCalled();
+            expect(registry._ppBridge.createAccount).not.toHaveBeenCalled();
+        });
+
+        it("refuses a securities account without a reference account", async () => {
+            const registry = withCreate(async () => ({}));
+            const out = parse(
+                await capture(registry).portfolio_create_account({ type: "securities", name: "broker" }),
+            );
+            expect(out.error).toMatch(/reference_account_id/);
+            expect(registry._ppBridge.createAccount).not.toHaveBeenCalled();
+        });
+
+        it("aborts on pull error without create or push", async () => {
+            const registry = withCreate(async () => ({}));
+            registry._ppBridge.pull.mockResolvedValue({ status: "error", detail: "Token expired" });
+            const out = parse(
+                await capture(registry).portfolio_create_account({
+                    type: "deposit",
+                    name: "broker-myr",
+                    currency_code: "MYR",
+                }),
+            );
+            expect(out.error).toMatch(/pull failed/);
+            expect(registry._ppBridge.createAccount).not.toHaveBeenCalled();
+            expect(registry._ppBridge.push).not.toHaveBeenCalled();
+        });
+
+        it("does not push when the create fails", async () => {
+            const registry = withCreate(async () => {
+                throw new Error("account not found: nope");
+            });
+            const out = parse(
+                await capture(registry).portfolio_create_account({
+                    type: "securities",
+                    name: "broker",
+                    reference_account_id: "nope",
+                }),
+            );
+            expect(out.error).toMatch(/create failed/);
+            expect(registry._ppBridge.push).not.toHaveBeenCalled();
+        });
+    });
 });

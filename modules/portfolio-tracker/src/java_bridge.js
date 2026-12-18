@@ -28,6 +28,7 @@ const MUTATING_COMMANDS = new Set([
     "reverse-delivery",
     "import",
     "update-prices",
+    "create-account",
 ]);
 
 function acquireWriteLock() {
@@ -373,6 +374,23 @@ export class PpJavaBridge {
             if (notes) {
                 args.push("--notes", notes);
             }
+            return await this._runCommand(...args);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Create a deposit account (needs currencyCode) or a securities account
+     * (needs referenceAccountId, the deposit account it settles cash in).
+     * Idempotent by name: an existing one comes back with status "exists".
+     */
+    async createAccount({ type, name, currencyCode, referenceAccountId }) {
+        const release = await acquireWriteLock();
+        try {
+            const args = ["create-account", "--file", this._xmlPath, "--type", type, "--name", name];
+            if (currencyCode) args.push("--currency", currencyCode);
+            if (referenceAccountId) args.push("--reference-account-id", referenceAccountId);
             return await this._runCommand(...args);
         } finally {
             release();

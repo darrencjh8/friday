@@ -419,6 +419,77 @@ public class PpClient {
         return result;
     }
 
+    /**
+     * Create a deposit (cash) account or a securities account (PP "portfolio").
+     * A securities account is linked to an existing deposit account as its
+     * reference account, which PP uses for the cash leg of its buys and sells.
+     * Idempotent by name (trimmed, case-insensitive) within each kind: an
+     * existing account of the same name is returned with status "exists" and
+     * the file is not saved, so a retried call never makes a duplicate.
+     */
+    public Map<String, Object> createAccount(String type, String name, String currencyCode,
+            String referenceAccountId) throws IOException {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) throw new IOException("name is required");
+        boolean deposit = "deposit".equals(type);
+        if (!deposit && !"securities".equals(type)) {
+            throw new IOException("type must be deposit or securities, got: " + type);
+        }
+
+        Client client = load();
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("type", type);
+
+        if (deposit) {
+            if (currencyCode == null || !currencyCode.matches("[A-Z]{3}")) {
+                throw new IOException("currency must be a 3-letter ISO code, got: " + currencyCode);
+            }
+            for (Account a : client.getAccounts()) {
+                if (a.getName() != null && a.getName().trim().equalsIgnoreCase(trimmed)) {
+                    response.put("status", "exists");
+                    response.put("id", a.getUUID());
+                    response.put("name", a.getName());
+                    response.put("currency", a.getCurrencyCode());
+                    return response;
+                }
+            }
+            Account account = new Account(trimmed);
+            account.setCurrencyCode(currencyCode);
+            client.addAccount(account);
+            save(client);
+            response.put("status", "created");
+            response.put("id", account.getUUID());
+            response.put("name", account.getName());
+            response.put("currency", currencyCode);
+            return response;
+        }
+
+        if (referenceAccountId == null || referenceAccountId.isEmpty()) {
+            throw new IOException("reference-account-id is required for a securities account");
+        }
+        Account reference = findAccount(client, referenceAccountId);
+        for (Portfolio p : client.getPortfolios()) {
+            if (p.getName() != null && p.getName().trim().equalsIgnoreCase(trimmed)) {
+                response.put("status", "exists");
+                response.put("id", p.getUUID());
+                response.put("name", p.getName());
+                response.put("reference_account_id", p.getReferenceAccount() != null
+                        ? p.getReferenceAccount().getUUID() : null);
+                return response;
+            }
+        }
+        Portfolio portfolio = new Portfolio(trimmed);
+        portfolio.setReferenceAccount(reference);
+        client.addPortfolio(portfolio);
+        save(client);
+        response.put("status", "created");
+        response.put("id", portfolio.getUUID());
+        response.put("name", portfolio.getName());
+        response.put("reference_account_id", reference.getUUID());
+        response.put("reference_account_name", reference.getName());
+        return response;
+    }
+
     public List<Map<String, Object>> listSecurities() throws IOException {
         Client client = load();
         List<Map<String, Object>> result = new ArrayList<>();

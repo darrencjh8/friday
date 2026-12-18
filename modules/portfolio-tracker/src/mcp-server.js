@@ -513,6 +513,52 @@ export function createTools(server, registry) {
         },
     );
     server.tool(
+        "portfolio_create_account",
+        "Pull from OneDrive → create a PP account → push back. type=deposit makes a cash account (currency_code required). type=securities makes a securities account (portfolio) linked to an existing deposit account as its reference account (reference_account_id required; get ids from portfolio_get_all). Idempotent by name: an existing account returns status 'exists'.",
+        {
+            type: z.enum(["deposit", "securities"]),
+            name: z.string().trim().min(1),
+            currency_code: z.string().regex(/^[A-Z]{3}$/).optional(),
+            reference_account_id: z.string().min(1).optional(),
+        },
+        async (args) => {
+            if (!registry._ppBridge)
+                return tx({ error: "PP bridge not configured" });
+            if (args.type === "deposit" && !args.currency_code)
+                return tx({ error: "currency_code is required for a deposit account" });
+            if (args.type === "securities" && !args.reference_account_id)
+                return tx({ error: "reference_account_id is required for a securities account" });
+
+            const result = {};
+            try {
+                result.pull = await pullPP();
+            } catch (e) {
+                return tx({ error: "OneDrive pull failed", detail: e.message });
+            }
+            if (result.pull?.status === "error") {
+                return tx({ error: "OneDrive pull failed", detail: result.pull });
+            }
+
+            try {
+                result.create = await registry._ppBridge.createAccount({
+                    type: args.type,
+                    name: args.name,
+                    currencyCode: args.currency_code,
+                    referenceAccountId: args.reference_account_id,
+                });
+            } catch (e) {
+                return tx({ error: "Account create failed", detail: e.message, pull: result.pull });
+            }
+
+            try {
+                result.push = await pushPP();
+            } catch (e) {
+                result.push = { status: "error", detail: e.message };
+            }
+            return tx(result);
+        },
+    );
+    server.tool(
         "portfolio_get_all",
         "Get all portfolio accounts, securities, and holdings. Use before inserting transactions.",
         {},

@@ -2569,4 +2569,68 @@ public class PpClientTest {
         assertTrue(((List<?>) result.get("cost_basis_warnings")).isEmpty());
     }
 
+    // ---- createAccount: deposit + linked securities account, idempotent ----
+
+    @Test
+    public void testCreateAccountDepositThenLinkedSecurities() throws Exception {
+        Client client = new Client();
+        client.setBaseCurrency("SGD");
+        Account cash = new Account();
+        cash.setName("cash");
+        cash.setCurrencyCode("SGD");
+        client.addAccount(cash);
+
+        int[] saves = {0};
+        File tmp = File.createTempFile("pp-create-", ".xml");
+        PpClient ppc = new PpClient(tmp) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { saves[0]++; }
+        };
+
+        Map<String, Object> dep = ppc.createAccount("deposit", " broker-myr ", "MYR", null);
+        assertEquals("created", dep.get("status"));
+        assertEquals("broker-myr", dep.get("name"));
+        assertEquals("MYR", client.getAccounts().get(1).getCurrencyCode());
+
+        Map<String, Object> sec = ppc.createAccount("securities", "broker", null, cash.getUUID());
+        assertEquals("created", sec.get("status"));
+        Portfolio p = client.getPortfolios().get(0);
+        assertEquals("broker", p.getName());
+        assertSame(cash, p.getReferenceAccount());
+        assertEquals(2, saves[0]);
+
+        // Same names again (case-insensitive): existing ids back, nothing saved or added.
+        assertEquals("exists", ppc.createAccount("deposit", "BROKER-MYR", "MYR", null).get("status"));
+        Map<String, Object> again = ppc.createAccount("securities", "BROKER", null, cash.getUUID());
+        assertEquals("exists", again.get("status"));
+        assertEquals(p.getUUID(), again.get("id"));
+        assertEquals(2, client.getAccounts().size());
+        assertEquals(1, client.getPortfolios().size());
+        assertEquals(2, saves[0]);
+    }
+
+    @Test
+    public void testCreateAccountRejectsBadInput() throws Exception {
+        Client client = new Client();
+        File tmp = File.createTempFile("pp-create-bad-", ".xml");
+        PpClient ppc = new PpClient(tmp) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { fail("must not save"); }
+        };
+        for (String[] bad : new String[][] {
+                {"deposit", "X", "myr", null},
+                {"deposit", "X", null, null},
+                {"securities", "X", null, null},
+                {"securities", "X", null, "missing-uuid"},
+                {"other", "X", "SGD", null},
+                {"deposit", "  ", "SGD", null}}) {
+            try {
+                ppc.createAccount(bad[0], bad[1], bad[2], bad[3]);
+                fail("expected rejection for " + String.join(",", java.util.Arrays.asList(bad)));
+            } catch (java.io.IOException expected) { }
+        }
+        assertTrue(client.getAccounts().isEmpty());
+        assertTrue(client.getPortfolios().isEmpty());
+    }
 }
+
