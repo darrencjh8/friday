@@ -2129,6 +2129,8 @@ export class ToolRegistry {
     if (!marker) {
       return { error: "IMAP not connected — no email inbox available" };
     }
+    // Models fill an optional number with 0; that means "the current email", not a bad uid.
+    if (uid === 0) uid = undefined;
     if (uid != null && !(Number.isInteger(uid) && uid > 0)) {
       return { error: "Invalid uid — must be a positive integer" };
     }

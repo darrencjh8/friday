@@ -330,7 +330,7 @@ describe("ToolRegistry", () => {
         expect(result.error).toContain("not connected");
     });
 
-    it("mark_email_read rejects invalid uid (zero, negative, non-integer)", async () => {
+    it("mark_email_read rejects invalid uid (negative, non-integer; 0 means the current email)", async () => {
         const { vi } = await import("vitest");
         const cfg = new Config(testEnv);
         const registry = new ToolRegistry(cfg);
@@ -340,7 +340,7 @@ describe("ToolRegistry", () => {
         };
         registry.setEmailContext(null, null, mockImapHandler);
 
-        for (const badUid of [0, -1, 1.5, "42", NaN]) {
+        for (const badUid of [-1, 1.5, "42", NaN]) {
             const result = await registry.executeTool("mark_email_read", {
                 uid: badUid,
             });
