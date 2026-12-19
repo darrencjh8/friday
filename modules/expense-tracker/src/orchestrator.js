@@ -986,8 +986,9 @@ export class AgentOrchestrator {
 
     /**
      * Convert a foreign-currency charge to the charged card's currency (#796).
-     * The rate comes from the LLM, so the note says it is approximate and keeps
-     * the original amount. A conversion that fails or is not a positive number
+     * The rate is the published one, or the LLM's when that is unavailable, so
+     * the note says it is approximate, names the source and keeps the original
+     * amount. A conversion that fails or is not a positive number
      * is held through the no-account path; it is never booked in the foreign
      * amount. An LLM outage propagates like any other.
      */
@@ -1002,7 +1003,23 @@ export class AgentOrchestrator {
         });
         let converted = NaN;
         let reply = "";
+        let source = "LLM";
+        // The published rate first (the same free source the portfolio tracker
+        // uses). ponytail: today's rate, not the charge date's; charges arrive
+        // within a day or two, and the note still keeps the original amount.
         try {
+            const res = await fetch(`https://open.er-api.com/v6/latest/${fromCurrency}`, {
+                signal: AbortSignal.timeout(10_000),
+            });
+            const rate = res.ok ? (await res.json())?.rates?.[toCurrency] : undefined;
+            if (typeof rate === "number" && rate > 0) {
+                converted = (Math.abs(cents) / 100) * rate;
+                source = `open.er-api.com rate ${rate}`;
+            }
+        } catch (error) {
+            logger.warn({ event: "fx_rate_unavailable", error: error.message });
+        }
+        if (!Number.isFinite(converted)) try {
             const response = await this._chat(
                 [{
                     role: "user",
@@ -1032,7 +1049,7 @@ export class AgentOrchestrator {
                 notify_message: `Held: a ${fromCurrency} ${original} charge at "${output.merchant || "unknown"}" could not be converted to ${toCurrency}, so it was not booked.`,
             };
         }
-        const note = `Original: ${fromCurrency} ${original} (approx. ${toCurrency} conversion by LLM)`;
+        const note = `Original: ${fromCurrency} ${original} (approx. ${toCurrency} conversion by ${source})`;
         return {
             ...output,
             amount_cents: cents < 0 ? -convertedCents : convertedCents,
