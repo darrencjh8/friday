@@ -1,0 +1,5 @@
+name: mnemosyne-cron-readonly
+version: 1.0.0
+description: "Lets cron jobs read Mnemosyne memory but never write it; re-applied on every gateway start."
+kind: backend
+author: friday

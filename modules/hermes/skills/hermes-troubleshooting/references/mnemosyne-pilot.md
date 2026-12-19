@@ -56,9 +56,13 @@ built-in with `hermes tools disable memory`; that hides provider tools too
 
 ## Known limits
 
-- Cron hardcodes `skip_memory=True`, so `mnemosyne_*` tools are unavailable
-  in cron sessions. `memory-approve-queue` keeps using
-  `scripts/memory_triage.py apply` through `apply_memory_pending`.
+- Mnemosyne skips cron by default (`skip_contexts`). The bundled plugin
+  `mnemosyne-cron-readonly` re-applies `patches/patch-mnemosyne-cron-readonly.py`
+  on every gateway start, so cron can recall but never write. If proactive-tick
+  alerts that the patch is missing, the pinned module changed: re-check the
+  patch against the new version and update its pinned hash; a restart will not
+  fix it. `memory-approve-queue` keeps using `scripts/memory_triage.py apply`
+  through `apply_memory_pending`.
 - Hermes plugin defaults `auto_sleep` to `false`; set it `true` or
   cross-session consolidation never runs on fresh installs.
 - `hermes journey` manages built-in nodes only. Mnemosyne rows use

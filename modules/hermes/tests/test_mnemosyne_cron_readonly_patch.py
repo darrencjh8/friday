@@ -22,6 +22,7 @@ PATCH_PATH = HERE.parent / "patches" / "patch-mnemosyne-cron-readonly.py"
 SEED = (HERE.parent / "50-seed-defaults").read_text(encoding="utf-8")
 DOCKERFILE = (HERE.parent / "Dockerfile").read_text(encoding="utf-8")
 TICK_SCRIPT = HERE.parent / "scripts" / "proactive-tick.py"
+PLUGIN_PATH = HERE.parent / "plugins" / "mnemosyne-cron-readonly" / "__init__.py"
 
 STUB = '''
 import json
@@ -100,6 +101,109 @@ class PatchGuardTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn("not the pinned 0.7.1", result.stderr)
             self.assertEqual(path.read_text(encoding="utf-8"), STUB)
+
+
+def load_stub_module(path):
+    spec = importlib.util.spec_from_file_location("mnemosyne_hermes", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class InProcessApplyTest(unittest.TestCase):
+    """A dependency rebuild after boot leaves the live module unpatched and already
+    imported by the gateway, so the patch is applied to the loaded module too."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "__init__.py"
+        self.path.write_text(STUB, encoding="utf-8")
+        self.digest = hashlib.sha256(STUB.encode("utf-8")).hexdigest()
+        self.patch = load_patch_module()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def cron_provider(self, module):
+        p = module.MnemosyneMemoryProvider()
+        p.initialize("s1", agent_context="cron")
+        return p
+
+    def test_patches_the_loaded_class_and_the_file(self):
+        module = load_stub_module(self.path)
+        self.patch.apply(module, expected_sha256=self.digest)
+        p = self.cron_provider(module)
+        self.assertTrue(p.active)
+        p.sync_turn("CRON PROMPT", "[SILENT]")
+        self.assertEqual(p.writes, [])
+        self.assertEqual(self.path.read_text(encoding="utf-8").count(self.patch.MARKER), 1)
+
+    def test_is_idempotent_in_process(self):
+        module = load_stub_module(self.path)
+        self.patch.apply(module, expected_sha256=self.digest)
+        once = module.MnemosyneMemoryProvider.sync_turn
+        self.patch.apply(module, expected_sha256=self.digest)
+        self.assertIs(module.MnemosyneMemoryProvider.sync_turn, once)
+        self.assertEqual(self.path.read_text(encoding="utf-8").count(self.patch.MARKER), 1)
+
+    def test_a_module_loaded_from_a_patched_file_is_not_wrapped_twice(self):
+        self.path.write_text(self.patch.patch(STUB, expected_sha256=self.digest), encoding="utf-8")
+        module = load_stub_module(self.path)
+        before = module.MnemosyneMemoryProvider.sync_turn
+        self.patch.apply(module, expected_sha256=self.digest)
+        self.assertIs(module.MnemosyneMemoryProvider.sync_turn, before)
+
+    def test_an_unpinned_module_is_left_alone(self):
+        module = load_stub_module(self.path)
+        before = module.MnemosyneMemoryProvider.sync_turn
+        with self.assertRaises(self.patch.PatchError):
+            self.patch.apply(module)
+        self.assertIs(module.MnemosyneMemoryProvider.sync_turn, before)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), STUB)
+
+
+class PluginTest(unittest.TestCase):
+    def load_plugin(self):
+        spec = importlib.util.spec_from_file_location("friday_mnemosyne_cron_readonly", PLUGIN_PATH)
+        plugin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(plugin)
+        plugin.PATCH = PATCH_PATH
+        return plugin
+
+    def test_register_applies_the_patch_to_the_live_module(self):
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "__init__.py"
+            path.write_text(STUB, encoding="utf-8")
+            module = load_stub_module(path)
+            plugin = self.load_plugin()
+            plugin.EXPECTED_SHA256 = hashlib.sha256(STUB.encode("utf-8")).hexdigest()
+            sys.modules["mnemosyne_hermes"] = module
+            try:
+                plugin.register(object())
+            finally:
+                del sys.modules["mnemosyne_hermes"]
+            p = module.MnemosyneMemoryProvider()
+            p.initialize("s1", agent_context="cron")
+            self.assertTrue(p.active)
+
+    def test_register_never_raises(self):
+        import sys
+        plugin = self.load_plugin()
+        sys.modules["mnemosyne_hermes"] = None  # import fails: plugin not installed
+        try:
+            plugin.register(object())
+        finally:
+            del sys.modules["mnemosyne_hermes"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "__init__.py"
+            path.write_text(STUB, encoding="utf-8")
+            sys.modules["mnemosyne_hermes"] = load_stub_module(path)
+            try:
+                with self.assertLogs(level="WARNING"):
+                    plugin.register(object())  # hash mismatch: logged, not raised
+            finally:
+                del sys.modules["mnemosyne_hermes"]
 
 
 class CronReadOnlyTest(unittest.TestCase):
@@ -248,10 +352,14 @@ class ProactiveTickScriptTest(unittest.TestCase):
                         " VALUES ('o', ?, ?, ?, ?)", (category, name, body, valid_until))
         self.db.commit()
 
-    def module(self, marker=True):
-        site = self.home / "installs/a/environments/b/venv/lib/python3.14/site-packages/mnemosyne_hermes"
+    def module(self, marker=True, env="b", live=True):
+        venv = self.home / "installs/a/environments" / env / "venv"
+        site = venv / "lib/python3.14/site-packages/mnemosyne_hermes"
         site.mkdir(parents=True, exist_ok=True)
         (site / "__init__.py").write_text("x = 1\n" + ("# friday-patch: mnemosyne read-only in cron\n" if marker else ""))
+        if live:
+            facts = {"packages": {"venv": {"environment": str(venv)}}, "schema": 1}
+            (self.home / "installs/a/facts.json").write_text(json.dumps(facts))
 
     def tick(self):
         env = {k: v for k, v in os.environ.items() if k != "MNEMOSYNE_DATA_DIR"}
@@ -309,6 +417,11 @@ class ProactiveTickScriptTest(unittest.TestCase):
         self.module(marker=False)
         out = self.tick()
         self.assertIn("ALERT: the Mnemosyne cron read-only patch is not applied", out)
+        self.assertEqual(self.tick(), "")
+
+    def test_an_unpatched_leftover_environment_does_not_alert(self):
+        self.module(marker=False, env="old", live=False)
+        self.module(env="new")
         self.assertEqual(self.tick(), "")
 
     def fake(self, name, data):
@@ -404,10 +517,14 @@ class ProactiveTickScriptTest(unittest.TestCase):
 
 
 class WiringTest(unittest.TestCase):
-    def test_image_ships_the_patch_and_the_seed_applies_it(self):
+    def test_image_ships_the_patch_and_the_plugin_that_applies_it(self):
         self.assertIn("COPY patches/patch-mnemosyne-cron-readonly.py /opt/hermes-defaults/patches/", DOCKERFILE)
-        self.assertIn("/opt/hermes-defaults/patches/patch-mnemosyne-cron-readonly.py", SEED)
-        self.assertIn("site-packages/mnemosyne_hermes/__init__.py", SEED)
+        self.assertIn("COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonly/",
+                      DOCKERFILE)
+        self.assertIn('"/opt/hermes-defaults/patches/patch-mnemosyne-cron-readonly.py"',
+                      PLUGIN_PATH.read_text(encoding="utf-8"))
+        manifest = (PLUGIN_PATH.parent / "plugin.yaml").read_text(encoding="utf-8")
+        self.assertIn("kind: backend", manifest)  # bundled backends auto-load in every gateway
 
     def test_seed_pins_the_mnemosyne_version_the_patch_targets(self):
         # Bumping the pin without re-checking the patch and its hash must fail here.

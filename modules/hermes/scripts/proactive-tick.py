@@ -16,8 +16,8 @@ it ever matters.
 
 Sources:
 - goals: active Mnemosyne goal slots whose check-in is due, at most once a day.
-- patch: the Mnemosyne cron read-only patch is missing (an upgrade or reinstall
-  overwrote it), at most once a day.
+- patch: the Mnemosyne cron read-only patch is missing from the live dependency
+  environment (the pinned module changed), at most once a day.
 - mail: Gmail messages that arrived since the last tick (promotions, social and
   forums skipped), through the read-only gmail.py. Off until `google login`
   grants gmail.readonly; the first tick only sets the cursor, so old mail is
@@ -81,7 +81,9 @@ NETWORTH_EVENTS = os.environ.get("NETWORTH_EVENTS",
 REMINDERS = os.path.join(HOME, "reminders", "reminders.json")
 NETWORTH_FRESH_DAYS = 45
 JOBS = os.path.join(HOME, "cron", "jobs.json")
-PATCH_GLOB = os.path.join(HOME, "installs/*/environments/*/venv/lib/python3*/site-packages/mnemosyne_hermes/__init__.py")
+# The live dependency environment is the one facts.json names; older ones stay on disk unpatched.
+INSTALL_FACTS = os.path.join(HOME, "installs/*/facts.json")
+PATCH_MODULE = "lib/python3*/site-packages/mnemosyne_hermes/__init__.py"
 PATCH_MARKER = "# friday-patch: mnemosyne read-only in cron"
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -189,10 +191,13 @@ def patch_source(today, seen, cursors):
     key = "patch:mnemosyne-cron-readonly"
     if seen.get(key) == today.isoformat():
         return []
-    for path in glob.glob(PATCH_GLOB):
-        with open(path, encoding="utf-8") as handle:
-            if PATCH_MARKER not in handle.read():
-                return [(key, f"ALERT: the Mnemosyne cron read-only patch is not applied ({path}). An upgrade or reinstall replaced the module; cron has no Mnemosyne recall until patches/patch-mnemosyne-cron-readonly.py is re-checked for the new version and its pinned hash updated.")]
+    for facts in glob.glob(INSTALL_FACTS):
+        with open(facts, encoding="utf-8") as handle:
+            venv = json.load(handle).get("packages", {}).get("venv", {}).get("environment")
+        for path in glob.glob(os.path.join(venv, PATCH_MODULE)) if venv else []:
+            with open(path, encoding="utf-8") as handle:
+                if PATCH_MARKER not in handle.read():
+                    return [(key, f"ALERT: the Mnemosyne cron read-only patch is not applied ({path}). The mnemosyne-cron-readonly plugin re-applies it on every gateway start, so the pinned module changed (an upgrade); cron has no Mnemosyne recall until patches/patch-mnemosyne-cron-readonly.py is re-checked for the new version and its pinned hash updated.")]
     return []
 
 
