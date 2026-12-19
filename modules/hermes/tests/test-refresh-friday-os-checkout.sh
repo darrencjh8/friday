@@ -8,9 +8,10 @@
 # 2e0fcfc, six commits behind origin/main, while the skill roots were current.
 #
 # The refresh must therefore advance a clean checkout, never touch a dirty one (a
-# live session owns it), skip an absent one, and fail only when a clean checkout
+# live session owns it), clone an absent one, and fail only when a clean checkout
 # cannot fast-forward. The behaviour cases run against real repositories, so the
-# fast-forward and the dirty guard are executed rather than grepped.
+# fast-forward and the dirty guard are executed rather than grepped. An absent
+# checkout is cloned, since nothing else creates it.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -335,14 +336,40 @@ else
 fi
 expect_classified "the deploy leaves an unborn checkout alone" "$out" alone
 
-# Absent: a container that has not created the checkout yet is not an error.
+# Absent: nothing else creates the checkout, so the refresh clones it from the
+# remote and lands on the branch head; the deploy counts that as a success.
 rc=0
-out=$(FRIDAY_OS_CHECKOUT="$sandbox/absent" FRIDAY_OS_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
-if [ "$rc" -eq 0 ]; then
-    ok "an absent checkout is skipped and exits 0"
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/absent" FRIDAY_OS_REMOTE="$origin" FRIDAY_OS_LOCK_WAIT_SECONDS=1 sh "$SCRIPT" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(git -C "$sandbox/absent" rev-parse HEAD 2>/dev/null)" = "$(git -C "$sandbox/seed" rev-parse HEAD)" ] \
+    && [ "$(git -C "$sandbox/absent" rev-parse --abbrev-ref HEAD)" = main ] \
+    && ! ls -d "$sandbox"/absent.clone.* >/dev/null 2>&1; then
+    ok "an absent checkout is cloned onto origin/main"
 else
-    nope "an absent checkout is skipped and exits 0 (rc=$rc): $out"
+    nope "an absent checkout is cloned onto origin/main (rc=$rc): $out"
 fi
-expect_classified "the deploy leaves an absent checkout alone" "$out" alone
+expect_classified "the deploy reports a fresh clone as success" "$out" success
+
+# An unreachable remote (or a token without friday-os access) warns and skips:
+# failing would block every deploy. It leaves no partial checkout behind.
+rc=0
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/absent2" FRIDAY_OS_REMOTE="$sandbox/nowhere.git" sh "$SCRIPT" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$sandbox/absent2" ] && ! ls -d "$sandbox"/absent2.clone.* >/dev/null 2>&1 \
+    && printf '%s' "$out" | grep -q "could not clone"; then
+    ok "a failed clone warns, exits 0 and leaves nothing behind"
+else
+    nope "a failed clone warns, exits 0 and leaves nothing behind (rc=$rc): $out"
+fi
+expect_classified "the deploy leaves a failed clone alone" "$out" alone
+
+# A path that exists but is not a checkout is someone else's: never clone over it.
+mkdir "$sandbox/plain"
+rc=0
+out=$(FRIDAY_OS_CHECKOUT="$sandbox/plain" FRIDAY_OS_REMOTE="$origin" sh "$SCRIPT" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$sandbox/plain/.git" ]; then
+    ok "an existing non-git path is skipped and exits 0"
+else
+    nope "an existing non-git path is skipped and exits 0 (rc=$rc): $out"
+fi
+expect_classified "the deploy leaves a non-git path alone" "$out" alone
 
 exit "$fail"
