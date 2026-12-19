@@ -1658,7 +1658,7 @@ public class PpClientTest {
     }
 
     @Test
-    public void testBuyWithFeesStoresPriceTimesShares() throws Exception {
+    public void testBuyWithFeesAddsFeesToTotal() throws Exception {
         Portfolio[] portfolios = new Portfolio[2];
         Client client = deliveryFixture(portfolios);
         PpClient pp = deliveryClient(client);
@@ -1670,10 +1670,10 @@ public class PpClientTest {
 
         assertEquals("inserted", result.get("status"));
         PortfolioTransaction pt = portfolios[0].getTransactions().get(0);
-        // Pre-existing Buy-path behaviour: amount = price x shares, so gross
-        // (amount - fees) is price x shares - fees, unlike a delivery.
-        assertEquals(2500, pt.getAmount());
-        assertEquals(2400, pt.getGrossValueAmount());
+        // Same semantics as a delivery: amount = price x shares + fees, so
+        // gross (amount - fees) is price x shares.
+        assertEquals(2600, pt.getAmount());
+        assertEquals(2500, pt.getGrossValueAmount());
     }
 
     @Test
@@ -2567,6 +2567,47 @@ public class PpClientTest {
         assertEquals("USD", closed.get(0).get("currency"));
         assertEquals(50.0, (Double) closed.get(0).get("realized"), 0.001);
         assertTrue(((List<?>) result.get("cost_basis_warnings")).isEmpty());
+    }
+
+    // ---- buy/sell totals carry fees and taxes (PP semantics) ----
+
+    @Test
+    public void testBuySellTotalsIncludeFeesAndTaxes() throws Exception {
+        Client client = new Client();
+        Account acct = new Account();
+        acct.setName("cash");
+        acct.setCurrencyCode("SGD");
+        client.addAccount(acct);
+        Security sec = new Security();
+        sec.setName("sec");
+        sec.setCurrencyCode("SGD");
+        client.addSecurity(sec);
+        Portfolio port = new Portfolio();
+        port.setName("port");
+        port.setReferenceAccount(acct);
+        client.addPortfolio(port);
+        File tmp = File.createTempFile("pp-fees-", ".xml");
+        PpClient pp = new PpClient(tmp) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { }
+        };
+
+        // Buy 100 @ 50 with 2.00 fees + 1.00 taxes: pay 5,003.00, gross 5,000.00.
+        pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Buy", "2026-12-15",
+                100, 50, "SGD", 2, 1, "", null, null);
+        // Sell 100 @ 60 with 2.00 fees + 1.00 taxes: receive 5,997.00, gross 6,000.00.
+        pp.insertTransaction(acct.getUUID(), sec.getUUID(), "Sell", "2026-12-16",
+                100, 60, "SGD", 2, 1, "", null, null);
+
+        PortfolioTransaction buy = port.getTransactions().get(0);
+        PortfolioTransaction sell = port.getTransactions().get(1);
+        long f = Values.Amount.factor() / 100;
+        assertEquals(500300 * f, buy.getAmount());
+        assertEquals(500000 * f, buy.getGrossValue().getAmount());
+        assertEquals(599700 * f, sell.getAmount());
+        assertEquals(600000 * f, sell.getGrossValue().getAmount());
+        assertEquals(500300 * f, acct.getTransactions().get(0).getAmount());
+        assertEquals(599700 * f, acct.getTransactions().get(1).getAmount());
     }
 
     // ---- createAccount: deposit + linked securities account, idempotent ----
