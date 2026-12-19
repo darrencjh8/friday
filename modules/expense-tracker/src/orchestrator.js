@@ -1001,6 +1001,7 @@ export class AgentOrchestrator {
             maximumFractionDigits: 2,
         });
         let converted = NaN;
+        let reply = "";
         try {
             const response = await this._chat(
                 [{
@@ -1011,17 +1012,20 @@ export class AgentOrchestrator {
                 undefined,
                 { reasoning: "disabled", temperature: 0 },
             );
-            const parsed = this._parseJsonFromContent(
-                (response.choices || [{}])[0].message?.content || "",
-            );
-            converted = typeof parsed?.amount === "number" ? parsed.amount : NaN;
+            reply = (response.choices || [{}])[0].message?.content || "";
+            const amount = this._parseJsonFromContent(reply)?.amount;
+            // A plain decimal string ("20.30") is the same answer as a number.
+            converted = typeof amount === "number" ||
+                (typeof amount === "string" && /^\d+(?:\.\d+)?$/.test(amount.trim()))
+                ? Number(amount)
+                : NaN;
         } catch (error) {
             if (error instanceof LLMUnavailableError) throw error;
             logger.warn({ event: "fx_conversion_failed", error: error.message });
         }
         const convertedCents = Math.round(converted * 100);
         if (!Number.isFinite(converted) || convertedCents <= 0) {
-            logger.warn({ event: "fx_conversion_held", fromCurrency, toCurrency });
+            logger.warn({ event: "fx_conversion_held", fromCurrency, toCurrency, reply: reply.slice(0, 200) });
             return {
                 ...output,
                 account_id: "",
@@ -2346,6 +2350,9 @@ export class AgentOrchestrator {
                 let choice = (response.choices || [{}])[0];
                 let msg = choice.message || {};
                 let cachedLiveData = null;
+                // Each budget the model fetched, so the chosen account's own
+                // budget can be found even when budget_id disagrees.
+                const fetchedBudgets = new Map();
 
                 // ── Bounded multi-round tool use ──
                 // The LLM may call fetch_context and search_memory in any
@@ -2445,7 +2452,10 @@ export class AgentOrchestrator {
                             tool_call_id: tc.id || "",
                             content: JSON.stringify(filteredResult),
                         });
-                        if (name === "fetch_context") cachedLiveData = result;
+                        if (name === "fetch_context") {
+                            cachedLiveData = result;
+                            fetchedBudgets.set(args.budget_id, result);
+                        }
                     }
 
                     response = await this._chat(messages, tools, "auto", {
@@ -2478,7 +2488,16 @@ export class AgentOrchestrator {
                 const currency = String(
                     llmOutput.currency || this._config.primaryCurrency,
                 ).toUpperCase();
-                const budgetId = llmOutput.budget_id && [
+                // The budget the chosen account was fetched from beats the
+                // budget_id the model wrote: it can name the currency's budget
+                // while picking a card it read from the other one.
+                const accountBudget = [...fetchedBudgets].find(([id, data]) => id &&
+                    [this._config.primaryBudgetFile, this._config.secondaryBudgetFile].includes(id) &&
+                    llmOutput.account_id &&
+                    (data?.accounts || []).some((a) => a.id === llmOutput.account_id),
+                );
+                if (accountBudget) cachedLiveData = accountBudget[1];
+                const budgetId = accountBudget ? accountBudget[0] : llmOutput.budget_id && [
                     this._config.primaryBudgetFile,
                     this._config.secondaryBudgetFile,
                 ].includes(llmOutput.budget_id)
