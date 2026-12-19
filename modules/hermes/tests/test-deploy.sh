@@ -529,6 +529,14 @@ if grep -q "voice: en_US-amy-medium" "$SCRIPT_DIR/../../hermes/config.yaml"; the
 else
     nope "hermes tts keeps piper stanza" "piper missing from baked tts; next boot wipes the live key"
 fi
+# Spoken replies default off: a live-only voice.auto_tts: true would
+# otherwise ride along and speak every reply in chats with no /voice choice.
+voice_block=$(sed -n '/^voice:/,/^[^ #]/p' "$SCRIPT_DIR/../../hermes/config.yaml")
+if grep -q "auto_tts: false" <<<"$voice_block"; then
+    ok "hermes voice replies off by default"
+else
+    nope "hermes voice replies off by default" "baked config has no voice.auto_tts: false"
+fi
 
 echo ""
 echo "=== retired signal-cli assets ==="
