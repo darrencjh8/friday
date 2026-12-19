@@ -545,7 +545,13 @@ public class PpClient {
             entry.setDate(dateTime);
             entry.setSecurity(security);
             entry.setShares(Values.Share.factorize(shares));
-            entry.setMonetaryAmount(Money.of(currencyCode, Math.round(price * Math.abs(shares) * 100)));
+            // PP semantics: the total is what moves through the cash account, so a
+            // buy pays gross + fees + taxes and a sell receives gross - fees - taxes.
+            // Fee/tax units are then carved out of it, leaving gross = price x shares.
+            long grossCents = Math.round(price * Math.abs(shares) * 100);
+            long costCents = Math.round(fees * 100) + Math.round(taxes * 100);
+            entry.setMonetaryAmount(Money.of(currencyCode,
+                    "Buy".equals(type) ? grossCents + costCents : grossCents - costCents));
             // Cash account: use offsetAccountId if it is an account UUID (findAccount succeeds)
             Account cashAccount = account;
             if (offsetAccountId != null && !offsetAccountId.isEmpty()
