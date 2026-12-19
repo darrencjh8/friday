@@ -17,8 +17,14 @@
 #   TARGET_REV is any commit reachable from the fetched branch head. Without it the
 #   script advances to the fetched head.
 #
+# An absent checkout is cloned from FRIDAY_OS_REMOTE first: nothing else creates
+# it, and the wiki-repo-docs cron and in-container dev-loop sessions both need it
+# (measured 2026-12-19: /workspace/friday-os missing after friday#572 moved the
+# refresh here, so the cron reported "fetch failed").
+#
 # Exit status: 0 when the checkout was advanced or deliberately left alone
-# (absent, dirty, on another branch, detached, or already at the target). Non-zero
+# (dirty, on another branch, detached, already at the target, or a clone
+# that failed). Non-zero
 # when a clean checkout cannot reach the target, when another writer holds the lock
 # past LOCK_WAIT_SECONDS, or when the fetch fails; the deploy counts any of those as
 # a failure because they mean the environment disagrees with what was shipped.
@@ -28,6 +34,7 @@ set -eu
 
 CHECKOUT=${FRIDAY_OS_CHECKOUT:-${CODEX_ROUTER_CHECKOUT:-/workspace/friday-os}}
 BRANCH=main
+REMOTE=${FRIDAY_OS_REMOTE:-https://github.com/darrencjh8/friday-os.git}
 TARGET_REV=${1:-}
 LOCK_WAIT_SECONDS=${FRIDAY_OS_LOCK_WAIT_SECONDS:-${CODEX_ROUTER_LOCK_WAIT_SECONDS:-120}}
 
@@ -40,8 +47,40 @@ if [ "$LOCK_WAIT_SECONDS" -le 0 ]; then
     LOCK_WAIT_SECONDS=120
 fi
 
+# The image's git has no credential helper, so one has to be supplied. Prefer the
+# PAT the caller exports: both writers hold one (the boot hook exports GH_TOKEN,
+# the deploy passes FRIDAY_PAT), while gh lives in the persisted volume that the
+# deploy installs only *after* this gate, so a fetch that needs the gh binary
+# deadlocks the deploy whenever that volume lost it (measured 2026-10-05: "gh: not
+# found" -> checkout not advanced -> deploy failed -> the install step never ran).
+# gh's helper stays as the fallback for a caller that exports no token; the token
+# reaches the helper through the environment, never through the process arguments.
+# The bound matters because the lock serializes writers, not time: a hung fetch
+# would hold it and block the deploy's docker exec and the boot hook.
+if [ -n "${GH_TOKEN:-}" ]; then
+    # shellcheck disable=SC2016  # git expands $GH_TOKEN when it runs this helper, not now
+    CREDENTIAL_HELPER='!f() { printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
+else
+    CREDENTIAL_HELPER='!gh auth git-credential'
+fi
+# Clone beside the target and rename into place, so a concurrent writer (deploy
+# and boot hook) never sees a half-written checkout; the loser drops its copy.
+if [ ! -e "$CHECKOUT" ]; then
+    tmp="$CHECKOUT.clone.$$"
+    if ! timeout --kill-after=10 300 git -c "credential.helper=$CREDENTIAL_HELPER" clone --quiet --branch "$BRANCH" "$REMOTE" "$tmp"; then
+        # ponytail: a failed clone warns and skips (exit 0) like the old absent
+        # case, so a token without friday-os access cannot fail every deploy;
+        # the next boot or deploy retries. Make it fatal once access is proven.
+        rm -rf "$tmp"
+        echo "refresh-friday-os-checkout: could not clone $REMOTE into $CHECKOUT; skipping" >&2
+        exit 0
+    fi
+    mv -T "$tmp" "$CHECKOUT" 2>/dev/null || rm -rf "$tmp"
+    echo "refresh-friday-os-checkout: cloned $REMOTE into $CHECKOUT"
+fi
+
 if [ ! -d "$CHECKOUT/.git" ]; then
-    echo "refresh-friday-os-checkout: no checkout at $CHECKOUT; skipping"
+    echo "refresh-friday-os-checkout: $CHECKOUT is not a git checkout; skipping"
     exit 0
 fi
 
@@ -89,22 +128,6 @@ if [ "$branch_name" != "$BRANCH" ]; then
     exit 0
 fi
 
-# The image's git has no credential helper, so one has to be supplied. Prefer the
-# PAT the caller exports: both writers hold one (the boot hook exports GH_TOKEN,
-# the deploy passes FRIDAY_PAT), while gh lives in the persisted volume that the
-# deploy installs only *after* this gate, so a fetch that needs the gh binary
-# deadlocks the deploy whenever that volume lost it (measured 2026-10-05: "gh: not
-# found" -> checkout not advanced -> deploy failed -> the install step never ran).
-# gh's helper stays as the fallback for a caller that exports no token; the token
-# reaches the helper through the environment, never through the process arguments.
-# The bound matters because the lock serializes writers, not time: a hung fetch
-# would hold it and block the deploy's docker exec and the boot hook.
-if [ -n "${GH_TOKEN:-}" ]; then
-    # shellcheck disable=SC2016  # git expands $GH_TOKEN when it runs this helper, not now
-    CREDENTIAL_HELPER='!f() { printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
-else
-    CREDENTIAL_HELPER='!gh auth git-credential'
-fi
 if ! timeout --kill-after=10 120 git -c "credential.helper=$CREDENTIAL_HELPER" fetch --quiet origin "$BRANCH"; then
     echo "refresh-friday-os-checkout: could not fetch origin $BRANCH" >&2
     exit 1
