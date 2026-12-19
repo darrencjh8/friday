@@ -382,6 +382,16 @@ tts:
     piper:
         voice: en_US-amy-medium
 
+# Spoken replies are off by default. auto_tts is only the fallback for chats
+# with no /voice choice of their own: a chat where voice was started with
+# /voice on (kept in gateway_voice_mode.json) still gets spoken replies.
+# Baked here because a live-only auto_tts: true, set from the desktop
+# app's read-aloud toggle, otherwise rides along on every boot.
+# voice_chat_mode rides along from live, as with piper above.
+voice:
+    auto_tts: false
+    voice_chat_mode: chained
+
 # A command provider, not the built-in openai one: Hermes hands an openai
 # base_url to desktop clients to call directly, and they can't resolve a
 # compose service name. Commands always run here, so every client is covered.
