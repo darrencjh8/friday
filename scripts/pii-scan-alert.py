@@ -41,6 +41,15 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 # scanner's own tests and eval fixtures, whose synthetic values are rewritten
 # often. Anywhere else an entry stays pinned to one commit.
 ANY_COMMIT = "*"
+# The file an allowlist entry names for a hit in a commit message. Such an
+# entry must be pinned to one full commit SHA, so it can never excuse the
+# same value in another commit's message.
+COMMIT_MESSAGE = "(commit message)"
+# An entry with commit "*" and file "*" covers its value everywhere: every
+# commit, every file and every commit message. Only for Presidio person-name
+# hits whose value is never a person (a company or product name), and matched
+# on the whole value, ignoring case.
+ANY_FILE = "*"
 SCANNER_TEST_FILES = {
     "scripts/test-pii-scan-alert.py",
     "scripts/test-check-no-pii.py",
@@ -146,11 +155,14 @@ def load_allowlist(path: str | None = None) -> set[tuple]:
             raise AllowlistError("an allowlist entry does not have exactly the five keys")
         if entry["name"] is not None and not isinstance(entry["name"], str):
             raise AllowlistError("an allowlist entry has a non-string name")
-        # A null file would match commit-message hits, which must stay reportable.
+        # A null file is refused; a commit-message entry names COMMIT_MESSAGE instead.
         for key in ("detector", "value", "commit", "file"):
             if not isinstance(entry[key], str) or not entry[key]:
                 raise AllowlistError("an allowlist entry has an empty or non-string field")
-        if entry["commit"] == ANY_COMMIT:
+        if entry["file"] == ANY_FILE:
+            if entry["commit"] != ANY_COMMIT or entry["detector"] != "Presidio" or entry["name"] != "PII name":
+                raise AllowlistError("an any-file allowlist entry is not an any-commit Presidio name")
+        elif entry["commit"] == ANY_COMMIT:
             if entry["file"] not in SCANNER_TEST_FILES:
                 raise AllowlistError("an any-commit allowlist entry names a file outside the scanner's tests")
         elif not HEX40.fullmatch(entry["commit"]):
@@ -231,16 +243,19 @@ def collect(lines, recent: set[str] | None, allowed: set[tuple],
     """
     touches_allowlist = touches_allowlist or commit_touches_allowlist
     allowed_values = {entry[2] for entry in allowed}
+    never_people = {v.casefold() for (d, n, v, c, f) in allowed if f == ANY_FILE}
     name_allow = [_name_tokens(v) for (d, n, v, c, _f) in allowed
-                  if d == "Presidio" and n == "PII name" and c != ANY_COMMIT]
+                  if d == "Presidio" and n == "PII name" and c != ANY_COMMIT and _f != COMMIT_MESSAGE]
     found: dict[tuple[str, str], list[str]] = {}
     for line in lines:
         hit = json.loads(line)
         git = hit["SourceMetadata"]["Data"]["Git"]
         raw = hit["Raw"]
         extra_name = (hit.get("ExtraData") or {}).get("name")
-        exact = (hit["DetectorName"], extra_name, raw, git["commit"], git.get("file"))
+        exact = (hit["DetectorName"], extra_name, raw, git["commit"], git.get("file") or COMMIT_MESSAGE)
         if exact in allowed or (*exact[:3], ANY_COMMIT, exact[4]) in allowed:
+            continue
+        if hit["DetectorName"] == "Presidio" and extra_name == "PII name" and raw.casefold() in never_people:
             continue
         # A hit with no file comes from commit metadata. The committer's own
         # address is the author-email job's concern; a commit message hit is not.
