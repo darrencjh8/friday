@@ -100,6 +100,27 @@ describe("foreign-currency card charges (#796)", () => {
     await expect(orch._runPhase1(BODY, {})).rejects.toBeInstanceOf(LLMUnavailableError);
   });
 
+  // A Singapore card used in Malaysia: the MYR budget holds no such card, so
+  // routing by currency alone made every retry fail and the alert was reported
+  // as not understood (MariBank card, 2026-12-19).
+  it("a secondary-currency charge on a primary-budget card converts to the primary currency", async () => {
+    const orch = orchestrator(charge({ currency: "MYR", amount_cents: -6705 }), { amount: 20.3 });
+    const out = await orch._runPhase1(BODY, {});
+    expect(out.budget_id).toBe("Budget SGD");
+    expect(out.currency).toBe("SGD");
+    expect(out.amount_cents).toBe(-2030);
+    expect(out.notes).toMatch(/MYR 67\.05/);
+  });
+
+  it("a secondary-currency charge with no budget named stays in the secondary budget", async () => {
+    const orch = orchestrator(charge({ currency: "MYR", amount_cents: -6705, budget_id: undefined }));
+    const out = await orch._runPhase1(BODY, {});
+    expect(out.budget_id).toBe("Budget MYR");
+    expect(out.currency).toBe("MYR");
+    expect(out.amount_cents).toBe(-6705);
+    expect(orch._llm.chat).toHaveBeenCalledTimes(1);
+  });
+
   it("a charge in the budget currency makes no conversion call", async () => {
     const orch = orchestrator(charge({ currency: "SGD", amount_cents: -410 }));
     const out = await orch._runPhase1(BODY, {});
