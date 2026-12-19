@@ -2,7 +2,10 @@
 """Prove pii-scan-alert.py leaves out only the exact allowlisted occurrence.
 
 The allowlist may hide a confirmed false positive and nothing else: not the same
-value from another detector or name, and never a commit-message hit. One
+value from another detector or name, and a commit-message hit only through
+an entry with file "(commit message)" pinned to that one commit. A name entry
+with commit "*" and file "*" holds a company or product name and covers its
+whole value everywhere, ignoring case. One
 deliberate widening: a pinned person-name entry covers by token in any file
 or commit (the same nickname after a rebase is the same known false
 positive); any-commit entries and every other detector stay exact.
@@ -184,12 +187,55 @@ def test_invalid_entries_fail_the_run():
         {**ALLOWED, "commit": "abc"},
         {**ALLOWED, "name": 1},
         {**ALLOWED, "detector": []},
+        {**ALLOWED, "file": "*"},  # any-file entries must also be any-commit
+        {**ALLOWED, "commit": "*", "file": "*", "detector": "CustomRegex", "name": "PII email"},
     ]
     for entry in invalid:
         code, output, sent = run([finding()], entries=(entry,))
         assert code == 1, entry
         assert sent == []
         assert VALUE not in output
+
+
+MESSAGE_ENTRY = {"detector": "Presidio", "name": "PII name", "value": "acme_widgets",
+                 "commit": "c" * 40, "file": "(commit message)"}
+
+
+def test_commit_message_entry_covers_that_commits_message_only():
+    _, _, sent = run([finding(raw="acme_widgets", commit="c" * 40, file=None)], entries=(MESSAGE_ENTRY,))
+    assert sent == [], sent
+    # Another commit's message reports.
+    _, _, sent = run([finding(raw="acme_widgets", commit="d" * 40, file=None)], entries=(MESSAGE_ENTRY,))
+    assert len(sent) == 1 and "acme_widgets" in body(sent[0])
+    # A file in the same commit reports: the entry gives no name cover to files.
+    _, _, sent = run([finding(raw="acme_widgets", commit="c" * 40, file="notes.txt")], entries=(MESSAGE_ENTRY,))
+    assert len(sent) == 1 and "acme_widgets" in body(sent[0])
+
+
+def test_commit_message_entry_must_be_pinned():
+    code, _, sent = run([finding(raw="acme_widgets", commit="c" * 40, file=None)],
+                        entries=({**MESSAGE_ENTRY, "commit": "*"},))
+    assert code == 1 and sent == []
+
+
+EVERYWHERE = {"detector": "Presidio", "name": "PII name", "value": "acme_widgets",
+              "commit": "*", "file": "*"}
+
+
+def test_any_file_name_entry_covers_every_location_and_case():
+    for hit in (finding(raw="acme_widgets", commit="e" * 40, file=None),
+                finding(raw="ACME_WIDGETS", commit="f" * 40, file="docs/notes.md")):
+        _, _, sent = run([hit], entries=(EVERYWHERE,))
+        assert sent == [], hit
+
+
+def test_any_file_name_entry_is_whole_value_and_names_only():
+    # A longer name that contains it, and the same text from a regex detector, still report.
+    _, _, sent = run([finding(raw="acme_widgets_tan", file=None)], entries=(EVERYWHERE,))
+    assert len(sent) == 1
+    _, _, sent = run([finding(detector="CustomRegex", name="PII email", raw="acme_widgets")],
+                     entries=(EVERYWHERE,))
+    assert len(sent) == 1
 
 
 if __name__ == "__main__":

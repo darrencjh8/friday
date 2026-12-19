@@ -213,6 +213,7 @@
     {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "192.168.1.20", "commit": "b31667a16082718f116af2fa435b22fac2ac9980", "file": "modules/hermes/tests/test-persona-commit.sh"},
     {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "1796609001500", "commit": "10698c979e85385c9d7f121e2790fb1847bd7739", "file": "modules/expense-tracker/tests/webhook-signature.test.js"},
     {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "laptop.tailnet.ts.net", "commit": "*", "file": "modules/tests/test_jev_pii_eval.py"},
-    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "office-laptop.tailnet.ts.net", "commit": "*", "file": "scripts/jev-pii-eval.py"}
+    {"detector": "CheckNoPii", "name": "PII strong (check-no-pii)", "value": "office-laptop.tailnet.ts.net", "commit": "*", "file": "scripts/jev-pii-eval.py"},
+    {"detector": "Presidio", "name": "PII name", "value": "Phillip Nova", "commit": "*", "file": "*"}
   ]
 }
