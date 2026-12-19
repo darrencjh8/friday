@@ -78,6 +78,12 @@ describe("foreign-currency card charges (#796)", () => {
     expect(out.amount_cents).toBe(-1450);
   });
 
+  it("accepts the converted amount as a decimal string", async () => {
+    const out = await orchestrator(charge(), { amount: "4.10" })._runPhase1(BODY, {});
+    expect(out.amount_cents).toBe(-410);
+    expect(out.currency).toBe("SGD");
+  });
+
   it("keeps the sign of a refund", async () => {
     const orch = orchestrator(charge({ amount_cents: 5000000 }), { amount: 4.1 });
     expect((await orch._runPhase1(BODY, {})).amount_cents).toBe(410);
@@ -119,6 +125,39 @@ describe("foreign-currency card charges (#796)", () => {
     expect(out.currency).toBe("MYR");
     expect(out.amount_cents).toBe(-6705);
     expect(orch._llm.chat).toHaveBeenCalledTimes(1);
+  });
+
+  // Production dry run, 2026-12-19: the model fetched the SGD budget, picked the
+  // MariBank card from it, yet answered budget_id "MYR" from the currency. The
+  // card's own budget must win, or an SGD account id is written to the MYR
+  // budget at the MYR amount.
+  it("the budget the chosen account was fetched from wins over a mismatched budget_id", async () => {
+    const tools = {
+      setEmailContext: vi.fn(),
+      getPhase1ToolSchemas: () => [],
+      executeTool: vi.fn(async (name, args) => {
+        if (name === "fetch_context")
+          return args.budget_id === "Budget SGD"
+            ? { accounts: [{ id: "acc-card", name: "Test Card", closed: false }], categories: [], payees: [] }
+            : { accounts: [{ id: "acc-myr", name: "Other MYR", closed: false }], categories: [], payees: [] };
+        if (name === "search_memory") return { results: [] };
+        return true;
+      }),
+    };
+    const orch = new AgentOrchestrator(CONFIG, tools);
+    const reply = (obj) => ({ choices: [{ message: { content: JSON.stringify(obj) } }] });
+    const toolCall = { choices: [{ message: { tool_calls: [{ id: "t1", function: { name: "fetch_context", arguments: '{"budget_id":"Budget SGD"}' } }] } }] };
+    orch._llm = {
+      chat: vi.fn()
+        .mockResolvedValueOnce(toolCall)
+        .mockResolvedValueOnce(reply(charge({ currency: "MYR", amount_cents: -6705, budget_id: "Budget MYR" })))
+        .mockResolvedValueOnce(reply({ amount: 20.3 })),
+    };
+    const out = await orch._runPhase1(BODY, {});
+    expect(out.budget_id).toBe("Budget SGD");
+    expect(out.account_id).toBe("acc-card");
+    expect(out.currency).toBe("SGD");
+    expect(out.amount_cents).toBe(-2030);
   });
 
   it("a charge in the budget currency makes no conversion call", async () => {
