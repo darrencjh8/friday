@@ -2470,22 +2470,27 @@ export class AgentOrchestrator {
                     return null;
                 }
 
-                // Derive budget_id from currency. A foreign currency (#796)
-                // names no budget: the charged card's budget does, as the LLM
-                // chose it, and the amount is converted before returning.
+                // The charged card's budget, as the LLM chose it, decides
+                // budget_id; a charge in any other currency is converted before
+                // returning (#796). That includes the other budget's currency:
+                // a Singapore card used in Malaysia has no account in the MYR
+                // budget. With no valid budget named, the currency decides.
                 const currency = String(
                     llmOutput.currency || this._config.primaryCurrency,
                 ).toUpperCase();
-                const foreignCurrency =
-                    currency !== this._config.primaryCurrency &&
-                    currency !== this._config.secondaryCurrency;
-                const budgetId = foreignCurrency
-                    ? llmOutput.budget_id === this._config.secondaryBudgetFile
+                const budgetId = llmOutput.budget_id && [
+                    this._config.primaryBudgetFile,
+                    this._config.secondaryBudgetFile,
+                ].includes(llmOutput.budget_id)
+                    ? llmOutput.budget_id
+                    : currency === this._config.secondaryCurrency
                         ? this._config.secondaryBudgetFile
-                        : this._config.primaryBudgetFile
-                    : currency === this._config.primaryCurrency
-                        ? this._config.primaryBudgetFile
-                        : this._config.secondaryBudgetFile;
+                        : this._config.primaryBudgetFile;
+                const foreignCurrency = currency !== (
+                    budgetId === this._config.secondaryBudgetFile
+                        ? this._config.secondaryCurrency
+                        : this._config.primaryCurrency
+                );
 
                 // Translate skip boolean to action
                 const action = llmOutput.skip ? "skip" : "insert";

@@ -37,14 +37,15 @@ RULES:
    DO NOT apply credit-card logic — the system handles sign correction.
    Currency (ISO code as charged), date (YYYY-MM-DD).
 2. Currency: S\$ / SGD → "${PRIMARY_CURRENCY}", RM / MYR → "${SECONDARY_CURRENCY}".
-   This determines the budget:
-   - ${PRIMARY_CURRENCY} → budget_id: "${PRIMARY_BUDGET_FILE}"
-   - ${SECONDARY_CURRENCY} → budget_id: "${SECONDARY_BUDGET_FILE}"
-   Any other currency (e.g. IDR, USD, THB): set currency to its ISO 4217 code
-   and amount_cents to the charged amount ×100 in THAT currency, exactly as
-   shown. Do NOT convert it yourself; the system converts it. budget_id is the
-   budget of the card or account that was charged: a Malaysian bank's card →
-   "${SECONDARY_BUDGET_FILE}", otherwise "${PRIMARY_BUDGET_FILE}".
+   Any other currency (e.g. IDR, USD, THB): its ISO 4217 code.
+   amount_cents is always the charged amount ×100 in THAT currency, exactly as
+   shown. Do NOT convert it yourself; the system converts it.
+   budget_id is the budget of the card or account that was charged, whatever
+   the currency: a Malaysian bank's card or account → "${SECONDARY_BUDGET_FILE}",
+   a Singapore bank's → "${PRIMARY_BUDGET_FILE}" (a Singapore card charged in
+   ${SECONDARY_CURRENCY} stays in "${PRIMARY_BUDGET_FILE}"). When no card or
+   account is named: ${PRIMARY_CURRENCY} → "${PRIMARY_BUDGET_FILE}",
+   ${SECONDARY_CURRENCY} → "${SECONDARY_BUDGET_FILE}".
 3. Call fetch_context(budget_id) to get live accounts, categories, and payees.
 3b. You have a search_memory tool for learned facts. BEFORE choosing account_id
    when the account is not obvious, extract the shortest discriminative evidence
