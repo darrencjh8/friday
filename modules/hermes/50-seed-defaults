@@ -444,7 +444,8 @@ chown -R hermes:hermes /opt/data/mnemosyne 2>/dev/null || true
 # lazy-packages pin was dead code: the image ships no `uv` on PATH.
 # Bumping mnemosyne-hermes also needs patches/patch-mnemosyne-cron-readonly.py
 # re-checked against the new module and its pinned hash updated; the patch
-# test fails until both agree.
+# test fails until both agree. The bundled plugin mnemosyne-cron-readonly
+# applies that patch on every gateway start, not this seed.
 python3 <<'PYMNPIN' || true
 import os, re
 path = "/opt/data/plugins/mnemosyne/pyproject.toml"
@@ -478,17 +479,6 @@ if [ -f "$mn_wrapper" ] && ! cmp -s "$mn_wrapper" "$mn_marker"; then
         echo "WARNING: mnemosyne dependency sync failed; provider may not load" >&2
     fi
 fi
-
-# Read-only Mnemosyne in cron (patches/patch-mnemosyne-cron-readonly.py): cron
-# jobs recall chat memory but never write it. Runs every boot because a
-# provider re-sync reinstalls the module unpatched. The patch only accepts the
-# pinned 0.7.1 module; on any other file it refuses, and the plugin keeps its
-# own default of skipping cron entirely, so a failure costs recall, not data.
-for mn_init in /opt/data/installs/*/environments/*/venv/lib/python3*/site-packages/mnemosyne_hermes/__init__.py; do
-    [ -f "$mn_init" ] || continue
-    python3 /opt/hermes-defaults/patches/patch-mnemosyne-cron-readonly.py "$mn_init" \
-        || echo "WARNING: mnemosyne cron read-only patch not applied; cron keeps no Mnemosyne recall" >&2
-done
 
 # Cross-session recall (operator decision 2026-10-11). Mnemosyne reads
 # cross_session only from its own config.yaml (mnemosyne.core.config

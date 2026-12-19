@@ -100,8 +100,10 @@ COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/
 COPY scripts/ /opt/hermes-defaults/scripts/
 COPY profiles/ /opt/hermes-defaults/profiles/
-# Applied at boot by 50-seed-defaults: the Mnemosyne plugin lives on the volume, not the image.
+# Mnemosyne lives on the volume, not the image, and Hermes rebuilds its environment after plugin
+# updates; the bundled plugin applies this patch on every gateway start.
 COPY patches/patch-mnemosyne-cron-readonly.py /opt/hermes-defaults/patches/
+COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonly/
 COPY plugins/log-issue-triage/ /opt/hermes/plugins/log-issue-triage/
 COPY plugins/learning-commands/ /opt/hermes/plugins/learning-commands/
 COPY plugins/checkout-gate/ /opt/hermes/plugins/checkout-gate/

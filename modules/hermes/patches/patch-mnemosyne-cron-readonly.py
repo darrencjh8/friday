@@ -12,6 +12,11 @@ The wrapper is fail-safe: when the plugin is reinstalled or upgraded the patch
 is gone and the plugin falls back to its own default (cron skipped entirely).
 The patch refuses any file other than the pinned 0.7.1 module, so an upgrade
 has to re-check the write paths listed below before it re-enables cron recall.
+
+Hermes rebuilds its dependency environment whenever a plugin update needs new
+Python packages, and the gateway restarts into the new, unpatched copy. So the
+bundled plugin plugins/mnemosyne-cron-readonly calls apply() on every gateway
+start: it patches the module already loaded in that process and its file.
 """
 
 import hashlib
@@ -99,6 +104,34 @@ def patch(text: str, expected_sha256: str = PINNED_SHA256) -> str:
     return text + TAIL
 
 
+def write(path: Path, text: str) -> None:
+    # Keep the plugin environment's owner and mode so the provider manager
+    # (running as hermes) can still reinstall over the file.
+    st = path.stat()
+    tmp = path.with_suffix(".py.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, st.st_mode)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    tmp.replace(path)
+
+
+def apply(module, expected_sha256: str = PINNED_SHA256) -> str:
+    """Patch an imported mnemosyne_hermes module in place, and its file for the next import.
+
+    When the file is not the pinned module, nothing changes and the error is raised."""
+    path = Path(module.__file__)
+    text = path.read_text(encoding="utf-8")
+    patched = patch(text, expected_sha256)
+    done = []
+    if "_friday_cron_readonly" not in vars(module):
+        exec(compile(TAIL, str(path), "exec"), vars(module))
+        done.append("loaded module")
+    if patched != text:
+        write(path, patched)
+        done.append("file")
+    return f"patched {' and '.join(done)} {path}" if done else f"{path} already patched"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("usage: patch-mnemosyne-cron-readonly.py <mnemosyne_hermes/__init__.py>", file=sys.stderr)
@@ -108,14 +141,7 @@ def main(argv: list[str]) -> int:
         text = path.read_text(encoding="utf-8")
         patched = patch(text)
         if patched != text:
-            # The seed runs as root; keep the plugin environment's owner and mode so the
-            # provider manager (running as hermes) can still reinstall over the file.
-            st = path.stat()
-            tmp = path.with_suffix(".py.tmp")
-            tmp.write_text(patched, encoding="utf-8")
-            os.chmod(tmp, st.st_mode)
-            os.chown(tmp, st.st_uid, st.st_gid)
-            tmp.replace(path)
+            write(path, patched)
             print(f"patch-mnemosyne-cron-readonly: patched {path}")
         else:
             print(f"patch-mnemosyne-cron-readonly: {path} already patched")
