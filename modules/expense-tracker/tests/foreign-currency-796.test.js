@@ -6,7 +6,7 @@
  *
  * Synthetic data only.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { AgentOrchestrator } from "../src/orchestrator.js";
 import { LLMUnavailableError } from "../src/llm-responses.js";
 
@@ -57,6 +57,24 @@ const charge = (over = {}) => ({
 });
 
 describe("foreign-currency card charges (#796)", () => {
+  // No live rate by default, so the LLM fallback below is what each test sees.
+  beforeEach(() => vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline"))));
+  afterEach(() => vi.unstubAllGlobals());
+
+  // The model answered {"amount": null} for MYR->SGD on 2026-12-19, holding
+  // two MariBank charges; a published rate needs no model at all.
+  it("uses the published exchange rate when it is available", async () => {
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ result: "success", rates: { SGD: 0.3112 } }) });
+    const orch = orchestrator(charge({ currency: "MYR", amount_cents: -6705 }));
+    const out = await orch._runPhase1(BODY, {});
+    expect(fetch.mock.calls[0][0]).toBe("https://open.er-api.com/v6/latest/MYR");
+    expect(out.currency).toBe("SGD");
+    expect(out.amount_cents).toBe(-2087);
+    expect(out.notes).toMatch(/MYR 67\.05/);
+    expect(out.notes).toMatch(/0\.3112/);
+    expect(orch._llm.chat).toHaveBeenCalledTimes(1);
+  });
+
   it("converts to the card's currency and keeps the original in the note", async () => {
     const orch = orchestrator(charge(), { amount: 4.1 });
     const out = await orch._runPhase1(BODY, {});
