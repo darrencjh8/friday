@@ -275,6 +275,8 @@ jobs:
               run: python -m unittest discover -s modules/hermes/tests -p 'test_log_issue_triage_*.py' -v
             - name: Test Hermes learning commands plugin
               run: python -m unittest modules/hermes/tests/test_learning_commands_plugin.py -v
+            - name: Test Hermes interrupted resend plugin
+              run: python -m unittest modules/hermes/tests/test_interrupted_resend_plugin.py -v
             - name: Test Hermes checkout gate plugin
               run: python -m unittest modules/hermes/tests/test_checkout_gate_plugin.py -v
             - name: Test Hermes Muse purchase requests poller
@@ -407,6 +409,7 @@ jobs:
                   # load, so an upstream rename fails here instead of at deploy.
                   docker exec hermes-image-test /opt/hermes/.venv/bin/python3 -c \
                       "import sys; sys.path.append('/opt/hermes'); from plugins.platforms.dots.adapter import DotsAdapter, register; print('dots adapter imports')"
+                  docker exec hermes-image-test /opt/hermes/.venv/bin/python3 -c "import importlib.util; spec=importlib.util.spec_from_file_location('interrupted_resend','/opt/hermes/plugins/interrupted-resend/__init__.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); hooks=[]; ctx=type('C',(),{'register_hook':lambda self,n,f: hooks.append(n)})(); m.register(ctx); assert hooks==['pre_gateway_dispatch','pre_llm_call','post_llm_call','on_session_end'], hooks; print('interrupted-resend plugin loads, hooks registered')"
                   docker cp modules/hermes/tests/test_dots_offer_card.py hermes-image-test:/tmp/test_dots_offer_card.py
                   docker exec hermes-image-test /opt/hermes/.venv/bin/python3 /tmp/test_dots_offer_card.py -v
                   docker cp modules/hermes/tests/test_dots_gateway_hardening.py hermes-image-test:/tmp/test_dots_gateway_hardening.py
