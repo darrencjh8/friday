@@ -135,7 +135,7 @@ web:
 auxiliary:
     # The auto pool is the shared workhorse for slots that need no reasoning;
     # the judges (approval, review, curator) keep the auto-thinking pool so
-    # their verdicts track the main agent.
+    # their verdicts track the main agent. Compression uses it too.
     vision:
         provider: custom:codex-router
         model: auto
@@ -150,7 +150,10 @@ auxiliary:
               model: deepseek-flash
     compression:
         provider: custom:codex-router
-        model: auto
+        model: auto-thinking
+        # Seconds without output before retry and fallback. Hermes' 60s default
+        # cuts off a pool that is still thinking; its host watchdog waits 300s.
+        no_progress_timeout: 180
         fallback_chain:
             - provider: deepseek
               model: deepseek-flash
