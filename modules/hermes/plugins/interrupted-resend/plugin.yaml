@@ -1,0 +1,5 @@
+name: interrupted-resend
+version: 1.0.0
+description: "Preserves a request interrupted by a gateway restart and offers one-tap Resend/Discard; nothing auto-runs (friday-os#119)."
+kind: backend
+author: friday

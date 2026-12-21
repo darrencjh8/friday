@@ -107,6 +107,8 @@ COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonl
 COPY plugins/log-issue-triage/ /opt/hermes/plugins/log-issue-triage/
 COPY plugins/learning-commands/ /opt/hermes/plugins/learning-commands/
 COPY plugins/checkout-gate/ /opt/hermes/plugins/checkout-gate/
+# One-tap resend for a request a restart interrupted (friday-os#119).
+COPY plugins/interrupted-resend/ /opt/hermes/plugins/interrupted-resend/
 # /replay_<id>_<tx|stmt|pf> for email-intake review requests (#783).
 COPY plugins/intake-commands/ /opt/hermes/plugins/intake-commands/
 # Read-only financial email intake, shadow mode (#783).
