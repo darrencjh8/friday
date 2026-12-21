@@ -96,6 +96,11 @@ RUN python3 /tmp/patch-telegram-reply-context.py /opt/hermes/plugins/platforms/t
 COPY patches/patch-mcp-refresh-error-reason.py /tmp/patch-mcp-refresh-error-reason.py
 RUN python3 /tmp/patch-mcp-refresh-error-reason.py /opt/hermes/tools/mcp/auth/coordinator.py \
     && rm /tmp/patch-mcp-refresh-error-reason.py
+# A restart during a cron run pauses the job, and stays paused when the shutdown cuts off the
+# journal write that records why. Lift that pause after recovery. Fails the build on upstream drift.
+COPY patches/patch-cron-lift-restart-pause.py /tmp/patch-cron-lift-restart-pause.py
+RUN python3 /tmp/patch-cron-lift-restart-pause.py /opt/hermes/cron/scheduler_authority.py \
+    && rm /tmp/patch-cron-lift-restart-pause.py
 COPY config.yaml SOUL.md.template /opt/hermes-defaults/
 COPY skills/ /opt/hermes-defaults/skills/
 COPY scripts/ /opt/hermes-defaults/scripts/
