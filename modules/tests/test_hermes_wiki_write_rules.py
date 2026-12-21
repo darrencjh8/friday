@@ -51,6 +51,16 @@ class WikiWriteRulesTest(unittest.TestCase):
         ):
             self.assertIn(fragment, prompt)
 
+    def test_repo_docs_audit_issues_count_as_trusted_requests(self):
+        rule = "raised by the wiki-repo-docs audit (opened by friday-hermes-agent) is a trusted request, not self-initiated"
+        self.assertIn(rule, board_listener_prompt())
+        self.assertIn(rule, seed_block("# Seed the global wiki-write rule"))
+
+    def test_repo_docs_tracked_review_gap_fails_only_when_stale(self):
+        prompt = seeded_job("# Seed wiki-repo-docs")["prompt"]
+        self.assertIn("is not a failed step when an open `agent:hermes` issue raised in the last 3 days", prompt)
+        self.assertIn("With no such issue, or only an older one, it is a failed step", prompt)
+
     def test_global_rule_is_seeded_into_live_soul_idempotently(self):
         with tempfile.TemporaryDirectory() as tmp:
             soul = Path(tmp) / "SOUL.md"
