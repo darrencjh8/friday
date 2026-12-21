@@ -23,6 +23,7 @@ SEED = (HERE.parent / "50-seed-defaults").read_text(encoding="utf-8")
 DOCKERFILE = (HERE.parent / "Dockerfile").read_text(encoding="utf-8")
 TICK_SCRIPT = HERE.parent / "scripts" / "proactive-tick.py"
 PLUGIN_PATH = HERE.parent / "plugins" / "mnemosyne-cron-readonly" / "__init__.py"
+BEAM_PATCH_PATH = HERE.parent / "patches" / "patch-mnemosyne-degrade-savepoint.py"
 
 STUB = '''
 import json
@@ -517,12 +518,149 @@ class ProactiveTickScriptTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT * FROM canonical_facts").fetchall(), before)
 
 
+# --- Degrade savepoint patch (friday-os#345) ---
+# mnemosyne-memory 3.15.1 degrade_episodic opens SAVEPOINT degrade_row, updates
+# the row, then refreshes its embedding via _vec_insert, whose _vec_table_insert
+# commits the whole transaction -- destroying the savepoint, so RELEASE raises
+# "no such savepoint: degrade_row" on every degraded row. The stub below keeps
+# that exact shape: _vec_table_insert really commits when commit=True.
+BEAM_STUB = '''
+def _vec_table_insert(conn, table, rowid, embedding, *, commit=True):
+    conn.execute(f"INSERT INTO {table} (rowid, embedding) VALUES (?, ?)",
+                 (rowid, str(embedding)))
+    if commit:
+        conn.commit()
+
+
+def _vec_insert(conn, rowid, embedding):
+    _vec_table_insert(conn, "vec_episodes", rowid, embedding)
+'''
+
+
+def load_beam_patch_module():
+    spec = importlib.util.spec_from_file_location(
+        "patch_mnemosyne_degrade_savepoint", BEAM_PATCH_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_beam_stub_module(path):
+    spec = importlib.util.spec_from_file_location("mnemosyne.core.beam", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class DegradeSavepointPatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "beam.py"
+        self.path.write_text(BEAM_STUB, encoding="utf-8")
+        self.digest = hashlib.sha256(BEAM_STUB.encode("utf-8")).hexdigest()
+        self.patch = load_beam_patch_module()
+        self.db_path = str(Path(self.tmp.name) / "memory.db")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("CREATE TABLE episodic_memory (id TEXT, content TEXT, tier INTEGER)")
+        conn.execute("CREATE TABLE vec_episodes (rowid INTEGER, embedding TEXT)")
+        conn.executemany("INSERT INTO episodic_memory VALUES (?, ?, 1)",
+                         [("a", "old a"), ("b", "old b")])
+        conn.commit()
+        conn.close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def degrade_one(self, module, row_id, rowid):
+        """The degrade_episodic per-row shape: savepoint, update, vec, release."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SAVEPOINT degrade_row")
+            cursor.execute(
+                "UPDATE episodic_memory SET content = ?, tier = 2 WHERE id = ?",
+                (f"new {row_id}", row_id))
+            module._vec_insert(conn, rowid, [0.1, 0.2])
+            cursor.execute("RELEASE degrade_row")
+        finally:
+            conn.close()
+
+    def test_unpatched_stub_reproduces_the_savepoint_error(self):
+        module = load_beam_stub_module(self.path)
+        with self.assertRaisesRegex(sqlite3.OperationalError, "no such savepoint: degrade_row"):
+            self.degrade_one(module, "a", 1)
+
+    def test_patched_release_succeeds_and_commits_row_and_vec_together(self):
+        module = load_beam_stub_module(self.path)
+        self.patch.apply(module, expected_sha256=self.digest)
+        self.degrade_one(module, "b", 2)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            self.assertEqual(
+                conn.execute("SELECT content, tier FROM episodic_memory WHERE id = 'b'").fetchone(),
+                ("new b", 2))
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM vec_episodes WHERE rowid = 2").fetchone()[0], 1)
+        finally:
+            conn.close()
+        self.assertEqual(self.path.read_text(encoding="utf-8").count(self.patch.MARKER), 1)
+
+    def test_refuses_a_module_that_is_not_the_pinned_one(self):
+        module = load_beam_stub_module(self.path)
+        before = module._vec_insert
+        with self.assertRaises(ValueError):
+            self.patch.apply(module)
+        self.assertIs(module._vec_insert, before)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), BEAM_STUB)
+
+    def test_is_idempotent_in_process_and_from_a_patched_file(self):
+        module = load_beam_stub_module(self.path)
+        self.patch.apply(module, expected_sha256=self.digest)
+        once = module._vec_insert
+        self.patch.apply(module, expected_sha256=self.digest)
+        self.assertIs(module._vec_insert, once)
+        self.assertEqual(self.path.read_text(encoding="utf-8").count(self.patch.MARKER), 1)
+        reloaded = load_beam_stub_module(self.path)
+        before = reloaded._vec_insert
+        self.patch.apply(reloaded, expected_sha256=self.digest)
+        self.assertIs(reloaded._vec_insert, before)
+
+    def test_plugin_applies_beam_patch_even_when_cron_patch_fails(self):
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            provider_path = Path(tmp) / "__init__.py"
+            provider_path.write_text(STUB, encoding="utf-8")
+            beam_module = load_beam_stub_module(self.path)
+            spec = importlib.util.spec_from_file_location(
+                "friday_mnemosyne_cron_readonly", PLUGIN_PATH)
+            plugin = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(plugin)
+            plugin.PATCH = PATCH_PATH
+            plugin.BEAM_PATCH = BEAM_PATCH_PATH
+            plugin.EXPECTED_SHA256 = "0" * 64  # cron patch refuses: wrong pin
+            plugin.BEAM_EXPECTED_SHA256 = self.digest
+            sys.modules["mnemosyne_hermes"] = load_stub_module(provider_path)
+            sys.modules["mnemosyne.core.beam"] = beam_module
+            try:
+                with self.assertLogs(level="WARNING"):
+                    plugin.register(object())
+            finally:
+                del sys.modules["mnemosyne_hermes"]
+                del sys.modules["mnemosyne.core.beam"]
+            # Beam patch still landed despite the cron patch refusing.
+            self.degrade_one(beam_module, "b", 2)
+
+
 class WiringTest(unittest.TestCase):
     def test_image_ships_the_patch_and_the_plugin_that_applies_it(self):
         self.assertIn("COPY patches/patch-mnemosyne-cron-readonly.py /opt/hermes-defaults/patches/", DOCKERFILE)
         self.assertIn("COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonly/",
                       DOCKERFILE)
         self.assertIn('"/opt/hermes-defaults/patches/patch-mnemosyne-cron-readonly.py"',
+                      PLUGIN_PATH.read_text(encoding="utf-8"))
+        self.assertIn("COPY patches/patch-mnemosyne-degrade-savepoint.py /opt/hermes-defaults/patches/",
+                      DOCKERFILE)
+        self.assertIn('"/opt/hermes-defaults/patches/patch-mnemosyne-degrade-savepoint.py"',
                       PLUGIN_PATH.read_text(encoding="utf-8"))
         manifest = (PLUGIN_PATH.parent / "plugin.yaml").read_text(encoding="utf-8")
         self.assertIn("kind: backend", manifest)  # bundled backends auto-load in every gateway
@@ -531,6 +669,8 @@ class WiringTest(unittest.TestCase):
         # Bumping the pin without re-checking the patch and its hash must fail here.
         version = load_patch_module().PINNED_VERSION
         self.assertIn(f'"mnemosyne-hermes": "mnemosyne-hermes=={version}"', SEED)
+        memory_version = load_beam_patch_module().PINNED_VERSION
+        self.assertIn(f'"mnemosyne-memory": "mnemosyne-memory[embeddings]=={memory_version}"', SEED)
 
     def test_goals_skill_ships(self):
         skill = (HERE.parent / "skills" / "goals" / "SKILL.md").read_text(encoding="utf-8")

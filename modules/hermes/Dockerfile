@@ -109,6 +109,7 @@ COPY profiles/ /opt/hermes-defaults/profiles/
 # Mnemosyne lives on the volume, not the image, and Hermes rebuilds its environment after plugin
 # updates; the bundled plugin applies this patch on every gateway start.
 COPY patches/patch-mnemosyne-cron-readonly.py /opt/hermes-defaults/patches/
+COPY patches/patch-mnemosyne-degrade-savepoint.py /opt/hermes-defaults/patches/
 COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonly/
 COPY plugins/log-issue-triage/ /opt/hermes/plugins/log-issue-triage/
 COPY plugins/learning-commands/ /opt/hermes/plugins/learning-commands/

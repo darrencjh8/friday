@@ -61,7 +61,12 @@ built-in with `hermes tools disable memory`; that hides provider tools too
   on every gateway start, so cron can recall but never write. If proactive-tick
   alerts that the patch is missing, the pinned module changed: re-check the
   patch against the new version and update its pinned hash; a restart will not
-  fix it. `memory-approve-queue` keeps using `scripts/memory_triage.py apply`
+  fix it. The same plugin also re-applies
+  `patches/patch-mnemosyne-degrade-savepoint.py`: upstream 3.15.1 commits
+  inside degrade_episodic's per-row savepoint, so every degraded row logged
+  "no such savepoint: degrade_row"; if that line returns, the pinned beam.py
+  changed and the patch needs re-checking the same way.
+  `memory-approve-queue` keeps using `scripts/memory_triage.py apply`
   through `apply_memory_pending`.
 - Hermes plugin defaults `auto_sleep` to `false`; set it `true` or
   cross-session consolidation never runs on fresh installs.
