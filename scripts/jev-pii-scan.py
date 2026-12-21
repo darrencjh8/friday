@@ -22,7 +22,7 @@ Stdout/stderr never carry candidate values. JEV fail-open throughout:
 no key, error, uncertain, or low gate = not confident-real.
 
 Env: JEV_API_KEY, JEV_PII_ENFORCE=1, JEV_PII_MAX_CHUNKS (default 200,
-ponytail: cap prevents Sunday full-history call floods; overflow is
+ponytail: cap prevents full-history call floods; overflow is
 emitted/counted loudly, never silent), FULL_HISTORY (history mode).
 """
 from __future__ import annotations
