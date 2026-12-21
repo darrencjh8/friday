@@ -635,7 +635,7 @@ def _publish_cron_failure(args):
         return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
     marker_search = _run([
         "gh", "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
-        "--search", f"{finding_id} in:body", "--json", "number,title,url",
+        "--search", f"{finding_id} in:body,comments", "--json", "number,title,url",
     ], timeout=45)
     if not marker_search["ok"]:
         return {"status": "dedupe_check_failed", "detail": marker_search.get("stderr", "")}
@@ -645,9 +645,30 @@ def _publish_cron_failure(args):
         return {"status": "dedupe_check_failed", "detail": "invalid GitHub reproduction-marker response"}
     if prior:
         return {"status": "duplicate", "issues": prior}
+    # finding_id hashes the log tail, which can change on every run (timestamps,
+    # model-written text). One open issue per job and failure kind: later
+    # evidence, possibly a new cause, goes on that issue as a comment.
+    title_search = _run([
+        "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
+        "--search", f'"{title}" in:title', "--json", "number,title,url",
+    ], timeout=45)
+    if not title_search["ok"]:
+        return {"status": "dedupe_check_failed", "detail": title_search.get("stderr", "")}
+    try:
+        # _run redacts gh stdout, so an all-digit job name comes back redacted.
+        titles = (title, _SECRET_RE.sub("[REDACTED]", title))
+        still_open = [issue for issue in json.loads(title_search["stdout"]) if issue.get("title") in titles]
+    except ValueError:
+        return {"status": "dedupe_check_failed", "detail": "invalid GitHub open-issue response"}
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="triage-cron-", delete=True) as body_file:
         body_file.write(body)
         body_file.flush()
+        if still_open:
+            oldest = min(still_open, key=lambda issue: issue["number"])
+            result = _run(["gh", "issue", "comment", str(oldest["number"]), "--repo", repo, "--body-file", body_file.name], timeout=60)
+            if not result["ok"]:
+                return {"status": "publish_failed", "detail": result.get("stderr", "")}
+            return {"status": "duplicate", "issues": [oldest]}
         result = _run(["gh", "issue", "create", "--repo", repo, "--title", title, "--body-file", body_file.name, *_ISSUE_LABELS], timeout=60)
     if not result["ok"]:
         return {"status": "publish_failed", "detail": result.get("stderr", "")}
