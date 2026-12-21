@@ -273,4 +273,78 @@ public class PpClientImportIbkrTest {
         assertTrue(errors.get(0).contains("ZZZZ"));
         assertEquals(0, withNote(ppc.dumpTransactions(), "Trade-ID: 601").size());
     }
+
+    // A dividend with its withholding tax, two identical GST lines on one day
+    // and a deposit. The extractor never names an account for any of them.
+    private Path flexWithCash(String currency) throws Exception {
+        String cash = """
+                <CashTransactions>
+                <CashTransaction accountId="U1234567" currency="%1$s" fxRateToBase="1" assetCategory="STK"
+                    symbol="AAPL" description="AAPL(US0378331005) CASH DIVIDEND USD 0.25 PER SHARE (Ordinary Dividend)"
+                    conid="265598" securityID="US0378331005" securityIDType="ISIN" isin="US0378331005"
+                    dateTime="20260615;202000" settleDate="20260615" reportDate="20260615" amount="2.5"
+                    type="Dividends" transactionID="701" levelOfDetail="DETAIL" />
+                <CashTransaction accountId="U1234567" currency="%1$s" fxRateToBase="1" assetCategory="STK"
+                    symbol="AAPL" description="AAPL(US0378331005) CASH DIVIDEND USD 0.25 PER SHARE - US TAX"
+                    conid="265598" securityID="US0378331005" securityIDType="ISIN" isin="US0378331005"
+                    dateTime="20260615;202000" settleDate="20260615" reportDate="20260615" amount="-0.75"
+                    type="Withholding Tax" transactionID="702" levelOfDetail="DETAIL" />
+                <CashTransaction accountId="U1234567" currency="%1$s" fxRateToBase="1" assetCategory=""
+                    symbol="" description="CASH RECEIPTS / ELECTRONIC FUND TRANSFERS" conid="" securityID=""
+                    dateTime="20260616" settleDate="20260616" reportDate="20260616" amount="100"
+                    type="Deposits/Withdrawals" transactionID="703" levelOfDetail="DETAIL" />
+                </CashTransactions>
+                <SalesTaxes>
+                <SalesTax accountId="U1234567" currency="%1$s" fxRateToBase="1" date="20260617" country="SG"
+                    taxType="GST" taxableDescription="SG Goods and Services Tax" salesTax="-0.03" transactionID="704" />
+                <SalesTax accountId="U1234567" currency="%1$s" fxRateToBase="1" date="20260617" country="SG"
+                    taxType="GST" taxableDescription="SG Goods and Services Tax" salesTax="-0.03" transactionID="705" />
+                </SalesTaxes>
+                """.formatted(currency);
+        Path xml = Files.createTempFile("ibkr-cash-", ".xml");
+        xml.toFile().deleteOnExit();
+        Files.writeString(xml, IBKR_FLEX_XML.replace("</Trades>", "</Trades>" + cash));
+        return xml;
+    }
+
+    private static List<Map<String, Object>> ofType(List<Map<String, Object>> txs, String type) {
+        return txs.stream().filter(t -> type.equals(t.get("type"))).toList();
+    }
+
+    @Test
+    public void testDividendsAndTaxesBookedOnConfiguredAccountOnce() throws Exception {
+        Path xml = flexWithCash("USD");
+        Map<String, Object> r = new PpClient(tmpPortfolio.toFile())
+                .importIbkr(xml.toFile(), "", usdAccountId, portfolioId);
+        assertEquals(List.of(), r.get("errors"));
+        assertEquals(1, r.get("dividends_imported"));
+        assertEquals(2, r.get("other_imported"));
+        assertEquals(1, r.get("items_skipped")); // the deposit
+
+        // The daily sync re-reads several days: the second run books nothing.
+        Map<String, Object> r2 = new PpClient(tmpPortfolio.toFile())
+                .importIbkr(xml.toFile(), "", usdAccountId, portfolioId);
+        assertEquals(0, r2.get("dividends_imported"));
+        assertEquals(0, r2.get("other_imported"));
+
+        List<Map<String, Object>> txs = new PpClient(tmpPortfolio.toFile()).dumpTransactions();
+        List<Map<String, Object>> dividends = ofType(txs, "DIVIDENDS");
+        assertEquals(1, dividends.size());
+        assertEquals(175, dividends.get(0).get("amount_cents")); // net of the withholding tax
+        assertEquals(securityId, dividends.get(0).get("security_id"));
+        assertEquals(usdAccountId, dividends.get(0).get("account_id"));
+        assertEquals(2, ofType(txs, "TAXES").size());
+        assertEquals(0, ofType(txs, "DEPOSIT").size());
+    }
+
+    @Test
+    public void testDividendWithoutConfiguredAccountIsReported() throws Exception {
+        Map<String, Object> r = new PpClient(tmpPortfolio.toFile())
+                .importIbkr(flexWithCash("USD").toFile(), sgdAccountId, "", portfolioId);
+        @SuppressWarnings("unchecked")
+        List<String> errors = (List<String>) r.get("errors");
+        assertEquals(3, errors.size());
+        assertTrue(errors.get(0).contains("no account configured for USD"));
+        assertEquals(0, r.get("dividends_imported"));
+    }
 }

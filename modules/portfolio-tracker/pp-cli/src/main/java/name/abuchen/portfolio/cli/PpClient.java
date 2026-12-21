@@ -11,8 +11,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -2018,6 +2020,38 @@ public class PpClient {
     }
 
     /**
+     * Cash items the Flex import books itself, because the extractor names no
+     * account for them. Deposits and withdrawals stay out: the owner may already
+     * have recorded the other side of the transfer.
+     */
+    private static final Set<AccountTransaction.Type> BOOKED_CASH_TYPES = EnumSet.of(
+            AccountTransaction.Type.DIVIDENDS,
+            AccountTransaction.Type.TAXES, AccountTransaction.Type.TAX_REFUND,
+            AccountTransaction.Type.FEES, AccountTransaction.Type.FEES_REFUND,
+            AccountTransaction.Type.INTEREST, AccountTransaction.Type.INTEREST_CHARGE);
+
+    /**
+     * Add a cash item unless the account already holds it. The daily sync
+     * re-reads several days, and one day can hold two identical tax lines, so
+     * each recorded transaction accounts for only one item. Compares gross
+     * values: a withholding tax that arrives later changes only the net.
+     *
+     * @return false when the item was already recorded
+     */
+    private static boolean bookOnce(AccountTransaction item, Account account, Set<AccountTransaction> matched) {
+        for (AccountTransaction t : account.getTransactions()) {
+            if (t.getType() == item.getType()
+                    && t.getDateTime().toLocalDate().equals(item.getDateTime().toLocalDate())
+                    && t.getGrossValueAmount() == item.getGrossValueAmount()
+                    && java.util.Objects.equals(t.getSecurity(), item.getSecurity())
+                    && matched.add(t)) return false;
+        }
+        account.addTransaction(item);
+        matched.add(item);
+        return true;
+    }
+
+    /**
      * Copy of the Flex XML without its option (assetCategory OPT) trades, which
      * are collected into {@code optionTrades}. Returns the original file when it
      * holds no option trades.
@@ -2142,6 +2176,7 @@ public class PpClient {
         int otherImported = 0;
         int securitiesCreated = 0;
         int itemsSkipped = 0;
+        Set<AccountTransaction> matchedCash = Collections.newSetFromMap(new IdentityHashMap<>());
 
         for (Extractor.Item item : items) {
             try {
@@ -2177,7 +2212,15 @@ public class PpClient {
 
                 } else if (item instanceof TransactionItem ti) {
                     Transaction txn = (Transaction) ti.getSubject();
-                    if (ti.getAccountPrimary() != null) {
+                    if (ti.getAccountPrimary() == null && txn instanceof AccountTransaction at
+                            && BOOKED_CASH_TYPES.contains(at.getType())) {
+                        String currency = at.getCurrencyCode();
+                        Account account = "SGD".equals(currency) ? sgdAccount : "USD".equals(currency) ? usdAccount : null;
+                        if (account == null) throw new IOException("no account configured for " + currency);
+                        if (!bookOnce(at, account, matchedCash)) itemsSkipped++;
+                        else if (at.getType() == AccountTransaction.Type.DIVIDENDS) dividendsImported++;
+                        else otherImported++;
+                    } else if (ti.getAccountPrimary() != null) {
                         if (txn instanceof AccountTransaction at) {
                             ti.getAccountPrimary().addTransaction(at);
                             if (at.getType() == AccountTransaction.Type.DIVIDENDS)
