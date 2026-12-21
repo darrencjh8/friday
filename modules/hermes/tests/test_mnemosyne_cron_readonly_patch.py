@@ -326,6 +326,7 @@ class ProactiveTickScriptTest(unittest.TestCase):
         self.scripts = self.home / "scripts"
         self.scripts.mkdir()
         shutil.copy(TICK_SCRIPT, self.scripts / "proactive-tick.py")
+        shutil.copy(TICK_SCRIPT.parent / "tracker.py", self.scripts / "tracker.py")
         (self.scripts / "gmail.py").write_text(FAKE_GOOGLE)
         (self.scripts / "gcal.py").write_text(FAKE_GOOGLE)
         (self.scripts / "gtasks.py").write_text(FAKE_GTASKS)
