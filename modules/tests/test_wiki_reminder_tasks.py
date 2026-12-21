@@ -103,6 +103,25 @@ class WikiReminderTaskTests(unittest.TestCase):
         self.assertGreater(gate, due.index("4a. Status comes from the live sources"))
         self.assertLess(gate, due.index("6. Create reminder tasks"))
 
+    def test_inconclusive_payment_check_never_blocks_reminders(self):
+        # friday-os#309: an automatic-payment posting that cannot be
+        # reliably matched left the run "incomplete" and no reminder tasks
+        # were created that day. The prompt must give that case a branch:
+        # report it as a problem, still create every other reminder.
+        text = SEED.read_text(encoding="utf-8")
+        due = text.split('"name": "wiki-due-reminders"')[0].rsplit("PROMPT = ", 1)[1]
+        self.assertIn("inconclusive payment check", due)
+        self.assertIn("set no exception for that row", due)
+        self.assertIn("never stops, delays, or narrows step 6", due)
+        self.assertIn("full candidate set even when some payment checks are inconclusive", due)
+        self.assertIn("inconclusive payment checks", due)
+        self.assertIn(
+            "An inconclusive automatic-payment match alone is not a failed "
+            "required step", due)
+        # The branch sits in step 3a, before task creation in step 6.
+        self.assertLess(due.index("inconclusive payment check"),
+                        due.index("6. Create reminder tasks"))
+
 
 if __name__ == "__main__":
     unittest.main()
