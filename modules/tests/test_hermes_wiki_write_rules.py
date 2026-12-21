@@ -51,8 +51,8 @@ class WikiWriteRulesTest(unittest.TestCase):
         ):
             self.assertIn(fragment, prompt)
 
-    def test_repo_docs_audit_issues_count_as_trusted_requests(self):
-        rule = "raised by the wiki-repo-docs audit (opened by friday-hermes-agent) is a trusted request, not self-initiated"
+    def test_wiki_audit_issues_count_as_trusted_requests(self):
+        rule = "raised by the wiki-repo-docs, wiki-finance-refresh or wiki-due-reminders audit (opened by friday-hermes-agent) is a trusted request, not self-initiated"
         self.assertIn(rule, board_listener_prompt())
         self.assertIn(rule, seed_block("# Seed the global wiki-write rule"))
 
