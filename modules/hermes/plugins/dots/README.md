@@ -36,6 +36,9 @@ updates.fridayos.fyi/desktop/ (hermes-dots-desktop.yml's publish-updates job), n
 the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
 reads them once; deposits live 120 s at most, in memory, and are capped.
 
+Taken from hermes-dots #286: `activity_snapshot` carries `trackers` (what the `tracker` CLI lists), and a
+`tracker_action` frame confirms, drops or ticks one. The app's Tracking page draws them.
+
 It stays dormant until `DOTS_BIND` is set. There is no token: Cloudflare lets through dots.fridayos.fyi only a
 device holding a client certificate that dots-link issued, and the tunnel is the only way in from outside this host.
 A socket opened from inside the container (the agent's own tools) is refused. Browsers are refused unless
