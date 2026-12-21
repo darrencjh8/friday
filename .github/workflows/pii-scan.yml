@@ -9,10 +9,10 @@ name: Scheduled PII scan
 # turns red only when the scan or the email fails.
 on:
     schedule:
-        # Daily except Sunday: commits from the last 2 days only.
-        - cron: "41 18 * * 1-6"
-        # Sunday: full history. Keep in step with FULL_HISTORY below.
-        - cron: "23 19 * * 0"
+        # Daily: commits from the last 2 days only. Full history is a manual run, for
+        # when the detection rules change: old commits do not change, so rescanning
+        # them on a schedule only emails the same findings again.
+        - cron: "41 18 * * *"
     workflow_dispatch:
         inputs:
             full_history:
@@ -28,7 +28,7 @@ jobs:
         runs-on: ubuntu-latest
         environment: darren-prod
         env:
-            FULL_HISTORY: ${{ github.event.schedule == '23 19 * * 0' || inputs.full_history }}
+            FULL_HISTORY: ${{ inputs.full_history || false }}
         steps:
             - uses: actions/checkout@v7
               with:
