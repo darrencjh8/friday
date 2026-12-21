@@ -333,6 +333,53 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
         self.assertEqual(result["status"], "verified")
 
+    def _publish_with_open_issues(self, open_issues, comment_ok=True):
+        # friday-os#241/#279/#291/#301/#308: a new timestamp in the log tail gave
+        # the same daily failure a new finding ID, so it was filed again each day.
+        finding = {
+            "finding_id": "e" * 32, "job_id": "aee1c123bb29", "job_name": "finance-portfolio-sync",
+            "kind": "execution_failed", "detail": "2026-12-20T06:30:56+00:00 sync step failed",
+            "observed_at": "2026-12-20T10:30:52+00:00", "schedule": {"kind": "cron", "expr": "30 14 * * *"},
+        }
+        triage._CRON_FINDINGS[finding["finding_id"]] = finding
+        calls = []
+
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            if args[:3] == ["gh", "issue", "list"]:
+                by_title = args[args.index("--state") + 1] == "open"
+                return {"ok": True, "returncode": 0, "stdout": json.dumps(open_issues if by_title else []), "stderr": ""}
+            if args[:3] == ["gh", "issue", "comment"]:
+                self.assertIn(finding["finding_id"], Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
+                return {"ok": comment_ok, "returncode": 0 if comment_ok else 1, "stdout": "", "stderr": "boom"}
+            if args[:3] == ["gh", "issue", "create"]:
+                return {"ok": False, "returncode": 1, "stdout": "", "stderr": "create reached"}
+            raise AssertionError(args)
+
+        with patch.object(triage, "_run", side_effect=fake_run):
+            return triage._publish_cron_failure({"finding_id": finding["finding_id"]}), calls
+
+    def test_cron_failure_with_new_detail_updates_the_oldest_open_issue(self):
+        title = "[cron] finance-portfolio-sync: execution_failed"
+        result, calls = self._publish_with_open_issues([
+            {"number": 291, "title": title, "url": "u291"}, {"number": 241, "title": title, "url": "u241"},
+        ])
+        self.assertEqual(result, {"status": "duplicate", "issues": [{"number": 241, "title": title, "url": "u241"}]})
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
+
+    def test_cron_failure_files_a_new_issue_when_only_other_failures_are_open(self):
+        result, calls = self._publish_with_open_issues([
+            {"number": 5, "title": "[cron] finance-portfolio-sync: delivery_failed", "url": "u5"},
+        ])
+        self.assertEqual(result, {"status": "publish_failed", "detail": "create reached"})
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_reports_a_failed_comment(self):
+        result, _ = self._publish_with_open_issues(
+            [{"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed", "url": "u241"}], comment_ok=False)
+        self.assertEqual(result, {"status": "publish_failed", "detail": "boom"})
+
     def test_secret_filter_ignores_ordinary_words_starting_with_keywords(self):
         for text in (
             "wiki-finance-refresh failed",
