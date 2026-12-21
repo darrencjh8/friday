@@ -21,6 +21,8 @@ def tap(card_id, hook_result):
     adapter._push = AsyncMock()
     adapter.handle_message = AsyncMock()
     adapter._source = lambda chat, *_args: SimpleNamespace(chat_id=chat, user_id="owner")
+    adapter._activities = {}
+    adapter.send = AsyncMock()
     adapter.gateway_runner = MagicMock()
     adapter.gateway_runner._hm_pre_gateway_dispatch_hook = AsyncMock(return_value=hook_result)
     asyncio.run(adapter._on_approval({"approval_id": card_id, "choice": "once"}))
@@ -55,6 +57,43 @@ class OfferCardTap(unittest.TestCase):
         adapter = tap("muse_12", None)
         adapter.gateway_runner._hm_pre_gateway_dispatch_hook.assert_not_awaited()
         self.assertIn("friday-os#12 is approved", adapter.handle_message.await_args.args[0].text)
+
+
+class ResendCardTap(unittest.TestCase):
+    def test_resend_tap_rewrites_to_preserved_request(self):
+        rewritten = SimpleNamespace(text="the original long request")
+        adapter = tap("resend_abcd1234", rewritten)
+        event = adapter.gateway_runner._hm_pre_gateway_dispatch_hook.await_args.args[0]
+        self.assertEqual(event.text, "/resend_abcd1234")
+        self.assertEqual(adapter.handle_message.await_args.args[0].text,
+                         "the original long request")
+
+    def test_discard_tap_answered_by_plugin(self):
+        adapter = object.__new__(DotsAdapter)
+        adapter._history = MagicMock()
+        adapter._history.get.return_value = {"type": "approval", "chat": "owner"}
+        adapter._push = AsyncMock()
+        adapter.handle_message = AsyncMock()
+        adapter._source = lambda chat, *_args: SimpleNamespace(chat_id=chat, user_id="owner")
+        adapter._activities = {}
+        adapter.send = AsyncMock()
+        adapter.gateway_runner = MagicMock()
+        adapter.gateway_runner._hm_pre_gateway_dispatch_hook = AsyncMock(return_value=None)
+        asyncio.run(adapter._on_approval({"approval_id": "resend_abcd1234", "choice": "deny"}))
+        event = adapter.gateway_runner._hm_pre_gateway_dispatch_hook.await_args.args[0]
+        self.assertEqual(event.text, "/discard_abcd1234")
+        adapter.handle_message.assert_not_awaited()
+
+    def test_resend_tap_while_busy_keeps_card_tappable(self):
+        adapter = tap("resend_abcd1234", SimpleNamespace(text="x"))
+        # tap() already ran idle; now busy:
+        adapter._activities = {"owner": "thinking"}
+        adapter._history.update.reset_mock()
+        adapter.gateway_runner._hm_pre_gateway_dispatch_hook.reset_mock()
+        asyncio.run(adapter._on_approval({"approval_id": "resend_abcd1234", "choice": "once"}))
+        adapter._history.update.assert_not_called()
+        adapter.gateway_runner._hm_pre_gateway_dispatch_hook.assert_not_awaited()
+        adapter.send.assert_awaited()
 
 
 if __name__ == "__main__":
