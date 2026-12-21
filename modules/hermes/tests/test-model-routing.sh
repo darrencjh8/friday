@@ -95,7 +95,6 @@ assert "api_key" not in vision, "auxiliary.vision must use its named provider AP
 
 for task in (
     "web_extract",
-    "compression",
     "triage_specifier",
     "profile_describer",
     "skills_hub",
@@ -110,12 +109,20 @@ for task in (
     )
 
 # The judges keep the thinking pool so their verdicts track the main agent:
-# approval, the review subagent, and the skill-usage curator.
-for task in ("approval", "review", "curator"):
+# approval, the review subagent, and the skill-usage curator. Compression
+# summaries use it too, because they replace the session's history.
+for task in ("approval", "review", "curator", "compression"):
     assert_route(config["auxiliary"][task], aux_thinking, f"auxiliary.{task}")
     assert config["auxiliary"][task].get("fallback_chain") == [deepseek_fallback], (
         f"auxiliary.{task}.fallback_chain must use deepseek-flash"
     )
+
+# The thinking pool can stay silent past Hermes' 60s default before its first
+# token. Stay under the 300s host watchdog so the fallback still gets a turn.
+no_progress = config["auxiliary"]["compression"].get("no_progress_timeout")
+assert isinstance(no_progress, int) and 60 < no_progress < 300, (
+    f"auxiliary.compression.no_progress_timeout: expected 61-299, got {no_progress!r}"
+)
 
 assert config["kanban"]["default_assignee"] == "code-reviewer"
 decomposer = config["auxiliary"]["kanban_decomposer"]
