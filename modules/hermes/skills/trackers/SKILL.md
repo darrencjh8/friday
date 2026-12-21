@@ -1,0 +1,21 @@
+---
+name: trackers
+description: Keep the user's trackers (a trip, a renewal, a deadline, and the dated steps each one needs) through the tracker CLI. Use when he answers a tracker proposal or a step you raised, asks what you are tracking or keeping an eye on for him, asks you to track something, or says a step is done.
+---
+
+# Trackers
+
+A tracker is one thing in his life with steps that must happen by a date. The daily `look-ahead` job proposes them, the hourly `proactive-tick` raises a step when its time comes, and the Dots app shows them under Settings, Tracking. A goal he wants to reach over months is the `goals` skill instead.
+
+- See them: `tracker list` (`--all` includes done and dropped).
+- Add or extend: `tracker put` with one JSON object on stdin:
+  `{"id": "kebab-case", "title": "...", "kind": "trip", "date": "YYYY-MM-DD", "end": "YYYY-MM-DD", "summary": "...", "steps": [{"id": "...", "title": "...", "detail": "...", "from": "YYYY-MM-DD", "due": "YYYY-MM-DD", "url": "https://official-page", "status": "done", "evidence": "..."}]}`
+  `from` is when he can or should start, `due` is the last day; give `status` only for a step already done, with its evidence. Steps you leave out are kept.
+- He says yes to a proposal, or asks you to track something himself: `tracker status <id> active`. He does not want it: `tracker status <id> dropped`.
+- A step is finished: `tracker step <id> <step> done --evidence "<what shows it>"`. His word is evidence. Not needed: `dropped`.
+
+## When he says yes to a step
+
+Do what you offered: check it, prepare it, or fill in the form on the official site in your browser. Hand him the browser (`browser_request_takeover`) for a login, passport or card details, a payment, and the final submit. One yes covers that one step only. Mark it done only after you see the confirmation.
+
+Never put passport, card or booking numbers in a tracker. If he tells you a lasting fact about himself that you were missing, offer to have it added to the wiki; never write the wiki from chat.

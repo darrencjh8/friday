@@ -46,8 +46,9 @@ RUN chmod 0755 /usr/local/bin/opencode-host
 COPY scripts/stt-transcribe.sh /usr/local/bin/stt-transcribe
 RUN chmod 0755 /usr/local/bin/stt-transcribe
 # `google` (the one Google login), `gmail` (read-only) and `gcal` (read, add events) import gtasks.py
-# from the seeded scripts directory, so they are wrappers rather than copies.
-RUN for cli in google:google_login gmail:gmail gcal:gcal; do \
+# from the seeded scripts directory, so they are wrappers rather than copies. `tracker` keeps the
+# trackers; look-ahead.py and proactive-tick.py import it from there too.
+RUN for cli in google:google_login gmail:gmail gcal:gcal tracker:tracker; do \
         printf '#!/bin/sh\nexec python3 /opt/data/scripts/%s.py "$@"\n' "${cli#*:}" > "/usr/local/bin/${cli%%:*}"; \
         chmod 0755 "/usr/local/bin/${cli%%:*}"; \
     done

@@ -44,6 +44,8 @@ Sources:
   their date until she deletes them. The notepad is read-only here; the agent
   writes it with `hermes cron notepad`, and the scheduler injects it into every
   run, which also carries the `reported` log of what she already told the user.
+- trackers: open steps of the trackers (tracker.py) whose time has come, until he
+  was told (`tracker told`), then again every few days while still open.
 When any source has something, the open Friday tasks and the user's notify
 preferences (the Rules section of the wiki page concepts/notify-preferences.md,
 or, only while the page has no Rules, the old Mnemosyne notify/preferences
@@ -578,9 +580,24 @@ def networth_events_source(today, seen, cursors):
     return items
 
 
+def trackers_source(today, seen, cursors):
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import tracker
+    items = []
+    for item, step in tracker.due_steps(tracker.load(), today):
+        key = f"tracker:{item['id']}:{step['id']}"
+        if seen.get(key) != today.isoformat():
+            when = " ".join(f"{k}: {step[k]}" for k in ("from", "due") if step.get(k))
+            items.append((key, f"tracker={item['id']} ({item['status']}) {item['title']} | step={step['id']} {step['title']} | "
+                               f"{when} | {step.get('detail', '')} {step.get('url', '')}".rstrip()))
+    return items
+
+
 SOURCES = {"goals": goals_source, "patch": patch_source, "nightly": nightly_source, "mail": mail_source, "calendar": calendar_source,
            "tasks": tasks_source, "persona": persona_source, "followups": followups_source,
-           "chats": chats_source, "networth-events": networth_events_source}
+           "chats": chats_source, "networth-events": networth_events_source,
+           "trackers": trackers_source}
 
 
 def save_state(today, seen, cursors):
