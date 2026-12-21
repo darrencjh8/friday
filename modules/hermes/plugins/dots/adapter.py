@@ -405,6 +405,28 @@ def _run_cli(args: list[str], stdin: str = "", timeout: float = 30) -> tuple[boo
     return True, done.stdout
 
 
+def _trackers() -> Optional[list[dict[str, Any]]]:
+    """What the agent keeps track of (friday's `tracker` CLI); None when it cannot be read."""
+    ok, out = _run_cli(["tracker", "list"])
+    if not ok:
+        logger.debug("[dots] tracker listing failed: %s", out)
+        return None
+    return json.loads(out)
+
+
+def _tracker_action(frame: dict[str, Any]) -> None:
+    """{"id", "step"?, "status"}: the owner confirms or drops a tracker, or ticks one of its steps."""
+    ids = [str(frame[key]) for key in ("id", "step") if frame.get(key)]
+    if not frame.get("id") or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", i) for i in ids):
+        return
+    status = str(frame.get("status") or "")
+    if status not in (("open", "done") if len(ids) == 2 else ("active", "dropped")):
+        return
+    ok, out = _run_cli(["tracker", "step" if len(ids) == 2 else "status", *ids, status])
+    if not ok:
+        logger.warning("[dots] tracker action failed: %s", out)
+
+
 def _home(frame: dict[str, Any]) -> dict[str, Any]:
     """Friday desktop's smart-home switches, straight to friday's `home` CLI, no agent turn.
 
@@ -1381,6 +1403,9 @@ class DotsAdapter(BasePlatformAdapter):
         elif kind == "cron_action":
             await self._cron_action(str(frame.get("id") or ""), str(frame.get("action") or ""))
             await self._push(await self._activity_snapshot(), ws)
+        elif kind == "tracker_action":
+            await asyncio.to_thread(_tracker_action, frame)
+            await self._push(await self._activity_snapshot(), ws)
         elif kind == "stop":
             chat = self._chat_of(frame)
             if not await self._cancel_room(chat):  # a debate stops as a whole, its current speaker included
@@ -2136,7 +2161,8 @@ class DotsAdapter(BasePlatformAdapter):
                 "last_run_at": j.get("last_run_at"), "last_status": j.get("last_status"), "deliver": j.get("deliver") or "",
                 "prompt": str(j.get("prompt") or "")[:400],
             } for j in jobs]
-        return {"type": "activity_snapshot", "crons": await asyncio.to_thread(crons), "turn": self._turns.get(OWNER),
+        return {"type": "activity_snapshot", "crons": await asyncio.to_thread(crons),
+                "trackers": await asyncio.to_thread(_trackers), "turn": self._turns.get(OWNER),
                 "state": self._activity_of(OWNER), "turns": self._turns, "browser": self._browser_task is not None}
 
     async def _usage_loop(self) -> None:
