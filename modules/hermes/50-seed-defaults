@@ -566,7 +566,7 @@ path = Path("/opt/data/SOUL.md")
 start = "<!-- hermes-wiki-write-rules:start -->"
 end = "<!-- hermes-wiki-write-rules:end -->"
 rule = start + """
-Wiki writes (llm-wiki and experience wiki): write only when the request explicitly asks for that write and comes through a trusted channel — a current `agent:hermes` board issue, or the Hermes API from Claude, OpenCode, or the owner (the request must name which of the three is asking; an unidentified API caller does not count). Never write from chat, DM, Telegram/Dots, another channel, a cron/audit run, or self-initiated. Before writing, either check the claim against a live source yourself or require the request to provide the source, what was checked live, and when, with the evidence sanitized (no raw secrets or personal data). No proof or wrong channel means no write: reply with exactly what is missing. After writing, reply with the page, exact lines written, and repo + commit SHA for the experience wiki or host path + verbatim lines for the llm-wiki. Raise-only reporting for fixes is unchanged, and cron audits stay read-only: they raise board issues instead of writing. No-hardcode: the llm-wiki is the sole source for knowledge about the owner (see concepts/no-hardcode.md); load it dynamically at runtime and never copy it into prompts, seeds, skills or code — behaviour changes belong in the wiki page, not in a prompt literal.
+Wiki writes (llm-wiki and experience wiki): write only when the request explicitly asks for that write and comes through a trusted channel — a current `agent:hermes` board issue, or the Hermes API from Claude, OpenCode, or the owner (the request must name which of the three is asking; an unidentified API caller does not count). Never write from chat, DM, Telegram/Dots, another channel, a cron/audit run, or self-initiated. An `agent:hermes` issue raised by the wiki-repo-docs, wiki-finance-refresh or wiki-due-reminders audit (opened by friday-hermes-agent) is a trusted request, not self-initiated; the proof rule still applies. Before writing, either check the claim against a live source yourself or require the request to provide the source, what was checked live, and when, with the evidence sanitized (no raw secrets or personal data). No proof or wrong channel means no write: reply with exactly what is missing. After writing, reply with the page, exact lines written, and repo + commit SHA for the experience wiki or host path + verbatim lines for the llm-wiki. Raise-only reporting for fixes is unchanged, and cron audits stay read-only: they raise board issues instead of writing. No-hardcode: the llm-wiki is the sole source for knowledge about the owner (see concepts/no-hardcode.md); load it dynamically at runtime and never copy it into prompts, seeds, skills or code — behaviour changes belong in the wiki page, not in a prompt literal.
 """ + end
 text = path.read_text(encoding="utf-8")
 if start in text and end in text:
@@ -2129,6 +2129,8 @@ PROMPT = """Audit the repository side of the private wiki at ${WIKI_PATH:-/opt/d
 
 Use "fetch failed: <reason>" in Issue and "—" in Link for a failed fetch. Otherwise reply exactly [SILENT].
 
+An unfinished diff review or a missing repo entity page is not a failed step when an open issue raised in the last 3 days, whatever its `agent:` label, already tracks that repo's baseline or page; leave it to that issue. With no such issue, or only an older one, it is a failed step: name the repo and the stale issue.
+
 FAILURE: when a required step failed, make the first line of your reply exactly [CRON_FAILURE], then report what failed; any other line comes after it. Never reply [SILENT] after a failed step."""
 
 MANAGED = {
@@ -2474,8 +2476,8 @@ PYEOF
 
 # Seed hermes-board-listener: every 10 minutes, poll friday-os for
 # issues labelled agent:hermes and have Hermes reply in the issue.
-# A pre-run gate script (hermes-board-gate.py) lists the issues still needing
-# a reply, so the agent runs only when there is one; empty gate output skips
+# A pre-run gate script (hermes-board-gate.py) names the oldest issue needing
+# a reply, so the agent runs only when there is one and finishes it; empty gate output skips
 # the run. Hermes is raise-only: it replies, never fixes code or closes issues.
 python3 <<'PYEOF' || true
 import os, json, uuid, datetime
@@ -2493,18 +2495,18 @@ except json.JSONDecodeError as error:
 
 PROMPT = """You are the Hermes board listener. Every 10 minutes, check darrencjh8/friday-os for issues labelled agent:hermes and reply to them in the issue.
 
-1. The data block above lists the open agent:hermes issues that still need a reply (one line per issue: `friday-os#<number>: <title>`). For each listed issue, read it and its comments over the repository REST API: gh api repos/darrencjh8/friday-os/issues/<n> and gh api repos/darrencjh8/friday-os/issues/<n>/comments --paginate. Do not use gh issue view: under the GitHub app token it can fail with HTTP 403 on GET /user.
+1. The data block above names the oldest open agent:hermes issue that still needs a reply (`friday-os#<number>: <title>`). Work on that one issue only; later runs take the others. Read it and its comments over the repository REST API: gh api repos/darrencjh8/friday-os/issues/<n> and gh api repos/darrencjh8/friday-os/issues/<n>/comments --paginate. Do not use gh issue view: under the GitHub app token it can fail with HTTP 403 on GET /user.
 2. Skip an issue when Hermes has already replied since the last non-Hermes comment. A Hermes reply starts exactly "Hermes reply:" and is authored by friday-hermes-agent (shown as friday-hermes-agent[bot] by the REST API). If the most recent comment is such a reply and no non-Hermes comment follows it, the issue is already answered, so skip it.
-3. Otherwise reply in the issue starting exactly "Hermes reply:", reporting live facts verbatim, or saying you cannot read them — never guess (per friday-persona #4). Answer the question or report what you found.
-4. Wiki writes: write to either wiki only when a trusted request explicitly asks for that write — this current `agent:hermes` board issue, or the Hermes API from Claude, OpenCode, or the owner naming which of the three is asking. Never from chat, DM, or any other channel, an unidentified API caller, or self-initiated. Require fact-check proof: either check the claim against a live source yourself before writing, or the request provides the source, what was checked live, and when, with the evidence sanitized (no raw secrets or personal data). No proof means no write; reply saying exactly what proof is missing. After a wiki write, cite the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
-5. After replying, move the agent: label to the next owner (usually agent:friday) and set status:ready; set status:in-review instead when the reply is a final answer to a question. Use gh issue edit to move the labels.
+3. Otherwise reply in the issue starting exactly "Hermes reply:", reporting live facts verbatim, or saying you cannot read them — never guess (per friday-persona #4). Answer the question or report what you found. Checks you have not done yourself are never a final answer: do them in this run. For a wiki write that means the source review, the write, index, provenance and wiki lint. If you still cannot finish, do not post "Hermes reply:"; post one comment starting exactly "Hermes incomplete:" with what is done and what remains, and leave the labels unchanged, so the next run continues from it. On the third attempt in a row (two "Hermes incomplete:" comments already stand after the last non-Hermes comment), post "Hermes reply:" naming what blocks you and move the issue to agent:claude with status:ready.
+4. Wiki writes: write to either wiki only when a trusted request explicitly asks for that write — this current `agent:hermes` board issue, or the Hermes API from Claude, OpenCode, or the owner naming which of the three is asking. Never from chat, DM, or any other channel, an unidentified API caller, or self-initiated. An `agent:hermes` issue raised by the wiki-repo-docs, wiki-finance-refresh or wiki-due-reminders audit (opened by friday-hermes-agent) is a trusted request, not self-initiated; the proof rule still applies. Require fact-check proof: either check the claim against a live source yourself before writing, or the request provides the source, what was checked live, and when, with the evidence sanitized (no raw secrets or personal data). No proof means no write; reply saying exactly what proof is missing. After a wiki write, cite the page, the exact lines written, and where it can be checked: repo + commit SHA for the experience wiki; host path + verbatim lines for the llm-wiki.
+5. After a "Hermes reply:" (never after "Hermes incomplete:"), move the agent: label to the next owner (usually agent:friday) and set status:ready; set status:in-review instead when the reply is a final answer to a question. Use gh issue edit to move the labels.
 6. Raise-only limits: never fix code, open a PR, close an issue, or send email/messages to other people. No personal details in any comment — say "the owner".
-7. After successfully posting a "Hermes reply:" comment, reply exactly [SILENT] so the owner does not get a duplicate Dots message for the same answer.
+7. After successfully posting a "Hermes reply:" or "Hermes incomplete:" comment, reply exactly [SILENT] so the owner does not get a duplicate Dots message for the same answer.
 8. Reply exactly [SILENT] when nothing needs a reply (no open agent:hermes issues, or all are already answered).
 
 Posting once: if posting a reply returns an error, re-read the comments before posting again, and post only when no "Hermes reply:" from you is already there, so the issue never gets the same reply twice.
 
-FAILURE: A failed command is not a failed step when another command then completed that same step and you confirmed it (for example a read that returned 403 and then succeeded through gh api, or a reply you then saw in the re-read comments). When every listed issue was answered and its labels moved, reply exactly [SILENT] even if a command failed on the way. Any step still not done at the end is a failed step (gh unavailable, an API error no other command recovered, a reply not posted, labels not moved): make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
+FAILURE: A failed command is not a failed step when another command then completed that same step and you confirmed it (for example a read that returned 403 and then succeeded through gh api, or a reply you then saw in the re-read comments). When the listed issue was answered and its labels moved, or its "Hermes incomplete:" comment was posted, reply exactly [SILENT] even if a command failed on the way. Any step still not done at the end is a failed step (gh unavailable, an API error no other command recovered, a reply not posted, labels not moved): make the first line of your reply exactly [CRON_FAILURE], then report what failed. Never reply [SILENT] after a failed step.
 """
 
 MANAGED = {
@@ -2512,8 +2514,8 @@ MANAGED = {
     "script": "hermes-board-gate.py",
     "attach_to_session": True,
     "deliver": "dots",
-    "skills": [],
-    "skill": None,
+    "skills": ["llm-wiki"],
+    "skill": "llm-wiki",
 }
 DEFAULTS = {
     "schedule": {"kind": "interval", "minutes": 10, "display": "every 10m"},

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Pre-run gate for the hermes-board-listener cron job.
 
-Lists open issues labelled agent:hermes on friday-os and prints one line
-per issue that still needs a reply. The cron injects stdout into the job
-prompt; empty stdout skips the agent run entirely, so a quiet tick costs no
-tokens.
+Lists open issues labelled agent:hermes on friday-os and prints one line for
+the oldest that still needs a reply, so each run finishes one issue. The cron
+injects stdout into the job prompt; empty stdout skips the agent run entirely,
+so a quiet tick costs no tokens.
 
 An issue needs a reply unless its newest comment is a "Hermes reply:" from
-friday-hermes-agent. The agent re-reads live state and keeps its own skip
-rule as a guard, so this gate is an optimisation, not the authority.
+friday-hermes-agent. A comment starting with INCOMPLETE_PREFIX is an unfinished
+attempt: the issue is offered again until MAX_INCOMPLETE stand in a row.
 
 Prints nothing when nothing needs a reply. Exits non-zero when gh fails, so
 the cron reports it. The issue title is cut to one line, without slashes, so
@@ -24,6 +24,8 @@ REPO = "darrencjh8/friday-os"
 LABEL = "agent:hermes"
 HERMES = "friday-hermes-agent"
 REPLY_PREFIX = "Hermes reply:"
+INCOMPLETE_PREFIX = "Hermes incomplete:"
+MAX_INCOMPLETE = 3
 
 
 def gh(run, *args):
@@ -42,12 +44,19 @@ def open_issues(run):
 def needs_reply(run, number):
     out = gh(run, "issue", "view", str(number), "--repo", REPO, "--json", "comments")
     comments = json.loads(out or "{}").get("comments") or []
-    if not comments:
-        return True
-    newest = comments[-1]
-    author = (newest.get("author") or {}).get("login")
-    body = str(newest.get("body") or "")
-    return not (author == HERMES and body.startswith(REPLY_PREFIX))
+    incomplete = 0
+    for comment in reversed(comments):
+        body = str(comment.get("body") or "")
+        if (comment.get("author") or {}).get("login") != HERMES:
+            return True
+        if body.startswith(REPLY_PREFIX):
+            return incomplete > 0
+        if not body.startswith(INCOMPLETE_PREFIX):
+            return True
+        incomplete += 1
+        if incomplete >= MAX_INCOMPLETE:
+            return False
+    return True
 
 
 def gate_line(number, title):
@@ -56,15 +65,12 @@ def gate_line(number, title):
 
 
 def main(run=subprocess.run):
-    lines = []
-    for issue in open_issues(run):
+    # ponytail: oldest first, so an issue whose runs die without a comment holds
+    # up the rest; rotate if that ever happens.
+    for issue in sorted(open_issues(run), key=lambda i: i["number"]):
         if needs_reply(run, issue["number"]):
-            lines.append(gate_line(issue["number"], issue.get("title", "")))
-    # Print only after every gh call succeeded: a mid-tick failure must
-    # leave stdout empty so the run fails closed instead of running the
-    # agent on a partial list.
-    for line in lines:
-        print(line)
+            print(gate_line(issue["number"], issue.get("title", "")))
+            return
 
 
 if __name__ == "__main__":

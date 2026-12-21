@@ -74,6 +74,20 @@ class HermesBoardGateTest(unittest.TestCase):
                  {61: [comment(HERMES, "Looking into it")]})
         self.assertEqual(self.tick(run), "friday-os#61: Gate the listener run\n")
 
+    def test_only_the_oldest_unanswered_issue_prints(self):
+        run = gh([{"number": 63, "title": "newest"}, {"number": 62, "title": "older"},
+                  {"number": 61, "title": "answered"}],
+                 {61: [comment(HERMES, "Hermes reply: done")]})
+        self.assertEqual(self.tick(run), "friday-os#62: older\n")
+
+    def test_incomplete_attempts_are_retried_up_to_the_limit(self):
+        issue = [{"number": 61, "title": "Wiki write"}]
+        incomplete = comment(HERMES, "Hermes incomplete: lint not run")
+        self.assertEqual(self.tick(gh(issue, {61: [incomplete] * 2})), "friday-os#61: Wiki write\n")
+        self.assertEqual(self.tick(gh(issue, {61: [incomplete] * 3})), "")
+        self.assertEqual(self.tick(gh(issue, {61: [incomplete] * 3 + [comment("darrencjh8", "try again")]})),
+                         "friday-os#61: Wiki write\n")
+
     def test_title_is_sanitized_to_one_line(self):
         run = gh([{"number": 61, "title": "a/b\nsecond line"}])
         line = self.tick(run)
