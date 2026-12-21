@@ -108,8 +108,7 @@ class LearningCommandsPluginTest(unittest.TestCase):
         call.assert_called_once_with("remember", "abcdefgh", TOKEN)
         self.adapter.send.assert_awaited_once_with(
             CHAT,
-            'Remembered: "360 SAVE BONUS" is Bank Interest; wiki not updated: '
-            'requires an agent:hermes board issue with source, what was checked live, and when',
+            'Remembered: "360 SAVE BONUS" is Bank Interest',
         )
 
     def test_request_headers_and_body(self):
@@ -283,8 +282,8 @@ class LearningCommandsPluginTest(unittest.TestCase):
                 call.assert_not_called()
 
 
-class ChatWikiGateTest(unittest.TestCase):
-    """Chat learning commands never bypass the board-only wiki rule."""
+class RememberWikiWriteTest(unittest.TestCase):
+    """The owner's signed /remember tap writes its one mapping row, so the tracker uses it (#783)."""
 
     def setUp(self):
         self._tmp, self.wiki = make_wiki()
@@ -294,35 +293,63 @@ class ChatWikiGateTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def page(self):
-        return (self.wiki / "entities/accounts/merchant-payee-mappings.md").read_text()
+        return (self.wiki / plugin._MAPPING_PAGE).read_text()
 
-    def test_remember_reply_requires_a_proven_board_request(self):
+    def remember(self, **answer):
         gateway, adapter = make_gateway()
-        before = self.page()
-        with patch.object(plugin, "_call_tracker", return_value=(200, {
-            "ok": True, "result": "remembered", "descriptor": "A|B", "payee": "Food",
-        })):
+        with patch.object(plugin, "_call_tracker", return_value=(200, {"ok": True, "result": "remembered", **answer})):
             run(make_event("/remember_abc"), gateway)
-        adapter.send.assert_awaited_once_with(
-            CHAT,
-            'Remembered: "A|B" is Food; wiki not updated: requires an agent:hermes board issue '
-            'with source, what was checked live, and when',
-        )
-        self.assertEqual(self.page(), before)
+        return adapter.send.await_args.args[1]
 
-    def test_remember_reply_keeps_the_category_without_a_wiki_write(self):
-        gateway, adapter = make_gateway()
-        before = self.page()
-        with patch.object(plugin, "_call_tracker", return_value=(200, {
-            "ok": True, "result": "remembered", "descriptor": "Gamma Diner", "payee": "Food", "category": "Snacks",
-        })):
-            run(make_event("/remember_abc"), gateway)
-        adapter.send.assert_awaited_once_with(
-            CHAT,
-            'Remembered: "Gamma Diner" is Food, category Snacks; wiki not updated: '
-            'requires an agent:hermes board issue with source, what was checked live, and when',
-        )
-        self.assertEqual(self.page(), before)
+    def test_remember_saves_the_row_and_says_so(self):
+        reply = self.remember(descriptor="Gamma Diner", payee="Food", category="Snacks")
+        self.assertEqual(reply, 'Remembered: "Gamma Diner" is Food, category Snacks')
+        table = self.page().split("## Mappings", 1)[1].split("## Not migrated", 1)[0]
+        self.assertIn("| `Gamma Diner` | Food | Snacks | confirmed | owner-remember ", table)
+        self.assertIn("Gamma Diner -> Food, category Snacks (added)", (self.wiki / "log.md").read_text())
+
+    def test_remember_does_not_claim_success_when_the_row_is_not_saved(self):
+        reply = self.remember(descriptor="A|B", payee="Food")
+        self.assertEqual(reply, 'Not active yet: "A|B" is Food could not be saved to the wiki (rejected). '
+                                "It stays queued for the weekly wiki digest.")
+        self.assertEqual(self.page(), MAPPING_PAGE)
+
+    def test_a_missing_page_is_reported_not_raised(self):
+        (self.wiki / plugin._MAPPING_PAGE).unlink()
+        self.assertIn("(missing)", self.remember(descriptor="Gamma", payee="Food"))
+
+    def test_a_log_failure_does_not_hide_a_saved_row(self):
+        (self.wiki / "log.md").unlink()
+        (self.wiki / "log.md").mkdir()
+        self.assertEqual(self.remember(descriptor="Gamma", payee="Food"), 'Remembered: "Gamma" is Food')
+        self.assertIn("| `Gamma` | Food |", self.page())
+
+    def test_same_mapping_is_a_no_op(self):
+        self.assertEqual(plugin._write_wiki_mapping("Alpha Cafe", "Food"), "unchanged")
+        self.assertEqual(self.page(), MAPPING_PAGE)
+
+    def test_replace_rules(self):
+        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Groceries", "Snacks"), "replaced")
+        # A payee-only answer for the same payee keeps the override.
+        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Groceries"), "unchanged")
+        self.assertIn("| `Beta Mart` | Groceries | Snacks |", self.page())
+        # A new payee with no category clears it.
+        self.assertEqual(plugin._write_wiki_mapping("Beta Mart", "Food"), "replaced")
+        self.assertIn("| `Beta Mart` | Food |  | confirmed |", self.page())
+        self.assertEqual(self.page().count("`Beta Mart`"), 1)
+
+    def test_a_tap_revives_a_rejected_row(self):
+        # The tracker ignores rejected rows, so leaving one alone would not be "remembered".
+        page = self.wiki / plugin._MAPPING_PAGE
+        page.write_text(MAPPING_PAGE.replace("| Food |  | confirmed | L1 |", "| Food |  | rejected | L1 |"))
+        self.assertEqual(plugin._write_wiki_mapping("Alpha Cafe", "Food"), "replaced")
+        self.assertIn("| `Alpha Cafe` | Food |  | confirmed | owner-remember ", self.page())
+
+    def test_rejects_text_that_would_break_the_table_or_carry_a_secret(self):
+        for args in (("A`B", "Food"), ("A\nB", "Food"), ("", "Food"), ("X", "Fo|od"), ("x" * 121, "Food"),
+                     ("Zeta password is abc", "Misc"), ("DOB Cafe", "Food"), ("Gamma", "Food", "x maps to y"), ("Gamma", "Food", "Fo|od")):
+            self.assertEqual(plugin._write_wiki_mapping(*args), "rejected", args)
+        self.assertEqual(self.page(), MAPPING_PAGE)
 
     def test_forget_never_touches_the_wiki(self):
         gateway, _ = make_gateway()

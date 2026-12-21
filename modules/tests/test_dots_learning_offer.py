@@ -12,6 +12,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from test_issue_271_quoted_reply import _load_adapter
 
@@ -79,6 +80,39 @@ class LearningOfferCardTest(unittest.TestCase):
         self.assertEqual([e.text for e in self.handled], ["/remember_2ygwaxkd"])
         self.assertEqual(self.handled[0].source, {"chat_id": "owner"})
         self.assertEqual(self.adapter._history.get("learn_2ygwaxkd")["resolved"], "once")
+
+    def hello(self, last_seq):
+        """The frames a reconnecting app gets."""
+        ws, sent = object(), []
+
+        async def push(event, target=None):
+            sent.append(event)
+
+        self.adapter._push = push
+        self.adapter._clients = {ws: {"foreground": True, "web": None}}
+        self.adapter._agent_name = self.adapter._agent_id = "friday"
+        self.adapter._public_activities = lambda: ({}, {})
+        self.adapter._dots_payload = lambda: []
+        with patch.object(self.mod, "_slash_commands", lambda: []):
+            asyncio.run(self.adapter._on_frame({"type": "hello", "last_seq": last_seq}, ws))
+        return sent
+
+    def test_a_reconnecting_app_learns_a_card_it_already_has_was_answered(self):
+        # Answered from the notification while the app was away: the card's seq is not replayed.
+        self.send(OFFER)
+        seen = self.adapter._history.seq
+        self.tap("once")
+        sent = self.hello(seen)
+        self.assertEqual((sent[0]["type"], sent[0]["history"]), ("welcome", []))
+        self.assertEqual(sent[1:], [{"type": "approval_resolved", "approval_id": "learn_2ygwaxkd", "choice": "once"}])
+
+    def test_a_pending_card_and_a_notification_connection_get_no_resolution(self):
+        self.send(OFFER)
+        self.assertEqual(len(self.hello(self.adapter._history.seq)), 1)
+        self.adapter._history.update("learn_2ygwaxkd", resolved="deny")
+        # The notification's one-shot socket asks for nothing with a huge last_seq; an old answer
+        # must not look like the confirmation of the tap it is about to send.
+        self.assertEqual(len(self.hello(2**62)), 1)
 
     def test_refuse_sends_forget(self):
         self.send(OFFER)
