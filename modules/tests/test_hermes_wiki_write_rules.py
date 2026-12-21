@@ -56,9 +56,23 @@ class WikiWriteRulesTest(unittest.TestCase):
         self.assertIn(rule, board_listener_prompt())
         self.assertIn(rule, seed_block("# Seed the global wiki-write rule"))
 
+    def test_board_listener_finishes_one_issue_or_says_incomplete(self):
+        job = seeded_job("# Seed hermes-board-listener")
+        self.assertEqual(job["skills"], ["llm-wiki"])
+        for fragment in (
+            "Work on that one issue only",
+            "Checks you have not done yourself are never a final answer",
+            'starting exactly "Hermes incomplete:"',
+            "leave the labels unchanged",
+            "third attempt",
+            "agent:claude",
+        ):
+            self.assertIn(fragment, job["prompt"])
+
     def test_repo_docs_tracked_review_gap_fails_only_when_stale(self):
         prompt = seeded_job("# Seed wiki-repo-docs")["prompt"]
-        self.assertIn("is not a failed step when an open `agent:hermes` issue raised in the last 3 days", prompt)
+        self.assertIn("is not a failed step when an open issue raised in the last 3 days", prompt)
+        self.assertIn("whatever its `agent:` label", prompt)
         self.assertIn("With no such issue, or only an older one, it is a failed step", prompt)
 
     def test_global_rule_is_seeded_into_live_soul_idempotently(self):
