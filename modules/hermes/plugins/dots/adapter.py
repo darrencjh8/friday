@@ -694,6 +694,13 @@ class _History:
             return [json.loads(r[0]) for r in rows], False
         return self.page(OWNER, None, INITIAL_PAGE)[0], True
 
+    def resolved_approvals(self, seq: int) -> list[dict[str, Any]]:
+        """Friday patch: the latest answered approval cards up to ``seq``, which ``since(seq)`` leaves out."""
+        rows = self._db.execute(
+            "SELECT data FROM events WHERE seq <= ? AND json_extract(data, '$.type') = 'approval'"
+            " AND json_extract(data, '$.resolved') IS NOT NULL ORDER BY seq DESC LIMIT 50", (seq,)).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
     def page(self, chat: str, before: Optional[int], limit: int) -> tuple[list[dict[str, Any]], bool]:
         """``limit`` events of one chat before ``before`` (newest page when None), oldest first, plus has_more."""
         bound = before if before is not None else self.seq + 1
@@ -1355,6 +1362,12 @@ class DotsAdapter(BasePlatformAdapter):
                 "activities": activities, "speakers": speakers, "history": history, "reset": reset, "has_more": has_more,
                 "dots": self._dots_payload(), "commands": _slash_commands(),
             }, ws)
+            # Friday patch: a card answered elsewhere (its notification, another device) is updated in
+            # place, so the replay skips it and an app that already has it would keep asking. The
+            # notification's one-shot socket sends a last_seq beyond the history and gets none of this.
+            if 0 < last_seq <= self._history.seq:
+                for card in self._history.resolved_approvals(last_seq):
+                    await self._push({"type": "approval_resolved", "approval_id": card["approval_id"], "choice": card["resolved"]}, ws)
         elif kind == "message":
             await self._on_user_message(frame, ws)
         elif kind == "voice":

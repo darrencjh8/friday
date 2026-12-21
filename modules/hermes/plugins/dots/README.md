@@ -19,6 +19,10 @@ A Muse purchase request from the `muse-requests` cron ("Tap /buy_<n> or /skip_<n
 with the shopping skill, and Refuse tells it to comment and close the issue. Both are marked
 "Friday patch".
 
+Local change: after `welcome`, a reconnecting app also gets `approval_resolved` for the latest answered
+approval cards at or before its `last_seq`. A card answered from its notification is updated in place,
+so the replay skips it and the app would keep showing its buttons.
+
 Local change: `DotsAdapter.send` shows an email-intake review request ("Book it with /replay_<id>_tx
 ... or ignore it.") as a `replay_<id>` choice card, and `_on_review` answers it once: Transaction,
 Statement or Portfolio sends `/replay_<id>_<tx|stmt|pf>` as the owner for the `intake-commands`

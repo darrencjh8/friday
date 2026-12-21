@@ -5,9 +5,10 @@ The model must never hold the call that turns an offer into a fact. A
 home chat is handled here, before the model sees it, by calling the tracker
 with an HMAC the model cannot compute (it has no access to the bot token).
 
-The wiki is the knowledge authority (#783), and the tracker only reads it.
-Chat commands never write it: a mapping change needs an agent:hermes board
-issue with fact-check proof, so the reply says why the wiki was not updated.
+The wiki is the knowledge authority (#783), and the tracker only reads it. So
+an answered /remember is also written here, as one exact-key row on the wiki's
+merchant mapping page: the owner's signed tap is the approval, and no model is
+involved. Every other chat-based wiki write stays closed (#460).
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ import json
 import logging
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,18 @@ _DEFAULT_URL = "http://expense-tracker:8080/learning/answer"
 _LOAN_DEFAULT_URL = "http://portfolio-tracker:8081/loan/answer"
 _LOAN_ACTIONS = ("loan", "notloan")
 _TIMEOUT_SECONDS = 15
+_MAPPING_PAGE = "entities/accounts/merchant-payee-mappings.md"
+_ROW_RE = re.compile(r"^\| `(?P<key>[^`]*)` \| (?P<payee>[^|]*?) \|(?: (?P<override>[^|]*?) \|)?(?: (?P<status>[^|]*?) \|)?")
+# A category the tracker's fact readers would parse as another mapping.
+_GRAMMAR_RE = re.compile(r"maps to|payee|category|belongs to", re.IGNORECASE)
+# Table breakers, plus the words the tracker's SECRET_RE (wiki-knowledge.js) refuses to read back.
+_UNSAFE_RE = re.compile(
+    r"[|`\r\n]|password|passcode|passwd|\bpin\b|\bnric\b|\bdob\b|date of birth", re.IGNORECASE)
+_MAX_CELL = 120
+_SAVED = ("added", "replaced", "unchanged")
+# ponytail: serialises taps in this process only; a wiki edit by Hermes in the same instant could
+# be lost. Use a lock file shared with the wiki tools if that ever happens.
+_WIKI_LOCK = threading.Lock()
 _EXPIRED = "This offer has expired or was already answered."
 _FAILED = "Something went wrong."
 
@@ -86,7 +101,71 @@ def _call_tracker(action: str, offer_id: str, token: str) -> tuple[int, dict]:
             return error.code, {}
 
 
-def _reply_text(status: int, body: dict) -> str:
+def _safe_cell(value) -> bool:
+    return isinstance(value, str) and 0 < len(value.strip()) <= _MAX_CELL and not _UNSAFE_RE.search(value)
+
+
+def _write_wiki_mapping(descriptor, payee, category=None) -> str:
+    """Add or replace one `descriptor` -> `payee` row, with the category in the
+    override column when the offer carried one; returns what happened. Never raises.
+
+    The same payee with no category keeps an override already on the row; a
+    new payee with no category clears it.
+    """
+    if not (_safe_cell(descriptor) and _safe_cell(payee)):
+        return "rejected"
+    if category and (not _safe_cell(category) or _GRAMMAR_RE.search(category)):
+        return "rejected"
+    descriptor, payee, category = descriptor.strip(), payee.strip(), (category or "").strip()
+    today = datetime.date.today().isoformat()
+    root = Path(os.environ.get("WIKI_PATH") or "/opt/data/home/wiki")
+    page = root / _MAPPING_PAGE
+    row = f"| `{descriptor}` | {payee} | {category} | confirmed | owner-remember {today} |"
+    try:
+        with _WIKI_LOCK:
+            if not page.is_file():
+                return "missing"
+            lines = page.read_text(encoding="utf-8").split("\n")
+            outcome = "added"
+            last_row = None
+            in_mappings = False
+            for i, line in enumerate(lines):
+                if line.startswith("## "):
+                    in_mappings = line[3:].strip().lower() == "mappings"
+                match = _ROW_RE.match(line) if in_mappings else None
+                if not match:
+                    continue
+                last_row = i
+                if match["key"] == descriptor:
+                    override = (match["override"] or "").strip()
+                    active = (match["status"] or "").strip().lower() != "rejected"
+                    if active and match["payee"].strip() == payee and category in ("", override):
+                        return "unchanged"
+                    lines[i], outcome = row, "replaced"
+            if last_row is None:
+                return "missing"
+            if outcome == "added":
+                lines.insert(last_row + 1, row)
+            text = re.sub(r"^updated: .*$", f"updated: {today}", "\n".join(lines), count=1, flags=re.M)
+            tmp = page.with_name(page.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, page)
+    except Exception as error:  # noqa: BLE001 - the tap still gets an answer
+        logger.warning("wiki remember write failed: %s", type(error).__name__)
+        return "error"
+    try:
+        with open(root / "log.md", "a", encoding="utf-8") as handle:
+            handle.write(
+                f"\n## [{today}] remember | {descriptor} -> {payee}"
+                f"{f', category {category}' if category else ''} ({outcome})\n"
+                "- Written by the learning-commands plugin from the owner's /remember tap.\n"
+            )
+    except OSError as error:  # the row is saved; only its log line is missing
+        logger.warning("wiki remember log failed: %s", type(error).__name__)
+    return outcome
+
+
+def _reply_text(status: int, body: dict, wiki: str = "") -> str:
     if status == 404 and body.get("reason") == "expired":
         return _EXPIRED
     if status != 200 or not body.get("ok"):
@@ -101,9 +180,11 @@ def _reply_text(status: int, body: dict) -> str:
     descriptor, payee = body.get("descriptor", ""), body.get("payee", "")
     category = f', category {body["category"]}' if body.get("category") else ""
     if body.get("result") == "remembered":
+        if wiki in _SAVED:
+            return f'Remembered: "{descriptor}" is {payee}{category}'
         return (
-            f'Remembered: "{descriptor}" is {payee}{category}; wiki not updated: '
-            "requires an agent:hermes board issue with source, what was checked live, and when"
+            f'Not active yet: "{descriptor}" is {payee}{category} could not be saved to the wiki ({wiki}). '
+            "It stays queued for the weekly wiki digest."
         )
     return f'Not remembered: "{descriptor}"'
 
@@ -136,7 +217,11 @@ async def _on_pre_gateway_dispatch(event=None, gateway=None, **_kwargs):
         action, offer_id = match.group(1), match.group(2)
         try:
             status, body = await asyncio.to_thread(_call_tracker, action, offer_id, token)
-            reply = _reply_text(status, body)
+            wiki = ""
+            if status == 200 and body.get("ok") and body.get("result") == "remembered":
+                wiki = await asyncio.to_thread(
+                    _write_wiki_mapping, body.get("descriptor"), body.get("payee"), body.get("category"))
+            reply = _reply_text(status, body, wiki)
         except Exception as error:  # noqa: BLE001 - the user still gets an answer
             logger.warning("learning answer failed: %s", type(error).__name__)
             reply = _FAILED
