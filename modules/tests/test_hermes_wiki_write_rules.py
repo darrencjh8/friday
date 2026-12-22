@@ -103,11 +103,14 @@ class WikiWriteRulesTest(unittest.TestCase):
             self.assertIn(seeded_rule, template)
 
     def test_wiki_crons_raise_proven_board_requests_instead_of_writing(self):
-        for marker in ("# Seed wiki-finance-refresh", "# Seed wiki-repo-docs", "# Seed wiki-due-reminders"):
+        # wiki-due-reminders.py only reads the wiki and creates reminder tasks; wiki-finance-sources.py
+        # captures to the private cache (test_weekly_captures_stay_out_of_the_wiki)
+        for marker, script in (("# Seed wiki-finance-refresh", "wiki-finance-sources.py"),
+                               ("# Seed wiki-repo-docs", None),
+                               ("# Seed wiki-due-reminders", "wiki-due-reminders.py")):
             with self.subTest(marker=marker):
                 job = seeded_job(marker)
-                # wiki-due-reminders.py only reads the wiki and creates reminder tasks
-                self.assertEqual(job.get("script"), "wiki-due-reminders.py" if marker.endswith("due-reminders") else None)
+                self.assertEqual(job.get("script"), script)
                 self.assertIn("Do not write to either wiki", job["prompt"])
                 self.assertIn("agent:hermes", job["prompt"])
                 self.assertIn("source, what was checked live, and when", job["prompt"])
