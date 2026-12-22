@@ -1028,7 +1028,7 @@ function refreshCard(r) {
       <button class="btn primary" data-ask="${esc(r.key)}">${icon("send")}Ask Friday</button>
       ${fridayApp ? `<a class="btn" href="${esc(fridayApp)}">Open Friday</a>` : fridayWeb ? `<a class="btn" href="${esc(fridayWeb)}" target="_blank" rel="noopener">Open Friday</a>` : ""}
       ${appLink ? `<a class="btn" href="${esc(appLink)}" target="_blank" rel="noopener">Open bank app</a>` : ""}
-      ${r.refresh_mode === "manual" && r.kind !== "portfolio" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
+      ${r.kind !== "portfolio" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
       ${a.due ? `<button class="btn" data-snooze="${esc(r.key)}">Remind me in a week</button>` : ""}
     </div></section>`;
 }
