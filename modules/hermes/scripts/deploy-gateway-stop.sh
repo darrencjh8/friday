@@ -22,10 +22,13 @@ stop_hermes_gateways() {
 
 # Compose keeps a container whose image and config did not change, and nothing
 # else would restart its gateways. On a new container this changes nothing.
+# A slot with a `down` file is disabled (50-seed-defaults does that to every profile
+# but default). Started anyway, it takes the lock the default gateway needs, and
+# Friday stays down (2026-12-22).
 start_hermes_gateways() {
   docker exec hermes sh -c '
     for s in /run/hermes-service/gateway-*; do
-      /package/admin/s6/command/s6-svc -u "$s"
+      [ -e "$s/down" ] || /package/admin/s6/command/s6-svc -u "$s"
     done
   ' 2>/dev/null || true
 }
