@@ -37,10 +37,29 @@ class GatewayStopHelperTests(unittest.TestCase):
         self.assertIn("/run/hermes-service/gateway-*", calls)
         self.assertIn("-wD -T 45000 -d", calls)
 
-    def test_start_brings_every_gateway_back(self):
+    def test_start_brings_the_gateways_back(self):
         _, calls = run_helper("start_hermes_gateways")
         self.assertIn("/run/hermes-service/gateway-*", calls)
         self.assertIn("-u ", calls)
+
+    def test_start_leaves_a_disabled_gateway_down(self):
+        """A started code-reviewer gateway takes the profile lock and keeps the main one from starting."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("gateway-default", "gateway-code-reviewer"):
+                (root / "slots" / name).mkdir(parents=True)
+            (root / "slots/gateway-code-reviewer/down").touch()
+            svc = root / "svc"
+            svc.write_text(f'#!/bin/sh\necho "$*" >> "{root}/started"\n')
+            svc.chmod(0o755)
+            stub = root / "docker"  # runs the container script here, on the fake slots
+            stub.write_text(f"""#!/bin/sh
+sh -c "$(printf '%s' "$5" | sed 's#/run/hermes-service#{root}/slots#; s#/package/admin/s6/command/s6-svc#{svc}#')"
+""")
+            stub.chmod(0o755)
+            subprocess.run(["bash", "-c", f'set -euo pipefail; . "{HELPER}"; start_hermes_gateways'],
+                           env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}, check=True)
+            self.assertEqual(f"-u {root}/slots/gateway-default\n", (root / "started").read_text())
 
     def test_a_missing_container_does_not_abort_the_deploy(self):
         for function in ("stop_hermes_gateways", "start_hermes_gateways"):
