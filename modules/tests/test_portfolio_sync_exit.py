@@ -3,6 +3,7 @@ so a failed balance-sync target must fail the run."""
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import subprocess
@@ -13,14 +14,14 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "hermes" / "scripts" / "portfolio-sync.sh"
 
 
-def run_sync(body: dict) -> tuple:
+def run_sync(body: dict, **extra) -> tuple:
     """Run the script against a stubbed curl serving `body`; return (exit code, stdout)."""
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "body").write_text(json.dumps(body))
         curl = Path(tmp, "curl")
         curl.write_text('#!/bin/sh\ncat "$(dirname "$0")/body"; printf "\\n200"\n')
         curl.chmod(0o755)
-        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "PRICE_MISSES_FILE": f"{tmp}/misses", **extra}
         proc = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
         return proc.returncode, proc.stdout
 
@@ -68,6 +69,57 @@ def run_relogin(bodies: list, login_ok: bool = True) -> tuple:
         code = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True).returncode
         count = lambda name: len(Path(tmp, name).read_text().split()) if Path(tmp, name).exists() else 0
         return code, count("logins"), count("calls")
+
+
+class MissingPriceTest(unittest.TestCase):
+    """One price missing for a day or two is a warning; for longer, or everywhere, a failure."""
+
+    ONE = ["RON/USD: Kraken --> [bad pair]"]
+
+    def run_prices(self, errors, state=None, updated=5):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp, "misses.json")
+            if state is not None:
+                store.write_text(state if isinstance(state, str) else json.dumps(state))
+            body = {**HEALTHY, "price_update": {"status": "partial" if errors else "ok",
+                                                "updated_securities": updated, "errors": errors}}
+            code, out = run_sync(body, PRICE_MISSES_FILE=str(store))
+            return code, out, json.loads(store.read_text())
+
+    @staticmethod
+    def days_ago(n):
+        return (datetime.date.today() - datetime.timedelta(days=n)).isoformat()
+
+    def test_a_new_miss_warns_and_is_remembered(self) -> None:
+        code, out, state = self.run_prices(self.ONE)
+        self.assertEqual(code, 0)
+        self.assertIn("price_update: warning (1 security failed to update - RON/USD", out)
+        self.assertEqual(state, {"RON/USD": self.days_ago(0)})
+
+    def test_a_miss_on_the_third_day_fails(self) -> None:
+        code, out, state = self.run_prices(self.ONE, {"RON/USD": self.days_ago(3)})
+        self.assertEqual(code, 1)
+        self.assertIn("price_update: error (", out)
+        self.assertEqual(state, {"RON/USD": self.days_ago(3)})
+
+    def test_a_price_that_came_back_is_forgotten(self) -> None:
+        self.assertEqual(self.run_prices([], {"RON/USD": self.days_ago(2)})[2], {})
+
+    def test_another_missing_price_starts_its_own_count(self) -> None:
+        code, _, state = self.run_prices(self.ONE, {"OLD": self.days_ago(9)})
+        self.assertEqual((code, state), (0, {"RON/USD": self.days_ago(0)}))
+
+    def test_no_price_updated_at_all_fails_at_once(self) -> None:
+        self.assertEqual(self.run_prices(self.ONE, updated=0)[0], 1)
+
+    def test_a_record_that_cannot_be_written_fails(self) -> None:
+        body = {**HEALTHY, "price_update": {"status": "partial", "updated_securities": 5, "errors": self.ONE}}
+        code, out = run_sync(body, PRICE_MISSES_FILE="/nonexistent/misses.json")
+        self.assertEqual(code, 1)
+        self.assertIn("price_update: error (", out)
+
+    def test_an_unreadable_record_starts_again(self) -> None:
+        self.assertEqual(self.run_prices(self.ONE, "not json")[0], 0)
 
 
 class OneDriveReloginTest(unittest.TestCase):

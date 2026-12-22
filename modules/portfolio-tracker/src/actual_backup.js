@@ -1,9 +1,11 @@
 /**
- * Monthly Actual Budget backup to OneDrive. Each budget named in
+ * Daily Actual Budget backup to OneDrive. Each budget named in
  * ACTUAL_PRIMARY_BUDGET_FILE / ACTUAL_SECONDARY_BUDGET_FILE is exported by
  * actual-api (Actual's own export zip) and uploaded to OneDrive
- * <shared backup folder>/<YYYY-MM>/<YYYY-MM-DD>-<budget>.zip (the layout of
- * the backups the user made by hand), the file "Import Actual" restores.
+ * <shared backup folder>/daily/<DD>-<budget>.zip. Next month's run replaces it, so
+ * about a month of copies stays and nothing has to be deleted. The 1st is also kept
+ * for good as <YYYY-MM>/<YYYY-MM-DD>-<budget>.zip (the layout of the backups the
+ * user made by hand). The import in Actual restores these files.
  */
 import { uploadBackup } from "./onedrive.js";
 
@@ -21,7 +23,9 @@ export async function backupActual({
         });
         if (!resp.ok) throw new Error(`Export ${budget} failed: HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
         const bytes = new Uint8Array(await resp.arrayBuffer());
-        files.push({ name: await upload(`${date.slice(0, 7)}/${date}-${budget}.zip`, bytes), bytes: bytes.length });
+        const names = [`daily/${date.slice(8)}-${budget}.zip`];
+        if (date.endsWith("-01")) names.push(`${date.slice(0, 7)}/${date}-${budget}.zip`);
+        for (const name of names) files.push({ name: await upload(name, bytes), bytes: bytes.length });
     }
     return { files };
 }

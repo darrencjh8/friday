@@ -26,6 +26,11 @@ printf '# Schema\n' > "$FAKE_REPO/wiki/SCHEMA.md"
 printf 'banks content\n' > "$FAKE_REPO/wiki/entities/accounts/banks-cards.md"
 printf 'routing\n' > "$FAKE_REPO/wiki/concepts/llm-routing.md"
 printf 'mnemo-bytes\n' > "$FAKE_REPO/mnemosyne/mnemosyne.db"
+mkdir -p "$FAKE_REPO/kanban"
+for board in kanban side; do
+    printf 'BEGIN TRANSACTION;\nCREATE TABLE tasks(title TEXT);\nINSERT INTO tasks VALUES(%s);\nCOMMIT;\n' "'$board task'" \
+        > "$FAKE_REPO/kanban/$board.sql"
+done
 printf 'arch soul\n' > "$FAKE_REPO/profiles/code-reviewer/SOUL.md"
 printf 'api_key: test\n' > "$FAKE_REPO/profiles/code-reviewer/config.yaml"
 printf 'desc\n' > "$FAKE_REPO/profiles/code-reviewer/profile.yaml"
@@ -55,7 +60,9 @@ if [ "\$1" = clone ]; then
 fi
 exit 0
 STUB
-chmod +x "$TMPDIR/stubbin/gh" "$TMPDIR/stubbin/git"
+# The image has no sqlite3 CLI.
+printf '#!/bin/sh\nexit 127\n' > "$TMPDIR/stubbin/sqlite3"
+chmod +x "$TMPDIR/stubbin/gh" "$TMPDIR/stubbin/git" "$TMPDIR/stubbin/sqlite3"
 
 # run_restore DATA_DIR — runs the real script against a fixture data root.
 run_restore() {
@@ -85,6 +92,11 @@ grep -q "mnemo-bytes" "$DATA/mnemosyne/data/mnemosyne.db" 2>/dev/null && ok "mne
 [ -f "$DATA/profiles/code-reviewer/SOUL.md" ] && [ -f "$DATA/profiles/code-reviewer/config.yaml" ] \
     && [ -f "$DATA/profiles/code-reviewer/profile.yaml" ] && ok "profile files restored" \
     || nope "profile restore" "profile files missing"
+for board in kanban:kanban.db side:kanban/boards/side/kanban.db; do
+    title=$(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select title from tasks").fetchone()[0])' \
+        "$DATA/${board#*:}" 2>&1 || true)
+    [ "$title" = "${board%%:*} task" ] && ok "${board%%:*} board restored" || nope "${board%%:*} board restore" "got: $title"
+done
 [ -f "$DATA/active_profile" ] && ok "active profile pointer restored" \
     || nope "active profile restore" "_active not restored"
 [ -d "$DATA/skills" ] && ok "skills dir created" || nope "skills restore" "skills dir missing"

@@ -1373,7 +1373,7 @@ PYEOF
 # Seed two no_agent jobs (zero tokens, silent on success, alerted on failure):
 # notion-monthly-bills-reset sets every Monthly Bill row back to "Not started" at
 # midnight on the 1st; actual-backup has portfolio-tracker export both Actual
-# budgets and upload them to the OneDrive folder the user shares (Flyio) at midnight on the 1st.
+# budgets and upload them to the OneDrive folder the user shares (Flyio) every night.
 python3 <<'PYEOF' || true
 import os, json, uuid, datetime
 jobs_path = "/opt/data/cron/jobs.json"
@@ -1390,7 +1390,7 @@ except json.JSONDecodeError as error:
 
 SEEDS = {
     "notion-monthly-bills-reset": ("notion-monthly-bills-reset.py", "0 0 1 * *", "1st of the month 12am"),
-    "actual-backup": ("actual-backup.sh", "0 0 1 * *", "1st of the month 12am"),
+    "actual-backup": ("actual-backup.sh", "30 3 * * *", "daily 3:30am"),
 }
 for name, (script, expr, display) in SEEDS.items():
     managed = {"script": script, "no_agent": True, "attach_to_session": True}
@@ -1412,6 +1412,13 @@ for name, (script, expr, display) in SEEDS.items():
         changed = [key for key, value in managed.items() if existing.get(key) != value]
         for key in changed:
             existing[key] = managed[key]
+        # One-time move of the budget backup from monthly to daily. Only that exact old
+        # value is rewritten, so a dashboard-chosen schedule is never reverted.
+        if name == "actual-backup" and (existing.get("schedule") or {}).get("expr") == "0 0 1 * *":
+            existing["schedule"] = {"kind": "cron", "expr": expr, "display": display}
+            existing["schedule_display"] = display
+            existing["next_run_at"] = None
+            changed.append("schedule")
         # Older seeds used Telegram then origin, neither reliable without a source chat.
         # Preserve explicit operator routes such as Slack.
         if existing.get("deliver") in (None, "telegram", "origin"):

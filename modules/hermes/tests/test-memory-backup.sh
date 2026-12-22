@@ -212,11 +212,11 @@ else
     nope "absent mnemosyne backup" "backup failed or created mnemosyne.db from nothing"
 fi
 
-if command -v sqlite3 >/dev/null 2>&1; then
-    sqlite3 "$mnemo_src/mnemosyne.db" "CREATE TABLE t(x TEXT); INSERT INTO t VALUES('pilot');" 2>/dev/null || true
-else
-    printf 'pilot\n' > "$mnemo_src/mnemosyne.db"
-fi
+python3 -c '
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.executescript("create table t(x text); insert into t values (1);")
+' "$mnemo_src/mnemosyne.db"
 if MEMORY_REPO_URL="https://example.com/owner/repo" \
     MEMORY_SRC_DIR="$topic_src" \
     MEMORY_CLONE_DIR="$mnemo_clone" \
@@ -259,6 +259,67 @@ ls "$mnemo_clone/mnemosyne/" | grep -Eq 'mnemosyne-[0-9]{8}' \
     && nope "mnemosyne timestamped copies" "found dated fresh copies beside mnemosyne.db" \
     || ok "single mnemosyne.db path, no dated copies"
 unset _mnemo_dest _mnemo_mtime1 _mnemo_mtime2 _mnemo_mtime3
+
+echo ""
+echo "=== databases are backed up while in use, without the sqlite3 CLI (the image has none) ==="
+
+live="$TMPDIR/live-data"; live_clone="$TMPDIR/live-backup"
+mkdir -p "$live/mnemosyne/data" "$live_clone" "$TMPDIR/no-cli"
+cp "$TMPDIR/expense-stubbin/"* "$TMPDIR/no-cli/"
+printf '#!/bin/sh\nexit 127\n' > "$TMPDIR/no-cli/sqlite3"; chmod +x "$TMPDIR/no-cli/sqlite3"
+# Hold both databases open in WAL mode, as the running gateway does.
+python3 -c '
+import sqlite3, sys, time
+dbs = [sqlite3.connect(p) for p in sys.argv[2:]]
+for db in dbs:
+    db.execute("pragma journal_mode=wal")
+    db.executescript("create table t(x text); insert into t values (\"only in the WAL\");")
+open(sys.argv[1], "w").close()
+time.sleep(60)
+' "$TMPDIR/ready" "$live/mnemosyne/data/mnemosyne.db" "$live/kanban.db" &
+holder=$!
+for _ in $(seq 50); do [ -e "$TMPDIR/ready" ] && break; sleep 0.1; done
+run_live() {
+    MEMORY_REPO_URL="https://example.com/owner/repo" MEMORY_SRC_DIR="$topic_src" \
+        MEMORY_CLONE_DIR="$live_clone" HERMES_DATA_DIR="$live" MNEMOSYNE_DATA_DIR="$live/mnemosyne/data" \
+        PATH="$TMPDIR/no-cli:$PATH" bash "$backup_script" 2>&1
+}
+run_live >/dev/null && ok "backup with open databases succeeds" || nope "open databases" "backup failed"
+row=$(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select x from t").fetchone()[0])' \
+    "$live_clone/mnemosyne/mnemosyne.db" 2>&1 || true)
+[ "$row" = "only in the WAL" ] && ok "mnemosyne.db copied with its WAL" || nope "mnemosyne WAL copy" "got: $row"
+grep -q "only in the WAL" "$live_clone/kanban/kanban.sql" 2>/dev/null \
+    && ok "kanban.db dumped" || nope "kanban dump" "row missing"
+kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+
+cp "$live_clone/mnemosyne/mnemosyne.db" "$TMPDIR/good.db"
+touch -d '2 days ago' "$live_clone/mnemosyne/mnemosyne.db"
+rm -f "$live/mnemosyne/data/"*; printf 'not a database, long enough to be read as one' > "$live/mnemosyne/data/mnemosyne.db"
+if out=$(run_live); then nope "unreadable database" "the run reported success"; else ok "an unreadable database fails the run"; fi
+echo "$out" | grep -q "mnemosyne.db" && ok "the failure names the database" || nope "failure text" "got: $out"
+cmp -s "$TMPDIR/good.db" "$live_clone/mnemosyne/mnemosyne.db" \
+    && ok "a failed copy keeps the last good backup" || nope "last good backup" "it was replaced"
+[ -f "$live_clone/MEMORY.md" ] && ok "the rest is still backed up" || nope "rest of backup" "MEMORY.md missing"
+
+echo ""
+echo "=== a missing login or repo address is a failure ==="
+
+mkdir -p "$TMPDIR/no-login"; cp "$TMPDIR/expense-stubbin/git" "$TMPDIR/no-login/"
+printf '#!/bin/sh\nexit 1\n' > "$TMPDIR/no-login/gh"; chmod +x "$TMPDIR/no-login/gh"
+if out=$(env -u GITHUB_TOKEN MEMORY_REPO_URL="https://example.com/owner/repo" HERMES_DATA_DIR="$TMPDIR/none" \
+    PATH="$TMPDIR/no-login:$PATH" bash "$backup_script" 2>&1); then
+    nope "missing login" "the run reported success"
+else
+    echo "$out" | grep -q "no GitHub login" && ok "a missing login fails with its reason" || nope "missing login" "got: $out"
+fi
+mkdir -p "$TMPDIR/was-backed-up/.git"
+if env -u MEMORY_REPO_URL MEMORY_CLONE_DIR="$TMPDIR/was-backed-up" HERMES_DATA_DIR="$TMPDIR/none" bash "$backup_script" >/dev/null 2>&1; then
+    nope "lost repo address" "the run reported success"
+else
+    ok "losing the repo address after earlier backups fails"
+fi
+env -u MEMORY_REPO_URL MEMORY_CLONE_DIR="$TMPDIR/never" HERMES_DATA_DIR="$TMPDIR/none" bash "$backup_script" >/dev/null 2>&1 \
+    && ok "a setup without a memory repo stays quiet" || nope "no memory repo" "failed"
 
 echo ""
 echo "=== wiki tree is copied into the backup repo ==="
