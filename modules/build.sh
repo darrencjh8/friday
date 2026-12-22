@@ -21,7 +21,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODULES_DIR="$ROOT/modules"
 source_revision_or_unknown() {
     local repo="$1"
-    if [ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]; then
+    # Tracked files only: a deploy checks other repositories out inside this one, and
+    # counting those untracked folders as changes labelled every image "unknown".
+    if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         printf 'unknown'
     else
         git -C "$repo" rev-parse HEAD
