@@ -119,9 +119,6 @@ terminal:
     backend: local
     persistent_shell: true
     cwd: /workspace
-    # execute_code scrubs *_SECRET and unlisted names from its child env, so the
-    # gtasks CLI it may spawn (wiki-due-reminders) needs its OAuth client passed.
-    env_passthrough: [GTASKS_CLIENT_ID, GTASKS_CLIENT_SECRET]
 
 browser:
     # Longer than browser_request_takeover's 15-minute wait, which is not browser
@@ -289,6 +286,72 @@ mcp_servers:
                 - notion-update-page
             resources: false
             prompts: false
+    # Google's own MCP servers, on the user's OAuth client marked for AI agents.
+    # Authorize each once with `hermes mcp login <name>`; the tokens live on the
+    # volume. The cron scripts have their own login (scripts/google_mcp.py).
+    # Mail is read-only by scope. Calendar's scope allows edits, so its allowlist
+    # is the guard: update_event, delete_event and respond_to_event stay off it.
+    gmail:
+        url: https://gmailmcp.googleapis.com/mcp/v1
+        auth: oauth
+        oauth:
+            client_id: ${GOOGLE_MCP_CLIENT_ID}
+            client_secret: ${GOOGLE_MCP_CLIENT_SECRET}
+            scope: https://www.googleapis.com/auth/gmail.readonly
+        supports_parallel_tool_calls: false
+        tools:
+            include:
+                - get_message
+                - get_thread
+                - list_labels
+                - search_threads
+            resources: false
+            prompts: false
+    google-calendar:
+        url: https://calendarmcp.googleapis.com/mcp/v1
+        auth: oauth
+        oauth:
+            client_id: ${GOOGLE_MCP_CLIENT_ID}
+            client_secret: ${GOOGLE_MCP_CLIENT_SECRET}
+            # calendarlist.readonly is what list_calendars needs.
+            scope: https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly
+        supports_parallel_tool_calls: false
+        tools:
+            include:
+                - create_event
+                - get_event
+                - list_calendars
+                - list_events
+                - search_events
+                - suggest_time
+            resources: false
+            prompts: false
+    google-tasks:
+        url: https://tasksmcp.googleapis.com/mcp/v1
+        auth: oauth
+        oauth:
+            client_id: ${GOOGLE_MCP_CLIENT_ID}
+            client_secret: ${GOOGLE_MCP_CLIENT_SECRET}
+            scope: https://www.googleapis.com/auth/tasks
+        supports_parallel_tool_calls: false
+        tools:
+            include:
+                - complete_task
+                - create_task
+                - create_task_list
+                - delete_task
+                - get_task
+                - list_task_lists
+                - list_tasks
+                - uncomplete_task
+                - update_task
+            resources: false
+            prompts: false
+# The hosted connectors for the same apps stay off: Google is reached only through
+# Google's own servers above.
+tools:
+    connectors:
+        disabled_connectors: [gmail, googlecalendar, googletasks, googlesheets, googledrive, googledocs, googleslides]
 platforms:
     webhook:
         enabled: true

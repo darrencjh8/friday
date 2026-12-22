@@ -10,9 +10,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sysstat \
     tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
-# Own Google Tasks CLI (stdlib only, no third-party binary).
-COPY scripts/gtasks.py /usr/local/bin/gtasks
-RUN chmod 0755 /usr/local/bin/gtasks
 # PDF text with OCR for scanned pages (#266).
 COPY scripts/pdftext.py /usr/local/bin/pdftext
 RUN chmod 0755 /usr/local/bin/pdftext
@@ -45,13 +42,10 @@ RUN chmod 0755 /usr/local/bin/opencode-host
 # Speech to text: Parakeet on the laptop, the server's Whisper as backup (config.yaml stt).
 COPY scripts/stt-transcribe.sh /usr/local/bin/stt-transcribe
 RUN chmod 0755 /usr/local/bin/stt-transcribe
-# `google` (the one Google login), `gmail` (read-only) and `gcal` (read, add events) import gtasks.py
-# from the seeded scripts directory, so they are wrappers rather than copies. `tracker` keeps the
-# trackers; look-ahead.py and proactive-tick.py import it from there too.
-RUN for cli in google:google_login gmail:gmail gcal:gcal tracker:tracker; do \
-        printf '#!/bin/sh\nexec python3 /opt/data/scripts/%s.py "$@"\n' "${cli#*:}" > "/usr/local/bin/${cli%%:*}"; \
-        chmod 0755 "/usr/local/bin/${cli%%:*}"; \
-    done
+# `tracker` keeps the trackers; look-ahead.py and proactive-tick.py import it from the seeded
+# scripts directory, so it is a wrapper rather than a copy.
+RUN printf '#!/bin/sh\nexec python3 /opt/data/scripts/tracker.py "$@"\n' > /usr/local/bin/tracker \
+    && chmod 0755 /usr/local/bin/tracker
 # The dev-loop checkout is refreshed at runtime, but its Python imports must be
 # available in the image before gateway startup. Keep this manifest local to the
 # Hermes image so the build does not depend on a runtime-mounted checkout.

@@ -1,4 +1,4 @@
-"""Unit tests for wiki-reminder-tasks.py (no gtasks calls)."""
+"""Unit tests for wiki-reminder-tasks.py (google_mcp.call is faked)."""
 
 import datetime
 import importlib.util
@@ -37,24 +37,34 @@ def load_helper():
     return module
 
 
+def fake_google(calls, lists, fail=()):
+    """google_mcp.call over {list name: tasks}; records (tool, arguments)."""
+    def call(server, tool, args=None, endpoint="v1self"):
+        calls.append((tool, args))
+        if tool in fail:
+            raise RuntimeError("quota")
+        if tool == "list_task_lists":
+            return {"taskLists": [{"id": "id-" + name, "title": name} for name in lists]}
+        if tool == "list_tasks":
+            wanted = args["filter"]
+            return {"tasks": [t for t in lists[wanted["taskListId"][3:]]
+                              if wanted["state"] == "ALL" or not t.get("completed")]}
+        return {}
+    return call
+
+
+def named(calls, tool):
+    return [args for name, args in calls if name == tool]
+
+
 class HelperTests(unittest.TestCase):
     def run_helper(self, module, candidates, existing):
         calls = []
-
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if "view" in cmd:
-                out = [
-                    {"id": "t%d" % n, "title": "t", "description": m,
-                     "due": d, "status": "needsAction"}
-                    for n, (m, d) in enumerate(existing.items())
-                ]
-                return mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
+        planned = [{"id": "t%d" % n, "title": "t", "description": m, "scheduledDate": d}
+                   for n, (m, d) in enumerate(existing.items())]
         fake_stdin = mock.Mock()
         fake_stdin.read.return_value = json.dumps(candidates)
-        with mock.patch.object(module.subprocess, "run", side_effect=fake_run), \
+        with mock.patch.object(module.google_mcp, "call", fake_google(calls, {"Planned": planned})), \
                 mock.patch.object(module.sys, "stdin", fake_stdin), \
                 mock.patch.object(sys, "stdout"):
             code = module.main(today_override=datetime.date(2026, 10, 15))
@@ -79,12 +89,11 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-14"},
         ]
         code, calls = self.run_helper(module, candidates, {})
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(code, 1)  # overdue reported manually
         self.assertEqual(len(adds), 4)
-        for cmd in adds:
-            self.assertEqual(cmd[4], "Planned")
-            self.assertNotIn("bash", cmd)
+        for args in adds:
+            self.assertEqual(args["taskListId"], "id-Planned")
 
     def test_daily_habits_create_only_when_due_today(self):
         module = load_helper()
@@ -96,9 +105,9 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-16"},
         ]
         code, calls = self.run_helper(module, candidates, {})
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
-        self.assertIn("2026-10-15", " ".join(adds[0]))
+        self.assertEqual(adds[0]["scheduledDate"], "2026-10-15")
 
     def test_mixed_batch_isolation_and_duplicates(self):
         module = load_helper()
@@ -114,13 +123,12 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-17"},
         ]
         code, calls = self.run_helper(module, candidates, {marker: "2026-10-17"})
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
         self.assertEqual(code, 1)
 
-    def test_rfc3339_due_matches_action_date(self):
-        # Google returns due as RFC3339; a same-day re-run must skip,
-        # not report a bogus conflict (daily Telegram noise).
+    def test_same_day_rerun_skips(self):
+        # Not a bogus conflict (daily Telegram noise).
         module = load_helper()
         marker = "wiki-reminder-marker:habit-water:2026-10-15"
         candidates = [
@@ -128,8 +136,8 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-15"},
         ]
         code, calls = self.run_helper(
-            module, candidates, {marker: "2026-10-15T00:00:00.000Z"})
-        adds = [c for c in calls if "add" in c]
+            module, candidates, {marker: "2026-10-15"})
+        adds = named(calls, "create_task")
         self.assertEqual(adds, [])
         self.assertEqual(code, 0)
 
@@ -140,7 +148,7 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-15"},
         ]
         code, calls = self.run_helper(module, candidates, {})
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
         self.assertEqual(code, 0)
 
@@ -159,7 +167,7 @@ class HelperTests(unittest.TestCase):
              "action_date": "2026-10-17"},
         ]
         code, calls = self.run_helper(module, candidates, {})
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
         self.assertEqual(code, 1)
 
@@ -175,35 +183,21 @@ class HelperTests(unittest.TestCase):
         done = "wiki-reminder-marker:habit-water:2026-10-12"
         nontask = "wiki-reminder-marker:claim-big:2026-10-10"
         fake_view = [
-            {"id": "t1", "title": "x", "description": stale,
-             "due": "2026-10-10T00:00:00.000Z", "status": "needsAction"},
-            {"id": "t2", "title": "x", "description": done,
-             "due": "2026-10-12T00:00:00.000Z", "status": "completed"},
-            {"id": "t3", "title": "x", "description": nontask,
-             "due": "2026-10-10T00:00:00.000Z", "status": "needsAction"},
-            # Missing status: unknown state is never closed.
-            {"id": "t4", "title": "x", "description": stale,
-             "due": "2026-10-09T00:00:00.000Z"},
+            {"id": "t1", "title": "x", "description": stale, "scheduledDate": "2026-10-10"},
+            {"id": "t2", "title": "x", "description": done, "scheduledDate": "2026-10-12",
+             "completed": True},
+            {"id": "t3", "title": "x", "description": nontask, "scheduledDate": "2026-10-10"},
         ]
-
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if "view" in cmd:
-                return mock.Mock(returncode=0, stdout=json.dumps(fake_view),
-                                 stderr="")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
         fake_stdin = mock.Mock()
         fake_stdin.read.return_value = json.dumps(candidates)
         calls = []
-        with mock.patch.object(module.subprocess, "run", side_effect=fake_run), \
+        with mock.patch.object(module.google_mcp, "call", fake_google(calls, {"Planned": fake_view})), \
                 mock.patch.object(module.sys, "stdin", fake_stdin), \
                 mock.patch.object(sys, "stdout"):
             code = module.main(today_override=datetime.date(2026, 10, 15))
-        dones = [c for c in calls if "done" in c]
-        self.assertEqual(dones, [["gtasks", "tasks", "done", "-l", "Planned",
-                                  "--id", "t1"]])
-        adds = [c for c in calls if "add" in c]
+        self.assertEqual(named(calls, "complete_task"), [{"taskId": "t1"}])
+        self.assertEqual(named(calls, "delete_task"), [])
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)  # today's task is still created
         self.assertEqual(code, 0)
 
@@ -215,26 +209,15 @@ class HelperTests(unittest.TestCase):
         ]
         stale = "wiki-reminder-marker:habit-water:2026-10-10"
         fake_view = [
-            {"id": "t9", "title": "x", "description": stale,
-             "due": "2026-10-10T00:00:00.000Z", "status": "needsAction"},
+            {"id": "t9", "title": "x", "description": stale, "scheduledDate": "2026-10-10"},
         ]
-
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if "view" in cmd:
-                return mock.Mock(returncode=0, stdout=json.dumps(fake_view),
-                                 stderr="")
-            if "done" in cmd:
-                return mock.Mock(returncode=1, stdout="", stderr="quota")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
         fake_stdin = mock.Mock()
         fake_stdin.read.return_value = json.dumps(candidates)
         calls = []
         with tempfile.TemporaryDirectory() as tmp:
             snap_path = tmp + "/reminders.json"
-            with mock.patch.object(module.subprocess, "run",
-                                   side_effect=fake_run), \
+            with mock.patch.object(module.google_mcp, "call", fake_google(
+                    calls, {"Planned": fake_view}, fail=("complete_task",))), \
                     mock.patch.object(module.sys, "stdin", fake_stdin), \
                     mock.patch.object(sys, "stdout"):
                 code = module.main(today_override=datetime.date(2026, 10, 15),
@@ -245,7 +228,7 @@ class HelperTests(unittest.TestCase):
                             for p in snap["problems"]))
         self.assertEqual(snap["summary"]["created"], 1)
         self.assertEqual(snap["summary"]["closed"], 0)
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
 
     def test_snapshot_out_writes_structured_items(self):
@@ -261,18 +244,9 @@ class HelperTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             snap_path = tmp + "/reminders.json"
-            calls = []
-
-            def fake_run(cmd, **kwargs):
-                calls.append(cmd)
-                if "view" in cmd:
-                    return mock.Mock(returncode=0, stdout="[]", stderr="")
-                return mock.Mock(returncode=0, stdout="", stderr="")
-
             fake_stdin = mock.Mock()
             fake_stdin.read.return_value = json.dumps(candidates)
-            with mock.patch.object(module.subprocess, "run",
-                                   side_effect=fake_run), \
+            with mock.patch.object(module.google_mcp, "call", fake_google([], {"Planned": []})), \
                     mock.patch.object(module.sys, "stdin", fake_stdin), \
                     mock.patch.object(sys, "stdout"):
                 code = module.main(
@@ -308,7 +282,7 @@ class PaymentHandlingTests(unittest.TestCase):
                 today_override=today_override, snapshot_path=path)
             code, calls = self.run_helper(module, candidates, {})
             snapshot = json.loads(Path(path).read_text(encoding="utf-8"))
-        adds = [c for c in calls if "add" in c]
+        adds = named(calls, "create_task")
         return code, adds, snapshot
 
     def test_manual_pay_keeps_current_behavior(self):
@@ -368,7 +342,7 @@ class PaymentHandlingTests(unittest.TestCase):
         ])
         self.assertEqual(code, 0)
         self.assertEqual(len(adds), 1)
-        self.assertIn("Record: Insurance premium", adds[0])
+        self.assertEqual(adds[0]["title"], "Record: Insurance premium")
         self.assertEqual([i["status"] for i in snapshot["items"]], ["created", "auto"])
 
     def test_unknown_class_or_exception_is_unclassified(self):
@@ -467,34 +441,25 @@ class CrossListTests(unittest.TestCase):
         module = load_helper()
         calls = []
 
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if cmd[1:3] == ["tasklists", "view"]:
-                return mock.Mock(returncode=0, stdout="Planned\nRecurring\n",
-                                 stderr="")
-            if "view" in cmd:
-                name = cmd[cmd.index("-l") + 1] if "-l" in cmd else "Planned"
-                out = [] if name == "Planned" else other_tasks
-                return mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
-            return mock.Mock(returncode=0, stdout="", stderr="")
-
         with tempfile.TemporaryDirectory() as tmp:
             snap_path = tmp + "/reminders.json"
             fake_stdin = mock.Mock()
             fake_stdin.read.return_value = json.dumps([self.CANDIDATE])
-            with mock.patch.object(module.subprocess, "run", side_effect=fake_run), \
+            with mock.patch.object(module.google_mcp, "call", fake_google(
+                    calls, {"Planned": [], "Recurring": other_tasks})), \
                     mock.patch.object(module.sys, "stdin", fake_stdin), \
                     mock.patch.object(sys, "stdout"):
                 code = module.main(today_override=datetime.date(2026, 10, 15),
                                    snapshot_path=snap_path)
             snap = json.load(open(snap_path))
-        adds = [c for c in calls if "add" in c]
-        mutations = [c for c in calls if {"done", "undo", "rm", "update"} & set(c)]
+        adds = named(calls, "create_task")
+        mutations = [tool for tool, _ in calls
+                     if tool not in ("list_task_lists", "list_tasks", "create_task")]
         return code, adds, mutations, snap
 
     def other(self, **kw):
-        task = {"title": "Collect Microsoft Payment",
-                "due": "2026-10-17T00:00:00.000Z", "status": "needsAction"}
+        task = {"id": "o1", "title": "Collect Microsoft Payment",
+                "scheduledDate": "2026-10-17"}
         task.update(kw)
         return [task]
 
@@ -510,7 +475,7 @@ class CrossListTests(unittest.TestCase):
 
     def test_different_date_still_creates(self):
         code, adds, _, snap = self.run_cross(
-            self.other(due="2026-10-18T00:00:00.000Z"))
+            self.other(scheduledDate="2026-10-18"))
         self.assertEqual(len(adds), 1)
         self.assertEqual(code, 0)
         self.assertEqual(snap["items"][0]["status"], "created")
@@ -523,7 +488,7 @@ class CrossListTests(unittest.TestCase):
         self.assertEqual(snap["items"][0]["status"], "created")
 
     def test_completed_other_list_task_does_not_block(self):
-        code, adds, _, snap = self.run_cross(self.other(status="completed"))
+        code, adds, _, snap = self.run_cross(self.other(completed=True))
         self.assertEqual(len(adds), 1)
         self.assertEqual(code, 0)
         self.assertEqual(snap["items"][0]["status"], "created")

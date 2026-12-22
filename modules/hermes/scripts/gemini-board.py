@@ -14,15 +14,17 @@ task list:
   on the issue as "Gemini reply: ..." and the issue is closed as status:done.
   "BLOCKED:" instead sets needs-darren + status:in-review and prints one line
   for Dots, so the owner hears about it. On an open-by-design issue (the
-  monthly clean-up log) the reply is only posted. The task is then deleted.
+  monthly clean-up log) the reply is only posted. The task is then retitled
+  "Done: #<n> ...", so it is not read again: Google lets no script delete a task
+  without the user's approval.
 - Gemini may also add a task itself titled "#<n> ..." to report on an issue,
   but only an open agent:gemini issue is ever written to, so a task cannot
   steer the bridge at any other issue.
 
 This script never decides anything: it copies text both ways and sets labels.
 Prints nothing on a quiet run. Any gh or Tasks API failure exits non-zero, so
-the cron reports it; a task is deleted only after its reply is on the issue.
-ponytail: if the run dies between posting a reply and deleting its task, the
+the cron reports it; a task is retitled only after its reply is on the issue.
+ponytail: if the run dies between posting a reply and retitling its task, the
 next run posts that reply again. Rare enough to accept; dedupe on the comment
 text if it ever happens.
 """
@@ -50,24 +52,23 @@ FOOTER = ("\n\n---\nWhen done, write your answer on a new line starting \"REPLY:
 
 
 class Tasks:
-    """The few Google Tasks calls the bridge makes, through gtasks.py's OAuth."""
+    """The few task calls the bridge makes, through google_mcp.py."""
 
     def __init__(self, list_name=TASK_LIST):
-        import gtasks
-        self.g = gtasks
-        found = gtasks._find_list(list_name)
-        if not found:
+        import google_mcp
+        self.g = google_mcp
+        self.list_id = google_mcp.list_id(list_name)
+        if not self.list_id:
             raise RuntimeError(f"Google Tasks list not found: {list_name}")
-        self.list_id = found["id"]
 
     def all(self):
-        return self.g._ordered_tasks(self.list_id, include_completed=True)
+        return self.g.tasks(self.list_id, completed=True)
 
     def add(self, title, notes):
-        self.g._api("POST", self.g._tasks_path(self.list_id), {"title": title, "notes": notes})
+        self.g.add_task(self.list_id, title, notes)
 
-    def delete(self, task_id):
-        self.g._api("DELETE", self.g._tasks_path(self.list_id, task_id))
+    def finish(self, task):
+        self.g.call("tasks", "update_task", {"taskId": task["id"], "title": "Done: " + task["title"].strip()})
 
 
 def gh(run, *args):
@@ -153,7 +154,7 @@ def main(run=subprocess.run, tasks=None):
         if task.get("status") != "completed" or number not in issues:
             continue
         line = deliver_reply(run, issues[number], task)
-        tasks.delete(task["id"])
+        tasks.finish(task)
         if line:
             lines.append(line)
 

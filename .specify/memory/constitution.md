@@ -115,7 +115,7 @@ Resource limits are declared in `modules/docker-compose.yml` (`mem_limit`); read
 
 | Component | Host | Network |
 |---|---|---|
-| **Hermes Agent** | Production server (Docker) | Internal Docker network; API server `:8642`, webhook `:8644`, Dots `:8788`, browser Webapp `:9120`, reminders `:8300`, Google Tasks OAuth callback `:8299` |
+| **Hermes Agent** | Production server (Docker) | Internal Docker network; API server `:8642`, webhook `:8644`, Dots `:8788`, browser Webapp `:9120`, reminders `:8300` |
 | **Expense-tracker** | Production server (Docker) | Internal Docker network, port 8080; IMAP→Email Provider |
 | **Portfolio-tracker** | Production server (Docker) | Internal Docker network, port 8081 |
 | **Actual Budget** | Fly.io VM (existing) | Public HTTPS |

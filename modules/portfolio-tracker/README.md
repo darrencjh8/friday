@@ -30,7 +30,7 @@ Hermes registers the module in `modules/hermes/config.yaml` under `mcp_servers:`
 - Tesseract OCR + Poppler + qpdf (PDF processing; installed in the Docker image)
 - Portfolio Performance 0.84.1 model JAR (vendored at `pp-cli/lib/`, not on Maven Central)
 - DeepSeek API key (fallback LLM for PDF trade confirmations) and, for the primary route, the codex-router `LLM_BASE_URL` / `LLM_MODEL` (default `auto-thinking`) / `LLM_API_KEY` / `LLM_REASONING_EFFORT`. The router serves `auto-thinking` on the Responses API only; DeepSeek stays on Chat Completions.
-- Google Cloud service account (Sheets)
+- Google Cloud service account (Sheets), with `sheetsmcp.googleapis.com` and `sheets.googleapis.com` enabled in its project
 - OneDrive OAuth client ID (Microsoft Graph)
 
 Telegram/Slack bot tokens are configured on Hermes Agent, not on this module.

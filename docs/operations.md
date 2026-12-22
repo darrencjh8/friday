@@ -54,7 +54,7 @@ Other workflows:
 | dots-link | `127.0.0.1:8789` | 8789 | Friday's link page and the Dots pairing relay (link.fridayos.fyi) |
 | updates | `127.0.0.1:8790` | 8790 | Update files at `/android/dots/`, `/android/battery/` and `/desktop/` (updates.fridayos.fyi) |
 | codex-router | `0.0.0.0:4100` | 4100 | caddy front for the two router colours: OpenAI-compatible `/v1`, `/health/liveliness` |
-| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `127.0.0.1:8299`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (used by the `hermes-api` skill), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; 8299 is the Google Tasks OAuth callback listener; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
+| hermes | `127.0.0.1:8642`, `127.0.0.1:8788`, `127.0.0.1:9120`, `127.0.0.1:8300`, `127.0.0.1:8301`, `0.0.0.0:8644` | same | Hermes gateway ports; 8788 is the Dots phone app gateway; 8642 is the API server (used by the `hermes-api` skill), bound to `0.0.0.0` inside the container by `API_SERVER_HOST` and published on loopback only; 9120 is the v0.23 browser Webapp (Desktop workspace), bound to `0.0.0.0` inside the container by `webapp.host` and published on loopback only; 8300 is the reminders dashboard; 8301 is the net worth dashboard; the webhook platform listens on 8644 (`NOTIFY_URL` target) |
 | spare-phone-battery | `<SERVER_LAN_HOST>:8765` (server LAN override only) | 8765 | Battery reports from Darren's spare phone (`POST /battery`, `Authorization: Bearer <paired battery key>`, accepted only when its SHA-256 is in the `BATTERY_KEYS` JSON list dots-link writes for paired keys); a report below 25% that is not charging sends one Dots message through the hermes `notify` webhook, re-armed by charging or 30%+ (`modules/spare-phone-battery/receiver.py`) |
 | whisper | — (no published port) | — | Speech-to-text backup for Hermes, used when Parakeet on the laptop does not answer (`modules/hermes/scripts/stt-transcribe.sh`); reachable only on the Compose network |
 
@@ -267,13 +267,27 @@ manager key and offer to save a new one; the key is kept in that
 browser's localStorage. The saved values live in the config file
 and apply on every device, with no restart.
 
-Google OAuth (`google login`, one token for gtasks plus read-only gmail and
-gcal) uses a loopback redirect (`http://localhost:9090/callback`,
-exempt from Google's own-your-domain redirect policy, which rejects
-tailnet-host redirects with a 400 policy page). There is deliberately no
-serve mount for it: the browser device reaches the container listener on
-`127.0.0.1:8299` via `ssh -L 9090:localhost:8299`, or the code comes back
-through `google login --manual`. Verify with `tailscale serve status`.
+Google access goes only through the MCP servers that Google itself runs. Its
+[terms for agent-driven tools](https://workspace.google.com/terms/ai-tools)
+require that from 2027-02-01, so nothing calls the REST endpoints for mail,
+calendar, tasks or sheets. There are three connections:
+
+| Connection | Used by | Login |
+| --- | --- | --- |
+| `gmail`, `google-calendar`, `google-tasks` in `mcp_servers` | the agent, in chats and cron prompts | `docker exec -it -u hermes hermes hermes mcp login <name>`, once for each |
+| `modules/hermes/scripts/google_mcp.py` | the cron scripts | `docker exec -it -u hermes hermes python3 /opt/data/scripts/google_mcp.py login` |
+| `modules/portfolio-tracker/src/sheets_client.js` | the taxonomy export | the service account; no login |
+
+The first two share one OAuth client of type "Desktop app", marked "Use this
+client for an AI-powered agent". Its id and secret are the repository secrets
+`GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET`. No port or tunnel is
+needed: after consent the browser fails to open a `127.0.0.1` address, and
+that address is pasted back into the waiting command. The `google-login`
+skill has the steps and the troubleshooting.
+
+Google can ask the user to approve single actions, such as deleting a task.
+Scripts and cron runs never approve one; `gtasks-clear-completed` then sends
+one line asking the user to clear the completed tasks himself.
 
 Verify with `tailscale serve status`. Any client that hardcoded
 `https://your-host.your-tailnet.ts.net/v1` moves to `https://your-host.your-tailnet.ts.net/router/v1`.

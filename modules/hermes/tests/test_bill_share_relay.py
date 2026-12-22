@@ -1,4 +1,3 @@
-import base64
 import contextlib
 import importlib.util
 import io
@@ -40,15 +39,9 @@ def bill_html(month="March 2027", greeting="Hi Alex,", items=(("Rent", "500.00")
 def make_msg(mid="m1", subject="Monthly Bill Summary - March 2027", to="payer@example.com",
              frm="owner@example.com", cc="", html=None, sent=datetime(2027, 3, 26, 8, 50, tzinfo=SGT),
              labels=("SENT",)):
-    headers = [{"name": "From", "value": frm}, {"name": "To", "value": to},
-               {"name": "Subject", "value": subject}]
-    if cc:
-        headers.append({"name": "Cc", "value": cc})
-    data = base64.urlsafe_b64encode((html or bill_html()).encode()).decode().rstrip("=")
-    return {"id": mid, "labelIds": list(labels), "internalDate": str(int(sent.timestamp() * 1000)),
-            "payload": {"mimeType": "multipart/alternative", "headers": headers, "parts": [
-                {"mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(b"Please enable HTML email.").decode()}},
-                {"mimeType": "text/html", "body": {"data": data}}]}}
+    return {"id": mid, "labelIds": list(labels), "date": sent.isoformat(), "subject": subject,
+            "sender": frm, "toRecipients": to.split(", "), "ccRecipients": cc.split(", ") if cc else [],
+            "htmlBody": html or bill_html(), "plaintextBody": "Please enable HTML email."}
 
 
 class ParseBillTest(unittest.TestCase):

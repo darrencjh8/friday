@@ -1,6 +1,13 @@
-"""Monthly clear of completed Google Tasks, and the dedup listing it relies on (deletion: test_gtasks_delete_completed)."""
+"""The monthly cron deletes completed Google Tasks (issue #129).
 
+A completed wiki reminder dated today or later is kept: the daily reminder
+job dedups on its marker and would otherwise create it again.
+"""
+
+import contextlib
+import datetime
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -13,7 +20,9 @@ HERMES = Path(__file__).resolve().parents[1] / "hermes"
 SCRIPTS = HERMES / "scripts"
 SEED = HERMES / "50-seed-defaults"
 sys.path.insert(0, str(SCRIPTS))
-import gtasks  # noqa: E402
+import google_mcp  # noqa: E402
+
+TODAY = datetime.date(2026, 11, 1)
 
 
 def load_clear():
@@ -30,52 +39,65 @@ def seed_block():
     return text[start:text.index("\nPYEOF", start)]
 
 
-class ClearCompletedTest(unittest.TestCase):
-    def test_clears_every_list_across_pages(self):
-        pages = {
-            "/users/@me/lists?maxResults=100": {"items": [{"id": "a"}, {"id": "b"}], "nextPageToken": "p2"},
-            "/users/@me/lists?maxResults=100&pageToken=p2": {"items": [{"id": "c"}]},
-        }
-        calls = []
+def run(lists, refuse=None):
+    """Run the cron over {list id: tasks}; return (deleted ids, calls, stdout)."""
+    calls = []
 
-        def api(method, path, body=None):
-            calls.append((method, path, body))
-            return pages.get(path, {})
+    def call(server, tool, args=None, endpoint="v1self"):
+        calls.append((tool, args, endpoint))
+        if tool == "list_task_lists":
+            return {"taskLists": [{"id": i, "title": i} for i in lists]}
+        if tool == "list_tasks":
+            return {"tasks": lists[args["filter"]["taskListId"]]}
+        if refuse:
+            raise refuse
+        return {}
 
-        with mock.patch.object(gtasks, "_api", api):
-            load_clear().main()
-        self.assertEqual([c for c in calls if c[0] == "POST"],
-                         [("POST", f"/lists/{i}/clear", {}) for i in "abc"])
-        # No list holds tasks here, so nothing is deleted.
-        self.assertFalse([c for c in calls if c[0] not in ("GET", "POST")])
-
-    def test_api_error_fails_the_run(self):
-        def api(method, path, body=None):
-            raise RuntimeError("Tasks API error: boom")
-
-        with mock.patch.object(gtasks, "_api", api), self.assertRaises(RuntimeError):
-            load_clear().main()
+    out = io.StringIO()
+    with mock.patch.object(google_mcp, "call", call), contextlib.redirect_stdout(out):
+        load_clear().main(today=TODAY)
+    return [args["taskId"] for tool, args, _ in calls if tool == "delete_task"], calls, out.getvalue()
 
 
-class DedupListingTest(unittest.TestCase):
-    def test_completed_listing_includes_hidden_and_pages(self):
-        seen = []
+def done(task_id, **extra):
+    return {"id": task_id, "completed": True, **extra}
 
-        def api(method, path, body=None):
-            seen.append(path)
-            return {"items": [{"id": "1"}], "nextPageToken": "t"} if "pageToken" not in path else {"items": [{"id": "2"}]}
 
-        with mock.patch.object(gtasks, "_api", api):
-            items = gtasks._ordered_tasks("L", include_completed=True)
-        self.assertEqual([t["id"] for t in items], ["1", "2"])
-        self.assertIn("showHidden=true", seen[0])
-        self.assertIn("pageToken=t", seen[1])
+def marker(date):
+    return "Pay it\nwiki-reminder-marker:bill:card:%s" % date
 
-    def test_open_listing_hides_hidden(self):
-        paths = []
-        with mock.patch.object(gtasks, "_api", lambda m, p, b=None: paths.append(p) or {}):
-            gtasks._ordered_tasks("L")
-        self.assertIn("showHidden=false", paths[0])
+
+class DeleteCompletedTest(unittest.TestCase):
+    def test_deletes_completed_tasks_of_every_list_and_keeps_open_ones(self):
+        deleted, calls, out = run({"A": [done("a1"), {"id": "open"}], "B": [done("b1")]})
+        self.assertEqual(deleted, ["a1", "b1"])
+        self.assertEqual(out, "")
+        self.assertEqual({args["filter"]["state"] for tool, args, _ in calls if tool == "list_tasks"}, {"ALL"})
+        self.assertEqual({endpoint for tool, _, endpoint in calls if tool == "delete_task"}, {"v1"})
+
+    def test_keeps_completed_reminder_dated_today_or_later(self):
+        deleted, _, _ = run({"L": [done("past", description=marker("2026-10-31")),
+                                   done("today", description=marker("2026-11-01")),
+                                   done("later", description=marker("2026-12-05")),
+                                   done("bad", description=marker("someday"))]})
+        self.assertEqual(deleted, ["past"])
+
+    def test_keeps_completed_parent_with_open_subtask(self):
+        self.assertEqual(run({"L": [done("parent"), {"id": "child", "parentTaskId": "parent"}]})[0], [])
+
+    def test_keeps_completed_parent_of_kept_reminder(self):
+        self.assertEqual(run({"L": [done("parent"), done("child", parentTaskId="parent",
+                                                         description=marker("2026-12-05"))]})[0], [])
+
+    def test_asks_the_user_once_when_google_wants_approval(self):
+        deleted, _, out = run({"L": [done("a"), done("b")]}, refuse=google_mcp.NeedsApproval("x"))
+        self.assertEqual(deleted, ["a"])  # tried once, then stopped
+        self.assertTrue(out.startswith("2 completed Google Tasks"))
+        self.assertEqual(len(out.splitlines()), 1)
+
+    def test_other_errors_fail_the_run(self):
+        with self.assertRaises(RuntimeError):
+            run({"L": [done("a")]}, refuse=RuntimeError("boom"))
 
 
 class SeedTest(unittest.TestCase):

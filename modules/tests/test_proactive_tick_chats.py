@@ -202,9 +202,9 @@ class TestPromptAndSkill(unittest.TestCase):
         self.assertIn("session_search", chats)
         self.assertIn("only the new messages", chats)
         self.assertIn("never re-read", chats)
-        self.assertIn('-n "session:<id>', chats)
+        self.assertIn('`description` "session:<id>', chats)
         self.assertIn("entities/friday-agent.md", chats)
-        self.assertIn("-d <date>", chats)
+        self.assertIn("`scheduledDate`", chats)
 
     def test_chat_items_are_an_exception_to_never_mention_a_friday_task(self):
         tell = self.step("8. Decide")
@@ -222,11 +222,13 @@ class TestPromptAndSkill(unittest.TestCase):
         skill = SKILL.read_text(encoding="utf-8")
         self.assertIn("session:<id>", skill)
         self.assertIn("close it", skill)
-        self.assertIn("gtasks tasks done --id <id>", skill)
+        self.assertIn("mcp__google_tasks__complete_task", skill)
 
     def test_chat_reminder_is_created_at_once_not_raised_as_a_board_request(self):
         skill = SKILL.read_text(encoding="utf-8")
-        self.assertIn('gtasks tasks add -l "<reminder list name from the wiki page>" -t "<title>" -d YYYY-MM-DD', skill)
+        chat = skill.split("## Reminders from chat")[1].split("## ")[0]
+        self.assertIn("mcp__google_tasks__create_task", chat)
+        self.assertIn("`scheduledDate` YYYY-MM-DD", chat)
         self.assertNotIn("For a user reminder request, raise", skill)
 
 
@@ -274,6 +276,6 @@ class TestTaskReminders(unittest.TestCase):
 
     def test_skill_sets_a_date_or_closes_on_reply_to_a_reminder(self):
         skill = SKILL.read_text(encoding="utf-8")
-        self.assertIn("gtasks tasks update <number>", skill)
+        self.assertIn("mcp__google_tasks__update_task", skill)
         self.assertIn("overdue", skill)
         self.assertIn("no due date", skill)

@@ -119,59 +119,63 @@ class TestTick(store_case):
 
 
 class TestLookAhead(store_case):
-    def output(self, gcal, tasks=()):
+    def output(self, calendars=None, lists=None, error=None):
+        """Run the job over {calendar id: events} ("" is his own) and {task list: tasks}."""
+        calendars, lists = calendars or {}, lists or {}
+
+        def call(server, tool, args=None, endpoint="v1self"):
+            if server == "calendar" and error:
+                raise error
+            return {"list_events": lambda: {"events": calendars.get(args.get("calendarId", ""), [])},
+                    "list_calendars": lambda: {"calendars": [{"id": i, "summary": "Friday"} for i in calendars if i]},
+                    "list_task_lists": lambda: {"taskLists": [{"id": n, "title": n} for n in lists]},
+                    "list_tasks": lambda: {"tasks": lists[args["filter"]["taskListId"]]}}[tool]()
+
         out = io.StringIO()
-        with mock.patch.object(ahead.tick, "google", return_value=gcal), \
-                mock.patch.object(ahead, "open_tasks", return_value=list(tasks)), \
+        with mock.patch.object(ahead.tick.google_mcp, "call", side_effect=call), \
                 mock.patch.object(ahead.tick, "notify_preferences", return_value=None), contextlib.redirect_stdout(out):
             ahead.main()
         return out.getvalue()
 
-    def test_reads_ninety_days_and_shows_trackers(self):
+    def test_reads_his_calendar_and_shows_trackers(self):
         self.run_cli("put", stdin=TRIP)
-        gcal = mock.Mock()
-        gcal.list_events.return_value = [
-            {"id": "1", "summary": "Flight out", "start": "2027-03-10T01:40:00+08:00", "end": "2027-03-10T07:55:00+08:00"},
-            {"id": "2", "summary": "Gone", "status": "cancelled", "start": "2027-03-11", "end": "2027-03-12"}]
-        gcal.friday_calendar_id.return_value = None
-        text = self.output(gcal)
-        gcal.list_events.assert_called_once_with(90)
-        gcal.friday_calendar_id.assert_called_once_with(create=False)
+        text = self.output({"": [
+            {"id": "1", "summary": "Flight out", "start": {"dateTime": "2027-03-10T01:40:00+08:00"},
+             "end": {"dateTime": "2027-03-10T07:55:00+08:00"}},
+            {"id": "2", "summary": "Gone", "status": "cancelled", "start": {"date": "2027-03-11"}}]})
+        self.assertIn("## calendar, next 90 days", text)
         self.assertIn("Flight out", text)
         self.assertNotIn("Gone", text)
         self.assertIn('"id": "trip"', text)
 
-    def test_reads_fridays_calendar_and_tasks(self):
-        gcal = mock.Mock()
-        gcal.friday_calendar_id.return_value = "cal-f"
-        gcal.list_events.side_effect = lambda days, cal="primary": [
-            {"summary": "Mine" if cal == "primary" else "Hers", "start": "2027-03-02" if cal == "primary" else "2027-03-01"}]
-        text = self.output(gcal, tasks=["- [id=t1] Renew licence (due 2027-03-05) [list: Planned]"])
+    def test_reads_fridays_calendar_in_start_order(self):
+        text = self.output({"": [{"summary": "Mine", "start": {"date": "2027-03-02"}}],
+                            "cal-f": [{"summary": "Hers", "start": {"date": "2027-03-01"}}]})
         self.assertLess(text.index("[Friday calendar] Hers"), text.index("Mine"))
-        self.assertIn("## tasks due in the next 90 days\n- [id=t1] Renew licence", text)
 
-    def test_open_tasks_keeps_dated_open_ones_within_the_window(self):
-        calls = {("tasklists", "view"): "A\nB\n",
-                 ("tasks", "view", "-l", "A", "--format=json"): json.dumps([
-                     {"id": "1", "title": "Soon", "due": "2027-01-10T00:00:00Z"},
-                     {"id": "2", "title": "Late", "due": "2027-09-01T00:00:00Z"},
-                     {"id": "3", "title": "Undated"}]),
-                 ("tasks", "view", "-l", "B", "--format=json"): json.dumps([
-                     {"id": "4", "title": "Closed", "due": "2027-01-10T00:00:00Z", "status": "completed"}])}
-        with mock.patch.object(ahead, "gtasks", side_effect=lambda *a: calls[a]):
-            lines = ahead.open_tasks(datetime.date(2027, 1, 1))
-        self.assertEqual(len(lines), 1)
-        self.assertIn("Soon", lines[0])
+    def test_open_tasks_keeps_dated_ones_within_the_window(self):
+        today = datetime.datetime.now(ahead.tick.SGT).date()
+        day = lambda n: (today + datetime.timedelta(days=n)).isoformat()  # noqa: E731
+        text = self.output(lists={"A": [{"id": "1", "title": "Soon", "scheduledDate": day(9)},
+                                        {"id": "2", "title": "Late", "scheduledDate": day(200)}],
+                                  "B": [{"id": "3", "title": "Undated"}]})
+        self.assertIn(f"## tasks due in the next 90 days\n- [id=1] Soon (due {day(9)}) [list: A]", text)
+        self.assertNotIn("Late", text)
+        self.assertNotIn("Undated", text)
 
     def test_calendar_failure_is_reported(self):
-        gcal = mock.Mock()
-        gcal.list_events.side_effect = RuntimeError("boom")
-        self.assertIn("ALERT: calendar failed: boom", self.output(gcal))
+        self.assertIn("ALERT: calendar failed: boom", self.output(error=RuntimeError("boom")))
+
+    def test_expired_login_is_one_plain_line(self):
+        with mock.patch.object(ahead.tick.google_mcp, "_load_token", side_effect=ahead.tick.google_mcp.AuthExpired()), \
+                mock.patch.object(ahead.tick, "notify_preferences", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            ahead.main()
+        self.assertEqual(out.getvalue().count(ahead.tick.AUTH_EXPIRED_LINE), 1)
+        self.assertNotIn("ALERT", out.getvalue())
 
     def test_nothing_to_look_at_skips_the_agent(self):
-        gcal = mock.Mock()
-        gcal.list_events.return_value = []
-        self.assertEqual(self.output(gcal), "")
+        self.assertEqual(self.output(), "")
 
 
 class TestSeed(unittest.TestCase):

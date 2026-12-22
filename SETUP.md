@@ -87,7 +87,7 @@ This changes the group to `runner` and adds group read permission without touchi
 
 | Service | Container | Host Port | Internal Port | Healthcheck |
 |---------|-----------|-----------|---------------|-------------|
-| Hermes | `hermes` | 8642, 8644, 8788, 9120, 8300, 8301, 8299 | same | waits on expense-tracker + portfolio-tracker |
+| Hermes | `hermes` | 8642, 8644, 8788, 9120, 8300, 8301 | same | waits on expense-tracker + portfolio-tracker |
 | Expense Tracker | `modules-expense-tracker-1` | 127.0.0.1:8080 | 8080 | `/health` |
 | Portfolio Tracker | `modules-portfolio-tracker-1` | 127.0.0.1:8081 | 8081 | `/health` |
 | Actual API | `modules-actual-api-1` | 127.0.0.1:3000 | 3000 | — |
@@ -97,7 +97,7 @@ This changes the group to `runner` and adds group read permission without touchi
 | Codex Router (front) | `modules-codex-router-1` | 0.0.0.0:4100 | 4100 | `/health/liveliness` |
 | Codex Router (colours) | `modules-codex-router-a-1`, `modules-codex-router-b-1` | — | 4100 | `/health/liveliness` |
 
-Expense Tracker, Portfolio Tracker, and Actual API bind to `127.0.0.1` (localhost only). Hermes publishes `8644` on all interfaces and `8642` (the API server), `8788` (Dots), `9120` (browser webapp), `8300` (reminders dashboard), `8301` (net worth dashboard), and `8299` (Google Tasks OAuth callback) on `127.0.0.1` only, and the Codex Router front publishes `4100` on all interfaces so Hermes providers can reach `http://codex-router:4100/v1`.
+Expense Tracker, Portfolio Tracker, and Actual API bind to `127.0.0.1` (localhost only). Hermes publishes `8644` on all interfaces and `8642` (the API server), `8788` (Dots), `9120` (browser webapp), `8300` (reminders dashboard), and `8301` (net worth dashboard) on `127.0.0.1` only, and the Codex Router front publishes `4100` on all interfaces so Hermes providers can reach `http://codex-router:4100/v1`.
 
 Codex Router is three containers: the caddy front `codex-router`, which owns port 4100, and the two identical router colours `codex-router-a` and `codex-router-b`, which publish nothing and are only reachable through the front. A deploy replaces one colour at a time, so 4100 keeps serving.
 
@@ -144,7 +144,7 @@ Never run `modules/deploy.sh` (or `git pull`) manually on this host. Without `--
 | `/home/runner/data/hermes/data/cron/jobs.json` | Cron job definitions |
 | `/home/runner/data/hermes/data/memories/MEMORY.md` | Long-term memory (backed up to git) |
 | `/home/runner/data/portfolio-tracker/onedrive_token/refresh_token` | OneDrive OAuth token |
-| `/home/runner/data/portfolio-tracker/google-service-account.json` | Google Sheets API key |
+| `/home/runner/data/portfolio-tracker/google-service-account.json` | Service account for the taxonomy export to Sheets |
 
 ---
 
@@ -167,7 +167,7 @@ Never run `modules/deploy.sh` (or `git pull`) manually on this host. Without `--
 | `memory-mnemosyne-forget` | `30 2 * * 0` (Sun 02:30) | Forget superseded, expired and noise Mnemosyne rows (archived 30 days) |
 | `memory-mnemosyne-vacuum` | `0 3 * * 0` | Mnemosyne VACUUM report (no_agent) |
 | `skills-merge-proposals` | `15 4 * * 0` (every sunday 4:15am) | Skill merge proposals (no_agent) |
-| `gtasks-clear-completed` | `0 7 1 * *` (1st of the month 07:00) | Clear completed Google Tasks (no_agent) |
+| `gtasks-clear-completed` | `0 7 1 * *` (1st of the month 07:00) | Delete completed tasks one by one (no_agent) |
 | `sgd-myr-monthly` | `0 20 25-31 * *` gated to the last weekday of the month, 20:00 | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
 | `networth-mirror-review` | `5 9 1 * *` (1st of the month 09:05) | Monthly net worth mirror review (networth-mirrors skill; proposal only, writes only after approval); plus the monthly bill-plan sanity step (plan.duplicates, missing amounts) |
 | `notion-monthly-bills-reset` | `0 0 1 * *` (1st of the month 00:00) | Reset monthly bills in Notion |

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Create deduplicated Google Tasks for wiki reminder candidates.
 
-Reads candidate JSON on stdin, enforces per-type lead windows, and invokes
-`gtasks` with argument arrays (never shell). It never edits task text or
+Reads candidate JSON on stdin, enforces per-type lead windows, and writes
+the tasks through google_mcp.py. It never edits task text or
 due dates, and never deletes; its only sanctioned mutation auto-closes
 stale open daily-habit tasks dated before today (marks completed, keeps
 them retrievable). A manual payment whose `paid_account` already received
@@ -20,9 +20,11 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import google_mcp  # noqa: E402  (same directory)
 
 AGENT_PAGE = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"),
                           "entities", "friday-agent.md")
@@ -151,41 +153,29 @@ def _words(text):
 def view_tasks(list_name=None, include_completed=True):
     """Task records for one list; the reminder list includes completed/hidden.
     list_name None reads the wiki-named reminder list (task_list()).
-
-    The view is capped at 100 records (no pagination in the gtasks CLI) —
-    a pre-existing, silently accepted limit for both same-day marker skip
-    and sweep coverage beyond page 1.
     """
     if list_name is None:
         list_name = task_list()
-    cmd = ["gtasks", "tasks", "-l", list_name, "view", "--format=json"]
-    if include_completed:
-        cmd.append("--include-completed")
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        message = proc.stderr.strip()
-        if proc.returncode == 3:
-            raise SystemExit(message)
-        raise SystemExit(f"gtasks view failed: {message}")
     try:
-        return json.loads(proc.stdout or "[]")
-    except json.JSONDecodeError as error:
-        raise SystemExit(f"gtasks view returned invalid JSON: {error}")
+        list_id = google_mcp.list_id(list_name)
+        if not list_id:
+            raise RuntimeError(f"list not found: {list_name}")
+        return google_mcp.tasks(list_id, completed=include_completed)
+    except google_mcp.AuthExpired as error:
+        raise SystemExit(str(error))
+    except (RuntimeError, OSError) as error:
+        raise SystemExit(f"tasks view failed: {error}")
 
 
 def markers_from_tasks(tasks):
     """Derive {marker: due} from view_tasks() records."""
     found = {}
     for task in tasks:
-        notes = task.get("description") or task.get("notes") or ""
+        notes = task.get("notes") or ""
         for line in str(notes).splitlines():
             line = line.strip()
             if line.startswith(MARKER_PREFIX):
-                # Google returns due as RFC3339 (2026-10-17T00:00:00.000Z);
-                # compare date-only so re-runs skip instead of conflicting.
-                found[line] = str(task.get("due") or "").split("T")[0]
+                found[line] = task.get("due") or ""
     return found
 
 
@@ -196,17 +186,12 @@ def existing_markers():
 
 def view_other_tasks():
     """[(list name, tasks)] for every list except the reminder list. Read-only."""
-    proc = subprocess.run(
-        ["gtasks", "tasklists", "view"],
-        capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        message = proc.stderr.strip()
-        if proc.returncode == 3:
-            raise SystemExit(message)
-        raise SystemExit(f"gtasks tasklists view failed: {message}")
-    names = [line.strip() for line in (proc.stdout or "").splitlines()
-             if line.strip() and not line.lstrip().startswith(("[", "{"))]
+    try:
+        names = [item.get("title", "") for item in google_mcp.task_lists()]
+    except google_mcp.AuthExpired as error:
+        raise SystemExit(str(error))
+    except (RuntimeError, OSError) as error:
+        raise SystemExit(f"task lists failed: {error}")
     return [(name, view_tasks(name, include_completed=False))
             for name in names if name != task_list()]
 
@@ -226,7 +211,7 @@ def cross_list_conflict(other_lists, key, title, action_date):
         for task in tasks or []:
             if not isinstance(task, dict) or task.get("status") != "needsAction":
                 continue
-            if str(task.get("due") or "").split("T")[0] != action_date:
+            if task.get("due") != action_date:
                 continue
             if keywords & set(_words(task.get("title"))):
                 return list_name, str(task.get("title") or ""), action_date
@@ -239,7 +224,7 @@ def close_stale_daily(tasks, daily_keys, current):
     Only tasks carrying our marker line, whose key is in today's daily
     candidates, whose stored date parses, is strictly before today, and
     whose status is the open `needsAction`, are closed — mark completed
-    via `gtasks tasks done --id <taskId>`, never deleted. Anything
+    with `complete_task`, never deleted. Anything
     ambiguous or unknown (missing/other status, missing id, unparseable
     date, unknown key) is skipped: the failure mode is a lingering task
     the user can still see, never a wrong close.
@@ -257,8 +242,7 @@ def close_stale_daily(tasks, daily_keys, current):
             continue
         due_date = None
         target = None
-        for line in str(task.get("description")
-                        or task.get("notes") or "").splitlines():
+        for line in str(task.get("notes") or "").splitlines():
             line = line.strip()
             if not line.startswith(MARKER_PREFIX):
                 continue
@@ -277,27 +261,20 @@ def close_stale_daily(tasks, daily_keys, current):
                 break
         if target is None:
             continue
-        proc = subprocess.run(
-            ["gtasks", "tasks", "done", "-l", task_list(), "--id", target],
-            capture_output=True, text=True, check=False,
-        )
-        if proc.returncode != 0:
-            problems.append(f"close-failed: {key}: "
-                            f"{(proc.stderr or proc.stdout).strip()}")
+        try:
+            google_mcp.call("tasks", "complete_task", {"taskId": target})
+        except (google_mcp.AuthExpired, RuntimeError, OSError) as error:
+            problems.append(f"close-failed: {key}: {error}")
             continue
         closed.append(key)
     return closed, problems
 
 
 def create_task(title, notes, due):
-    proc = subprocess.run(
-        ["gtasks", "tasks", "add", "-l", task_list(),
-         "-t", title, "-n", notes, "-d", due],
-        capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "gtasks add failed")
-    return True
+    list_id = google_mcp.list_id(task_list())
+    if not list_id:
+        raise RuntimeError(f"list not found: {task_list()}")
+    google_mcp.add_task(list_id, title, notes, due)
 
 
 def today():
@@ -491,7 +468,7 @@ def main(today_override=None, snapshot_path=None, candidates=None):
         notes = note.rstrip() + f"\n{marker}"
         try:
             create_task(title, notes, action_date)
-        except RuntimeError as error:
+        except (google_mcp.AuthExpired, RuntimeError, OSError) as error:
             problems.append(f"create-failed: {key}: {error}")
             entry["status"] = "create-failed"
             items.append(entry)

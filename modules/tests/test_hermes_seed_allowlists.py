@@ -184,16 +184,15 @@ class SeedAllowlistTest(unittest.TestCase):
         self.assertIn("BWS_ACCESS_TOKEN=0.fake-bws-token", self.env_path.read_text().splitlines())
         self.assertNotIn("0.fake-bws-token", result.stdout)
 
-    def test_mirrors_gtasks_oauth_client(self) -> None:
-        """terminal.env_passthrough resolves GTASKS_* through the profile secret
-        scope under multiplex_profiles, so the gtasks CLI a cron job spawns sees
-        them unset unless they are in the profile .env."""
-        result = self.seed(GTASKS_CLIENT_ID="fake-id.apps", GTASKS_CLIENT_SECRET="fake-secret")
+    def test_mirrors_google_mcp_oauth_client(self) -> None:
+        """mcp_servers resolves ${GOOGLE_MCP_*} through the profile secret scope
+        under multiplex_profiles, so it must be in the profile .env."""
+        result = self.seed(GOOGLE_MCP_CLIENT_ID="fake-id.apps", GOOGLE_MCP_CLIENT_SECRET="fake-secret")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = self.env_path.read_text().splitlines() if self.env_path.exists() else []
-        self.assertIn("GTASKS_CLIENT_ID=fake-id.apps", lines)
-        self.assertIn("GTASKS_CLIENT_SECRET=fake-secret", lines)
+        self.assertIn("GOOGLE_MCP_CLIENT_ID=fake-id.apps", lines)
+        self.assertIn("GOOGLE_MCP_CLIENT_SECRET=fake-secret", lines)
         self.assertNotIn("fake-secret", result.stdout)
 
     def test_mirrors_slack_bot_and_app_tokens(self) -> None:

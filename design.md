@@ -374,7 +374,7 @@ graph TB
 | wiki-repo-docs | `30 3 * * *` (daily 03:30) | Wiki repo docs refresh |
 | wiki-due-reminders | `15 8 * * *` (daily 08:15) | Wiki due-date reminders; `wiki-due-reminders.py` creates the table-driven tasks before the agent starts |
 | skills-merge-proposals | `15 4 * * 0` (every sunday 4:15am) | Skill merge proposals (no_agent) |
-| gtasks-clear-completed | `0 7 1 * *` (1st of the month 07:00) | Clear completed Google Tasks (no_agent) |
+| gtasks-clear-completed | `0 7 1 * *` (1st of the month 07:00) | Delete completed tasks one by one (no_agent) |
 | sgd-myr-monthly | `0 20 25-31 * *` gated to the last weekday of the month, 20:00 | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
 | networth-mirror-review | `5 9 1 * *` (1st of the month 09:05) | Monthly net worth mirror review (networth-mirrors skill; proposal only, writes only after approval); plus the monthly bill-plan sanity step (plan.duplicates, missing amounts) |
 | notion-monthly-bills-reset | `0 0 1 * *` (1st of the month 00:00) | Reset monthly bills in Notion |
@@ -413,7 +413,7 @@ A Node.js agent that manages investment portfolio data. It syncs IBKR trades via
 | IMAP | node-imap (PDF trade confirmations only) |
 | OneDrive | Microsoft Graph API |
 | PP CLI | Java JAR (pp-cli.jar) — native IBFlexStatementExtractor |
-| Google Sheets | googleapis (service account) |
+| Sheets export | `sheetsmcp.googleapis.com` (service account token from googleapis) |
 | Scheduling | Hermes cron `0 12 * * *` (daily noon, container time; see `modules/hermes/50-seed-defaults`) |
 
 ### 5B.3 Architecture
