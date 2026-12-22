@@ -1067,7 +1067,7 @@ checks = {
     "silent_rule": "[SILENT]" in prompt,
     "skills": "gtasks-cli" in (j.get("skills") or []),
     # Notion Accounts action dates are refreshed every morning, not only by the weekly wiki job.
-    "notion_daily_script": j.get("script") is None,
+    "tasks_before_agent": j.get("script") == "wiki-due-reminders.py",
     "notion_daily_prompt": "Notion Accounts" in prompt and "read-only" in prompt and "action date" in prompt.lower(),
 }
 bad = [k for k, v in checks.items() if not v]
@@ -1117,7 +1117,7 @@ checks = {
     "id_preserved": j.get("id") == "wikidailylegacy1",
     "user_field_preserved": j.get("user_note") == "keep me too",
     "prompt_updated": "lead_days" in prompt,
-    "snapshot_script_removed": "script" not in j,
+    "script_replaced": j.get("script") == "wiki-due-reminders.py",
     "schedule_not_reverted": j.get("schedule_display") == "custom",
     "disabled_stays_disabled": j.get("enabled") is False,
     "deliver_not_reverted": j.get("deliver") == "local",
@@ -2440,6 +2440,32 @@ PY
 )
 [ "$volume" = "pass" ] && ok "proactive-tick-volume seeded: no_agent script, deliver dots, Sunday 9am, no prompt" \
     || nope "proactive-tick-volume seed" "$volume"
+
+echo "--- freshness-check daily (from real seed) ---"
+prime_seed_jobs
+freshness_snippet="$(extract_seed_block "# Seed freshness-check")"
+python3 -c "$freshness_snippet" >/dev/null
+freshness=$(python3 - "$TMPDIR/cron/jobs.json" <<'PY'
+import json, sys
+jobs = [j for j in json.load(open(sys.argv[1]))["jobs"] if j.get("name") == "freshness-check"]
+job = jobs[0] if len(jobs) == 1 else {}
+sched = job.get("schedule", {})
+checks = {
+    "one_job": len(jobs) == 1,
+    "script": job.get("script") == "freshness-check.py",
+    "no_agent": job.get("no_agent") is True,
+    "deliver_dots": job.get("deliver") == "dots",
+    "cron_kind": sched.get("kind") == "cron",
+    "daily_930": sched.get("expr") == "30 9 * * *" and job.get("schedule_display") == "every day 9:30am",
+    "enabled": job.get("enabled") is True,
+    "no_prompt": "prompt" not in job,
+}
+bad = [k for k, v in checks.items() if not v]
+print("pass" if not bad else "fail " + repr(bad))
+PY
+)
+[ "$freshness" = "pass" ] && ok "freshness-check seeded: no_agent script, deliver dots, every day 9:30am, no prompt" \
+    || nope "freshness-check seed" "$freshness"
 
 echo "--- muse-requests poller (from real seed) ---"
 prime_seed_jobs

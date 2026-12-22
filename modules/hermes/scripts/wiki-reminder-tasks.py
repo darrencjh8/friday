@@ -324,9 +324,32 @@ def write_snapshot(path, payload):
     os.replace(tmp, path)
 
 
-def main(today_override=None, snapshot_path=None):
+def earlier_items(path, run_date, keys):
+    """(items, problems, closed) a previous run already put in today's snapshot.
+
+    The pre-run script and the agent both write it, so the second adds to the
+    first; an item sent again replaces the earlier one.
+    """
     try:
-        candidates = json.load(sys.stdin)
+        with open(path, encoding="utf-8") as handle:
+            snapshot = json.load(handle)
+        if snapshot["run_date"] != run_date:
+            return [], [], 0
+        return ([i for i in snapshot["items"] if i["key"] not in keys],
+                snapshot["problems"], snapshot["summary"]["closed"])
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ):
+        return [], [], 0
+
+
+def main(today_override=None, snapshot_path=None, candidates=None):
+    try:
+        if candidates is None:
+            candidates = json.load(sys.stdin)
     except json.JSONDecodeError as error:
         print(f"invalid candidate JSON: {error}")
         return 2
@@ -423,6 +446,12 @@ def main(today_override=None, snapshot_path=None):
             continue
         if task_mode == "on-date":
             title = f"Record: {title}"
+        if days_left < 0 and marker in existing:
+            # it had its task; only a date that never got one was missed
+            skipped.append(key)
+            entry["status"] = "skipped"
+            items.append(entry)
+            continue
         if days_left < 0:
             problems.append(f"overdue-manual: {key} was due {action_date}")
             entry["status"] = "overdue-manual"
@@ -476,16 +505,22 @@ def main(today_override=None, snapshot_path=None):
     problems.extend(close_failures)
 
     if snapshot_path:
+        old_items, old_problems, old_closed = earlier_items(
+            snapshot_path, current.isoformat(), {i["key"] for i in items})
+        all_items = old_items + items
+        status = [i["status"] for i in all_items]
         write_snapshot(snapshot_path, {
             "version": SNAPSHOT_VERSION,
             "generated_at": datetime_module.datetime.now(
                 datetime_module.timezone.utc).isoformat(),
             "run_date": current.isoformat(),
             "task_list": task_list(),
-            "items": items,
-            "problems": problems,
-            "summary": {"created": len(created), "skipped": len(skipped),
-                        "pending": len(pending), "closed": len(closed)},
+            "items": all_items,
+            "problems": list(dict.fromkeys(old_problems + problems)),
+            "summary": {"created": status.count("created"),
+                        "skipped": status.count("skipped") + status.count("paid"),
+                        "pending": status.count("pending"),
+                        "closed": old_closed + len(closed)},
         })
     print(json.dumps({
         "created": created, "skipped": skipped,

@@ -175,6 +175,7 @@ Never run `modules/deploy.sh` (or `git pull`) manually on this host. Without `--
 | `proactive-tick` | `0 8-21 * * *` (hourly 08:00–21:00) | Proactive check-in tick |
 | `look-ahead` | `30 8 * * *` (daily 08:30) | Next 90 days: what each trip, renewal or deadline still needs, kept as trackers |
 | `proactive-tick-volume` | `0 9 * * 0` (Sunday 09:00) | Weekly proactive message vs silence count (no_agent) |
+| `freshness-check` | `30 9 * * *` (daily 09:30) | Late results, repeated job failures, trackers left open and expired wiki facts; one board issue and one message each (no_agent) |
 | `muse-requests` | every 10m | Muse purchase requests from friday-os as Buy/Refuse cards in Dots (no_agent) |
 | `hermes-board-listener` | every 10m | Poll friday-os for agent:hermes issues and reply in the issue (gated: agent runs only when an issue needs a reply) |
 | `gemini-board` | every 10m | Relay agent:gemini issues from friday-os to the Gemini Google Tasks list and Gemini's replies back (no_agent) |
