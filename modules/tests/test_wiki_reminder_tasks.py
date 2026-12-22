@@ -17,8 +17,6 @@ _agent_page = Path(tempfile.mkdtemp()) / "friday-agent.md"
 _agent_page.write_text("- **Reminder task list:** tasks go in the Google Tasks list named `Planned`.\n")
 wrt.AGENT_PAGE = str(_agent_page)
 
-CLI_MESSAGE = "Google token expired or revoked. Run `google login` again interactively to reconnect."
-
 
 class WikiReminderTaskTests(unittest.TestCase):
     def test_daily_cron_targets_planned_with_duplicate_markers(self):
@@ -27,13 +25,11 @@ class WikiReminderTaskTests(unittest.TestCase):
         self.assertIn("entities/friday-agent.md", text)
         self.assertNotIn("Planned list", text)
         self.assertIn("wiki-reminder-marker", text)
-        self.assertIn("--include-completed", text)
         self.assertTrue(HELPER.is_file())
         helper = HELPER.read_text(encoding="utf-8")
         self.assertIn("friday-agent.md", helper)
         self.assertNotIn('TASK_LIST = "Planned"', helper)
         self.assertIn("wiki-reminder-marker", helper)
-        self.assertIn("--include-completed", helper)
 
     def test_reminder_jobs_use_payment_handling_classes(self):
         # friday-os#93: class meanings live only on the recurring-payments
@@ -63,28 +59,27 @@ class WikiReminderTaskTests(unittest.TestCase):
         self.assertIn("find its row in the `## Bills` table", tick)
         self.assertIn("reference only and never set handling", tick)
 
-    def test_view_tasks_exit_3_reports_plain_message_only(self):
-        # Issue #320: an expired token is the CLI's plain message, not a
-        # "gtasks view failed:" tool error.
-        proc = mock.Mock(returncode=3, stdout="", stderr=CLI_MESSAGE)
-        with mock.patch.object(wrt.subprocess, "run", return_value=proc):
+    def test_view_tasks_expired_login_reports_plain_message_only(self):
+        # Issue #320: an expired login is one plain message, not a
+        # "tasks view failed:" tool error.
+        expired = wrt.google_mcp.AuthExpired()
+        with mock.patch.object(wrt.google_mcp, "call", side_effect=expired):
             with self.assertRaises(SystemExit) as caught:
                 wrt.view_tasks()
-        self.assertEqual(str(caught.exception), CLI_MESSAGE)
+        self.assertEqual(str(caught.exception), str(expired))
 
     def test_view_tasks_other_failure_keeps_prefix(self):
-        proc = mock.Mock(returncode=1, stdout="", stderr="boom")
-        with mock.patch.object(wrt.subprocess, "run", return_value=proc):
+        with mock.patch.object(wrt.google_mcp, "call", side_effect=RuntimeError("boom")):
             with self.assertRaises(SystemExit) as caught:
                 wrt.view_tasks()
-        self.assertTrue(str(caught.exception).startswith("gtasks view failed:"))
+        self.assertEqual(str(caught.exception), "tasks view failed: boom")
 
     def test_status_is_checked_live_not_copied_from_the_wiki(self):
         text = SEED.read_text(encoding="utf-8")
         due = text.split('"name": "wiki-due-reminders"')[0].rsplit("PROMPT = ", 1)[1]
         self.assertIn("Status comes from the live sources, never from the wiki", due)
-        self.assertIn("gmail list --query", due)
-        self.assertIn("gcal events --days", due)
+        self.assertIn("mcp__gmail__search_threads", due)
+        self.assertIn("mcp__google_calendar__list_events", due)
         self.assertIn("Never write a status into the wiki", due)
         seed = text.split("# Seed wiki-due-reminders cron job")[1].split("PYEOF")[1]
         self.assertIn('"gmail-readonly", "gcal-readonly"', seed)
@@ -95,8 +90,8 @@ class WikiReminderTaskTests(unittest.TestCase):
         self.assertIn("Do not run step 6 until the 4a check table above is complete", due)
         self.assertIn("A due non-habit item with no 4a check line is not a candidate", due)
         self.assertIn("Step 6 is the only way a task is created in this run", due)
-        # M1: an expired-token check line counts as complete, decision no task.
-        self.assertIn("Gmail/Calendar unavailable: token expired", due)
+        # M1: an expired-login check line counts as complete, decision no task.
+        self.assertIn("Gmail/Calendar unavailable: login expired", due)
         self.assertIn("counts as complete", due)
         # L1: the gate sits after the 4a paragraph, before step 6.
         gate = due.index("Do not run step 6 until the 4a check table above is complete")

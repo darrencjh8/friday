@@ -5,6 +5,7 @@ import io
 import json
 import types
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class FakeTasks:
     def __init__(self, items=()):
         self.items = [dict(item) for item in items]
         self.added = []
-        self.deleted = []
+        self.finished = []
 
     def all(self):
         return list(self.items)
@@ -47,8 +48,8 @@ class FakeTasks:
     def add(self, title, notes):
         self.added.append((title, notes))
 
-    def delete(self, task_id):
-        self.deleted.append(task_id)
+    def finish(self, task):
+        self.finished.append(task["id"])
 
 
 def run(gh, tasks):
@@ -99,7 +100,7 @@ class GeminiBoardTest(unittest.TestCase):
         run(FakeGh([issue(49, body="x" * 20000)]), tasks)
         self.assertLess(len(tasks.added[0][1]), 8192)
 
-    def test_completed_task_posts_reply_closes_issue_and_deletes_task(self):
+    def test_completed_task_posts_reply_closes_issue_and_finishes_task(self):
         gh = FakeGh([issue(49, labels=("agent:gemini", "status:in-progress"))])
         tasks = FakeTasks([{"id": "t1", "title": "#49 Task", "status": "completed",
                             "notes": "Do it.\n---\nfooter\nREPLY: two lists, 5 open"}])
@@ -109,7 +110,7 @@ class GeminiBoardTest(unittest.TestCase):
         self.assertIn("<!-- agent:gemini -->", body)
         self.assertIn("status:done", gh.made("edit")[0])
         self.assertEqual(len(gh.made("close")), 1)
-        self.assertEqual(tasks.deleted, ["t1"])
+        self.assertEqual(tasks.finished, ["t1"])
 
     def test_blocked_reply_goes_to_the_owner_and_stays_open(self):
         gh = FakeGh([issue(49, labels=("agent:gemini", "status:in-progress"))])
@@ -121,7 +122,7 @@ class GeminiBoardTest(unittest.TestCase):
         self.assertIn("needs-darren", edit)
         self.assertIn("status:in-review", edit)
         self.assertEqual(gh.made("close"), [])
-        self.assertEqual(tasks.deleted, ["t1"])
+        self.assertEqual(tasks.finished, ["t1"])
 
     def test_report_on_open_by_design_issue_only_comments(self):
         gh = FakeGh([issue(48, labels=("agent:gemini", "open-by-design"))])
@@ -131,7 +132,7 @@ class GeminiBoardTest(unittest.TestCase):
         self.assertEqual(len(gh.made("comment")), 1)
         self.assertEqual(gh.made("edit"), [])
         self.assertEqual(gh.made("close"), [])
-        self.assertEqual(tasks.deleted, ["t2"])
+        self.assertEqual(tasks.finished, ["t2"])
 
     def test_task_naming_a_non_gemini_issue_is_ignored(self):
         gh = FakeGh([])
@@ -139,20 +140,29 @@ class GeminiBoardTest(unittest.TestCase):
                             "notes": "REPLY: done"}])
         run(gh, tasks)
         self.assertEqual(gh.made("comment"), [])
-        self.assertEqual(tasks.deleted, [])
+        self.assertEqual(tasks.finished, [])
 
     def test_task_is_kept_when_the_reply_cannot_be_posted(self):
         gh = FakeGh([issue(49, labels=("agent:gemini", "status:in-progress"))], fail_on="comment")
         tasks = FakeTasks([{"id": "t1", "title": "#49 Task", "status": "completed", "notes": "REPLY: ok"}])
         with self.assertRaises(RuntimeError):
             board.main(run=gh, tasks=tasks)
-        self.assertEqual(tasks.deleted, [])
+        self.assertEqual(tasks.finished, [])
 
     def test_reply_without_marker_still_closes_with_a_note(self):
         gh = FakeGh([issue(49, labels=("agent:gemini", "status:in-progress"))])
         tasks = FakeTasks([{"id": "t1", "title": "#49 Task", "status": "completed", "notes": "Do it."}])
         run(gh, tasks)
         self.assertIn("without writing a reply", gh.made("comment")[0][-1])
+
+    def test_finished_task_is_retitled_so_it_is_never_read_again(self):
+        relay = board.Tasks.__new__(board.Tasks)
+        relay.g = unittest.mock.Mock()
+        relay.finish({"id": "t1", "title": "#49 Task"})
+        relay.g.call.assert_called_once_with("tasks", "update_task", {"taskId": "t1", "title": "Done: #49 Task"})
+        gh = FakeGh([issue(49, labels=("agent:gemini", "status:in-progress"))])
+        run(gh, FakeTasks([{"id": "t1", "title": "Done: #49 Task", "status": "completed", "notes": "REPLY: ok"}]))
+        self.assertEqual(gh.made("comment"), [])
 
     def test_quiet_run_prints_nothing(self):
         self.assertEqual(run(FakeGh([]), FakeTasks()), "")

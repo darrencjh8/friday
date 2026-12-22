@@ -2,7 +2,7 @@
 """Relay a monthly "Monthly Bill Summary - <Month YYYY>" email into a Telegram group.
 
 Deterministic, no LLM. Runs as the Hermes no_agent cron job `bill-share-relay`:
-  * finds the bill email in the owner's Sent mail (read-only Gmail token),
+  * finds the bill email in the owner's Sent mail (through google_mcp.py, read-only),
   * checks it strictly: sender, sole recipient, exact subject, greeting, month,
     and line items adding up to the grand total,
   * prints ONE fixed-format message per bill month. The job delivers stdout
@@ -22,7 +22,6 @@ this repository:
 Usage: bill-share-relay.py [--dry-run]
   --dry-run  print what would be sent for the newest bill email; record nothing.
 """
-import base64
 import html.parser
 import json
 import os
@@ -30,6 +29,9 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import google_mcp  # noqa: E402  (same directory)
 
 JOB_NAME = "bill-share-relay"
 MONTHS = ("January February March April May June July August September "
@@ -71,17 +73,6 @@ def load_config():
     return cfg
 
 
-def _header(payload, name):
-    for item in payload.get("headers", []):
-        if item.get("name", "").lower() == name.lower():
-            return item.get("value", "").strip()
-    return ""
-
-
-def _decode(data):
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
-
-
 class _Table(html.parser.HTMLParser):
     """Collects each <tr> as a list of (cell text, colspan)."""
 
@@ -115,43 +106,27 @@ def _money(text):
     return Decimal(m.group(1))
 
 
-def _html_body(payload):
-    parts = []
-
-    def walk(part):
-        data = part.get("body", {}).get("data")
-        if data and part.get("mimeType") == "text/html":
-            parts.append(_decode(data))
-        for child in part.get("parts", []):
-            walk(child)
-
-    walk(payload)
-    if len(parts) != 1:
-        raise Fail("expected one HTML part, found %d" % len(parts))
-    return parts[0]
-
-
 def parse_bill(msg, cfg):
-    """Validate one Gmail message (format=full) and return the bill, or raise Fail."""
-    payload = msg.get("payload", {})
+    """Validate one Gmail message (messageFormat FULL_CONTENT) and return the bill, or raise Fail."""
     if "SENT" not in msg.get("labelIds", []):
         raise Fail("not a sent message")
-    if not re.fullmatch(r"(.*<)?%s>?" % re.escape(cfg["sender"]), _header(payload, "From"), re.I):
+    if msg.get("sender", "").lower() != cfg["sender"].lower():
         raise Fail("unexpected sender")
-    if _header(payload, "To").lower() != cfg["recipient"].lower() or _header(payload, "Cc") or _header(payload, "Bcc"):
+    if ([r.lower() for r in msg.get("toRecipients", [])] != [cfg["recipient"].lower()]
+            or msg.get("ccRecipients") or msg.get("bccRecipients")):
         raise Fail("unexpected recipients")
-    m = SUBJECT_RE.match(_header(payload, "Subject"))
+    m = SUBJECT_RE.match(msg.get("subject", "").strip())
     if not m:
-        raise Fail("unexpected subject %r" % _header(payload, "Subject"))
+        raise Fail("unexpected subject %r" % msg.get("subject"))
     month_name, year = m.group(1), int(m.group(2))
     month = MONTHS.index(month_name) + 1
 
-    body = _html_body(payload)
+    body = msg.get("htmlBody") or ""
     if cfg["greeting"] not in body:
         raise Fail("greeting is not the configured one")
     if "All bills for <strong>%s %d</strong> are processed." % (month_name, year) not in body:
         raise Fail("body month does not match subject")
-    sent = datetime.fromtimestamp(int(msg["internalDate"]) / 1000, SGT)
+    sent = datetime.fromtimestamp(google_mcp.received_ms(msg) / 1000, SGT)
     if (sent.year, sent.month) != (year, month):
         raise Fail("bill month %s %d does not match send date %s" % (month_name, year, sent.date()))
 
@@ -200,15 +175,17 @@ def render(bill, cfg):
 
 
 def fetch_messages(cfg):
-    """The last 14 days of matching Sent mail, oldest first (format=full)."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import gmail  # read-only Gmail helper in the same directory
-
+    """The last 14 days of matching Sent mail, oldest first, with bodies."""
     query = 'in:sent from:%s to:%s subject:"Monthly Bill Summary" -subject:Fwd newer_than:14d' % (
         cfg["sender"], cfg["recipient"])
-    ids = [m["id"] for m in gmail.get(gmail.API_BASE + "/messages", {"q": query, "maxResults": 20}).get("messages", [])]
-    msgs = [gmail.get(gmail.API_BASE + "/messages/" + i, {"format": "full"}) for i in ids]
-    return sorted(msgs, key=lambda m: int(m["internalDate"]))
+    since = (datetime.now(SGT) - timedelta(days=14)).timestamp() * 1000
+    # The search returns whole threads: drop the replies and forwards in them.
+    found = [m for m in google_mcp.search_messages(query)
+             if "SENT" in m.get("labelIds", []) and google_mcp.received_ms(m) >= since
+             and "monthly bill summary" in m.get("subject", "").lower() and "fwd" not in m["subject"].lower()
+             and cfg["recipient"].lower() in [r.lower() for r in m.get("toRecipients", [])]]
+    return [google_mcp.call("gmail", "get_message", {"messageId": m["id"], "messageFormat": "FULL_CONTENT"})
+            for m in sorted(found, key=google_mcp.received_ms)]
 
 
 def _save_state(state):
@@ -288,8 +265,8 @@ if __name__ == "__main__":
     except Fail as exc:
         print("Bill relay stopped, nothing sent to the group: %s" % exc, file=sys.stderr)
         sys.exit(EXIT_FAIL)
-    except Exception as exc:  # gmail.AuthExpired and anything unexpected: fail closed, no stdout
+    except Exception as exc:  # google_mcp.AuthExpired and anything unexpected: fail closed, no stdout
         name = type(exc).__name__
-        hint = " Run `google login` again." if name == "AuthExpired" else ""
+        hint = " Run `google_mcp.py login` again." if name == "AuthExpired" else ""
         print("Bill relay stopped, nothing sent to the group: %s.%s" % (name, hint), file=sys.stderr)
         sys.exit(EXIT_AUTH if name == "AuthExpired" else EXIT_FAIL)

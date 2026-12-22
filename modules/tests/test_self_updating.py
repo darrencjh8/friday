@@ -80,17 +80,24 @@ class ReminderScriptTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.job = load("wiki_due_reminders", "wiki-due-reminders.py")
 
-    def run_job(self, view="[]", returncode=0, stderr=""):
+    def google(self, planned=(), fail=None):
+        def call(server, tool, args=None, endpoint="v1self"):
+            if fail:
+                raise fail
+            if tool == "list_task_lists":
+                return {"taskLists": [{"id": "1", "title": "Planned"}]}
+            if tool == "list_tasks":
+                return {"tasks": list(planned)}
+            if tool == "create_task":
+                self.added.append((args["title"], args["scheduledDate"]))
+            return {}
+
+        return mock.patch.object(self.job.tasks.google_mcp, "call", call)
+
+    def run_job(self, planned=(), fail=None):
         self.added = []
-
-        def fake(cmd, **_):
-            if "add" in cmd:
-                self.added.append((cmd[cmd.index("-t") + 1], cmd[cmd.index("-d") + 1]))
-            out = "Planned\n" if "tasklists" in cmd else view if "view" in cmd else ""
-            return mock.Mock(returncode=returncode, stdout=out, stderr=stderr)
-
         out = io.StringIO()
-        with mock.patch.object(self.job.tasks.subprocess, "run", side_effect=fake), contextlib.redirect_stdout(out):
+        with self.google(planned, fail), contextlib.redirect_stdout(out):
             self.assertEqual(self.job.main(TODAY), 0)
         return out.getvalue()
 
@@ -112,8 +119,7 @@ class ReminderScriptTests(unittest.TestCase):
         extra = [{"key": "notion-x", "type": "monthly", "title": "N", "action_date": "2026-05-01"},
                  {"key": "gym", "type": "monthly", "title": "Gym", "action_date": "2026-03-18",
                   "handling": "auto-charge-watch", "exception": "missing-posting"}]
-        ok = mock.Mock(returncode=0, stdout="[]", stderr="")
-        with mock.patch.object(self.job.tasks.subprocess, "run", return_value=ok), contextlib.redirect_stdout(io.StringIO()):
+        with self.google(), contextlib.redirect_stdout(io.StringIO()):
             self.job.tasks.main(TODAY, str(self.snapshot), extra)
         snap = json.loads(self.snapshot.read_text())
         status = {i["key"]: i["status"] for i in snap["items"]}
@@ -198,16 +204,16 @@ class ReminderScriptTests(unittest.TestCase):
             path.write_text(text)
 
     def test_tasks_outage_is_reported(self):
-        self.assertIn("PROBLEM: tasks were not created", self.run_job(returncode=3, stderr="Google token expired"))
+        self.assertIn("PROBLEM: tasks were not created", self.run_job(fail=self.job.tasks.google_mcp.AuthExpired()))
         self.assertFalse(self.snapshot.exists())
 
     def test_past_date_that_had_its_task_is_not_missed(self):
         page = self.root / "entities" / "accounts" / "important-dates.md"
         page.write_text(DATES.replace("2026-01-01", "2026-03-16"))
         self.assertIn("overdue-manual: long-gone", self.run_job())
-        done = json.dumps([{"id": "1", "status": "completed", "due": "2026-03-16",
-                            "notes": "wiki-reminder-marker:long-gone:2026-03-16"}])
-        self.assertNotIn("overdue-manual", self.run_job(view=done))
+        done = [{"id": "1", "completed": True, "scheduledDate": "2026-03-16",
+                 "description": "wiki-reminder-marker:long-gone:2026-03-16"}]
+        self.assertNotIn("overdue-manual", self.run_job(planned=done))
 
 
 class NetWorthWikiTests(unittest.TestCase):

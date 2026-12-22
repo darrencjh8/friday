@@ -19,13 +19,12 @@ Sources:
 - patch: the Mnemosyne cron read-only patch is missing from the live dependency
   environment (the pinned module changed), at most once a day.
 - mail: Gmail messages that arrived since the last tick (promotions, social and
-  forums skipped), through the read-only gmail.py. Off until `google login`
-  grants gmail.readonly; the first tick only sets the cursor, so old mail is
-  never replayed.
+  forums skipped), through google_mcp.py. The first tick only sets the cursor,
+  so old mail is never replayed.
 - calendar: events in the next CALENDAR_DAYS that were added, moved, or
   cancelled since the last tick (the first tick only takes the baseline), and
-  once a day the agenda for the next 24 hours, read through gcal.py.
-- tasks: open items on Friday's own task list (gtasks) that are due today,
+  once a day the agenda for the next 24 hours.
+- tasks: open items on Friday's own task list that are due today,
   overdue, or have no due date, at most once a day each.
 - persona: once a day from PERSONA_HOUR, a slot for one self-initiated message
   of Friday's own (#220 Phase 4); the agent uses it only with a real reason.
@@ -55,9 +54,8 @@ as context so the agent can match mail to what it
 already tracks, along with the next 24 hours of calendar.
 
 Reads only: the Mnemosyne DB is opened read-only and this script only reads
-mail and calendar. The agent may add calendar events with `gcal add` (scope
-calendar.app.created: insert only, on the "Friday" calendar, no attendees,
-no invites).
+mail, calendar and tasks. The agent adds events and tasks through its own
+connection to the same servers.
 """
 
 import datetime
@@ -67,7 +65,6 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 import time
 
@@ -89,6 +86,10 @@ PATCH_MODULE = "lib/python3*/site-packages/mnemosyne_hermes/__init__.py"
 PATCH_MARKER = "# friday-patch: mnemosyne read-only in cron"
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+import google_mcp  # noqa: E402  (same directory)
+
 MAIL_PER_TICK = 20
 # Owner chats only: machine sessions (cron, api_server board and nightly runs) have no
 # open items for him. A chat counts once it has been quiet CHAT_QUIET_SECONDS.
@@ -203,26 +204,16 @@ def patch_source(today, seen, cursors):
     return []
 
 
-def google(name):
-    """The gmail or gcal module when the Google login grants it, else None."""
-    sys.path.insert(0, SCRIPTS)
-    module = __import__(name)
-    return module if module.enabled() else None
-
-
 def now_ms():
     return int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
 
 
 def mail_source(today, seen, cursors):
-    gmail = google("gmail")
-    if not gmail:
-        return []
     after = cursors.get("gmail")
     if after is None:
         cursors["gmail"] = now_ms()
         return []
-    messages = gmail.list_messages(after_ms=after, limit=MAIL_PER_TICK)
+    messages = google_mcp.inbox_since(after, MAIL_PER_TICK)
     if messages:
         cursors["gmail"] = messages[-1]["received_ms"]
     return [(f"mail:{m['id']}", f"mail id={m['id']} | from: {m['from']} | subject: {m['subject']} | {m['date']}\n"
@@ -253,8 +244,7 @@ def event_line(event):
 
 @functools.lru_cache(maxsize=None)
 def upcoming_events():
-    gcal = google("gcal")
-    return tuple(gcal.list_events(CALENDAR_DAYS)) if gcal else ()
+    return tuple(google_mcp.events(CALENDAR_DAYS))
 
 
 def next_day(events):
@@ -263,15 +253,15 @@ def next_day(events):
 
 
 def calendar_source(today, seen, cursors):
-    if not google("gcal"):
-        return []
     events = [e for e in upcoming_events() if e.get("status") != "cancelled"]
     horizon = now_ms() + CALENDAR_DAYS * 86400000
     current = {e["id"]: {"sig": "|".join(str(e.get(k, "")) for k in ("start", "end", "summary", "location")),
                          "start_ms": int(s.timestamp() * 1000) if (s := event_start(e)) else 0,
                          "line": event_line(e)} for e in events}
-    previous = cursors.get("calendar")
-    cursors["calendar"] = {"horizon_ms": horizon, "events": current}
+    # A cursor from before the move to MCP would report every event as changed.
+    cursors.pop("calendar", None)
+    previous = cursors.get("calendar_mcp")
+    cursors["calendar_mcp"] = {"horizon_ms": horizon, "events": current}
     if previous is None:
         return []
     items = []
@@ -295,35 +285,12 @@ def calendar_source(today, seen, cursors):
 
 @functools.lru_cache(maxsize=None)
 def friday_tasks():
-    """Open tasks on Friday's list; [] when the list does not exist yet."""
-    result = subprocess.run([sys.executable, os.path.join(SCRIPTS, "gtasks.py"), "tasks", "view", "-l", task_list(),
-                             "--format=json"], capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
-        if "not found" in (result.stdout + result.stderr).lower():
-            return []
-        if result.returncode == 3:
-            raise TasksAuthExpired
-        raise RuntimeError(f"gtasks failed: {(result.stderr or result.stdout).strip()[:200]}")
-    return tuple(t for t in json.loads(result.stdout or "[]") if t.get("status") != "completed")
+    """Open tasks on Friday's list; none when the list does not exist yet."""
+    list_id = google_mcp.list_id(task_list())
+    return tuple(google_mcp.tasks(list_id)) if list_id else ()
 
 
-class TasksAuthExpired(Exception):
-    """The gtasks subprocess exited 3: the Google token expired or was revoked."""
-
-
-AUTH_EXPIRED_LINE = "Google Tasks reminders are paused — run `google login` again to reconnect."
-
-
-def _is_google_auth_expired(error):
-    """True when error is the shared-token AuthExpired from gtasks.
-
-    gmail.py and gcal.py both import gtasks at their top level, so the class
-    is already in sys.modules whenever their code can raise it. Read it
-    there instead of importing gtasks: importing it here would execute its
-    top-level code inside the tick.
-    """
-    module = sys.modules.get("gtasks")
-    return module is not None and isinstance(error, module.AuthExpired)
+AUTH_EXPIRED_LINE = "Google access is paused — ask me to log in to Google again."
 
 
 def task_line(task):
@@ -581,8 +548,6 @@ def networth_events_source(today, seen, cursors):
 
 
 def trackers_source(today, seen, cursors):
-    if SCRIPTS not in sys.path:
-        sys.path.insert(0, SCRIPTS)
     import tracker
     items = []
     for item, step in tracker.due_steps(tracker.load(), today):
@@ -625,7 +590,7 @@ def main():
         try:
             items = collect(today, seen, cursors)
         except Exception as error:
-            if isinstance(error, TasksAuthExpired) or _is_google_auth_expired(error):
+            if isinstance(error, google_mcp.AuthExpired):
                 key = "google:auth-expired"
                 items = [] if seen.get(key) == today.isoformat() else [(key, AUTH_EXPIRED_LINE)]
             else:  # a broken source is reported, never hidden
@@ -640,7 +605,7 @@ def main():
         return 0
     try:
         open_tasks = friday_tasks()
-    except TasksAuthExpired:
+    except google_mcp.AuthExpired:
         open_tasks = []
     except Exception as error:
         open_tasks = []

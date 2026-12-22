@@ -30,7 +30,7 @@ RULES = (
 )
 
 
-# Prompts that must carry the expired-Google-token carve-out (#320). Kept
+# Prompts that must carry the expired-Google-login carve-out (#320). Kept
 # separate from AGENT_PROMPTS: the proactive-tick prompt does not carry the
 # "comes after it" failure-marker wording, so it cannot join that map.
 EXPIRY_CARVEOUT_PROMPTS = {
@@ -39,10 +39,10 @@ EXPIRY_CARVEOUT_PROMPTS = {
 }
 
 EXPIRY_CARVEOUT = (
-    "Expired Google token",
-    "says the Google token expired",
+    "Expired Google login",
+    "says the Google login expired",
     "never a [CRON_FAILURE]",
-    "Google Tasks reminders are paused — run `google login` again to reconnect.",
+    "Google access is paused — ask me to log in to Google again.",
     "Never name scheduler commands",
 )
 

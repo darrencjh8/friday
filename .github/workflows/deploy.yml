@@ -293,8 +293,8 @@ jobs:
                   ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
                   IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
                   GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-                  GTASKS_CLIENT_ID: ${{ secrets.GTASKS_CLIENT_ID }}
-                  GTASKS_CLIENT_SECRET: ${{ secrets.GTASKS_CLIENT_SECRET }}
+                  GOOGLE_MCP_CLIENT_ID: ${{ secrets.GOOGLE_MCP_CLIENT_ID }}
+                  GOOGLE_MCP_CLIENT_SECRET: ${{ secrets.GOOGLE_MCP_CLIENT_SECRET }}
                   BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
                   LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
                   # GitHub secret MUSE_API_KEY maps to the runtime MODEL_API_KEY

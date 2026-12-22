@@ -1,49 +1,53 @@
 ---
 name: google-login
-description: Set up or renew Friday's Google access (Tasks, Gmail read-only, Calendar read-only plus a Friday calendar for added events) with `google login`, including the SSH tunnel from the user's Windows PC. Use when he asks to log in to Google, or when gtasks, gmail or gcal report an expired or missing login.
+description: Set up or renew access to the user's mail (read-only), calendar and tasks at Google. Use when he asks to log in to Google, or when a Google tool or a scheduled job reports an expired or missing login.
 ---
 
 # Google login
 
-One login covers all three CLIs: `gtasks` (Tasks, read and write), `gmail` (read-only) and `gcal` (reads the calendar, and adds events only to the secondary "Friday" calendar it creates). The token is saved once and shared. Run a login only when the user asks to set up or renew Google access, or after a CLI reports the login expired and he agrees.
+Friday reaches Google only through Google's own MCP servers, on the user's OAuth client that is marked for AI agents. There are two kinds of login on that one client:
+
+- **Yours**, one for each server: `gmail`, `google-calendar` and `google-tasks`. They serve the `mcp__gmail__*`, `mcp__google_calendar__*` and `mcp__google_tasks__*` tools.
+- **The scripts'**, one login for all scheduled scripts (hourly tick, look-ahead, bill relay, wiki reminders, monthly clean-up, Gemini board).
+
+Run a login only when the user asks to set up or renew Google access, or after something reports it expired and he agrees.
 
 ## Check first
 
-`google status` prints `logged in: calendar.app.created, calendar.readonly, gmail.readonly, tasks` when all is well. A login from before adding events was supported lacks `calendar.app.created`; `gcal add` then asks for a new login. A missing name means that box was left unticked at consent; log in again to add it. `not logged in` means there is no token.
+- Yours: `hermes mcp test <name>` for each of the three servers.
+- The scripts': `python3 /opt/data/scripts/google_mcp.py status` prints `logged in` or `not logged in`.
 
-## Why a tunnel is needed
+Renew only what is broken.
 
-Hermes runs in a Docker container on the production host. `google login` listens for Google's callback on port 8299 inside the container, and the host publishes that port on its loopback only (`127.0.0.1:8299`). Google sends the browser to the registered redirect `http://localhost:9090/callback`, and `localhost` there is the user's own PC. An SSH local forward joins the two: PC port 9090 → host `localhost:8299` → container listener.
+## Log in
 
-## Automatic flow (default)
+No tunnel is needed. Each login prints a Google address; run it as a background process with a terminal, so that you can answer its prompt.
 
-1. Start `google login` as a background process, then read its output. It prints the authorization URL and an `ssh -L 9090:localhost:8299 user@your-host...` hint. The hint's target is a placeholder: give the user the real SSH user and host from the wiki page on Google login.
-2. Send the user the URL and these Windows steps:
-   - Open PowerShell or Windows Terminal. Windows 10 and 11 ship the OpenSSH client, so `ssh` works without installing anything.
-   - Run `ssh -L 9090:localhost:8299 <user>@<host>` with the real user and host, and log in. On the first connection, answer `yes` to the host-key question. Leave the window open: closing it stops the tunnel.
-   - Open the authorization URL in a browser on that same PC.
-3. On the consent screens:
-   - "Google hasn't verified this app" is expected; this is his own personal-use OAuth app. Click Advanced, then "Go to ... (unsafe)".
-   - Tick all four boxes: Tasks, "View your email messages and settings", Calendar read-only and "Make secondary Google calendars, and see, create, change, and delete events on them".
-   - If Google asks for anything broader than those four (for example editing his own calendars or events, or sending mail), cancel. The CLI also refuses to save a token with more.
-4. The browser shows "Done. Return to your terminal." and the background process prints `Login saved: ...`. Confirm with `google status`. The user can then close the SSH window.
+1. Start `hermes mcp login <name>`, or `python3 /opt/data/scripts/google_mcp.py login` for the scripts, and send the user the address it prints.
+2. He opens it in a browser on any device, picks his account and allows every box. "Google hasn't verified this app" is expected, because it is his own personal app: Advanced, then "Go to ... (unsafe)".
+3. The browser then fails to open a `127.0.0.1` address. That is expected. He copies the whole address from the address bar and pastes it to you; you give it to the waiting prompt. It works once and only for that login.
+4. Check again as above. After a login of yours, the tools appear in a new session, or after `/reload-mcp`.
 
-The listener gives up after 300 seconds. If it timed out, start a fresh `google login`; an old URL is not reused.
+The access asked for is:
 
-## Manual flow (phone, or the tunnel will not work)
+| Login | Access |
+| --- | --- |
+| `gmail` | read mail |
+| `google-calendar` | see the list of calendars; see and edit events (editing and deleting tools are switched off in Hermes) |
+| `google-tasks` | see and edit tasks |
+| scripts | read mail, read events, see the list of calendars, see and edit tasks |
 
-Run `google login --manual` and give the user the URL. He consents as above. The browser then fails to open `http://localhost:9090/callback?...` (connection refused); that is expected. He copies the whole address from the address bar and pastes it back. You feed it to the waiting prompt (`Redirect URL:`), and the CLI checks the state value and exchanges the code once. Never ask for a code or URL outside this flow.
+When the consent page asks for more than that, such as sending mail, he should cancel.
 
 ## Troubleshooting
 
-- `bind: Address already in use` (or `cannot listen to port: 9090`) in PowerShell means something on the PC already uses port 9090, often an earlier tunnel. Close that window, or find the owner with `netstat -ano | findstr :9090`. The redirect is registered on 9090, so a different local port does not work.
-- Connection refused or reset after consent, with the tunnel up, means no listener in the container. Usually the login timed out or was never started; start a new one.
-- The SSH login itself fails: he is not on the home network or the tailnet. Connect the PC to the tailnet, then use the tailnet host name instead of the LAN address.
-- `redirect_uri_mismatch` or a 400 policy page from Google means the redirect is not `http://localhost:9090/callback`. Never switch to a tailnet-host redirect; Google rejects those.
-- The browser shows "authorization failed" when he cancelled or declined consent; start again.
+- `redirect_uri_mismatch`: the OAuth client is not of the type "Desktop app". Only he can fix that, in the cloud console.
+- A fresh login is refused with 401 or "invalid credentials": the OAuth client is probably not marked "Use this client for an AI-powered agent".
+- 403 "API has not been used in project ... or it is disabled": the named MCP service is not enabled in his cloud project.
+- Logins that expire after 7 days: the app is still in "Testing"; he publishes it in the cloud console under Audience.
 
 ## Safety
 
-- `GTASKS_CLIENT_ID` and `GTASKS_CLIENT_SECRET` come from the container environment. Check only whether each is set; never print, log or copy either value.
-- Never open, print, export or copy the token file or the OAuth config.
-- Run `google logout` only when the user explicitly asks. It deletes the local token; he revokes access at Google account > Security > Third-party access.
+- `GOOGLE_MCP_CLIENT_ID` and `GOOGLE_MCP_CLIENT_SECRET` come from the container environment. Check only whether each is set; never print, log or copy either value.
+- Never open, print, export or copy a token file or the OAuth config, and never ask for a code or address outside this flow.
+- Never change anything in his cloud project.

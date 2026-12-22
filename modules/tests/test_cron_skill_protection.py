@@ -24,14 +24,6 @@ def seed_pin_block() -> str:
     return text[start:text.index("\nPYEOF", start)]
 
 
-class ExecuteCodePassthroughTest(unittest.TestCase):
-    def test_gtasks_credentials_reach_execute_code(self):
-        # execute_code scrubs *_SECRET and unlisted names unless config lists them.
-        terminal = yaml.safe_load(CONFIG.read_text())["terminal"]
-        self.assertLessEqual({"GTASKS_CLIENT_ID", "GTASKS_CLIENT_SECRET"},
-                             set(terminal.get("env_passthrough") or []))
-
-
 class SeedPinsCronSkillsTest(unittest.TestCase):
     def test_every_cron_skill_is_pinned(self):
         with tempfile.TemporaryDirectory() as tmp:

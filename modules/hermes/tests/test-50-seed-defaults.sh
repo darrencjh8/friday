@@ -2399,14 +2399,14 @@ jobs = [j for j in json.load(open(sys.argv[1]))["jobs"] if j.get("name") == "pro
 prompt = jobs[0].get("prompt", "") if len(jobs) == 1 else ""
 checks = {
     "one_job": len(jobs) == 1,
-    "gcal_add": "gcal add" in prompt and "--source gmail:<id>" in prompt,
-    "due_dates_are_tasks": "--reminder-minutes 1440" not in prompt and "due dates are tasks (step 4), never events" in prompt and "no stated due date" in prompt,
-    "no_invites": "no attendees" in prompt and "no invites" in prompt,
+    "adds_events": "mcp__google_calendar__create_event" in prompt and "gmail:<id>" in prompt,
+    "due_dates_are_tasks": "due dates are tasks (step 4), never events" in prompt and "no stated due date" in prompt,
+    "no_invites": "no attendees" in prompt and "no invites" in prompt and "`notificationLevel` NONE" in prompt,
     "no_edits": "never change, move or delete an existing event" in prompt,
-    "exists_is_not_news": '"exists"' in prompt,
+    "existing_is_not_news": "is already there: that is not news" in prompt,
     "not_read_only_any_more": "Gmail and Calendar are read-only" not in prompt,
     "quiet_on_tracked": "Google Tasks and Calendar remind him" in prompt and "events you added (one line each" not in prompt,
-    "possible_duplicate_asks": "possible_duplicate" in prompt and "--confirm-new" in prompt,
+    "possible_duplicate_asks": "possible duplicate" in prompt and "add it only after he says yes" in prompt,
     "marketing_skipped": "Marketing and promotions" in prompt and "never a to-do" in prompt,
     "no_bare_relay": "never just relay an email" in prompt,
 }
@@ -2414,7 +2414,7 @@ bad = [k for k, v in checks.items() if not v]
 print("pass" if not bad else "fail " + repr(bad))
 PY
 )
-[ "$proactive" = "pass" ] && ok "proactive-tick adds dated mail to the calendar with gcal add, no invites, no edits; skips marketing; never bare-relays mail" \
+[ "$proactive" = "pass" ] && ok "proactive-tick adds dated mail to the calendar, no invites, no edits; skips marketing; never bare-relays mail" \
     || nope "proactive-tick calendar step" "$proactive"
 
 echo "--- proactive-tick-volume weekly count (from real seed) ---"

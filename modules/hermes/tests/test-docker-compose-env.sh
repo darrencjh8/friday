@@ -135,21 +135,6 @@ test_node_services_have_init() {
     done
 }
 
-# Own Google Tasks callback wiring: fixed tailnet redirect needs the env,
-# the redirect default, and the host-loopback-only published port.
-test_gtasks_oauth_wiring() {
-    if grep -q 'GTASKS_CLIENT_ID=' "$COMPOSE_FILE" && grep -q 'GTASKS_CLIENT_SECRET=' "$COMPOSE_FILE" && grep -q 'GTASKS_REDIRECT_URI=' "$COMPOSE_FILE"; then
-        ok "gtasks OAuth env is wired"
-    else
-        nope "gtasks OAuth env" "GTASKS_CLIENT_ID/SECRET/REDIRECT_URI missing"
-    fi
-    if grep -q '127.0.0.1:8299:8299' "$COMPOSE_FILE"; then
-        ok "gtasks callback port is host-loopback only"
-    else
-        nope "gtasks callback port" "127.0.0.1:8299:8299 not found"
-    fi
-}
-
 test_revision_labels_are_wired() {
     local root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
     local compose_labels
@@ -161,13 +146,13 @@ test_revision_labels_are_wired() {
     fi
 }
 
-# gtasks wiring lives in a root-level test so the dev-loop base control can run it.
-test_gtasks_cli_wiring() {
+# Google wiring lives in a root-level test so the dev-loop base control can run it.
+test_google_mcp_wiring() {
     local root="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-    if python3 "$root/tests/test_gtasks_cli_wiring.py"; then
-        ok "gtasks CLI wiring and skill safety"
+    if python3 "$root/tests/test_google_mcp_wiring.py"; then
+        ok "Google MCP wiring"
     else
-        nope "gtasks CLI wiring and skill safety" "Python assertions failed"
+        nope "Google MCP wiring" "Python assertions failed"
     fi
 }
 
@@ -209,8 +194,7 @@ test_pat_secret_mounted_read_only
 test_memory_scripts_do_not_read_pat
 test_node_services_have_init
 test_mnemosyne_host_llm_enabled
-test_gtasks_cli_wiring
-test_gtasks_oauth_wiring
+test_google_mcp_wiring
 
 echo ""
 echo "========================================="

@@ -1,28 +1,22 @@
 """Seeded cron jobs date every Google Task they create (issue #192).
 
-proactive-tick creates Friday-list tasks from new mail through the
-`gtasks tasks add` command in its seeded prompt. The prompt used to say
-`-d YYYY-MM-DD` only when the email states the date, so most mail-derived
-to-dos were created with no due date and never showed in the calendar.
-The seeded prompt must require `-d` on every created task: the email's
-date when one is stated, otherwise the creation date (the `Today:` date
-at the top of the tick's data block, Asia/Singapore).
-
-wiki-due-reminders already dates every task it creates (its helper passes
-`-d <action_date>`); the second test pins that so a later change cannot
-silently un-date that path.
+The proactive-tick prompt used to date a task only when the email stated the
+date, so most mail-derived to-dos were created with no due date and never
+showed in the calendar. wiki-due-reminders already dates every task it creates;
+the second test pins that so a later change cannot silently un-date that path.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 SEED = Path(__file__).resolve().parents[2] / "modules" / "hermes" / "50-seed-defaults"
 HELPER = Path(__file__).resolve().parents[2] / "modules" / "hermes" / "scripts" / "wiki-reminder-tasks.py"
@@ -66,8 +60,7 @@ class TestIssue192(unittest.TestCase):
             line for line in prompt.splitlines()
             if line.startswith("4. Track:"))
         self.assertIn("entities/friday-agent.md", track)
-        self.assertNotIn('-l "Friday"', track)
-        self.assertIn("-d <date>", track)
+        self.assertIn("`scheduledDate` set to the due date", track)
         # The old rule dated a task only when the email stated a date;
         # that is what left most tasks undated.
         self.assertNotIn("only when the email states the date", prompt)
@@ -79,54 +72,15 @@ class TestIssue192(unittest.TestCase):
         self.assertNotIn("otherwise use the `Today:` date", track)
 
     def test_wiki_due_reminders_helper_always_dates_tasks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            bindir = tmp / "bin"
-            bindir.mkdir()
-            log = tmp / "gtasks.log"
-            fake = bindir / "gtasks"
-            fake.write_text(
-                "#!/bin/sh\n"
-                f'printf "%s\\n" "$*" >> "{log}"\n'
-                'if [ "$4" = "view" ]; then echo "[]"; fi\n'
-                "exit 0\n")
-            fake.chmod(0o755)
-            # Due tomorrow: inside the monthly 3-day lead window, and
-            # never overdue no matter when the suite runs (a fixed date
-            # goes overdue once the runner date passes it).
-            action_date = (date.today() + timedelta(days=1)).isoformat()
-            candidates = [{
-                "key": "bill",
-                "type": "monthly",
-                "title": "Pay card bill",
-                "action_date": action_date,
-                "note": "",
-            }]
-            wiki = tmp / "wiki" / "entities"
-            wiki.mkdir(parents=True)
-            (wiki / "friday-agent.md").write_text(
-                "- **Reminder task list:** tasks go in the Google Tasks list named `Planned`.\n")
-            dates = wiki / "accounts"
-            dates.mkdir()
-            (dates / "important-dates.md").write_text(
-                "## Reminder cadence\n\n| type | lead_days | meaning |\n|---|---|---|\n"
-                "| claim_collect | 60 | claim/collect |\n| cancel_replan | 30 | cancel |\n"
-                "| annual_oneoff | 7 | annual |\n| monthly | 3 | monthly payment |\n"
-                "| waiver_check | 0 | waiver |\n| daily | 0 | daily |\n| weekly | 0 | weekly |\n\n"
-                "paid_window_days: 20\n", encoding="utf-8")
-            env = {**os.environ,
-                   "PATH": f"{bindir}:{os.environ['PATH']}",
-                   "WIKI_PATH": str(tmp / "wiki")}
-            result = subprocess.run(
-                [sys.executable, str(HELPER)],
-                input=json.dumps(candidates),
-                env=env, text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            # The notes arg carries a newline (the marker line), so the
-            # logged call spans two lines; check the whole log.
-            log_text = log.read_text()
-        self.assertEqual(log_text.count("tasks add "), 1)
-        self.assertIn(f"-d {action_date}", log_text)
+        spec = importlib.util.spec_from_file_location("wiki_reminder_tasks", HELPER)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        with mock.patch.object(helper, "task_list", lambda: "Planned"), \
+                mock.patch.object(helper.google_mcp, "list_id", lambda title: "L"), \
+                mock.patch.object(helper.google_mcp, "call") as call:
+            helper.create_task("Pay card bill", "note", "2027-01-05")
+        self.assertEqual(call.call_args.args[:2], ("tasks", "create_task"))
+        self.assertEqual(call.call_args.args[2]["scheduledDate"], "2027-01-05")
 
 
 if __name__ == "__main__":

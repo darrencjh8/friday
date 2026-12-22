@@ -403,12 +403,6 @@ services:
             # Net worth dashboard. Host loopback only: Tailscale serve maps
             # /networth to 127.0.0.1:8301, so nothing binds the LAN.
             - "127.0.0.1:8301:8301"
-            # Own Google Tasks OAuth callback listener. Host loopback only.
-            # The redirect is loopback (http://localhost:9090/callback), which
-            # is exempt from Google's own-your-domain redirect policy; the
-            # browser device reaches it via `ssh -L 9090:localhost:8299`,
-            # or the code is pasted back with `google login --manual`.
-            - "127.0.0.1:8299:8299"
             # Dots phone app gateway. Host loopback only: Tailscale serve terminates
             # TLS on the tailnet and proxies to 127.0.0.1:8788.
             - "127.0.0.1:8788:8788"
@@ -434,13 +428,14 @@ services:
             - ACTUAL_SECONDARY_BUDGET_FILE=${ACTUAL_SECONDARY_BUDGET_FILE:-}
             # Parakeet voice server for stt-transcribe; empty means host.docker.internal:8765.
             - PARAKEET_URL=${PARAKEET_URL:-}
-            - GTASKS_CLIENT_ID=${GTASKS_CLIENT_ID:-}
+            # OAuth client for the gmail, google-calendar and google-tasks servers in
+            # config.yaml, and for the google_mcp.py login.
+            - GOOGLE_MCP_CLIENT_ID=${GOOGLE_MCP_CLIENT_ID:-}
+            - GOOGLE_MCP_CLIENT_SECRET=${GOOGLE_MCP_CLIENT_SECRET:-}
             # Edit key for the reminders and net worth pages: the owner's
             # password (FRIDAY_PASSWORD), checked by the SHA-256 deploy.sh
             # derives.
             - FRIDAY_PASSWORD_SHA256=${FRIDAY_PASSWORD_SHA256:-}
-            - GTASKS_CLIENT_SECRET=${GTASKS_CLIENT_SECRET:-}
-            - GTASKS_REDIRECT_URI=${GTASKS_REDIRECT_URI:-http://localhost:9090/callback}
             - XDG_CONFIG_HOME=/opt/data/.config
             # Mnemosyne sleep summarises old working memory with the Hermes auxiliary
             # model it registers in-process (no new endpoint or key). Its local_llm

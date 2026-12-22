@@ -297,24 +297,21 @@ class ProactiveTickSeedTest(unittest.TestCase):
 FAKE_GOOGLE = '''
 import json, os
 FAKE = os.environ["FAKE_DIR"]
-def enabled():
-    return os.path.exists(os.path.join(FAKE, "google-on"))
+class AuthExpired(Exception):  # exception type: no valid login
+    pass
 def _load(name):
     if os.path.exists(os.path.join(FAKE, "google-down")):
-        raise RuntimeError("Google token expired or revoked. Run `google login` again interactively to reconnect.")
+        raise RuntimeError("server is down")
     path = os.path.join(FAKE, name)
     return json.load(open(path)) if os.path.exists(path) else []
-def list_messages(after_ms=0, limit=20):
+def inbox_since(after_ms, limit):
     return [m for m in _load("mail.json") if m["received_ms"] > after_ms][:limit]
-def list_events(days=14):
+def events(days):
     return _load("events.json")
-'''
-FAKE_GTASKS = '''
-import os, sys
-path = os.path.join(os.environ["FAKE_DIR"], "tasks.json")
-if not os.path.exists(path):
-    sys.exit("List not found: Friday")
-print(open(path).read())
+def list_id(title):
+    return "L"
+def tasks(task_list_id, completed=False):
+    return [t for t in _load("tasks.json") if completed or t.get("status") != "completed"]
 '''
 
 
@@ -328,9 +325,7 @@ class ProactiveTickScriptTest(unittest.TestCase):
         self.scripts.mkdir()
         shutil.copy(TICK_SCRIPT, self.scripts / "proactive-tick.py")
         shutil.copy(TICK_SCRIPT.parent / "tracker.py", self.scripts / "tracker.py")
-        (self.scripts / "gmail.py").write_text(FAKE_GOOGLE)
-        (self.scripts / "gcal.py").write_text(FAKE_GOOGLE)
-        (self.scripts / "gtasks.py").write_text(FAKE_GTASKS)
+        (self.scripts / "google_mcp.py").write_text(FAKE_GOOGLE)
         data = self.home / "mnemosyne" / "data"
         data.mkdir(parents=True)
         # Fixture wiki page: proactive-tick loads Friday's list name from
@@ -429,12 +424,10 @@ class ProactiveTickScriptTest(unittest.TestCase):
     def fake(self, name, data):
         (self.home / name).write_text(json.dumps(data) if not isinstance(data, str) else data)
 
-    def test_mail_is_off_until_google_login_grants_it_and_starts_from_now(self):
+    def test_mail_starts_from_now(self):
         self.module()
         self.fake("mail.json", [{"id": "old", "received_ms": 1, "from": "a", "subject": "old", "date": "",
                                  "snippet": ""}])
-        self.assertEqual(self.tick(), "")  # no Gmail grant: source off
-        self.fake("google-on", "x")
         self.assertEqual(self.tick(), "")  # first tick only sets the cursor
         later = int(__import__("time").time() * 1000) + 60_000
         self.fake("mail.json", [{"id": "m1", "received_ms": later, "from": "landlord@example.com",
@@ -447,20 +440,18 @@ class ProactiveTickScriptTest(unittest.TestCase):
         self.assertIn("## Friday tasks (open)\n- [id=t1] Pay water bill — gmail:abc", out)
         self.assertEqual(self.tick(), "")  # each message is reported once
 
-    def test_expired_google_login_alerts_once_a_day(self):
+    def test_google_failure_alerts_once_a_day(self):
         self.module()
-        self.fake("google-on", "x")
         self.tick()
         self.fake("google-down", "x")
         out = self.tick()
-        self.assertIn("ALERT: source mail failed: Google token expired or revoked. Run `google login`", out)
+        self.assertIn("ALERT: source mail failed: server is down", out)
         self.assertIn("ALERT: source calendar failed", out)
         self.assertEqual(self.tick(), "")
 
     def test_calendar_reports_changes_once_and_agenda_once_a_day(self):
         import datetime
         self.module()
-        self.fake("google-on", "x")
         at = lambda hours: (datetime.datetime.now(datetime.timezone.utc)
                             + datetime.timedelta(hours=hours)).isoformat()
         dentist = {"id": "e1", "status": "confirmed", "summary": "Dentist", "location": "Clinic",
@@ -485,7 +476,6 @@ class ProactiveTickScriptTest(unittest.TestCase):
     def test_mail_wake_carries_the_next_day_of_calendar(self):
         import datetime
         self.module()
-        self.fake("google-on", "x")
         self.tick()
         soon = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).isoformat()
         self.fake("events.json", [{"id": "e1", "status": "confirmed", "summary": "Flight", "start": soon,
