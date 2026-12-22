@@ -1649,7 +1649,7 @@ OUTPUT
 - Otherwise report partial/blocked status and the failed component or stage. Include verified issue URLs for any successful publications; never hide partial failures.
 - Keep the report concise and distinguish `confirmed`, `unproven`, `expected`, `duplicate`, and `blocked` candidates.
 
-FAILURE: when a required step failed (a tool or script error, a failed, partial or blocked stage, a listed skill not found, missing credentials), make the first line of your reply exactly [CRON_FAILURE], then report what failed; any other line these instructions ask for, such as an "incomplete: <reason>" line, comes after it. Never reply [SILENT] after a failed step."""
+FAILURE: when a required step failed (a tool or script error, a failed, partial or blocked stage, a listed skill not found, missing credentials), make the first line of your reply exactly [CRON_FAILURE], then report what failed; any other line these instructions ask for, such as an "incomplete: <reason>" line, comes after it. Never reply [SILENT] after a failed step. A problem you found and handled is a result, not a failed step: another job's failure that you published or matched to an open issue, or a candidate you could not prove, goes in the report without the [CRON_FAILURE] line. A snapshot with no source revision or image ID is a failed step."""
 
 MANAGED = {
     "prompt": LOG_ISSUE_TRIAGE_PROMPT,

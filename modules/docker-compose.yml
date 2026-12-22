@@ -13,8 +13,8 @@ x-codex-router-color: &codex-router-color
     build:
         context: ./codex-router
         dockerfile: Dockerfile
-    labels:
-        org.opencontainers.image.revision: ${CODEX_ROUTER_REVISION:-unknown}
+        labels:
+            org.opencontainers.image.revision: ${CODEX_ROUTER_REVISION:-unknown}
     image: modules-codex-router:local
     environment:
         # The owner's one password (friday-os#97): the manager checks it for
@@ -86,8 +86,8 @@ services:
         build:
             context: ../modules/expense-tracker
             dockerfile: docker/Dockerfile
-        labels:
-            org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
+            labels:
+                org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
         ports:
             - "127.0.0.1:8080:8080"
         volumes:
@@ -174,6 +174,8 @@ services:
         build:
             context: ../modules/actual-api
             dockerfile: Dockerfile
+            labels:
+                org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
         depends_on:
             - actual-gate
         ports:
@@ -196,8 +198,8 @@ services:
         build:
             context: ../modules/portfolio-tracker
             dockerfile: docker/Dockerfile
-        labels:
-            org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
+            labels:
+                org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
         depends_on:
             - actual-gate
         ports:
@@ -377,8 +379,8 @@ services:
         build:
             context: ../modules/hermes
             dockerfile: Dockerfile
-        labels:
-            org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
+            labels:
+                org.opencontainers.image.revision: ${HERMES_SOURCE_REVISION:-unknown}
         container_name: hermes
         restart: unless-stopped
         command: gateway run

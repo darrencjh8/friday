@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 SEED = (ROOT / "modules/hermes/50-seed-defaults").read_text(encoding="utf-8")
 CONFIG = (ROOT / "modules/hermes/config.yaml").read_text(encoding="utf-8")
@@ -114,6 +116,47 @@ class LogIssueTriageCronTest(unittest.TestCase):
         self.assertNotIn('log-issue-triage-worker.sh', prompt)
         self.assertNotIn('OpenCode', prompt)
         self.assertNotIn('opencode', prompt)
+
+    def test_reported_problems_do_not_fail_the_job_itself(self):
+        prompt = re.search(r'LOG_ISSUE_TRIAGE_PROMPT = """(.*?)"""', SEED, re.DOTALL).group(1)
+        self.assertIn("A problem you found and handled is a result, not a failed step", prompt)
+        self.assertIn("A snapshot with no source revision or image ID is a failed step", prompt)
+
+
+class SourceRevisionTest(unittest.TestCase):
+    """The reproducer needs the revision an image was built from, stamped at build time."""
+
+    def test_every_triaged_component_gets_the_label_from_its_build(self):
+        compose = yaml.safe_load((ROOT / "modules/docker-compose.yml").read_text(encoding="utf-8"))
+        key = "org.opencontainers.image.revision"
+        for name in ("hermes", "expense-tracker", "portfolio-tracker", "actual-api", "codex-router-a", "codex-router-b"):
+            service = compose["services"][name]
+            self.assertIn("REVISION", service["build"]["labels"][key], name)
+            # a service label is filled in by deploy.sh's `up`, where the variable is unset
+            self.assertNotIn(key, service.get("labels") or {}, name)
+
+    def test_untracked_checkouts_keep_the_revision_and_edits_drop_it(self):
+        script = (ROOT / "modules/build.sh").read_text(encoding="utf-8")
+        function = re.search(r"^source_revision_or_unknown\(\) \{.*?^\}", script, re.DOTALL | re.MULTILINE).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                      text=True, capture_output=True, check=True).stdout.strip()
+
+            def revision():
+                return subprocess.run(["bash", "-c", f'{function}\nsource_revision_or_unknown "$1"', "_", tmp],
+                                      text=True, capture_output=True, check=True).stdout.strip()
+
+            git("init", "-q")
+            tracked = Path(tmp) / "tracked"
+            tracked.write_text("a", encoding="utf-8")
+            git("add", "tracked")
+            git("commit", "-q", "-m", "first")
+            (Path(tmp) / "sibling").mkdir()
+            (Path(tmp) / "sibling" / "file").write_text("b", encoding="utf-8")
+            self.assertEqual(revision(), git("rev-parse", "HEAD"))
+            tracked.write_text("changed", encoding="utf-8")
+            self.assertEqual(revision(), "unknown")
 
 
 if __name__ == "__main__":
