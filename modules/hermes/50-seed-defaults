@@ -443,9 +443,11 @@ chown -R hermes:hermes /opt/data/mnemosyne 2>/dev/null || true
 # provider stopped loading ("no binding for the current home"). The older
 # lazy-packages pin was dead code: the image ships no `uv` on PATH.
 # Bumping mnemosyne-hermes also needs patches/patch-mnemosyne-cron-readonly.py
-# re-checked against the new module and its pinned hash updated; the patch
-# test fails until both agree. The bundled plugin mnemosyne-cron-readonly
-# applies that patch on every gateway start, not this seed.
+# re-checked against the new module and its pinned hash updated, and bumping
+# mnemosyne-memory needs the same for patch-mnemosyne-degrade-savepoint.py;
+# the patch test fails until both agree. The bundled plugin
+# mnemosyne-cron-readonly applies those patches on every gateway start, not
+# this seed.
 python3 <<'PYMNPIN' || true
 import os, re
 path = "/opt/data/plugins/mnemosyne/pyproject.toml"
