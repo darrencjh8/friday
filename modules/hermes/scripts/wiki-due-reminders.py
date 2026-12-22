@@ -45,7 +45,7 @@ sources = load("wiki_source_snapshot", "wiki-source-snapshot.py")
 def rows(text, heading):
     """Rows of the table under `## <heading>...` as dicts keyed by lower-case column name."""
     found, inside = [], False
-    header = None
+    header = seen = None
     for line in text.splitlines():
         if line.startswith("## "):
             inside, header = line[3:].strip().lower().startswith(heading.lower()), None
@@ -55,6 +55,10 @@ def rows(text, heading):
                 header = [c.lower() for c in cells]
             else:
                 found.append(dict(zip(header, cells)))
+        # a renamed or deleted table must be reported, not read as "nothing due"
+        seen = seen or bool(inside and header)
+    if not seen:
+        raise ValueError(f"no table under a '## {heading}' heading")
     return found
 
 
@@ -83,6 +87,8 @@ def habit_candidates(text, today):
 
 def bill_candidates(text, today):
     bills, errors = networth.parse_structured_bills(text, today, include_collect=True)
+    if not bills and not errors:
+        raise ValueError("no bills found in the '## Bills' table")
     out = []
     for bill in bills:
         collect = "collect" in (bill["name"] + " " + bill["notes"]).lower()

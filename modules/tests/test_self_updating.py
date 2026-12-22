@@ -177,6 +177,16 @@ class ReminderScriptTests(unittest.TestCase):
         self.assertIn("PROBLEM: recurring-payments.md could not be read", out)
         self.assertIn(("Read", "2026-03-18"), self.added)
 
+    def test_a_renamed_table_is_reported_not_read_as_empty(self):
+        for page, old in (("daily-habits.md", "## Weekly"), ("recurring-payments.md", "## Bills"),
+                          ("important-dates.md", "## Reminders")):
+            path = self.root / "entities" / "accounts" / page
+            text = path.read_text()
+            path.write_text(text.replace(old, "## Renamed"))
+            self.assertIn(f"PROBLEM: {page}", self.run_job())
+            self.assertTrue(self.added)  # the other pages still made theirs
+            path.write_text(text)
+
     def test_tasks_outage_is_reported(self):
         self.assertIn("PROBLEM: tasks were not created", self.run_job(returncode=3, stderr="Google token expired"))
         self.assertFalse(self.snapshot.exists())
