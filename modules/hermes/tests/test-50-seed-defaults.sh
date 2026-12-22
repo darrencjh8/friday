@@ -888,6 +888,8 @@ checks = {
     "no_uncounted_tools": "Do not fetch the same data again through transaction tools" in prompt,
     "memory_file_by_file": "its own read_file call" in prompt,
     "board_only": "Do not write to either wiki" in prompt and "agent:hermes" in prompt,
+    # A copied live value is stale within days (friday-os #429, #430).
+    "no_live_values": "facts, balances, date windows" not in prompt and "Never propose a value that is read live" in prompt,
     "digest_table": "| Area | Change | Since |" in prompt,
     # Weekly digest carries only actionable lines, never "all good" reassurances.
     "digest_actionable_only": "leave out passing checks" in prompt and "ending with the lint result" not in prompt,
