@@ -883,8 +883,10 @@ checks = {
     "completeness": "has_more" in prompt,
     "field_authority": "user correction" in prompt.lower(),
     "audit_artifact": "audit" in prompt.lower(),
-    # A pre-run snapshot would bypass the board-only wiki-write rule.
-    "snapshot_script": j.get("script") is None,
+    # The pre-run script captures outside the wiki, so wiki writes stay board-only.
+    "source_script": j.get("script") == "wiki-finance-sources.py",
+    "no_uncounted_tools": "Do not fetch the same data again through transaction tools" in prompt,
+    "memory_file_by_file": "its own read_file call" in prompt,
     "board_only": "Do not write to either wiki" in prompt and "agent:hermes" in prompt,
     "digest_table": "| Area | Change | Since |" in prompt,
     # Weekly digest carries only actionable lines, never "all good" reassurances.
@@ -946,7 +948,7 @@ checks = {
     "id_preserved": j.get("id") == "wikilegacy1",
     "user_field_preserved": j.get("user_note") == "keep me",
     "prompt_updated": "dated raw file" in prompt,
-    "snapshot_script_removed": "script" not in j,
+    "wiki_writing_script_replaced": j.get("script") == "wiki-finance-sources.py",
     "skills_updated": j.get("skills") == ["llm-wiki", "hermes-operations"],
     "schedule_not_reverted": j.get("schedule_display") == "custom",
     "disabled_stays_disabled": j.get("enabled") is False,

@@ -160,6 +160,34 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertIn("wiki-source-snapshot.py", wrapper)
         self.assertIn('"--only", "notion-accounts"', wrapper)
 
+    def test_weekly_captures_stay_out_of_the_wiki(self) -> None:
+        import contextlib, io, json
+        from unittest import mock
+        path = SCRIPT.with_name("wiki-finance-sources.py")
+        spec = importlib.util.spec_from_file_location("wiki_finance_sources", path)
+        weekly = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(weekly)
+        snap, home, rows = weekly.snapshot, tempfile.TemporaryDirectory(), []
+        self.addCleanup(home.cleanup)
+        self.addCleanup(os.umask, os.umask(0o022))
+        snap.WIKI, snap.HOME = self.mod.WIKI, home.name
+        snap.actual = snap.notion = lambda _: (list(rows), {"has_more": False})
+        snap.portfolio = lambda: ({}, {})
+        snap.codex_router = lambda: (_ for _ in ()).throw(ConnectionError("down"))
+        env = {"ACTUAL_PRIMARY_BUDGET_FILE": "Test SGD", "ACTUAL_SECONDARY_BUDGET_FILE": "Test MYR"}
+        for run in range(4):
+            rows.append(run)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                self.assertEqual(weekly.main(), 0)
+        found = {r["source"]: r for r in map(json.loads, out.getvalue().splitlines()[2:])}
+        self.assertEqual(os.listdir(self.mod.RAW), [])
+        self.assertTrue(found["actual-sgd"]["file"].startswith(home.name))
+        self.assertEqual(os.stat(found["actual-sgd"]["file"]).st_mode & 0o077, 0)
+        self.assertEqual((found["portfolio-tracker"]["status"], found["codex-router-status"]["status"]), ("unchanged", "error"))
+        self.assertTrue(os.path.exists(found["portfolio-tracker"]["file"]))
+        self.assertEqual(len([f for f in os.listdir(snap.RAW) if f.startswith("actual-sgd")]), 2)
+
     def test_actual_meta_marks_the_transaction_window_complete(self) -> None:
         # actual-api /transactions returns every row in the window (no paging, no cap),
         # so the meta must not read as possibly truncated (an "incomplete" digest).

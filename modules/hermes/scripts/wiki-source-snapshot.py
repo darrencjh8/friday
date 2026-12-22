@@ -195,6 +195,11 @@ def latest(name):
     return paths[-1] if paths else None
 
 
+def shown(path):
+    """Relative inside the wiki, absolute for a capture kept elsewhere."""
+    return os.path.relpath(path, WIKI) if path.startswith(WIKI + os.sep) else path
+
+
 def record(name, fetch, now):
     try:
         data, meta = fetch()
@@ -204,19 +209,19 @@ def record(name, fetch, now):
     sha = hashlib.sha256(body.encode()).hexdigest()
     prev = latest(name)
     if prev and re.search(rf"sha256:\s*{sha}", open(prev, encoding="utf-8").read(2000)):
-        return {"source": name, "status": "unchanged", "file": os.path.relpath(prev, WIKI), **meta}
+        return {"source": name, "status": "unchanged", "file": shown(prev), **meta}
     stem = os.path.join(RAW, f"{name}-{now:%Y-%m-%d}")
     # .md, not .json: the wiki schema's frontmatter makes the file invalid JSON (#3).
     path = f"{stem}.md" if not os.path.exists(f"{stem}.md") else f"{stem}-{now:%H%M}.md"
     front = {**meta, "captured_at": now.isoformat(timespec="minutes"), "ingested": now.date().isoformat(), "sha256": sha}
     with open(path, "w", encoding="utf-8") as f:
         f.write("---\n" + "".join(f"{k}: {v}\n" for k, v in front.items()) + "---\n" + body)
-    return {"source": name, "status": "changed", "file": os.path.relpath(path, WIKI), "previous": prev and os.path.relpath(prev, WIKI), **meta}
+    return {"source": name, "status": "changed", "file": shown(path), "previous": prev and shown(prev), **meta}
 
 
 def main(argv=None):
     import argparse
-    parser = argparse.ArgumentParser(description="Capture read-only source snapshots into the wiki.")
+    parser = argparse.ArgumentParser(description="Capture read-only source snapshots.")
     parser.add_argument("--only", action="append", default=[],
                         help="capture just this source (repeatable), e.g. notion-accounts")
     args = parser.parse_args(argv)
