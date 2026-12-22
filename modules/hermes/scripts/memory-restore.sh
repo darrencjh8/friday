@@ -92,16 +92,18 @@ if [ -f "$TMP_DIR/mnemosyne/mnemosyne.db" ]; then
 fi
 
 # Restore kanban
-if [ -d "$TMP_DIR/kanban" ] && command -v sqlite3 >/dev/null 2>&1; then
+# Python, because the image has no sqlite3 CLI.
+load_sql() { python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript(open(sys.argv[2], encoding="utf-8").read())' "$2" "$1"; }
+if [ -d "$TMP_DIR/kanban" ]; then
     mkdir -p "$DATA_DIR/kanban/boards"
     for sql_file in "$TMP_DIR/kanban/"*.sql; do
         [ -f "$sql_file" ] || continue
         name=$(basename "$sql_file" .sql)
         if [ "$name" = "kanban" ]; then
-            sqlite3 "$DATA_DIR/kanban.db" < "$sql_file" 2>/dev/null || true
+            load_sql "$sql_file" "$DATA_DIR/kanban.db" || log "kanban not restored"
         else
             mkdir -p "$DATA_DIR/kanban/boards/$name"
-            sqlite3 "$DATA_DIR/kanban/boards/$name/kanban.db" < "$sql_file" 2>/dev/null || true
+            load_sql "$sql_file" "$DATA_DIR/kanban/boards/$name/kanban.db" || log "kanban board $name not restored"
         fi
     done
     log "restored kanban"

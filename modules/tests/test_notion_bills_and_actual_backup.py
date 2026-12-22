@@ -115,6 +115,20 @@ class ActualBackupTest(unittest.TestCase):
 
 
 class SeedTest(unittest.TestCase):
+    def test_the_monthly_budget_backup_becomes_daily_and_a_chosen_schedule_stays(self):
+        for expr, expected in (("0 0 1 * *", "30 3 * * *"), ("0 5 * * 0", "0 5 * * 0")):
+            with self.subTest(expr=expr), tempfile.TemporaryDirectory() as tmp:
+                jobs = Path(tmp) / "jobs.json"
+                jobs.write_text(json.dumps({"jobs": [
+                    {"name": name, "schedule": {"kind": "cron", "expr": expr}, "next_run_at": "2027-01-01T00:00:00+08:00"}
+                    for name in ("actual-backup", "notion-monthly-bills-reset")]}))
+                block = seed_block().replace("/opt/data/cron/jobs.json", str(jobs))
+                subprocess.run([sys.executable, "-c", block], check=True, capture_output=True)
+                backup, bills = json.loads(jobs.read_text())["jobs"]
+                self.assertEqual(backup["schedule"]["expr"], expected)
+                self.assertEqual(backup["next_run_at"] is None, expr != expected)
+                self.assertEqual(bills["schedule"]["expr"], expr)
+
     def test_seeds_both_jobs_idempotently_and_keeps_dashboard_edits(self):
         with tempfile.TemporaryDirectory() as tmp:
             jobs = Path(tmp) / "jobs.json"
@@ -123,7 +137,7 @@ class SeedTest(unittest.TestCase):
             seeded = {j["name"]: j for j in json.loads(jobs.read_text())["jobs"]}
             self.assertEqual({n: (j["script"], j["no_agent"], j["schedule"]["expr"], j["deliver"]) for n, j in seeded.items()}, {
                 "notion-monthly-bills-reset": ("notion-monthly-bills-reset.py", True, "0 0 1 * *", "dots"),
-                "actual-backup": ("actual-backup.sh", True, "0 0 1 * *", "dots"),
+                "actual-backup": ("actual-backup.sh", True, "30 3 * * *", "dots"),
             })
             self.assertTrue(all(j["attach_to_session"] is True for j in seeded.values()))
             data = json.loads(jobs.read_text())

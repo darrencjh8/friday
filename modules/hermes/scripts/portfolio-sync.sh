@@ -33,7 +33,28 @@ fi
 # `2>/dev/null || true` below swallows, so the script would exit 0 having
 # printed nothing at all. Keep the quoting out of bash's reach.
 read -r -d '' PARSE_PROG <<'PARSE_EOF' || true
-import sys, json
+import datetime, json, os, sys
+
+
+def prices_overdue(errors, updated):
+    """Record since when each price is missing; True when one is missing for 3 days, or none was updated."""
+    path = os.environ['PRICE_MISSES_FILE']
+    try:
+        with open(path) as f:
+            before = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        before = {}
+    today = datetime.date.today()
+    since = {name: before.get(name, today.isoformat()) for name in {str(e).split(':')[0] for e in errors}}
+    try:
+        with open(path, 'w') as f:
+            json.dump(since, f)
+    except OSError:
+        return True  # cannot count the days, so report every miss
+    return bool(since) and (not updated or any(
+        (today - datetime.date.fromisoformat(day)).days >= 3 for day in since.values()))
+
+
 try:
     data = json.load(sys.stdin)
     # The sync can abort before it assembles a payload (an Actual Budget outage
@@ -107,6 +128,9 @@ try:
         # failures in a separate errors[] list, so a dropped import looks like a
         # success here unless the list itself is surfaced.
         item_errors = r.get('errors') or []
+        overdue = True
+        if leg == 'price_update':
+            overdue = prices_overdue(item_errors, r.get('updated_securities'))
         if leg in ('flex_import', 'taxonomy_export', 'price_update') and item_errors:
             # flex_import: PpClient always sets status:"ok" and reports per-item
             # failures in errors[]. taxonomy_export: status "partial" carries the
@@ -119,7 +143,7 @@ try:
                 noun, plural, verb = 'security', 'securities', 'to update'
             else:
                 noun, plural, verb = 'item', 'items', 'to import'
-            print(f'  {leg}: error ({n} {noun if n == 1 else plural} failed {verb} - '
+            print(f'  {leg}: {"error" if overdue else "warning"} ({n} {noun if n == 1 else plural} failed {verb} - '
                   f'{"; ".join(str(e) for e in item_errors)})')
             continue
         # The silent-drop route: PpClient skips items at four sites that never
@@ -141,13 +165,15 @@ except Exception as e:
     print(f'  (parse error: {e})')
 PARSE_EOF
 
+export PRICE_MISSES_FILE="${PRICE_MISSES_FILE:-/opt/data/cron/portfolio-price-misses.json}"
 SUMMARY=$(echo "$BODY" | python3 -c "$PARSE_PROG" 2>/dev/null || true)
 [ -n "$SUMMARY" ] && printf '%s\n' "$SUMMARY"
 
 log "sync complete"
 
 # Hermes judges a no_agent script cron by its exit code alone (#81), so a step
-# that printed an error line must fail the run. An all-skipped flex import is a
+# that printed an error line must fail the run. A price missing for less than three
+# days prints a warning line instead. An all-skipped flex import is a
 # quiet day with nothing new to import, so it stays a warning.
 # No grep -q: exiting early could SIGPIPE the writer, which pipefail turns into "no match".
 FAILED=$(printf '%s\n' "$SUMMARY" | grep -v 'nothing imported - all' \

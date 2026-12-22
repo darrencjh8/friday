@@ -1,5 +1,5 @@
 /**
- * Nightly Actual Budget backup: export each budget, upload it to OneDrive.
+ * Daily Actual Budget backup: export each budget, upload it to OneDrive.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -28,8 +28,18 @@ describe("backupActual", () => {
             "http://a/export?budget_id=Main%20SGD",
             "http://a/export?budget_id=Main%20MYR",
         ]);
-        expect(upload.mock.calls.map(([n]) => n)).toEqual(["2026-11/2026-11-01-Main SGD.zip", "2026-11/2026-11-01-Main MYR.zip"]);
-        expect(out.files.map((f) => f.name)).toEqual(["2026-11/2026-11-01-Main SGD.zip", "2026-11/2026-11-01-Main MYR.zip"]);
+        const names = [
+            "daily/01-Main SGD.zip", "2026-11/2026-11-01-Main SGD.zip",
+            "daily/01-Main MYR.zip", "2026-11/2026-11-01-Main MYR.zip",
+        ];
+        expect(upload.mock.calls.map(([n]) => n)).toEqual(names);
+        expect(out.files.map((f) => f.name)).toEqual(names);
+    });
+
+    it("keeps one copy per day of the month, which next month's run replaces", async () => {
+        const upload = vi.fn(async (name) => name);
+        await backupActual({ budgets: ["Main SGD"], actualApiUrl: "http://a", upload, date: "2026-11-23" });
+        expect(upload.mock.calls.map(([n]) => n)).toEqual(["daily/23-Main SGD.zip"]);
     });
 
     it("fails the whole run when an export fails, before uploading it", async () => {

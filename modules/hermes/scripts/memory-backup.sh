@@ -2,11 +2,18 @@
 # Sync ~/.hermes/memories/ to private git repo
 set -e
 
-[ -z "${MEMORY_REPO_URL}" ] && exit 0
-
 # ponytail: one root for every live path below, so tests can point the whole
 # script at a fixture tree with HERMES_DATA_DIR instead of touching /opt/data.
 DATA_DIR="${HERMES_DATA_DIR:-/opt/data}"
+
+CLONE_DIR="${MEMORY_CLONE_DIR:-/opt/data/memories-backup}"
+
+if [ -z "${MEMORY_REPO_URL}" ]; then
+    # Never set up is fine. Set up before and now gone means the backup would stop unseen.
+    [ -d "$CLONE_DIR/.git" ] || exit 0
+    echo "memory-backup: MEMORY_REPO_URL is no longer set; nothing was backed up" >&2
+    exit 1
+fi
 
 # memory-restore.sh leaves this marker when a fresh volume was not restored.
 # Pushing that volume would overwrite friday-memory, so fail the cron instead.
@@ -17,13 +24,14 @@ fi
 
 # Auth: the stored gh App credential only. The long-lived PAT is not delivered
 # to this script (it is scoped to the codex-router checkout refresh), so there is
-# no PAT fallback here; with no usable credential the sync is skipped.
+# no PAT fallback here; with no usable credential the run fails, so the cron alerts.
 if AUTH_TOKEN=$(gh auth token 2>/dev/null); then
     :
 elif [ -n "${GITHUB_TOKEN:-}" ]; then
     AUTH_TOKEN="${GITHUB_TOKEN}"
 else
-    exit 0
+    echo "memory-backup: no GitHub login; nothing was backed up" >&2
+    exit 1
 fi
 
 # GitHub App tokens (ghs_) need x-access-token as username; PATs work bare
@@ -32,7 +40,6 @@ if echo "$AUTH_TOKEN" | grep -q '^ghs_'; then
 else
     REPO_URL="https://${AUTH_TOKEN}@${MEMORY_REPO_URL#https://}"
 fi
-CLONE_DIR="${MEMORY_CLONE_DIR:-/opt/data/memories-backup}"
 SRC_DIR="${MEMORY_SRC_DIR:-/opt/data/memories}"
 EXPENSE_DIR="${EXPENSE_TRACKER_DATA:-}"
 MNEMOSYNE_DIR="${MNEMOSYNE_DATA_DIR:-$DATA_DIR/mnemosyne/data}"
@@ -86,22 +93,41 @@ if [ -n "$EXPENSE_DIR" ]; then
     cp "$EXPENSE_DIR/mappings.json" "$CLONE_DIR/expense-tracker/" 2>/dev/null || true
 fi
 
-# ---- Kanban backup (SQL dump — safe on live WAL DB) ----
-if command -v sqlite3 >/dev/null 2>&1; then
-    mkdir -p "$CLONE_DIR/kanban"
+# ---- Databases ----
+# Copies a live database, WAL included, or writes it as SQL when the target ends in
+# .sql. Python, because the image has no sqlite3 CLI. Writes beside the target first,
+# so a failure keeps the last good backup. The run goes on and fails at the end.
+FAILED_DBS=""
+backup_db() {
+    if python3 - "$1" "$2.tmp" "$2" <<'PYEOF'
+import os, sqlite3, sys
+source, part, target = sys.argv[1:]
+if os.path.exists(part):
+    os.remove(part)
+live = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=30)
+if target.endswith(".sql"):
+    with open(part, "w", encoding="utf-8") as out:
+        out.writelines(f"{line}\n" for line in live.iterdump())
+else:
+    copy = sqlite3.connect(part)
+    live.backup(copy)
+    copy.execute("pragma journal_mode=delete")
+    copy.close()
+os.replace(part, target)
+PYEOF
+    then return 0; fi
+    rm -f "$2.tmp"
+    FAILED_DBS="$FAILED_DBS $1"
+}
 
-    # Default board
-    if [ -f "$DATA_DIR/kanban.db" ]; then
-        sqlite3 "$DATA_DIR/kanban.db" ".dump" > "$CLONE_DIR/kanban/kanban.sql" 2>/dev/null || true
-    fi
-
-    # Named boards
-    for board_db in "$DATA_DIR"/kanban/boards/*/kanban.db; do
-        [ -f "$board_db" ] || continue
-        slug=$(basename "$(dirname "$board_db")")
-        sqlite3 "$board_db" ".dump" > "$CLONE_DIR/kanban/${slug}.sql" 2>/dev/null || true
-    done
+mkdir -p "$CLONE_DIR/kanban"
+if [ -f "$DATA_DIR/kanban.db" ]; then
+    backup_db "$DATA_DIR/kanban.db" "$CLONE_DIR/kanban/kanban.sql"
 fi
+for board_db in "$DATA_DIR"/kanban/boards/*/kanban.db; do
+    [ -f "$board_db" ] || continue
+    backup_db "$board_db" "$CLONE_DIR/kanban/$(basename "$(dirname "$board_db")").sql"
+done
 
 # ---- Profile backup (identity metadata + per-profile memories) ----
 mkdir -p "$CLONE_DIR/profiles"
@@ -154,9 +180,7 @@ fi
 # Additive only: no-op when the provider was never installed. Single file in
 # the repo, replaced in place — never timestamped fresh copies. Throttled to
 # once per day while the rest of the backup still runs every 6h, so the git
-# history does not take a binary blob per run. The sqlite3 path uses .backup
-# with busy_timeout so a live gateway write cannot tear the copy; the no-
-# sqlite3 fallback only copies when no WAL sidecar exists, else skips.
+# history does not take a binary blob per run.
 MNEMOSYNE_BACKUP_MAX_AGE_HOURS="${MNEMOSYNE_BACKUP_MAX_AGE_HOURS:-24}"
 case "$MNEMOSYNE_BACKUP_MAX_AGE_HOURS" in ''|*[!0-9]*) MNEMOSYNE_BACKUP_MAX_AGE_HOURS=24 ;; esac
 if [ -f "$MNEMOSYNE_DIR/mnemosyne.db" ]; then
@@ -169,13 +193,7 @@ if [ -f "$MNEMOSYNE_DIR/mnemosyne.db" ]; then
         fi
     fi
     if [ "$_mnemo_due" = true ]; then
-        if command -v sqlite3 >/dev/null 2>&1; then
-            sqlite3 "$MNEMOSYNE_DIR/mnemosyne.db" "PRAGMA busy_timeout=5000;" ".backup '$_mnemo_dest'" 2>/dev/null || true
-        elif [ ! -f "$MNEMOSYNE_DIR/mnemosyne.db-wal" ]; then
-            # No sqlite3 and no WAL sidecar, so a plain copy is crash-consistent.
-            # With a WAL sidecar present skip rather than tear the copy.
-            cp "$MNEMOSYNE_DIR/mnemosyne.db" "$_mnemo_dest" 2>/dev/null || true
-        fi
+        backup_db "$MNEMOSYNE_DIR/mnemosyne.db" "$_mnemo_dest"
     fi
     unset _mnemo_dest _mnemo_due
 fi
@@ -207,4 +225,9 @@ if [ "$HAS_CHANGES" = true ]; then
         git push -u origin main
         HAS_REMOTE=true
     fi
+fi
+
+if [ -n "$FAILED_DBS" ]; then
+    echo "memory-backup: could not back up:$FAILED_DBS (the rest is saved)" >&2
+    exit 1
 fi
