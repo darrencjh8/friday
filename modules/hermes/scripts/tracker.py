@@ -89,7 +89,8 @@ def put(trackers, data):
                 raise ValueError(f"step {step_id} needs a title")
             step = {"id": step_id, "status": "open"}
             tracker["steps"].append(step)
-        elif step["status"] != "open":
+        elif step["status"] != "open":  # closed: only its dates may still be filled in
+            step.update({k: v for k, v in step_fields.items() if k in ("from", "due")})
             continue
         step.update(step_fields)
         if given.get("status") == "done":
