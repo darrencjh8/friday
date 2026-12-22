@@ -84,6 +84,52 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertIn("cat /tmp/friday-os-sha/friday-os-sha.txt", workflow)
         self.assertIn("--ref main -f components=hermes", workflow)
 
+    def test_sync_jobs_leave_a_deploy_in_progress_alone(self):
+        """GitHub keeps one waiting run per group, so a sync dispatch would drop a waiting merge."""
+        for path in (SYNC_WORKFLOW, SYNC_FRIDAY_OS_WORKFLOW):
+            steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["deploy-if-updated"]["steps"]
+            compare = next(s["run"] for s in steps if s["name"].startswith("Compare"))
+            compare = compare.replace("${{ github.repository }}", "o/friday")
+            for unfinished, dispatches in (("1", False), ("0", True)):
+                with self.subTest(path=path.name, unfinished=unfinished), tempfile.TemporaryDirectory() as tmp:
+                    stub = Path(tmp) / "gh"  # no earlier deploy recorded, so only the guard can stop it
+                    stub.write_text(f'#!/bin/sh\n[ "$1 $2" = "run list" ] && echo {unfinished}\nexit 0\n')
+                    stub.chmod(0o755)
+                    out = Path(tmp) / "out"
+                    out.touch()
+                    subprocess.run(["bash", "-e", "-c", compare], check=True, capture_output=True,
+                                   env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}",
+                                        "GITHUB_OUTPUT": str(out), "REMOTE_SHA": "abc"})
+                    self.assertEqual("deploy=true" in out.read_text(), dispatches)
+
+    def test_changes_that_reach_no_service_deploy_nothing(self):
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["deploy"]["steps"]
+        detect = next(s["run"] for s in steps if s.get("id") == "detect")
+        for files, expected in (
+            ([".github/workflows/pii-scan.yml"], "none"),
+            (["modules/tests/test_x.py", "tests/test_y.py", "modules/hermes/tests/test_z.py"], "none"),
+            ([".github/CODEOWNERS", "docs/operations.md"], "none"),
+            ([".github/workflows/deploy.yml"], "hermes codex-router"),
+            (["modules/hermes/config.yaml", "modules/tests/test_x.py"], "hermes"),
+            (["modules/portfolio-tracker/src/a.js", ".github/workflows/test.yml"], "portfolio-tracker"),
+            (["modules/deploy.sh", "tests/test_y.py"], "all"),
+            (["something-new.txt"], "all"),
+        ):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+                subprocess.run([*git, "init", "-q"], check=True)
+                subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+                base = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+                for name in files:
+                    (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                    (Path(tmp) / name).write_text("x")
+                subprocess.run([*git, "add", "."], check=True)
+                subprocess.run([*git, "commit", "-q", "-m", "change"], check=True)
+                out = Path(tmp) / "out"
+                subprocess.run(["bash", "-e", "-c", detect], cwd=tmp, check=True,
+                               env={**os.environ, "GITHUB_OUTPUT": str(out), "LAST_SUCCESSFUL_DEPLOY_SHA": base})
+                self.assertEqual(out.read_text().strip().removeprefix("components=").split(), expected.split())
+
     def test_pins_expense_tracker_litellm_routing_in_deploy_workflow(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 

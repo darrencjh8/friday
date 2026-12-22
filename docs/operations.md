@@ -35,6 +35,8 @@ Skipping step 1 loses everything Friday did on the laptop since cutover.
 
 **Do not deploy or restart production by hand.** Merge to `main` and let CI do it. Manual `workflow_dispatch` runs are the intended escape hatch for component-specific or forced deployments.
 
+A deploy of Hermes first waits for its running scheduled jobs, up to 75 minutes, because a restart fails them. Merges that arrive in the meantime go out together in the next run. For an urgent fix, dispatch with `force_all`, which does not wait. Changes to tests, or to workflows other than `deploy.yml`, deploy nothing.
+
 Other workflows:
 
 - `.github/workflows/test.yml` — unit tests on pull requests: expense-tracker, actual-api, portfolio-tracker, the Java `pp-cli`, Python compose/host tests, Hermes script lint/tests, and image-gen. `deploy.yml` also calls it for non-push events before deploying.

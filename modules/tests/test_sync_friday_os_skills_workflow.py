@@ -10,9 +10,10 @@ import yaml
 
 WORKFLOW = Path(__file__).parents[2] / ".github/workflows/sync-friday-os-skills.yml"
 
-# Stands in for gh: one successful deploy run, and the tree of .agents/skills per friday-os commit.
+# Stands in for gh: no unfinished deploy, one successful deploy run, and the tree of .agents/skills per friday-os commit.
 GH = """#!/bin/sh
 case "$*" in
+  "run list"*) echo 0 ;;
   *"page=1 "*) echo 7 ;;
   *"page="*) ;;
   "run download"*) [ -n "$DEPLOYED" ] || exit 1
