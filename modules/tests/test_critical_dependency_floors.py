@@ -34,6 +34,7 @@ FLOORS = {
     "vite": [(7, 3, 7)],
     "browserslist": [(4, 28, 7)],
     "sharp": [(0, 35, 5)],
+    "parse5": [(8, 1, 1)],
 }
 LOCKFILES = ["portfolio-tracker", "expense-tracker", "image-gen", "actual-api"]
 
@@ -65,7 +66,7 @@ class CriticalDependencyFloorTests(unittest.TestCase):
     def test_hermes_router_litellm_is_patched(self):
         text = (MODULES / "hermes" / "requirements-codex-router.txt").read_text()
         pinned = re.search(r"^litellm\[proxy\]==(\S+)", text, re.M).group(1)
-        self.assertGreaterEqual(version(pinned), (1, 100, 4))
+        self.assertGreaterEqual(version(pinned), (1, 101, 0))
 
     def test_pp_cli_guava_is_patched(self):
         # Alert 317 (CVE-2026-102554 / GHSA-xxph-c9ww-hj94): guava deserialization
