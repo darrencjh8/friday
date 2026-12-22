@@ -73,7 +73,9 @@ class WaitForJobsTests(unittest.TestCase):
         self.assertIn("still running", out)
 
     def test_a_missing_container_does_not_block_the_deploy(self):
-        self.assertEqual(run_wait(["FAIL"])[:2], (0, 1))
+        code, polls, out = run_wait(["FAIL"])
+        self.assertEqual((code, polls), (0, 1))
+        self.assertIn("could not read the running jobs", out)
 
     def test_a_forced_deploy_does_not_wait(self):
         self.assertEqual(run_wait(["wiki-refresh"], FORCE_ALL="true")[:2], (0, 0))

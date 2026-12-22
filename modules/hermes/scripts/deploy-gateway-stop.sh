@@ -9,11 +9,16 @@
 wait_for_hermes_jobs() {
   if [ "${FORCE_ALL:-false}" = true ]; then return 0; fi
   local running shown="" deadline=$((SECONDS + ${HERMES_JOB_WAIT_SECONDS:-4500}))
-  while running="$(docker exec -u hermes hermes python3 -c '
+  while :; do
+    if ! running="$(timeout -k 5 30 docker exec -u hermes hermes python3 -c '
 import sqlite3
 db = sqlite3.connect("file:/opt/data/cron/executions.db?mode=ro", uri=True)
 print(*(r[0] for r in db.execute("select job_id from executions where status in (\"claimed\", \"running\")")))
-' 2>/dev/null)" && [ -n "$running" ]; do
+')"; then
+      echo "  could not read the running jobs, not waiting for them"
+      return 0
+    fi
+    if [ -z "$running" ]; then return 0; fi
     if [ "$SECONDS" -ge "$deadline" ]; then
       echo "  jobs still running at the limit, deploying anyway: $running"
       return 0
