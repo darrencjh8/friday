@@ -1679,6 +1679,7 @@ _HANDLING = ("manual-pay", "auto-charge-no-action", "auto-charge-watch",
              "auto-charge-record", "not-mine")
 _BILL_COLUMNS = ("id", "name", "amount", "currency", "cadence", "due",
                  "payer", "handling", "group", "notes")
+_ENDS_RE = re.compile(r"\bends (\d{4}-\d{2}-\d{2})\b", re.I)
 _OWN_SHARE_RE = re.compile(
     r"own share\s+(?:rm|s\$|\$)?\s*([\d][\d,]*(?:\.\d+)?)", re.I)
 
@@ -1736,7 +1737,7 @@ def parse_confirmed_separate(text):
     return confirmed
 
 
-def parse_structured_bills(text, today, skip=()):
+def parse_structured_bills(text, today, skip=(), include_collect=False):
     """Bills from the structured ## Bills table of a wiki page.
 
     Returns (bills, errors): one dict per kept row, one error string per
@@ -1744,7 +1745,9 @@ def parse_structured_bills(text, today, skip=()):
     whose header carries id, name, amount, currency, cadence, due and
     payer are read; every other table is ignored. A bad row is dropped
     with an error and never takes the rest of the table with it. Rows
-    whose name or notes say "collect" are incoming money, not bills.
+    whose name or notes say "collect" are incoming money, not bills; the
+    reminders job asks for them with include_collect. A row whose notes say
+    `ends YYYY-MM-DD` stops after that date instead of rolling on forever.
     `skip` matches name, id or notes (case-insensitive substring);
     not-mine rows stay in the Plan totals, as before — handling only
     steers the reminders job, which reads the wiki directly.
@@ -1787,7 +1790,8 @@ def parse_structured_bills(text, today, skip=()):
         if not name:
             errors.append("bill %r has no name" % bid)
             continue
-        if "collect" in (name + " " + cell("notes")).lower():
+        if (not include_collect
+                and "collect" in (name + " " + cell("notes")).lower()):
             continue
         if any(s in bid or s in name.lower()
                or s in cell("notes").lower() for s in skip_low):
@@ -1820,12 +1824,18 @@ def parse_structured_bills(text, today, skip=()):
         due = anchor
         while due < today:
             due = _add_months(due, step, anchor.day)
+        ends = _ENDS_RE.search(cell("notes"))
+        ends = ends.group(1) if ends else "9999-12-31"
+        if due.isoformat() > ends:
+            seen.add(bid)
+            continue
         occurrences = None
         if cadence != "monthly":
             occurrences = []
             occ = due
             while occ <= today + dt.timedelta(days=366):
-                occurrences.append(occ.isoformat())
+                if occ.isoformat() <= ends:
+                    occurrences.append(occ.isoformat())
                 occ = _add_months(occ, step, anchor.day)
         payer = cell("payer")
         handling = cell("handling").lower() or "manual-pay"
@@ -3716,6 +3726,23 @@ def _do_rebuild(now, raw=None, pull_pp=False, reuse_cached=False):
         return _rebuild_locked(now, raw, pull_pp)
 
 
+def missing_wiki_data(wiki_text, wiki_cards_text, plan):
+    """Say so when a wiki page gives no bills or card fees.
+
+    A moved page or a dropped table otherwise just shortens the Plan, which
+    reads as money that is not owed.
+    """
+    problems = []
+    if not wiki_text or not any(b.get("source") == "wiki"
+                                for b in plan["bills"]):
+        problems.append("No recurring bills could be read from the wiki, "
+                        "so the plan is missing them.")
+    if not wiki_cards_text or not plan["card_fees"]:
+        problems.append("No card annual fees could be read from the wiki, "
+                        "so the plan is missing them.")
+    return problems
+
+
 def _rebuild_locked(now, raw, pull_pp):
     config = load_config()
     if raw is None:
@@ -3747,6 +3774,8 @@ def _rebuild_locked(now, raw, pull_pp):
                                  wiki_mirrors_text=wiki_mirrors_text,
                                  ecb=get_ecb_rates(today_local()),
                                  wiki_cards_text=wiki_cards_text)
+    model["bill_errors"] += missing_wiki_data(wiki_text, wiki_cards_text,
+                                              model["plan"])
     spending = details.pop("__spending__", None)
     try:
         history = record_snapshot(HISTORY, model)

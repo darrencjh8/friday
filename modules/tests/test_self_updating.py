@@ -1,0 +1,247 @@
+"""Reminders come from the wiki tables without the agent, and late results are noticed."""
+import contextlib
+import datetime
+import importlib.util
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).parents[1] / "hermes" / "scripts"
+TODAY = datetime.date(2026, 3, 18)  # a Wednesday
+
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HABITS = """## Daily candidates
+| Candidate key | Title | action_date | type | Note |
+|---|---|---|---|---|
+| `habit-read` | Read | today | daily | |
+## Weekly candidates
+| Candidate key | Title | Recurrence | type | Note |
+|---|---|---|---|---|
+| `habit-wash` | Wash | every Friday | weekly | |
+| `habit-odd` | Odd | now and then | weekly | |
+## Monthly candidate
+| Candidate key | Title | Recurrence | type | Note |
+|---|---|---|---|---|
+| `monthly-clean` | Clean | 1st of each month (editable) | monthly | mop |
+"""
+BILLS = """## Bills
+| id | name | amount | currency | cadence | due | payer | handling | group | notes |
+|---|---|---:|---|---|---|---|---|---|---|
+| fibre | Fibre | 50 | SGD | monthly | 2026-01-20 | manual | manual-pay | Other | |
+| gym | Gym | 90 | SGD | monthly | 2026-03-18 | Card | auto-charge-watch | Other | |
+| share-collect | Share collect | 10 | SGD | annual | 2026-04-01 | friends | manual-pay | Other | |
+| tax | Tax | 100 | SGD | monthly | 2026-01-17 | Card | manual-pay | Other | final one, ends 2026-03-17 |
+"""
+DATES = """## Reminder cadence
+| type | lead_days | meaning |
+|---|---|---|
+| claim_collect | 60 | x |
+| annual_oneoff | 7 | x |
+| monthly | 3 | x |
+| daily | 0 | x |
+| weekly | 0 | x |
+
+paid_window_days: 20
+
+## Reminders
+| id | title | type | date | repeat | notes |
+|---|---|---|---|---|---|
+| sell-x | Sell X | annual_oneoff | 2026-03-20 | | |
+| fee-call | Fee call | annual_oneoff | 2025-03-21 | annual | |
+| long-gone | Long gone | annual_oneoff | 2026-01-01 | | |
+"""
+
+
+class ReminderScriptTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        accounts = self.root / "entities" / "accounts"
+        accounts.mkdir(parents=True)
+        for page, text in (("daily-habits.md", HABITS), ("recurring-payments.md", BILLS), ("important-dates.md", DATES)):
+            (accounts / page).write_text(text)
+        (self.root / "entities" / "friday-agent.md").write_text("**Reminder task list:** the list named `Planned`.")
+        self.snapshot = self.root / "reminders.json"
+        env = mock.patch.dict(os.environ, {"WIKI_PATH": str(self.root), "REMINDERS_SNAPSHOT": str(self.snapshot)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.job = load("wiki_due_reminders", "wiki-due-reminders.py")
+
+    def run_job(self, view="[]", returncode=0, stderr=""):
+        self.added = []
+
+        def fake(cmd, **_):
+            if "add" in cmd:
+                self.added.append((cmd[cmd.index("-t") + 1], cmd[cmd.index("-d") + 1]))
+            out = "Planned\n" if "tasklists" in cmd else view if "view" in cmd else ""
+            return mock.Mock(returncode=returncode, stdout=out, stderr=stderr)
+
+        out = io.StringIO()
+        with mock.patch.object(self.job.tasks.subprocess, "run", side_effect=fake), contextlib.redirect_stdout(out):
+            self.assertEqual(self.job.main(TODAY), 0)
+        return out.getvalue()
+
+    def test_tables_become_tasks_without_the_agent(self):
+        out = self.run_job()
+        self.assertEqual(sorted(self.added), [
+            ("Fee call", "2026-03-21"), ("Fibre", "2026-03-20"), ("Read", "2026-03-18"),
+            ("Sell X", "2026-03-20"), ("Share collect", "2026-04-01")])
+        items = {i["key"]: i for i in json.loads(self.snapshot.read_text())["items"]}
+        self.assertEqual(items["gym"]["status"], "auto")
+        self.assertEqual(items["habit-wash"]["action_date"], "2026-03-20")
+        self.assertEqual(items["monthly-clean"]["action_date"], "2026-04-01")
+        self.assertNotIn("tax", items)  # ended
+        self.assertNotIn("long-gone", items)
+        self.assertIn("habit-odd", out)  # an unreadable recurrence is reported, not dropped
+
+    def test_agent_run_adds_to_the_same_snapshot(self):
+        self.run_job()
+        extra = [{"key": "notion-x", "type": "monthly", "title": "N", "action_date": "2026-05-01"},
+                 {"key": "gym", "type": "monthly", "title": "Gym", "action_date": "2026-03-18",
+                  "handling": "auto-charge-watch", "exception": "missing-posting"}]
+        ok = mock.Mock(returncode=0, stdout="[]", stderr="")
+        with mock.patch.object(self.job.tasks.subprocess, "run", return_value=ok), contextlib.redirect_stdout(io.StringIO()):
+            self.job.tasks.main(TODAY, str(self.snapshot), extra)
+        snap = json.loads(self.snapshot.read_text())
+        status = {i["key"]: i["status"] for i in snap["items"]}
+        self.assertEqual((status["habit-read"], status["notion-x"], status["gym"]), ("created", "pending", "exception"))
+        self.assertEqual(snap["summary"]["created"], 5)
+
+    def test_one_broken_page_keeps_the_others(self):
+        (self.root / "entities" / "accounts" / "recurring-payments.md").unlink()
+        out = self.run_job()
+        self.assertIn("PROBLEM: recurring-payments.md could not be read", out)
+        self.assertIn(("Read", "2026-03-18"), self.added)
+
+    def test_tasks_outage_is_reported(self):
+        self.assertIn("PROBLEM: tasks were not created", self.run_job(returncode=3, stderr="Google token expired"))
+        self.assertFalse(self.snapshot.exists())
+
+    def test_past_date_that_had_its_task_is_not_missed(self):
+        page = self.root / "entities" / "accounts" / "important-dates.md"
+        page.write_text(DATES.replace("2026-01-01", "2026-03-16"))
+        self.assertIn("overdue-manual: long-gone", self.run_job())
+        done = json.dumps([{"id": "1", "status": "completed", "due": "2026-03-16",
+                            "notes": "wiki-reminder-marker:long-gone:2026-03-16"}])
+        self.assertNotIn("overdue-manual", self.run_job(view=done))
+
+
+class NetWorthWikiTests(unittest.TestCase):
+    def setUp(self):
+        self.app = load("networth_server", "networth-server.py")
+
+    def test_ended_bill_leaves_the_plan(self):
+        ids = lambda day: {b["id"] for b in self.app.parse_structured_bills(BILLS, day)[0]}  # noqa: E731
+        self.assertIn("tax", ids(datetime.date(2026, 3, 17)))
+        self.assertNotIn("tax", ids(datetime.date(2026, 3, 18)))
+        self.assertNotIn("share-collect", ids(TODAY))  # incoming money stays out of the Plan
+        page = BILLS.replace("| monthly | 2026-01-17", "| quarterly | 2026-01-17").replace("ends 2026-03-17", "ends 2026-07-17")
+        tax = next(b for b in self.app.parse_structured_bills(page, TODAY)[0] if b["id"] == "tax")
+        self.assertEqual(tax["occurrences"], ["2026-04-17", "2026-07-17"])
+
+    def test_missing_wiki_data_is_said(self):
+        full = {"bills": [{"source": "wiki"}], "card_fees": [{}]}
+        self.assertEqual(self.app.missing_wiki_data("x", "x", full), [])
+        self.assertEqual(len(self.app.missing_wiki_data(*[None] * 2, full)), 2)
+        self.assertEqual(len(self.app.missing_wiki_data("x", "x", {"bills": [{}], "card_fees": []})), 2)
+
+
+class FreshnessTests(unittest.TestCase):
+    NOW = datetime.datetime(2026, 3, 18, 9, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for folder in ("cron", "reminders", "wiki/concepts", "tracking"):
+            (self.root / folder).mkdir(parents=True)
+        self.jobs([{"id": "a", "name": "one", "enabled": True, "failure_streak": 1}])
+        db = sqlite3.connect(self.root / "cron" / "executions.db")
+        db.execute("create table executions (job_id text, status text, claimed_at text)")
+        db.commit()
+        db.close()
+        (self.root / "reminders" / "reminders.json").write_text('{"run_date": "2026-03-18"}')
+        (self.root / "wiki" / "concepts" / "rates.md").write_text("1% <!-- verify_by: 2026-03-18 -->")
+        self.trackers("2026-03-17")
+        self.model = {"history": [{"date": "2026-03-18"}], "rows": []}
+        self.check = load("freshness_check", "freshness-check.py")
+        self.check.HOME, self.check.WIKI = str(self.root), str(self.root / "wiki")
+
+    def jobs(self, jobs):
+        (self.root / "cron" / "jobs.json").write_text(json.dumps({"jobs": jobs}))
+
+    def trackers(self, due):
+        (self.root / "tracking" / "trackers.json").write_text(json.dumps({"trackers": [
+            {"id": "t", "title": "Trip", "status": "active", "date": "2026-03-01", "steps": [{"id": "s", "due": due}]},
+            {"id": "u", "title": "Old", "status": "done", "date": "2025-01-01", "steps": []}]}))
+
+    def late(self):
+        reply = mock.MagicMock()
+        reply.__enter__.return_value = io.StringIO(json.dumps(self.model))
+        with mock.patch.object(self.check.urllib.request, "urlopen", return_value=reply):
+            return self.check.find_late(self.NOW)
+
+    def test_fresh_is_silent(self):
+        self.assertEqual(self.late(), {})
+
+    def test_every_kind_of_late(self):
+        self.jobs([{"id": "a", "name": "one", "enabled": True, "failure_streak": 2},
+                   {"id": "b", "name": "two", "enabled": True}, {"id": "c", "name": "off", "failure_streak": 9}])
+        db = sqlite3.connect(self.root / "cron" / "executions.db")
+        db.execute("insert into executions values ('b', 'running', '2026-03-18T07:30:00+08:00')")
+        db.commit()
+        db.close()
+        (self.root / "reminders" / "reminders.json").unlink()
+        self.trackers("2026-03-10")
+        (self.root / "wiki" / "concepts" / "rates.md").write_text("verify_by: 2026-03-17")
+        self.model = {"history": [{"date": "2026-03-16"}], "bill_errors": ["x"],
+                      "rows": [{"name": "Loan", "counted": True, "fresh": {"level": "stale"}},
+                               {"name": "Copy", "counted": False, "fresh": {"level": "stale"}}]}
+        late = self.late()
+        self.assertEqual(set(late), {"job one", "job two", "reminders check", "trackers", "net worth snapshot",
+                                     "net worth wiki pages", "net worth accounts", "wiki concepts/rates.md"})
+        self.assertNotIn("Copy", str(late))
+        self.assertEqual(late["trackers"], ["Trip ended 2026-03-10 but is still open"])
+
+    def test_one_issue_and_one_message_per_item(self):
+        late = {"job one": ["failed 2 runs in a row"], "reminder list": ["private detail"], "wiki a.md": ["old"]}
+        open_issues = [{"title": "[cron] one: execution_failed"}, {"title": "[freshness] wiki a.md"}]
+        created = []
+
+        def gh(*args):
+            if args[0] == "create":
+                created.append(args)
+            return json.dumps(open_issues)
+
+        out = io.StringIO()
+        with mock.patch.object(self.check, "find_late", return_value=late), mock.patch.object(self.check, "gh", gh), \
+                contextlib.redirect_stdout(out):
+            self.check.main()
+        self.assertEqual([a[2] for a in created], ["[freshness] reminder list"])
+        self.assertNotIn("private detail", str(created))
+        self.assertEqual(out.getvalue(), "Out of date:\n- reminder list: private detail\n")
+
+    def test_board_outage_still_tells_the_owner(self):
+        out = io.StringIO()
+        with mock.patch.object(self.check, "find_late", return_value={"reminder list": ["old"]}), \
+                mock.patch.object(self.check, "gh", side_effect=RuntimeError("down")), contextlib.redirect_stdout(out):
+            self.check.main()
+        self.assertIn("reminder list: old", out.getvalue())
+        self.assertIn("board", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -106,7 +106,8 @@ class WikiWriteRulesTest(unittest.TestCase):
         for marker in ("# Seed wiki-finance-refresh", "# Seed wiki-repo-docs", "# Seed wiki-due-reminders"):
             with self.subTest(marker=marker):
                 job = seeded_job(marker)
-                self.assertIsNone(job.get("script"))
+                # wiki-due-reminders.py only reads the wiki and creates reminder tasks
+                self.assertEqual(job.get("script"), "wiki-due-reminders.py" if marker.endswith("due-reminders") else None)
                 self.assertIn("Do not write to either wiki", job["prompt"])
                 self.assertIn("agent:hermes", job["prompt"])
                 self.assertIn("source, what was checked live, and when", job["prompt"])

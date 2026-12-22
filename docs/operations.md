@@ -131,7 +131,7 @@ each PC's code). The release workflows copy the files there.
 
 Reminders dashboard: stdlib page over the structured snapshot
 (`wiki-reminder-tasks.py --snapshot-out /opt/data/reminders/reminders.json`,
-written by the daily job) plus authenticated editing of the Daily
+written by the daily job's pre-run script and added to by its agent) plus authenticated editing of the Daily
 candidates table in `daily-habits.md`. No account data beyond your own
 task titles; tailnet-only. Verify with `tailscale serve status`.
 
