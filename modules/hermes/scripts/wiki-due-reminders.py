@@ -3,8 +3,11 @@
 
 Every reminder the wiki states as a table row (habits, `## Bills`, `## Reminders`) is
 turned into a task here, before the agent starts. The agent then only adds what needs
-judgement (Notion dates, missed automatic charges, already-done checks), so a slow or
-failed agent run can no longer cost the owner that day's reminders.
+judgement, so a slow or failed agent run can no longer cost the owner that day's reminders.
+
+It then prints what the agent used to look up one call at a time: the Notion rows with a
+date coming up, and which automatic charges have already posted in Actual. Only the
+charges it cannot match are left for the agent.
 
 Always exits 0 with the outcome on stdout: the agent reads it and reports problems.
 Bills are read with the net worth app's parser, so both apply one set of rules.
@@ -14,6 +17,8 @@ import importlib.util
 import os
 import re
 import sys
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS = os.path.join(os.environ.get("WIKI_PATH", "/opt/data/home/wiki"), "entities", "accounts")
@@ -21,6 +26,8 @@ SNAPSHOT = os.environ.get("REMINDERS_SNAPSHOT", "/opt/data/reminders/reminders.j
 SGT = datetime.timezone(datetime.timedelta(hours=8))
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 MISSED_DAYS = 7  # a one-off that never got a task is reported this long, then dropped
+CHARGE_LOOKBACK_DAYS = 27  # under a month, so a monthly bill has one charge date in it
+EARLY_DAYS, POSTING_DAYS = 5, 5  # a charge posts up to this long before or after its date
 
 
 def load(name, filename):
@@ -32,6 +39,7 @@ def load(name, filename):
 
 networth = load("networth_server", "networth-server.py")
 tasks = load("wiki_reminder_tasks", "wiki-reminder-tasks.py")
+sources = load("wiki_source_snapshot", "wiki-source-snapshot.py")
 
 
 def rows(text, heading):
@@ -110,6 +118,109 @@ def read(page):
         return handle.read()
 
 
+def transactions(since):
+    """Money out of every Actual budget since a date, with account and payee names."""
+    budgets = networth.load_config().get("budgets") or []
+    if not budgets:
+        raise RuntimeError("no Actual budgets configured")
+
+    def get(job):
+        return networth._get_json(f"{networth.ACTUAL_URL}/{job[1]}?budget_id={urllib.parse.quote(job[0]['id'])}")
+
+    jobs = [(budget, kind) for budget in budgets for kind in ("transactions", "accounts", "payees")]
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        answers = list(pool.map(get, jobs))
+    out = []
+    for i, budget in enumerate(budgets):
+        rows_, accounts, payees = answers[3 * i:3 * i + 3]
+        accounts = {a["id"]: a["name"] for a in accounts}
+        payees = {p["id"]: p.get("name") or "" for p in payees}
+        for row in rows_:
+            # an uncleared row made by a schedule is a forecast, not evidence of a charge
+            if row["amount"] < 0 and row["date"] >= since.isoformat() and (row.get("cleared") or not row.get("schedule")):
+                out.append({"date": row["date"], "amount": -row["amount"] / 100, "currency": budget.get("currency", "SGD"),
+                            "account": accounts.get(row["account"], ""),
+                            "text": f"{payees.get(row.get('payee'), '')} {row.get('notes') or ''}"})
+    return out
+
+
+def match_charge(bill, charges):
+    """(posted charge or None, similar charges) for one automatic bill."""
+    due = datetime.date.fromisoformat(bill["due"])
+    amount = bill.get("amount_gross_native") or bill["amount_native"]
+    words = {w for w in networth._bill_tokens(bill["name"]) if len(w) > 3}
+    sure, similar = [], []
+    for charge in charges:
+        if not -EARLY_DAYS <= (datetime.date.fromisoformat(charge["date"]) - due).days <= 2 * POSTING_DAYS:
+            continue
+        shared = words & networth._bill_tokens(charge["text"])
+        named = bool(shared) and 2 * len(shared) >= len(words)
+        same = amount is not None and charge["currency"] == bill["currency"] and networth._close(charge["amount"], amount)
+        payer = bool(charge["account"]) and charge["account"].lower() in bill["payer"].lower()
+        if same and (shared or payer) or amount is None and named:
+            sure.append(charge)
+        elif same or named:
+            similar.append(charge)
+    if amount is None and len(sure) > 1:  # nothing but the name to go by, so more than one is a guess
+        return None, sure
+    return (sure[0] if sure else None), similar
+
+
+def charge_report(text, today, charges):
+    """Lines on every automatic charge due lately: posted, still in time, or left to check."""
+    start = today - datetime.timedelta(days=CHARGE_LOOKBACK_DAYS)
+    show = "{date} {currency} {amount:.2f} on {account}".format_map
+    posted, waiting, check = [], [], []
+    for bill in networth.parse_structured_bills(text, start, include_collect=True)[0]:
+        if not bill["handling"].startswith("auto") or bill["due"] > today.isoformat():
+            continue
+        found, similar = match_charge(bill, charges)
+        if found:
+            posted.append(f"{bill['id']} ({show(found)})")
+        elif not similar and (today - datetime.date.fromisoformat(bill["due"])).days <= POSTING_DAYS:
+            waiting.append(f"{bill['id']} (due {bill['due']})")
+        else:
+            seen = "; ".join(f"{show(c)}: {' '.join(c['text'].split())[:60]}" for c in similar[:3]) or "nothing similar"
+            check.append(f"- CHECK {bill['id']}: due {bill['due']}, expected {bill['currency'] or ''} "
+                         f"{bill.get('amount_gross_native') or bill['amount_native'] or 'any amount'}, "
+                         f"payer {bill['payer']}, handling {bill['handling']}. Seen: {seen}")
+    return ["Automatic charges, matched against Actual Budget:", f"- posted: {', '.join(posted) or 'none'}",
+            f"- still within {POSTING_DAYS} days of the charge date: {', '.join(waiting) or 'none'}",
+            *(check or ["- nothing left to check"])]
+
+
+def notion_report(rows_, today, days):
+    """Account rows in Notion with a date from a week ago to the longest lead time ahead."""
+    first, last = (today - datetime.timedelta(days=MISSED_DAYS)).isoformat(), (today + datetime.timedelta(days=days)).isoformat()
+    lines = []
+    for row in rows_:
+        dates = {k: str(v.get("start") if isinstance(v, dict) else v)[:10] for k, v in row.items() if k != "id"}
+        dates = [f"{k} {v}" for k, v in dates.items() if re.fullmatch(r"\d{4}-\d\d-\d\d", v) and first <= v <= last]
+        if dates:
+            todo = " ".join(str(row.get("TODO") or "").split())[:160]
+            lines.append(f"- {row.get('Name')} [{row.get('Status')}]: {', '.join(dates)}" + (f"; to do: {todo}" if todo else ""))
+    return [f"Notion rows dated {first} to {last}:", *(sorted(lines) or ["- none"])]
+
+
+def report(today):
+    """What the agent needs next, each source on its own so one outage hides only itself."""
+    def charges():
+        since = today - datetime.timedelta(days=CHARGE_LOOKBACK_DAYS + EARLY_DAYS)
+        return charge_report(read("recurring-payments.md"), today, transactions(since))
+
+    def notion():
+        return notion_report(sources.notion(sources.notion_sources()["notion-accounts"])[0], today, max(tasks.lead_days().values()))
+
+    for name, build in (("automatic charges", charges), ("Notion", notion)):
+        try:
+            print("\n".join(build()))
+        except (
+            Exception,  # noqa: BLE001 - the agent falls back to its own lookup
+            SystemExit,
+        ) as error:
+            print(f"PROBLEM: {name} could not be read: {type(error).__name__}: {error}")
+
+
 def main(today=None):
     today = today or datetime.datetime.now(SGT).date()
     candidates, problems = [], []
@@ -137,6 +248,7 @@ def main(today=None):
             problems.append("tasks were not created: see the line above")
     for problem in problems:
         print(f"PROBLEM: {problem}")
+    report(today)
     return 0
 
 
