@@ -2467,6 +2467,24 @@ class ReconcileRulesTests(unittest.TestCase):
         self.assertEqual(self.m.actual_freshness(r, {}, self.today, 30, 90)
                          ["basis"], "all_reconciled")
 
+    def test_a_statement_friday_cleared_is_reconciled(self):
+        # Friday marks matched lines cleared; Actual's own lock stays off.
+        r = self.row([self.tx("2026-10-30", True),
+                      dict(self.tx("2026-11-10", False), cleared=True),
+                      dict(self.tx("2026-11-25", False), cleared=True)])
+        a = self.action(r, {"statement_day": {r["key"]: 30}})
+        self.assertFalse(a["due"])
+        self.assertIsNone(a["reason"])
+        self.assertEqual((r["reconciled"], r["unreconciled"], r["fresh"]["basis"]),
+                         ("2026-11-25", 0, "all_reconciled"))
+
+    def test_a_line_friday_left_uncleared_keeps_the_statement_open(self):
+        r = self.row([dict(self.tx("2026-11-01", False), cleared=True),
+                      dict(self.tx("2026-11-10", False), cleared=False)])
+        a = self.action(r, {"statement_day": {r["key"]: 30}})
+        self.assertTrue(a["due"])
+        self.assertEqual((r["unreconciled"], r["oldest_unreconciled"]), (1, "2026-11-10"))
+
     def test_manual_mode_ages_from_last_reconcile(self):
         r = self.row([self.tx("2026-08-01", True)])
         cfg = {"refresh_mode": {r["key"]: "manual"}}

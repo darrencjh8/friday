@@ -330,8 +330,10 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
                 balance += txns[i]["amount"]
                 i += 1
             monthly.append(balance / 100.0)
-        reconciled = max((t["date"] for t in txns if t.get("reconciled")),
-                         default=None)
+        # Friday reconciles by marking matched lines cleared; only a person in
+        # Actual sets the reconciled lock. Either one means the line is settled.
+        settled = [t["date"] for t in txns if t.get("reconciled") or t.get("cleared")]
+        waiting = [t["date"] for t in txns if not (t.get("reconciled") or t.get("cleared"))]
         last = txns[-1]["date"] if txns else None
         key = "actual:%s:%s" % (budget, a["name"])
         rows.append({
@@ -339,10 +341,9 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
             "budget": budget, "currency": currency,
             "offbudget": bool(a.get("offbudget")),
             "balance": monthly[-1] if monthly else 0.0,
-            "reconciled": reconciled, "last_activity": last,
-            "unreconciled": sum(1 for t in txns if not t.get("reconciled")),
-            "oldest_unreconciled": next((t["date"] for t in txns
-                                         if not t.get("reconciled")), None),
+            "reconciled": max(settled, default=None), "last_activity": last,
+            "unreconciled": len(waiting),
+            "oldest_unreconciled": min(waiting, default=None),
         })
         running = monthly[-1] * 100 if monthly else 0
         recent = []
