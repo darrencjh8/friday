@@ -10,7 +10,7 @@ A tracker is one thing in his life with steps that must happen by a date. The da
 - See them: `tracker list` (`--all` includes done and dropped).
 - Add or extend: `tracker put` with one JSON object on stdin:
   `{"id": "kebab-case", "title": "...", "kind": "trip", "date": "YYYY-MM-DD", "end": "YYYY-MM-DD", "summary": "...", "steps": [{"id": "...", "title": "...", "detail": "...", "from": "YYYY-MM-DD", "due": "YYYY-MM-DD", "url": "https://official-page", "status": "done", "evidence": "..."}]}`
-  `from` is when he can or should start, `due` is the last day; give `status` only for a step already done, with its evidence. Steps you leave out are kept.
+  Every step gets a date, done ones too, because the app sorts steps by date: `from` is when he can or should start, `due` is the last day, or the day it happens (a flight, a night's stay, a booking's date); dates can still be added to a done step; give `status` only for a step already done, with its evidence. Steps you leave out are kept.
 - He says yes to a proposal, or asks you to track something himself: `tracker status <id> active`. He does not want it: `tracker status <id> dropped`.
 - A step is finished: `tracker step <id> <step> done --evidence "<what shows it>"`. His word is evidence. Not needed: `dropped`.
 

@@ -69,6 +69,13 @@ class TestCli(store_case):
         self.assertEqual([(s["id"], s["title"], s["status"]) for s in saved["steps"]],
                          [("permit", "Entry permit", "done"), ("insurance", "Insurance", "done"), ("stay", "Hotel", "open")])
 
+    def test_done_step_takes_dates_only(self):
+        self.run_cli("put", stdin=TRIP)
+        code, saved = self.run_cli("put", stdin={"id": "trip", "steps": [
+            {"id": "insurance", "title": "Changed", "due": "2027-03-01", "status": "open"}]})
+        step = next(s for s in saved["steps"] if s["id"] == "insurance")
+        self.assertEqual((code, step["status"], step["title"], step["due"]), (0, "done", "Insurance", "2027-03-01"))
+
     def test_dropped_tracker_stays_dropped(self):
         self.run_cli("put", stdin=TRIP)
         self.run_cli("status", "trip", "dropped")
