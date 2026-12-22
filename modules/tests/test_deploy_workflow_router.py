@@ -31,6 +31,18 @@ class DeployWorkflowRouterTests(unittest.TestCase):
         self.assertIn('COMPONENTS="$COMPONENTS codex-router"', workflow)
         self.assertIn("else\n                      ARGS=\"\"", workflow)
 
+    def test_router_deploy_passes_the_same_settings_as_a_full_deploy(self):
+        # deploy.sh refreshes the LAN services on every deploy, so a setting missing
+        # here is blanked in a container the router deploy never meant to change.
+        def settings(path):
+            steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["deploy"]["steps"]
+            return next(s["env"] for s in steps if s.get("name") == "Deploy services")
+
+        own = {"DEPLOY_COMPONENTS", "HERMES_TARGET", "CODEX_ROUTER_REQUEST_LOGS"}
+        full, router = ({k: v for k, v in settings(path).items() if k not in own}
+                        for path in (WORKFLOW, DEPLOY_ROUTER_WORKFLOW))
+        self.assertEqual(router, full)
+
     def test_records_router_revision_only_when_router_deploys(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
