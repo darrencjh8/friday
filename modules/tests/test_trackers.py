@@ -112,9 +112,10 @@ class TestTick(store_case):
 
 
 class TestLookAhead(store_case):
-    def output(self, gcal):
+    def output(self, gcal, tasks=()):
         out = io.StringIO()
         with mock.patch.object(ahead.tick, "google", return_value=gcal), \
+                mock.patch.object(ahead, "open_tasks", return_value=list(tasks)), \
                 mock.patch.object(ahead.tick, "notify_preferences", return_value=None), contextlib.redirect_stdout(out):
             ahead.main()
         return out.getvalue()
@@ -125,11 +126,35 @@ class TestLookAhead(store_case):
         gcal.list_events.return_value = [
             {"id": "1", "summary": "Flight out", "start": "2027-03-10T01:40:00+08:00", "end": "2027-03-10T07:55:00+08:00"},
             {"id": "2", "summary": "Gone", "status": "cancelled", "start": "2027-03-11", "end": "2027-03-12"}]
+        gcal.friday_calendar_id.return_value = None
         text = self.output(gcal)
         gcal.list_events.assert_called_once_with(90)
+        gcal.friday_calendar_id.assert_called_once_with(create=False)
         self.assertIn("Flight out", text)
         self.assertNotIn("Gone", text)
         self.assertIn('"id": "trip"', text)
+
+    def test_reads_fridays_calendar_and_tasks(self):
+        gcal = mock.Mock()
+        gcal.friday_calendar_id.return_value = "cal-f"
+        gcal.list_events.side_effect = lambda days, cal="primary": [
+            {"summary": "Mine" if cal == "primary" else "Hers", "start": "2027-03-02" if cal == "primary" else "2027-03-01"}]
+        text = self.output(gcal, tasks=["- [id=t1] Renew licence (due 2027-03-05) [list: Planned]"])
+        self.assertLess(text.index("[Friday calendar] Hers"), text.index("Mine"))
+        self.assertIn("## tasks due in the next 90 days\n- [id=t1] Renew licence", text)
+
+    def test_open_tasks_keeps_dated_open_ones_within_the_window(self):
+        calls = {("tasklists", "view"): "A\nB\n",
+                 ("tasks", "view", "-l", "A", "--format=json"): json.dumps([
+                     {"id": "1", "title": "Soon", "due": "2027-01-10T00:00:00Z"},
+                     {"id": "2", "title": "Late", "due": "2027-09-01T00:00:00Z"},
+                     {"id": "3", "title": "Undated"}]),
+                 ("tasks", "view", "-l", "B", "--format=json"): json.dumps([
+                     {"id": "4", "title": "Closed", "due": "2027-01-10T00:00:00Z", "status": "completed"}])}
+        with mock.patch.object(ahead, "gtasks", side_effect=lambda *a: calls[a]):
+            lines = ahead.open_tasks(datetime.date(2027, 1, 1))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Soon", lines[0])
 
     def test_calendar_failure_is_reported(self):
         gcal = mock.Mock()

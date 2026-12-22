@@ -53,10 +53,10 @@ def _start(event):
     return (event.get("start") or {}).get("dateTime") or (event.get("start") or {}).get("date", "")
 
 
-def list_events(days=14):
-    """Primary-calendar events from now to `days` ahead, in start order."""
+def list_events(days=14, calendar_id="primary"):
+    """One calendar's events (the primary one by default) from now to `days` ahead, in start order."""
     now = datetime.datetime.now(datetime.timezone.utc)
-    items = gmail.get(API_BASE, {
+    items = gmail.get(_events_url(calendar_id), {
         "timeMin": now.isoformat(), "timeMax": (now + datetime.timedelta(days=days)).isoformat(),
         "singleEvents": "true", "orderBy": "startTime", "maxResults": 100,
     }, scope=gtasks.CALENDAR_SCOPE).get("items", [])
@@ -176,8 +176,9 @@ def _forget_friday_calendar():
         pass
 
 
-def friday_calendar_id():
-    """The secondary calendar this CLI created; found again by its marker, else created once."""
+def friday_calendar_id(create=True):
+    """The secondary calendar this CLI created; found again by its marker, else created once
+    (or None with create=False, for readers that must not change the account)."""
     try:
         with open(_state_path()) as fh:
             cid = json.load(fh).get("id")
@@ -189,6 +190,8 @@ def friday_calendar_id():
                        scope=gtasks.CALENDAR_SCOPE).get("items", [])
     found = next((c for c in listed if c.get("summary") == FRIDAY_CALENDAR
                   and c.get("description") == FRIDAY_MARKER), None)
+    if not found and not create:
+        return None
     cid = found.get("id") if found else _post(CAL_API + "/calendars", {
         "summary": FRIDAY_CALENDAR, "description": FRIDAY_MARKER, "timeZone": DEFAULT_TZ}).get("id")
     if not cid:
