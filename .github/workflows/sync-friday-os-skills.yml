@@ -18,10 +18,13 @@ jobs:
           GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
         run: echo "sha=$(gh api repos/darrencjh8/friday-os/commits/main --jq .sha)" >> "$GITHUB_OUTPUT"
 
-      - name: Compare friday-os main with deployed revision
+      # Of friday-os, hermes installs only .agents/skills. A deploy restarts its gateway and
+      # stops running jobs, so a merge that leaves the skills alone must not cause one.
+      - name: Compare friday-os skills with the deployed ones
         id: friday-os
         env:
           GH_TOKEN: ${{ github.token }}
+          FRIDAY_OS_TOKEN: ${{ secrets.SUBMODULE_PAT }}
           REMOTE_SHA: ${{ steps.remote.outputs.sha }}
         run: |
           deployed_sha=""
@@ -39,9 +42,21 @@ jobs:
             page=$((page + 1))
           done
           echo "remote_sha=$REMOTE_SHA" >> "$GITHUB_OUTPUT"
-          if [ "$REMOTE_SHA" != "$deployed_sha" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          [ "$REMOTE_SHA" != "$deployed_sha" ] || exit 0
+          skills_tree() {
+            GH_TOKEN="$FRIDAY_OS_TOKEN" gh api "repos/darrencjh8/friday-os/contents/.agents?ref=$1" \
+              --jq '.[] | select(.name == "skills").sha'
+          }
+          if [ -n "$deployed_sha" ]; then
+            # Plain assignments: a failed lookup fails the step, and the next tick retries.
+            remote_skills="$(skills_tree "$REMOTE_SHA")"
+            deployed_skills="$(skills_tree "$deployed_sha")"
+            if [ "$remote_skills" = "$deployed_skills" ]; then
+              echo "friday-os moved but its skills did not; no deploy"
+              exit 0
+            fi
           fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch hermes-only deployment
         if: steps.friday-os.outputs.deploy == 'true'
