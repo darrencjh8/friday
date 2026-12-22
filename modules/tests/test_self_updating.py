@@ -120,11 +120,82 @@ class ReminderScriptTests(unittest.TestCase):
         self.assertEqual((status["habit-read"], status["notion-x"], status["gym"]), ("created", "pending", "exception"))
         self.assertEqual(snap["summary"]["created"], 5)
 
+    def charges(self, *rows, bill="| gym | gym club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"):
+        text = "\n".join(BILLS.splitlines()[:3] + [bill])
+        keys = ("date", "amount", "currency", "account", "text")
+        return "\n".join(self.job.charge_report(text, TODAY, [dict(zip(keys, row)) for row in rows]))
+
+    def test_charges_the_script_can_settle(self):
+        self.assertIn("posted: gym (2026-03-11", self.charges(("2026-03-11", 90.0, "SGD", "other", "gym club pte")))
+        self.assertIn("posted: gym (2026-03-11", self.charges(("2026-03-11", 90.0, "SGD", "blue card", "gc pte")))
+        due_today = "| gym | gym club | 90 | SGD | monthly | 2026-01-16 | blue card | auto-charge-watch | Other | |"
+        self.assertIn("charge date: gym (due 2026-03-16)", self.charges(bill=due_today))
+        variable = "| power | power co | | SGD | monthly | 2026-01-10 | bank | auto-charge-watch | Other | |"
+        self.assertIn("posted: power", self.charges(("2026-03-12", 71.5, "SGD", "bank", "power co ref 1"), bill=variable))
+
+    def test_charges_left_for_the_agent(self):
+        self.assertIn("CHECK gym: due 2026-03-10, expected SGD 90.0", self.charges())  # nothing posted in time
+        for row in (("2026-03-11", 95.0, "SGD", "blue card", "gym club"),  # another amount
+                    ("2026-03-11", 90.0, "SGD", "other", "food stall"),  # the amount alone proves nothing
+                    ("2026-03-11", 90.0, "MYR", "blue card", "gym club")):  # another currency
+            out = self.charges(row)
+            self.assertIn("CHECK gym", out)
+            self.assertIn(f"{row[2]} {row[1]:.2f}", out)
+        variable = "| power | power co | | SGD | monthly | 2026-01-10 | bank | auto-charge-watch | Other | |"
+        two = [("2026-03-12", 71.5, "SGD", "bank", "power co"), ("2026-03-13", 8.0, "SGD", "bank", "power bank")]
+        self.assertIn("CHECK power", self.charges(*two, bill=variable))
+
+    def test_one_charge_settles_one_bill(self):
+        two = "\n".join(f"| {name} | {name} club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
+                        for name in ("gym", "swim"))
+        first, second = ("2026-03-11", 90.0, "SGD", "blue card", "gym club"), ("2026-03-12", 90.0, "SGD", "blue card", "other")
+        out = self.charges(first, bill=two)
+        self.assertIn("posted: none", out)
+        self.assertIn("CHECK gym", out)
+        self.assertIn("CHECK swim", out)
+        self.assertIn("posted: gym (2026-03-11 SGD 90.00 on blue card), swim (2026-03-12", self.charges(first, second, bill=two))
+
+    def test_a_scheduled_forecast_is_not_a_charge(self):
+        row = {"amount": -9000, "date": "2026-03-10", "account": "a", "payee": "p", "notes": None}
+        feed = {"accounts": [{"id": "a", "name": "blue card"}], "payees": [{"id": "p", "name": "gym"}],
+                "transactions": [{**row, "schedule": "s", "cleared": False}, {**row, "schedule": "s", "cleared": True},
+                                 {**row, "schedule": None, "cleared": False}, {**row, "amount": 9000},
+                                 {**row, "date": "2026-01-01"}]}
+        with mock.patch.object(self.job.networth, "load_config", return_value={"budgets": [{"id": "B", "currency": "SGD"}]}), \
+                mock.patch.object(self.job.networth, "_get_json", side_effect=lambda url: feed[url.split("/")[-1].split("?")[0]]):
+            found = self.job.transactions(datetime.date(2026, 3, 1))
+        self.assertEqual([(c["amount"], c["account"]) for c in found], [(90.0, "blue card")] * 2)
+
+    def test_notion_rows_in_the_window(self):
+        rows = [{"id": "1", "Name": "bank-a", "Status": "active", "Action": {"start": "2026-04-01"}, "TODO": "call\nthem"},
+                {"id": "2", "Name": "bank-b", "Status": "active", "Reapply (merged)": "2026-03-20", "Fee": None},
+                {"id": "3", "Name": "bank-c", "Status": "active", "Action": {"start": "2027-01-01"}}]
+        out = "\n".join(self.job.notion_report(rows, TODAY, 60))
+        self.assertIn("bank-a [active]: Action 2026-04-01; to do: call them", out)
+        self.assertIn("bank-b [active]: Reapply (merged) 2026-03-20", out)
+        self.assertNotIn("bank-c", out)
+
+    def test_an_unreadable_source_never_costs_the_reminders(self):
+        out = self.run_job()  # no budgets or Notion page in this fixture
+        self.assertIn("PROBLEM: automatic charges could not be read", out)
+        self.assertIn("PROBLEM: Notion could not be read", out)
+        self.assertEqual(len(self.added), 5)
+
     def test_one_broken_page_keeps_the_others(self):
         (self.root / "entities" / "accounts" / "recurring-payments.md").unlink()
         out = self.run_job()
         self.assertIn("PROBLEM: recurring-payments.md could not be read", out)
         self.assertIn(("Read", "2026-03-18"), self.added)
+
+    def test_a_renamed_table_is_reported_not_read_as_empty(self):
+        for page, old in (("daily-habits.md", "## Weekly"), ("recurring-payments.md", "## Bills"),
+                          ("important-dates.md", "## Reminders")):
+            path = self.root / "entities" / "accounts" / page
+            text = path.read_text()
+            path.write_text(text.replace(old, "## Renamed"))
+            self.assertIn(f"PROBLEM: {page}", self.run_job())
+            self.assertTrue(self.added)  # the other pages still made theirs
+            path.write_text(text)
 
     def test_tasks_outage_is_reported(self):
         self.assertIn("PROBLEM: tasks were not created", self.run_job(returncode=3, stderr="Google token expired"))
