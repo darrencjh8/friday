@@ -151,7 +151,7 @@ def transactions(since):
 
 
 def match_charge(bill, charges):
-    """(posted charge or None, similar charges) for one automatic bill."""
+    """(charges that would settle this automatic bill, merely similar charges)."""
     due = datetime.date.fromisoformat(bill["due"])
     amount = bill.get("amount_gross_native") or bill["amount_native"]
     words = {w for w in networth._bill_tokens(bill["name"]) if len(w) > 3}
@@ -168,22 +168,28 @@ def match_charge(bill, charges):
         elif same or named:
             similar.append(charge)
     if amount is None and len(sure) > 1:  # nothing but the name to go by, so more than one is a guess
-        return None, sure
-    return (sure[0] if sure else None), similar
+        return [], sure
+    return sure, similar
 
 
 def charge_report(text, today, charges):
     """Lines on every automatic charge due lately: posted, still in time, or left to check."""
     start = today - datetime.timedelta(days=CHARGE_LOOKBACK_DAYS)
     show = "{date} {currency} {amount:.2f} on {account}".format_map
-    posted, waiting, check = [], [], []
-    for bill in networth.parse_structured_bills(text, start, include_collect=True)[0]:
-        if not bill["handling"].startswith("auto") or bill["due"] > today.isoformat():
-            continue
-        found, similar = match_charge(bill, charges)
-        if found:
+    posted, waiting, check, used = [], [], [], []
+    bills = [bill for bill in networth.parse_structured_bills(text, start, include_collect=True)[0]
+             if bill["handling"].startswith("auto") and bill["due"] <= today.isoformat()]
+    matches = [match_charge(bill, charges) for bill in bills]
+    for bill, (sure, similar) in zip(bills, matches):
+        # one charge settles one bill: with fewer charges than bills they fit, one may be missing
+        rivals = sum(any(c is mine for c in other for mine in sure) for other, _ in matches)
+        if sure and len(sure) >= rivals:
+            found = next((c for c in sure if not any(c is u for u in used)), sure[0])
+            used.append(found)
             posted.append(f"{bill['id']} ({show(found)})")
-        elif not similar and (today - datetime.date.fromisoformat(bill["due"])).days <= POSTING_DAYS:
+            continue
+        similar = sure + similar
+        if not similar and (today - datetime.date.fromisoformat(bill["due"])).days <= POSTING_DAYS:
             waiting.append(f"{bill['id']} (due {bill['due']})")
         else:
             seen = "; ".join(f"{show(c)}: {' '.join(c['text'].split())[:60]}" for c in similar[:3]) or "nothing similar"

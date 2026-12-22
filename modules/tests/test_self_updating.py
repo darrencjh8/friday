@@ -145,6 +145,16 @@ class ReminderScriptTests(unittest.TestCase):
         two = [("2026-03-12", 71.5, "SGD", "bank", "power co"), ("2026-03-13", 8.0, "SGD", "bank", "power bank")]
         self.assertIn("CHECK power", self.charges(*two, bill=variable))
 
+    def test_one_charge_settles_one_bill(self):
+        two = "\n".join(f"| {name} | {name} club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
+                        for name in ("gym", "swim"))
+        first, second = ("2026-03-11", 90.0, "SGD", "blue card", "gym club"), ("2026-03-12", 90.0, "SGD", "blue card", "other")
+        out = self.charges(first, bill=two)
+        self.assertIn("posted: none", out)
+        self.assertIn("CHECK gym", out)
+        self.assertIn("CHECK swim", out)
+        self.assertIn("posted: gym (2026-03-11 SGD 90.00 on blue card), swim (2026-03-12", self.charges(first, second, bill=two))
+
     def test_a_scheduled_forecast_is_not_a_charge(self):
         row = {"amount": -9000, "date": "2026-03-10", "account": "a", "payee": "p", "notes": None}
         feed = {"accounts": [{"id": "a", "name": "blue card"}], "payees": [{"id": "p", "name": "gym"}],
