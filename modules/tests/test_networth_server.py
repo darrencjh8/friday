@@ -297,8 +297,8 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(rows["pp:Cash mirror"]["counted"])
         self.assertEqual(rows["actual:Main:Bank"]["fresh"]["level"], "fresh")
         self.assertEqual(rows["actual:Main:Loan"]["fresh"]["level"], "stale")
-        # One unreconciled charge, 10 days old: up to date.
-        self.assertEqual(rows["actual:Main:Card"]["fresh"]["level"], "fresh")
+        # Recent charges, but never reconciled or checked.
+        self.assertEqual(rows["actual:Main:Card"]["fresh"]["level"], "never")
         self.assertEqual(rows["pp-portfolio:Broker B"]["fresh"]["level"],
                          "stale")
         self.assertEqual(rows["pp:Pension"]["fresh"]["level"], "fresh")
@@ -309,7 +309,8 @@ class ModelTests(unittest.TestCase):
         self.assertFalse(bank["due"])
         self.assertEqual(bank["steps"], [self.m.STEP_STATEMENT])
         card = rows["actual:Main:Card"]["action"]
-        self.assertFalse(card["due"])
+        self.assertTrue(card["due"])
+        self.assertEqual(card["reason"], "Never reconciled or checked.")
         loan = rows["actual:Main:Loan"]["action"]
         self.assertTrue(loan["due"])
         self.assertEqual(loan["steps"], [self.m.STEP_MANUAL])
@@ -2462,10 +2463,47 @@ class ReconcileRulesTests(unittest.TestCase):
         self.assertTrue(a["due"])
         self.assertIn("30 Nov statement", a["reason"])
 
-    def test_all_reconciled_is_fresh_however_old(self):
+    def fresh(self, r, cfg=None):
+        return self.m.actual_freshness(r, cfg or {}, self.today, 31, 31)
+
+    def test_no_statement_for_the_limit_is_stale_with_nothing_waiting(self):
+        for date, level in (("2026-11-04", "fresh"), ("2026-11-03", "stale")):
+            with self.subTest(date=date):
+                self.assertEqual(self.fresh(self.row([self.tx(date, True)]))["level"], level)
         r = self.row([self.tx("2026-03-01", True)])
-        self.assertEqual(self.m.actual_freshness(r, {}, self.today, 30, 90)
-                         ["basis"], "all_reconciled")
+        r["fresh"] = self.fresh(r)
+        a = self.m.refresh_action(r, {}, self.today)
+        self.assertTrue(a["due"])
+        self.assertIn("278 days", a["reason"])
+
+    def test_marking_a_statement_account_ok_makes_it_fresh(self):
+        r = self.row([self.tx("2026-03-01", True), self.tx("2026-10-01", False)])
+        cfg = {"checked": {r["key"]: "2026-12-01"}, "statement_day": {r["key"]: 30}}
+        r["fresh"] = self.fresh(r, cfg)
+        self.assertEqual((r["fresh"]["level"], r["fresh"]["days"]), ("fresh", 3))
+        self.assertFalse(self.m.refresh_action(r, cfg, self.today)["due"])
+
+    def test_never_confirmed_is_never_even_with_new_transactions(self):
+        r = self.row([self.tx("2026-12-01", False)])
+        r["fresh"] = self.fresh(r)
+        self.assertEqual(r["fresh"]["level"], "never")
+        self.assertTrue(self.m.refresh_action(r, {}, self.today)["due"])
+
+    def test_a_cleared_repayment_does_not_confirm_a_manual_account(self):
+        r = self.row([self.tx("2026-08-01", True),
+                      dict(self.tx("2026-12-01", False), cleared=True)], offbudget=True)
+        self.assertEqual(self.fresh(r)["date"], "2026-08-01")
+
+    def test_the_limit_comes_from_the_wiki(self):
+        parse = self.m.parse_stale_after
+        self.assertEqual(parse("- **Stale after:** 45 days without a statement."), 45)
+        self.assertIsNone(parse("no such rule"))
+        self.assertIsNone(parse(None))
+        accts = [{"id": "c", "name": "Card", "offbudget": False}]
+        data = [("B", "SGD", accts, [self.tx("2026-10-25", True)], {})]
+        for text, level in (("**Stale after:** 45 days", "fresh"), ("**Stale after:** 40 days", "stale")):
+            model, _ = self.m.build_model({}, data, None, self.today, wiki_mirrors_text=text)
+            self.assertEqual(model["rows"][0]["fresh"]["level"], level)
 
     def test_a_statement_friday_cleared_is_reconciled(self):
         # Friday marks matched lines cleared; Actual's own lock stays off.
@@ -3002,7 +3040,7 @@ class CheckedAndLoanTermTests(unittest.TestCase):
         ins = self.m.insights_projection(model, None, cfg, 0.0, 0.0)
         self.assertEqual(ins["loan_instalments"], 500.0)
 
-    def test_checked_does_not_move_a_statement_account(self):
+    def test_checked_confirms_a_statement_account(self):
         accts = [{"id": "c", "name": "Card"}]
         txns = [{"account": "c", "date": "2026-08-01", "amount": -100,
                  "reconciled": False, "tombstone": False, "is_child": False}]
@@ -3011,7 +3049,7 @@ class CheckedAndLoanTermTests(unittest.TestCase):
         r.update(sgd=-1.0, counted=True, group="Credit cards", values={})
         cfg = {"checked": {r["key"]: "2026-12-05"}}
         f = self.m.actual_freshness(r, cfg, self.today, 30, 90)
-        self.assertEqual(f["date"], "2026-08-01")
+        self.assertEqual(f["date"], "2026-12-05")
 
 
 class MergeAndExcludedTests(unittest.TestCase):

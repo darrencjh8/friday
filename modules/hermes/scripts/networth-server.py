@@ -342,6 +342,7 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
             "offbudget": bool(a.get("offbudget")),
             "balance": monthly[-1] if monthly else 0.0,
             "reconciled": max(settled, default=None), "last_activity": last,
+            "locked": max((t["date"] for t in txns if t.get("reconciled")), default=None),
             "unreconciled": len(waiting),
             "oldest_unreconciled": min(waiting, default=None),
         })
@@ -547,30 +548,28 @@ def _valid_date(v):
 
 
 def actual_freshness(row, config, today, fresh_days, stale_days):
-    """Data age of an Actual account.
+    """Data age of an Actual account: how long since it was last confirmed.
 
-    Manual accounts (balance checked by hand, often without new
-    transactions): age of the last reconcile. Statement and auto accounts:
-    age of the oldest transaction not yet reconciled; with none waiting the
-    account is up to date however long ago it was reconciled.
+    The day the owner marked it as checked always confirms it. So does a
+    reconciled statement, on statement and auto accounts. On manual accounts
+    only Actual's reconcile lock counts: a cleared loan repayment says nothing
+    about the balance. A line still waiting since before that keeps the older
+    date, unless the owner marked the account as checked after it.
     """
-    if refresh_mode(row, config) == "manual":
-        # The later of the last reconcile and the day the owner marked the
-        # balance as checked (an account with no new transactions cannot
-        # get a newer reconcile date).
-        checked = _valid_date((config.get("checked") or {}).get(row["key"]))
-        last = max(d for d in (row["reconciled"], checked) if d) if (
-            row["reconciled"] or checked) else None
-        return freshness(last, today, fresh_days, stale_days)
-    if row.get("oldest_unreconciled"):
-        f = freshness(row["oldest_unreconciled"], today, fresh_days,
-                      stale_days)
+    checked = _valid_date((config.get("checked") or {}).get(row["key"]))
+    manual = refresh_mode(row, config) == "manual"
+    last = max((d for d in (row["locked"] if manual else row["reconciled"],
+                            checked) if d), default=None)
+    waiting = None if manual else row.get("oldest_unreconciled")
+    if waiting and checked and waiting <= checked:
+        waiting = None
+    f = freshness(min(last, waiting) if last and waiting else last,
+                  today, fresh_days, stale_days)
+    if waiting:
         f["basis"] = "waiting"
-        return f
-    if row["reconciled"] is None and row.get("last_activity"):
-        return freshness(None, today, fresh_days, stale_days)
-    return {"date": row["reconciled"], "days": 0, "level": "fresh",
-            "basis": "all_reconciled"}
+    elif not manual and f["level"] == "fresh":
+        f["basis"] = "all_reconciled"
+    return f
 
 
 def refresh_action(row, config, today):
@@ -584,7 +583,7 @@ def refresh_action(row, config, today):
         if mode == "manual":
             steps.append(STEP_MANUAL)
             if due:
-                reason = ("Never checked." if row["reconciled"] is None else
+                reason = ("Never checked." if row["fresh"]["days"] is None else
                           "Balance last checked %d days ago."
                           % row["fresh"]["days"])
         else:
@@ -595,7 +594,8 @@ def refresh_action(row, config, today):
             if day and mode == "statement":
                 close = last_statement_close(
                     int(day), today, int(config.get("statement_lag_days", 3)))
-            if close and row.get("oldest_unreconciled"):
+            waiting = row["fresh"].get("basis") == "waiting"
+            if close and waiting:
                 # Charges in the last days before the close often post in
                 # the next cycle, so only older ones show the statement is
                 # still open.
@@ -606,12 +606,13 @@ def refresh_action(row, config, today):
                     reason = ("The %d %s statement is not reconciled yet."
                               % (close.day, close.strftime("%b")))
             if reason is None and due:
-                reason = ("Never reconciled." if row["reconciled"] is None
+                reason = ("Never reconciled or checked."
+                          if row["fresh"]["days"] is None
                           else "%d transactions waiting since %s."
                           % (row.get("unreconciled") or 0,
                              _human_date(row["oldest_unreconciled"]))
-                          if row.get("oldest_unreconciled")
-                          else "Last reconciled %d days ago."
+                          if waiting and row["fresh"]["date"] == row["oldest_unreconciled"]
+                          else "No statement or check for %d days."
                           % row["fresh"]["days"])
     elif row.get("kind") == "portfolio":
         price = freshness(row["price_date"], today,
@@ -1947,6 +1948,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     """
     fresh_days = int(config.get("fresh_days", 30))
     stale_days = int(config.get("stale_days", 90))
+    # Accounts go stale after the owner's limit; prices keep the two above.
+    limit = parse_stale_after(wiki_mirrors_text)
+    account_days = (limit, limit) if limit else (fresh_days, stale_days)
     exclude = set(config.get("exclude", []))
     groups_cfg = config.get("groups", {})
     group_labels = config.get("group_labels") or {}
@@ -2008,15 +2012,15 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                         if r["scheme"] == "cpf" else None)
         r["refresh_mode"] = refresh_mode(r, config)
         if r["source"] == "Actual":
-            r["fresh"] = actual_freshness(r, config, today, fresh_days,
-                                          stale_days)
+            r["fresh"] = actual_freshness(r, config, today, *account_days)
         else:
             basis = r["price_date"] or r["last_activity"]
             checked = _valid_date((config.get("checked") or {}).get(r["key"]))
             if checked and r.get("kind") != "portfolio" and (
                     not basis or checked > basis):
                 basis = checked
-            r["fresh"] = freshness(basis, today, fresh_days, stale_days)
+            r["fresh"] = freshness(basis, today, *(
+                (fresh_days, stale_days) if r.get("kind") == "portfolio" else account_days))
         r["action"] = refresh_action(r, config, today)
     if missing_fx:
         errors.append("No exchange rate for %s; those amounts are left out."
@@ -2305,6 +2309,13 @@ def loan_mirror_sources(rows):
 def _loan_like(row):
     """Actual off-budget account of any currency/balance (companion filter, #490)."""
     return bool(row) and row.get("source") == "Actual" and row.get("offbudget")
+
+
+def parse_stale_after(wiki_text):
+    """Days without a statement or check before an account is stale, from the
+    **Stale after** bullet of the wiki networth-mirrors page; None if absent."""
+    m = re.search(r"\*\*Stale after:\*\*\s*(\d+)\s*days", wiki_text or "")
+    return int(m.group(1)) if m and int(m.group(1)) else None
 
 
 def parse_mirror_tolerance(wiki_text):
