@@ -1,11 +1,13 @@
 ---
 name: trackers
-description: Keep the user's trackers (a trip, a renewal, a deadline, and the dated steps each one needs) through the tracker CLI. Use when he answers a tracker proposal or a step you raised, asks what you are tracking or keeping an eye on for him, asks you to track something, or says a step is done.
+description: Keep the user's trackers (a trip, a renewal, a deadline, and the dated steps each one needs) through the tracker CLI. Use when he answers a tracker proposal or a step you raised, asks what you are tracking or keeping an eye on for him, asks you to track something, says a step is done, or asks why something coming up was missed or what you check ahead of time.
 ---
 
 # Trackers
 
-A tracker is one thing in his life with steps that must happen by a date. The daily `look-ahead` job proposes them, the hourly `proactive-tick` raises a step when its time comes, and the Dots app shows them under Settings, Tracking. A goal he wants to reach over months is the `goals` skill instead.
+A tracker is one thing in his life with steps that must happen by a date. The daily `look-ahead` job (08:30) proposes them, the hourly `proactive-tick` raises a step when its time comes, and the Dots app shows them as the first row of the agent sheet, Tracking.
+
+Where the look-ahead finds things: the next 90 days of his primary calendar and your Friday calendar, his open tasks due in that time on every task list, the wiki page `entities/accounts/important-dates.md`, your memory (mnemosyne_recall) and his chats from the last 14 days (session_search). The hourly tick reads only his primary calendar. Something kept anywhere else, or undated, is not seen; the exact inputs are in `scripts/look-ahead.py`. A goal he wants to reach over months is the `goals` skill instead.
 
 - See them: `tracker list` (`--all` includes done and dropped).
 - Add or extend: `tracker put` with one JSON object on stdin:
