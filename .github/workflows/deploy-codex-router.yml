@@ -78,11 +78,14 @@ jobs:
           HERMES_DASHBOARD_OIDC_ISSUER: ${{ secrets.HERMES_DASHBOARD_OIDC_ISSUER }}
           HERMES_DASHBOARD_OIDC_CLIENT_ID: ${{ secrets.HERMES_DASHBOARD_OIDC_CLIENT_ID }}
           FRIDAY_PASSWORD: ${{ secrets.FRIDAY_PASSWORD }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          CF_CLIENT_CERT_TOKEN: ${{ secrets.CF_CLIENT_CERT_TOKEN }}
           WEBAPP_PUBLIC_URL: ${{ vars.WEBAPP_PUBLIC_URL }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
           ACTUAL_BUDGET_PASSWORD: ${{ secrets.ACTUAL_BUDGET_PASSWORD }}
           IMAP_USERNAME: ${{ secrets.IMAP_USERNAME }}
           IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.PII_SCAN_EMAIL_TO }}
           ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
           IBKR_FLEX_TOKEN: ${{ secrets.IBKR_FLEX_TOKEN }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -108,14 +111,21 @@ jobs:
           LLM_FINAL_FALLBACK_MODEL: ${{ vars.LLM_FINAL_FALLBACK_MODEL || 'deepseek-flash' }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           DOTS_WEB_ORIGINS: ${{ secrets.DOTS_WEB_ORIGINS }}
+          DOTS_UPDATE_CLIENT_ID: ${{ secrets.DOTS_UPDATE_CLIENT_ID }}
+          DOTS_UPDATE_CLIENT_SECRET: ${{ secrets.DOTS_UPDATE_CLIENT_SECRET }}
+          DOTS_LINK_GATEWAY_KEY: ${{ secrets.DOTS_LINK_GATEWAY_KEY }}
           DOTS_FCM_SERVICE_ACCOUNT: ${{ secrets.DOTS_FCM_SERVICE_ACCOUNT }}
           NOTION_API_KEY: ${{ secrets.NOTION_API_TOKEN }}
           OPENCODE_SERVER_PASSWORD: ${{ secrets.OPENCODE_SERVER_PASSWORD }}
           BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+          OPENCODE_BOT_APP_ID: ${{ secrets.OPENCODE_BOT_APP_ID }}
+          OPENCODE_BOT_INSTALLATION_ID: ${{ secrets.OPENCODE_BOT_INSTALLATION_ID }}
+          OPENCODE_BOT_PRIVATE_KEY: ${{ secrets.OPENCODE_BOT_PRIVATE_KEY }}
           BWS_PROJECT: ${{ vars.BWS_PROJECT }}
           EMAIL_INTAKE_MODE: ${{ vars.EMAIL_INTAKE_MODE }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+          EOD_API_KEY: ${{ secrets.EOD_API_KEY }}
           TELEGRAM_ALLOWED_USERS: ${{ vars.TELEGRAM_ALLOWED_USERS }}
           TELEGRAM_HOME_CHANNEL: ${{ vars.TELEGRAM_HOME_CHANNEL }}
           SLACK_ALLOWED_USERS: ${{ vars.SLACK_ALLOWED_USERS }}
@@ -150,6 +160,7 @@ jobs:
           PP_OFFSET_MAP: ${{ vars.PP_OFFSET_MAP }}
           SUBMODULE_PAT: ${{ secrets.SUBMODULE_PAT }}
           FRIDAY_PAT: ${{ secrets.FRIDAY_PAT }}
+          LAPTOP_SSH_KEY: ${{ secrets.LAPTOP_SSH_KEY }}
           DEPLOY_COMPONENTS: codex-router
           FORCE_ALL: ${{ inputs.force_all || 'false' }}
           DEPLOY_COMPONENTS_OVERRIDE: ${{ inputs.components || '' }}
