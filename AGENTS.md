@@ -8,7 +8,7 @@
 ## General
 
 - Always propose a plan before making changes. Wait for explicit approval before implementing.
-- Before running any command on production for the first time, ask for explicit approval.
+- Read-only production checks (logs, status, job output) are always approved by the owner, including for automated tasks: do them without asking. Before running any other command on production for the first time, ask for explicit approval.
 - Never expose or commit credentials, tokens, `.env` files, `modules/expense-tracker/data/dedup.db`, `modules/expense-tracker/data/statement.db`, or `modules/expense-tracker/metadata.json`.
 - No-hardcode (friday-os#93): the llm-wiki is the sole source for knowledge about the owner (facts, preferences, mappings, entities, dates, thresholds, report and notification rules; see wiki `concepts/no-hardcode.md`). Prompts, seeds (`modules/hermes/50-seed-defaults`), skills and code must carry only a pointer to a wiki page and load it dynamically at runtime — never a copy of the knowledge, and never a behaviour change as a prompt literal. Structural exceptions only: cron expressions, code constants, file paths, API field names, prompt scaffolding.
 
@@ -18,7 +18,7 @@
 - Never restart, rebuild, pull, or deploy directly on production. Always use the GitHub Actions CI/CD pipeline.
 - Never run `docker compose`, `git pull`, `deploy.sh`, or direct deployment commands on production.
 - For config-only intervention or CI/CD failure, ask the user for direction; do not perform manual production remediation by default.
-- Before any production debug, inspection, test, or verification command, ask for explicit approval.
+- Read-only production checks (logs, status, job output) are always approved by the owner, including for automated tasks: do them without asking. Anything that changes production still needs explicit approval first.
 - Never edit Hermes data (wiki, memory, skills, anything under `/opt/data`) on the host or as root. Make the change through Hermes itself: its API server (`:8642`, `Authorization: Bearer $API_SERVER_KEY`, key read inside the container and never printed) or Telegram, with approval first. Reason: friday-memory is a one-way sync from the Hermes container cron to the repo, so a host edit, or a direct edit to the friday-memory repo, is discarded.
 
 ## Configuration
@@ -33,7 +33,7 @@
 ## Planning
 
 - Always propose a plan before making changes. Wait for explicit approval.
-- Before running any test/verification command on production for the first time, explicitly ask the user for approval — never assume it's safe.
+- Read-only production test/verification checks are always approved by the owner (see Production Server); anything that changes production needs explicit approval first.
 
 ## Implementation
 - Start from a clean worktree. If it is dirty, ask the user before proceeding.
