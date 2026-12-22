@@ -1,7 +1,33 @@
 # shellcheck shell=bash
 # Sourced by modules/deploy.sh. Stops the hermes gateways before the container
 # goes away, because a container stop can reach them only at Docker's kill limit
-# (#107). Both functions tolerate a missing container: a first deploy has none.
+# (#107). Every function tolerates a missing container: a first deploy has none.
+
+# A gateway restart fails the scheduled jobs that are running, so wait for them.
+# The longest are the weekly wiki jobs, a little over an hour. After the limit the
+# deploy goes on, as it does at once when forced (force_all).
+wait_for_hermes_jobs() {
+  if [ "${FORCE_ALL:-false}" = true ]; then return 0; fi
+  local running shown="" deadline=$((SECONDS + ${HERMES_JOB_WAIT_SECONDS:-4500}))
+  while :; do
+    if ! running="$(timeout -k 5 30 docker exec -u hermes hermes python3 -c '
+import sqlite3
+db = sqlite3.connect("file:/opt/data/cron/executions.db?mode=ro", uri=True)
+print(*(r[0] for r in db.execute("select job_id from executions where status in (\"claimed\", \"running\")")))
+')"; then
+      echo "  could not read the running jobs, not waiting for them"
+      return 0
+    fi
+    if [ -z "$running" ]; then return 0; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "  jobs still running at the limit, deploying anyway: $running"
+      return 0
+    fi
+    if [ "$running" != "$shown" ]; then echo "  waiting for running jobs: $running"; fi
+    shown="$running"
+    sleep "${HERMES_JOB_POLL_SECONDS:-10}"
+  done
+}
 
 stop_hermes_gateways() {
   # In parallel, so the deploy waits 45 s at most. A gateway still busy after that

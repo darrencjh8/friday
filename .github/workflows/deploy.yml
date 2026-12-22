@@ -180,6 +180,13 @@ jobs:
                   fi
                   git merge-base --is-ancestor "$BASE_SHA" HEAD || { echo "components=all" >> "$GITHUB_OUTPUT"; exit 0; }
                   CHANGED=$(git diff --name-only "$BASE_SHA" HEAD 2>/dev/null || echo "")
+                  # Tests and every workflow but this one reach no service.
+                  DEPLOYABLE=$(echo "$CHANGED" | awk '$0 == ".github/workflows/deploy.yml" || !/^(\.github|tests|modules\/tests|modules\/[^\/]+\/tests)\//')
+                  if [ -n "$CHANGED" ] && [ -z "$DEPLOYABLE" ]; then
+                      echo "components=none" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  CHANGED=$DEPLOYABLE
                   COMPONENTS=""
                   echo "$CHANGED" | grep -q "^modules/hermes/"          && COMPONENTS="$COMPONENTS hermes"
                   echo "$CHANGED" | grep -q "^modules/expense-tracker/" && COMPONENTS="$COMPONENTS expense-tracker"
@@ -192,7 +199,7 @@ jobs:
                   # A change to the helper, its cron wiring, or the compose mount
                   # must reach the host through a router deployment.
                   echo "$CHANGED" | grep -q "^modules/fetch-claude-usage.py" && COMPONENTS="$COMPONENTS codex-router"
-                  echo "$CHANGED" | grep -q "^\.github/"               && COMPONENTS="$COMPONENTS hermes"
+                  echo "$CHANGED" | grep -q "^\.github/workflows/deploy\.yml$" && COMPONENTS="$COMPONENTS hermes"
                   echo "$CHANGED" | grep -qE "^(\.github/workflows/deploy\.yml|modules/(docker-compose\.yml|deploy\.sh))$" && COMPONENTS="$COMPONENTS codex-router"
                   # A bump of the hermes-dots pin rebuilds the link page.
                   echo "$CHANGED" | grep -q "^modules/hermes-dots\.sha$" && COMPONENTS="$COMPONENTS dots-link"

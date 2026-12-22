@@ -7,7 +7,9 @@ services first gives each gateway its own SIGTERM and its own grace period.
 
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -28,6 +30,81 @@ def run_helper(function, docker_exit=0):
             env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"},
         )
         return result.returncode, log.read_text() if log.exists() else ""
+
+
+def run_wait(answers, **env):
+    """Run wait_for_hermes_jobs with docker answering one line per poll, then "" for good.
+
+    An answer of "FAIL" makes that docker call fail. Returns (exit, polls, output)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "answers").write_text("".join(f"{a}\n" for a in answers))
+        stub = root / "docker"
+        stub.write_text(f"""#!/bin/sh
+echo poll >> "{root}/polls"
+line=$(sed -n "$(wc -l < "{root}/polls")p" "{root}/answers")
+[ "$line" = FAIL ] && exit 1
+printf '%s' "$line"
+""")
+        stub.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; . "{HELPER}"; wait_for_hermes_jobs'],
+            env={**os.environ, "HERMES_JOB_POLL_SECONDS": "0", "PATH": f"{tmp}:{os.environ['PATH']}", **env},
+            capture_output=True, text=True, timeout=30,
+        )
+        polls = (root / "polls").read_text().count("poll") if (root / "polls").exists() else 0
+        return result.returncode, polls, result.stdout + result.stderr
+
+
+class WaitForJobsTests(unittest.TestCase):
+    """A restart fails every scheduled job that is running, so a deploy waits for them first."""
+
+    def test_waits_until_no_job_runs(self):
+        code, polls, out = run_wait(["wiki-refresh", "wiki-refresh"])
+        self.assertEqual((code, polls), (0, 3))
+        self.assertEqual(out.count("wiki-refresh"), 1)
+
+    def test_an_idle_hermes_is_not_waited_for(self):
+        self.assertEqual(run_wait([]), (0, 1, ""))
+
+    def test_gives_up_at_the_limit(self):
+        code, polls, out = run_wait(["stuck"] * 5, HERMES_JOB_WAIT_SECONDS="0")
+        self.assertEqual((code, polls), (0, 1))
+        self.assertIn("still running", out)
+
+    def test_a_missing_container_does_not_block_the_deploy(self):
+        code, polls, out = run_wait(["FAIL"])
+        self.assertEqual((code, polls), (0, 1))
+        self.assertIn("could not read the running jobs", out)
+
+    def test_a_forced_deploy_does_not_wait(self):
+        self.assertEqual(run_wait(["wiki-refresh"], FORCE_ALL="true")[:2], (0, 0))
+
+    def test_reads_the_running_jobs_from_the_executions_database(self):
+        """Run the real query, with the container's paths moved to a fixture."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("create table executions (job_id text, status text)")
+            db.executemany("insert into executions values (?, ?)",
+                           [("a", "completed"), ("b", "running"), ("c", "claimed"), ("d", "failed")])
+            db.commit()
+            db.close()
+            stub = root / "docker"  # exec -u hermes hermes python3 -c <code>
+            stub.write_text(f"""#!/bin/sh
+"{sys.executable}" -c "$(printf '%s' "$7" | sed 's#/opt/data/cron#{root}#')"
+""")
+            stub.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-c", f'set -euo pipefail; . "{HELPER}"; wait_for_hermes_jobs'],
+                env={**os.environ, "HERMES_JOB_WAIT_SECONDS": "0", "PATH": f"{tmp}:{os.environ['PATH']}"},
+                capture_output=True, text=True, timeout=30)
+            self.assertIn("b c", result.stdout)
+            self.assertNotIn("a b", result.stdout)
+
+    def test_deploy_waits_before_it_stops_the_gateways(self):
+        text = DEPLOY.read_text()
+        self.assertIn("  wait_for_hermes_jobs\n  stop_hermes_gateways\n", text)
 
 
 class GatewayStopHelperTests(unittest.TestCase):

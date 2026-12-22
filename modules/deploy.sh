@@ -1120,6 +1120,7 @@ fi
 # ponytail: restarts the gateways even when compose then keeps the container.
 # That restart is clean; asking compose first would need a dry run it may not have.
 if should_deploy "hermes"; then
+  wait_for_hermes_jobs
   stop_hermes_gateways
 fi
 

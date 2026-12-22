@@ -24,6 +24,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REMOTE_SHA: ${{ steps.remote.outputs.sha }}
         run: |
+          # GitHub keeps only one waiting run per concurrency group: a dispatch now would
+          # replace a merge that waits for the current deploy. The next tick looks again.
+          unfinished="$(gh run list --repo ${{ github.repository }} --workflow deploy.yml --limit 100 \
+            --json status --jq '[.[] | select(.status != "completed")] | length')"
+          if [ "$unfinished" != 0 ]; then
+            echo "a deploy is waiting or running; not dispatching"
+            exit 0
+          fi
           deployed_sha=""
           page=1
           while [ -z "$deployed_sha" ]; do
