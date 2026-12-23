@@ -18,10 +18,6 @@ export class SheetsClient {
     this._sheetId = sheetId;
   }
 
-  async writeRange(range, values) {
-    await this._call('update_values', { spreadsheetId: this._sheetId, range, values });
-  }
-
   /** The numbers of a one-column range, top to bottom; undefined where a cell holds no number. */
   async readColumn(range) {
     const result = await this._call('get_spreadsheet', {
@@ -56,7 +52,7 @@ export class SheetsClient {
     });
   }
 
-  /** `approval`: absent when no person can be asked, {ask: true} to ask, or the owner's answer. */
+  /** `approval`: absent for a read, {ask: true} to ask, or the owner's answer. */
   async _call(tool, args, approval) {
     const { ask, ...answer } = approval || {};
     const res = await fetch(URL, {

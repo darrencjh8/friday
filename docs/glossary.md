@@ -41,10 +41,10 @@ first:
   — but only for tools in its route table, and that table is **not** the same set
   as the MCP surface: `fetch_context` is MCP-only and has no such route.
   `portfolio-tracker`
-  uses a hand-written table, and 10 of its 22 routes have a path that is not
+  uses a hand-written table, and 9 of its 21 routes have a path that is not
   just the tool name with hyphens — `/tools/ibkr-import-xml` runs
-  `parse_ibkr_flex_query`, `/tools/pp-accounts` runs `fetch_pp_accounts`,
-  `/tools/gs-update-sheet` runs `update_google_sheet`. Read the table in
+  `parse_ibkr_flex_query`, `/tools/pp-accounts` runs `fetch_pp_accounts`.
+  Read the table in
   `modules/portfolio-tracker/src/index.js` before calling one.
 - **MCP** — a smaller, separately registered set at `/mcp`. **This is what the
   agent actually calls** when Hermes connects the trackers as MCP servers, so
@@ -139,13 +139,13 @@ How they map to the REST names:
 | `portfolio_onedrive_auth_url` / `portfolio_onedrive_auth_complete` | the device-auth pair |
 | `portfolio_search_memory` / `portfolio_learn_fact` | the tracker's memory tools |
 
-### portfolio-tracker — REST tools (all 22)
+### portfolio-tracker — REST tools (all 21)
 
-All **twenty-two** of these, exactly. The two surfaces share no **name**: none of
+All **twenty-one** of these, exactly. The two surfaces share no **name**: none of
 the 14 MCP tool names is also a REST route name. They do share six
 **handlers** — every name the six dispatch sites pass to
 `registry.executeTool` (`mcp-server.js:362, 394, 405, 419, 430, 437`) is
-itself one of the 22 routes below: `insert_pp_transaction`, `fetch_pp_portfolio`,
+itself one of the 21 routes below: `insert_pp_transaction`, `fetch_pp_portfolio`,
 `query_pp_security`, `query_pp_taxonomies`, `search_memory`, and `learn_fact`.
 So six of the names listed here are reachable through MCP too, just under a
 different tool name — `insert_pp_transaction` as `portfolio_insert_transaction`,
@@ -155,7 +155,7 @@ above.
 `parse_ibkr_flex_query` · `extract_pdf_text` · `extract_email_content` ·
 `fetch_pp_accounts` · `fetch_pp_securities` · `fetch_pp_portfolio` ·
 `query_pp_security` · `query_pp_taxonomies` · `insert_pp_transaction` ·
-`update_pp_balance` · `update_google_sheet` · `check_duplicate` ·
+`update_pp_balance` · `check_duplicate` ·
 `ask_user_confirmation` · `log_decision` · `notify_user` · `learn_mapping` ·
 `learn_fact` · `search_memory` · `get_pp_status` · `pp-pull` · `pp-push` ·
 `pp-sync-all`

@@ -242,6 +242,15 @@ describe("SheetApproval", () => {
     });
 });
 
+describe("ToolRegistry — sheet writes", () => {
+    it("offers the agent no tool that writes to the sheet directly", async () => {
+        const registry = registryWith([]);
+        expect(registry.getToolSchemas().filter((t) => /sheet/i.test(t.function.name))).toEqual([]);
+        expect(await registry.executeTool("update_google_sheet", { spreadsheet_id: "s", range: "A1", values: [["1"]] }))
+            .toEqual({ error: "Unknown tool: update_google_sheet" });
+    }, 30000);
+});
+
 describe("POST /sheet/answer", () => {
     const call = (body, signature) => new Promise((resolve) => {
         const res = { code: 200, status(c) { this.code = c; return this; }, json(o) { resolve([this.code, o]); } };

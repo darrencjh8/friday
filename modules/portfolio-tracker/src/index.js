@@ -191,9 +191,8 @@ async function main() {
         // Sync all (orchestrated)
         ["/tools/pp-sync-all", "pp-sync-all"],
 
-        // Taxonomy & Sheets
+        // Taxonomy
         ["/tools/pp-taxonomies", "query_pp_taxonomies"],
-        ["/tools/gs-update-sheet", "update_google_sheet"],
 
         // Status & query
         ["/tools/pp-status", "get_pp_status"],

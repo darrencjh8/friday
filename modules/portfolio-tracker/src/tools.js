@@ -355,25 +355,6 @@ const TOOL_SCHEMAS = [
     {
         type: "function",
         function: {
-            name: "update_google_sheet",
-            description: "Update a Google Sheet with data.",
-            parameters: {
-                type: "object",
-                properties: {
-                    spreadsheet_id: { type: "string" },
-                    range: { type: "string", description: "A1 notation range" },
-                    values: {
-                        type: "array",
-                        items: { type: "array", items: { type: "string" } },
-                    },
-                },
-                required: ["spreadsheet_id", "range", "values"],
-            },
-        },
-    },
-    {
-        type: "function",
-        function: {
             name: "notify_user",
             description:
                 "Send a notification to the user via the OpenClaw gateway webhook.",
@@ -953,14 +934,6 @@ export class ToolRegistry {
                     return { error: "PP bridge not configured" };
                 return this._ppBridge.queryTaxonomies(
                     args.taxonomy_names || [],
-                );
-
-            // Google Sheets
-            case "update_google_sheet":
-                return this._updateSheet(
-                    args.spreadsheet_id,
-                    args.range,
-                    args.values,
                 );
 
             // General
@@ -2364,33 +2337,6 @@ export class ToolRegistry {
             if (headlines.length >= 10) break;
         }
         return headlines;
-    }
-
-    // -----------------------------------------------------------------------
-    // Google Sheets update with retry
-    // -----------------------------------------------------------------------
-
-    async _updateSheet(spreadsheetId, rangeStr, values) {
-        const config = this._config;
-        if (!config.googleServiceAccountJson) {
-            return { error: "Google Sheets not configured" };
-        }
-        const client = new SheetsClient(
-            config.googleServiceAccountJson,
-            spreadsheetId,
-        );
-        let lastError = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                return await client.writeRange(rangeStr, values);
-            } catch (e) {
-                lastError = e;
-                if (attempt < 2) await sleep(2 ** attempt * 1000);
-            }
-        }
-        return {
-            error: `Google Sheets update failed after 3 attempts: ${lastError?.message}`,
-        };
     }
 }
 

@@ -32,22 +32,9 @@ describe("SheetsClient", () => {
     expect(() => new SheetsClient("not-valid-json", "sheet-123")).toThrow(SyntaxError);
   });
 
-  it("writes values through the update_values tool", async () => {
-    fetchMock.mockResolvedValue(reply(ok));
-    await new SheetsClient(serviceAccount, "sheet-123").writeRange("Sheet1!A1", [[12.5]]);
-    const [url, options] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://sheetsmcp.googleapis.com/mcp/v1");
-    expect(options.headers.Authorization).toBe("Bearer sa-token");
-    expect(options.headers["Mcp-Name"]).toBe("update_values");
-    expect(JSON.parse(options.body).params).toMatchObject({
-      name: "update_values",
-      arguments: { spreadsheetId: "sheet-123", range: "Sheet1!A1", values: [[12.5]] },
-    });
-  });
-
   it("reads an event-stream reply", async () => {
     fetchMock.mockResolvedValue(reply(`event: message\ndata: ${JSON.stringify(ok)}\n\n`));
-    await expect(new SheetsClient(serviceAccount, "s").writeRange("A1", [[1]])).resolves.toBeUndefined();
+    await expect(new SheetsClient(serviceAccount, "s").confirmWrite("A1", [[1]], "state")).resolves.toBeUndefined();
   });
 
   it.each([
@@ -58,7 +45,7 @@ describe("SheetsClient", () => {
     ["a reply that is not JSON", "<html>", 200, "update_values failed"],
   ])("throws on %s", async (_name, body, status, message) => {
     fetchMock.mockResolvedValue(reply(body, status));
-    await expect(new SheetsClient(serviceAccount, "s").writeRange("A1", [[1]])).rejects.toThrow(message);
+    await expect(new SheetsClient(serviceAccount, "s").confirmWrite("A1", [[1]], "state")).rejects.toThrow(message);
   });
 
   // The shapes from https://developers.google.com/workspace/guides/mcp-elicitation.
@@ -82,6 +69,13 @@ describe("SheetsClient", () => {
     expect(sent(0).params._meta["io.modelcontextprotocol/clientCapabilities"]).toEqual({ elicitation: { form: {} } });
     expect(sent(0).params).not.toHaveProperty("inputResponses");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, { headers }] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://sheetsmcp.googleapis.com/mcp/v1");
+    expect(headers).toMatchObject({ Authorization: "Bearer sa-token", "Mcp-Name": "update_values" });
+    expect(sent(0).params).toMatchObject({
+      name: "update_values",
+      arguments: { spreadsheetId: "s", range: "G2:G3", values: [[1], [2]] },
+    });
 
     await client.confirmWrite("G2:G3", [[1], [2]], asked.state);
     expect(sent(1).id).not.toBe(sent(0).id);
