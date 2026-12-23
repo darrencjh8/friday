@@ -173,7 +173,7 @@ def main():
         note = ""
         if known is not None:
             try:
-                gh("create", "--title", title, "--label", "agent:friday", "--label", "status:ready", "--body",
+                gh("create", "--title", title, "--label", "agent:muse", "--label", "status:ready", "--body",
                    f"The daily freshness check found `{item}` out of date. Run `python3 /opt/data/scripts/freshness-check.py "
                    "--print` in the hermes container for the detail. Fix the cause, then close this issue. For a wiki "
                    "page, recheck each fact marked `verify_by` at its source and request the wiki update.")
