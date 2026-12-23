@@ -430,6 +430,26 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("database shard 7", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_url_path_change_files_new_issue(self):
+        # Review friday-os#518: the endpoint path is material detail; only
+        # the volatile query/fragment may normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/api/prices")],
+            detail="request failed https://example.com/api/orders")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/api/orders", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
+        # Review friday-os#518: a long numeric shard id is material detail,
+        # not a volatile hash to normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, f"database shard {'1' * 20} unavailable")],
+            detail=f"database shard {'1' * 19}2 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("1" * 19 + "2", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_subset_detail_comments(self):
         result, calls, _ = self._publish_with_open_issues(
             [self._open_cron_issue(241, "a-step: error one\nb-step: error two")],
@@ -481,6 +501,15 @@ class LogIssueTriagePluginTest(unittest.TestCase):
                             triage._detail_signature("request failed status: 500"))
         self.assertNotEqual(triage._detail_signature("HTTP/1.1 401 error"),
                             triage._detail_signature("HTTP/1.1 500 error"))
+        # Same endpoint, volatile query only: still a duplicate.
+        self.assertEqual(
+            triage._detail_signature("request failed https://example.com/api/prices?ts=1"),
+            triage._detail_signature("request failed https://example.com/api/prices?ts=2"))
+        # Letter-bearing hex hashes stay volatile; pure numeric ids do not.
+        self.assertEqual(triage._detail_signature("request failed id abcdef0123456789"),
+                         triage._detail_signature("request failed id 0123456789abcdef"))
+        self.assertNotEqual(triage._detail_signature(f"shard {'3' * 16} unavailable"),
+                            triage._detail_signature(f"shard {'3' * 15}4 unavailable"))
         hashes = triage._signature_hashes(["123456789012"])
         self.assertTrue(all(h.startswith("s") for h in hashes))
         self.assertIsNone(triage._SECRET_RE.search(json.dumps(hashes)))

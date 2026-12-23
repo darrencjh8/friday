@@ -188,11 +188,14 @@ _CRON_RECOVERY_JQ = (
 
 def _normalize_detail_line(line):
     text = str(line).strip().lower()
-    text = re.sub(r"https?://\S+", "url", text)
+    # Endpoint is material detail; only the volatile query/fragment goes.
+    text = re.sub(r"(https?://[^\s?#)\]]+)(?:[?#]\S*)?", r"\1", text)
     text = re.sub(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(z|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
     text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
-    text = re.sub(r"\b[0-9a-f]{16,}\b", "<id>", text)
+    # Letter-bearing hex is a volatile hash; a pure numeric id (shard)
+    # is material detail and stays.
+    text = re.sub(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b", "<id>", text)
     text = re.sub(r"-?\d+\.\d+", "#", text)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) stay.
     text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+", r"\1\2#", text)
