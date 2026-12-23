@@ -25,22 +25,21 @@ function isoDate(value) {
  */
 export async function brokerDeposits(xml) {
     if (!xml) return [];
-    const cheerioMod = await import("cheerio");
-    const cheerio = cheerioMod.default || cheerioMod;
-    const $ = cheerio.load(xml, { xmlMode: true });
+    const { parseDocument, DomUtils } = await import("htmlparser2");
+    const doc = parseDocument(xml, { xmlMode: true });
     const out = [];
-    $("CashTransaction").each((_, el) => {
-        const attr = (name) => ($(el).attr(name) || "").trim();
-        if (!DEPOSIT_TYPES.has(attr("type"))) return;
+    for (const el of DomUtils.getElementsByTagName("CashTransaction", doc)) {
+        const attr = (name) => (el.attribs?.[name] || "").trim();
+        if (!DEPOSIT_TYPES.has(attr("type"))) continue;
         const detail = attr("levelOfDetail");
-        if (detail && detail.toUpperCase() !== "DETAIL") return;
+        if (detail && detail.toUpperCase() !== "DETAIL") continue;
         const amount = Number(attr("amount").replace(/,/g, ""));
-        if (!Number.isFinite(amount) || amount <= 0) return;
+        if (!Number.isFinite(amount) || amount <= 0) continue;
         const date = isoDate(attr("dateTime")) || isoDate(attr("reportDate"));
         const currency = attr("currency").toUpperCase();
-        if (!date || !currency) return;
+        if (!date || !currency) continue;
         out.push({ currency, amount_cents: Math.round(amount * 100), date });
-    });
+    }
     return out;
 }
 

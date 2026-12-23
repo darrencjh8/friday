@@ -7,6 +7,11 @@
  * Parses: Trades, CashTransactions, CorporateActions.
  */
 
+// ponytail: htmlparser2+DomUtils (domutils 4) instead of cheerio, whose
+// latest release still pins domutils 3 (friday-os#457); only tag/attr
+// extraction was ever used.
+import { parseDocument, DomUtils } from "htmlparser2";
+
 const IBKR_NS = "http://www.interactivebrokers.com/flex/statement";
 
 const TRADE_TYPE_MAP = {
@@ -40,59 +45,56 @@ const CASH_TYPE_MAP = {
  * Get text content of a child element or attribute.
  * Tries namespace-qualified first, then unqualified.
  */
-function getTextNS($, el, tag) {
+function getTextNS(el, tag) {
     // Try attribute
-    const attr = $(el).attr(tag);
+    const attr = el.attribs?.[tag];
     if (attr !== undefined && attr !== null) return attr.trim();
 
-    // Try ns:Tag
-    let child = $(el).find(`ns\\:${tag}`).first();
-    if (child.length > 0) return child.text().trim();
-
-    // Try Tag (no namespace)
-    child = $(el).find(tag).first();
-    if (child.length > 0) return child.text().trim();
-
+    // Try ns:Tag, then Tag (no namespace)
+    for (const name of [`ns:${tag}`, tag]) {
+        const child = DomUtils.getElementsByTagName(name, el.children)[0];
+        if (child) return DomUtils.textContent(child).trim();
+    }
     return "";
 }
 
-function getFloatNS($, el, tag) {
-    const val = getTextNS($, el, tag);
+function getFloatNS(el, tag) {
+    const val = getTextNS(el, tag);
     if (!val) return 0;
     const cleaned = val.replace(/,/g, "");
     const parsed = parseFloat(cleaned);
     return isNaN(parsed) ? 0 : parsed;
 }
 
-function getDateNS($, el, tag) {
-    const val = getTextNS($, el, tag);
+function getDateNS(el, tag) {
+    const val = getTextNS(el, tag);
     if (val && val.length >= 10) return val.slice(0, 10);
     return val;
 }
 
-function parseTrade($, trade) {
-    const symbol = getTextNS($, trade, "symbol");
-    const isin = getTextNS($, trade, "isin");
+function parseTrade(trade) {
+    const symbol = getTextNS(trade, "symbol");
+    const isin = getTextNS(trade, "isin");
     if (!symbol) return null;
 
-    const tradeTypeRaw = getTextNS($, trade, "buySell");
+    const tradeTypeRaw = getTextNS(trade, "buySell");
     const tradeType = TRADE_TYPE_MAP[tradeTypeRaw] || tradeTypeRaw;
 
     const date =
-        getDateNS($, trade, "tradeDate") || getDateNS($, trade, "dateTime");
-    const quantity = Math.abs(getFloatNS($, trade, "quantity"));
+        getDateNS(trade, "tradeDate") || getDateNS(trade, "dateTime");
+    const quantity = Math.abs(getFloatNS(trade, "quantity"));
     const price =
-        getFloatNS($, trade, "tradePrice") || getFloatNS($, trade, "price");
+        getFloatNS(trade, "tradePrice") || getFloatNS(trade, "price");
     const currency =
-        getTextNS($, trade, "currency") || getTextNS($, trade, "currencyCode");
-    const ibCommission = getFloatNS($, trade, "ibCommission");
-    const xmlTaxes = getFloatNS($, trade, "taxes");
+        getTextNS(trade, "currency") || getTextNS(trade, "currencyCode");
+    const ibCommission = getFloatNS(trade, "ibCommission");
+    const xmlTaxes = getFloatNS(trade, "taxes");
     const fees = ibCommission + xmlTaxes;
     const taxes = 0; // commission already included in fees
     const description =
-        getTextNS($, trade, "description") || `${symbol} ${tradeTypeRaw}`;
+        getTextNS(trade, "description") || `${symbol} ${tradeTypeRaw}`;
 
-    let amount = getFloatNS($, trade, "proceeds");
+    let amount = getFloatNS(trade, "proceeds");
     if (amount < 0 && tradeType === "Buy") {
         amount = Math.abs(amount);
     }
@@ -113,16 +115,16 @@ function parseTrade($, trade) {
     };
 }
 
-function parseCashTransaction($, ct) {
-    const ctype = getTextNS($, ct, "type");
+function parseCashTransaction(ct) {
+    const ctype = getTextNS(ct, "type");
     if (!ctype) return null;
 
     const txnType = CASH_TYPE_MAP[ctype] || ctype;
-    const date = getDateNS($, ct, "dateTime") || getDateNS($, ct, "reportDate");
-    const currency = getTextNS($, ct, "currency");
-    let amount = getFloatNS($, ct, "amount");
-    const description = getTextNS($, ct, "description") || ctype;
-    const symbol = getTextNS($, ct, "symbol");
+    const date = getDateNS(ct, "dateTime") || getDateNS(ct, "reportDate");
+    const currency = getTextNS(ct, "currency");
+    let amount = getFloatNS(ct, "amount");
+    const description = getTextNS(ct, "description") || ctype;
+    const symbol = getTextNS(ct, "symbol");
 
     // Fix sign conventions
     if (
@@ -155,17 +157,17 @@ function parseCashTransaction($, ct) {
     };
 }
 
-function parseCorporateAction($, ca) {
-    const caType = getTextNS($, ca, "type");
+function parseCorporateAction(ca) {
+    const caType = getTextNS(ca, "type");
     if (!caType) return null;
 
     const mappedType = CORP_ACTION_MAP[caType] || "Dividend";
-    const symbol = getTextNS($, ca, "symbol");
-    const date = getDateNS($, ca, "dateTime") || getDateNS($, ca, "reportDate");
-    const currency = getTextNS($, ca, "currency");
+    const symbol = getTextNS(ca, "symbol");
+    const date = getDateNS(ca, "dateTime") || getDateNS(ca, "reportDate");
+    const currency = getTextNS(ca, "currency");
     const description =
-        getTextNS($, ca, "description") || `${caType}: ${symbol}`;
-    const quantity = getFloatNS($, ca, "quantity");
+        getTextNS(ca, "description") || `${caType}: ${symbol}`;
+    const quantity = getFloatNS(ca, "quantity");
 
     return {
         type: mappedType,
@@ -189,39 +191,22 @@ function parseCorporateAction($, ca) {
  * @returns {object[]} Array of transaction objects
  */
 export async function parseIBKRFlexQuery(xmlContent) {
-    // Use cheerio with xmlMode
-    const cheerioMod = await import("cheerio");
-    const cheerio = cheerioMod.default || cheerioMod;
-    const $ = cheerio.load(xmlContent, { xmlMode: true });
+    const doc = parseDocument(xmlContent, { xmlMode: true });
 
     const transactions = [];
 
-    // --- Parse Trades ---
-    // Try ns:Trades first
-    let tradesElem = $("Trades").first();
-    if (tradesElem.length > 0) {
-        tradesElem.find("Trade").each((_, trade) => {
-            const txn = parseTrade($, trade);
+    // Section element is the item name plus "s" in the flex schema.
+    for (const [item, parse] of [
+        ["Trade", parseTrade],
+        ["CashTransaction", parseCashTransaction],
+        ["CorporateAction", parseCorporateAction],
+    ]) {
+        const sectionElem = DomUtils.getElementsByTagName(`${item}s`, doc)[0];
+        if (!sectionElem) continue;
+        for (const el of DomUtils.getElementsByTagName(item, sectionElem.children)) {
+            const txn = parse(el);
             if (txn) transactions.push(txn);
-        });
-    }
-
-    // --- Parse CashTransactions ---
-    let cashElem = $("CashTransactions").first();
-    if (cashElem.length > 0) {
-        cashElem.find("CashTransaction").each((_, ct) => {
-            const txn = parseCashTransaction($, ct);
-            if (txn) transactions.push(txn);
-        });
-    }
-
-    // --- Parse CorporateActions ---
-    let corpElem = $("CorporateActions").first();
-    if (corpElem.length > 0) {
-        corpElem.find("CorporateAction").each((_, ca) => {
-            const txn = parseCorporateAction($, ca);
-            if (txn) transactions.push(txn);
-        });
+        }
     }
 
     return transactions;

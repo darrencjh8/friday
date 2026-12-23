@@ -120,6 +120,41 @@ describe("extractEmailContent — text/HTML extraction", () => {
         expect(result).not.toContain("alert");
     });
 
+    it("keeps text from two HTML parts (second body not dropped)", async () => {
+        const boundary = "----boundary123";
+        const email = [
+            "From: test@example.com",
+            "Subject: Test",
+            "MIME-Version: 1.0",
+            `Content-Type: multipart/mixed; boundary="${boundary}"`,
+            "",
+            `--${boundary}`,
+            "Content-Type: text/html; charset=utf-8",
+            "",
+            "<html><body><p>External sender notice</p></body></html>",
+            `--${boundary}`,
+            "Content-Type: text/html; charset=utf-8",
+            "",
+            "<html><head><title>TT</title></head><body><p>SGD 45.60 at SHOP</p></body></html>",
+            `--${boundary}--`,
+        ].join("\r\n");
+        const result = await extractEmailContent(email);
+        expect(result).toContain("External sender notice");
+        expect(result).toContain("SGD 45.60 at SHOP");
+        expect(result).not.toContain("TT");
+    });
+
+    it("keeps text after </body> and drops <title>", async () => {
+        // Raw (non-MIME) HTML reaches htmlBodyText via the fallback; via MIME,
+        // mailparser's own text conversion drops after-body text on base too.
+        const result = await extractEmailContent(
+            "<html><head><title>TT</title></head><body><p>Hi</p></body></html><p>Total SGD 7.00</p>",
+        );
+        expect(result).toContain("Hi");
+        expect(result).toContain("Total SGD 7.00");
+        expect(result).not.toContain("TT");
+    });
+
     it("handles large input", async () => {
         const email = buildMimeEmail({ text: "A".repeat(100000) });
         const result = await extractEmailContent(email);
