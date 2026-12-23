@@ -8,15 +8,31 @@ on:
 jobs:
   deploy-if-updated:
     runs-on: ubuntu-latest
+    # The credentials for the token below are scoped to this environment, not the repository.
+    environment: darren-prod
     permissions:
       actions: write
       contents: read
     steps:
+      # SUBMODULE_PAT is not granted friday-os, so deploy.yml's App token is used here too.
+      - name: Mint a friday-os read token
+        id: friday_os_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: friday-os
+          permission-contents: read
+
       - name: Read friday-os main revision
         id: remote
         env:
-          GH_TOKEN: ${{ secrets.SUBMODULE_PAT }}
-        run: echo "sha=$(gh api repos/darrencjh8/friday-os/commits/main --jq .sha)" >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ steps.friday_os_token.outputs.token }}
+        run: |
+          # A plain assignment: inside echo a failed lookup would pass its error body on as the revision.
+          sha="$(gh api repos/darrencjh8/friday-os/commits/main --jq .sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       # Of friday-os, hermes installs only .agents/skills. A deploy restarts its gateway and
       # stops running jobs, so a merge that leaves the skills alone must not cause one.
@@ -24,7 +40,7 @@ jobs:
         id: friday-os
         env:
           GH_TOKEN: ${{ github.token }}
-          FRIDAY_OS_TOKEN: ${{ secrets.SUBMODULE_PAT }}
+          FRIDAY_OS_TOKEN: ${{ steps.friday_os_token.outputs.token }}
           REMOTE_SHA: ${{ steps.remote.outputs.sha }}
         run: |
           # GitHub keeps only one waiting run per concurrency group: a dispatch now would
