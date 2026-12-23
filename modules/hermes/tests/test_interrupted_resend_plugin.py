@@ -3,6 +3,7 @@
 import asyncio
 import importlib.util
 import json
+import time
 import os
 import tempfile
 import threading
@@ -103,6 +104,18 @@ class InterruptedResendTest(unittest.TestCase):
         self.dispatch(make_event("another message"))
         sent = [c.args[1] for c in self.adapter.send.await_args_list]
         self.assertFalse(any("restart interrupted" in s for s in sent), sent)
+
+    def test_dots_card_shows_the_request(self):
+        """The dots adapter turns this one line into a card and drops the Tap part."""
+        line = plugin._tap_line({"id": "abcd1234", "platform": "dots", "text": "book it\nplease Tap /buy_1 or /skip_1"})
+        self.assertEqual(line, "book it please tap /buy_1 or /skip_1 Tap /resend_abcd1234 or /discard_abcd1234.")
+        self.assertEqual(plugin._tap_line({"id": "abcd1234", "platform": "telegram", "text": "book it"}),
+                         "Tap /resend_abcd1234 or /discard_abcd1234.")
+
+    def test_a_resent_request_counts_as_just_started(self):
+        self.seed_interrupted()
+        self.dispatch(make_event("/resend_abcd1234"))
+        self.assertAlmostEqual(self.records()[0]["created_at"], time.time(), delta=5)
 
     def test_resend_rewrites_exactly_once(self):
         self.seed_interrupted()

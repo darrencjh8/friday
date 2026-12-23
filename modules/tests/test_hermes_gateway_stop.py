@@ -5,12 +5,14 @@ recorded no SIGTERM were killed at Docker's 60 s limit. Stopping the supervised
 services first gives each gateway its own SIGTERM and its own grace period.
 """
 
+import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 MODULES = Path(__file__).parents[1]
@@ -101,6 +103,35 @@ class WaitForJobsTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30)
             self.assertIn("b c", result.stdout)
             self.assertNotIn("a b", result.stdout)
+
+    def test_waits_for_chats_that_just_started(self):
+        """A stopped chat leaves its record behind, so an old one must not hold a deploy."""
+        now = time.time()
+        records = [
+            {"platform": "dots", "state": "inflight", "created_at": now - 60},
+            {"platform": "slack", "state": "resending", "created_at": now - 60},
+            {"platform": "telegram", "state": "inflight", "created_at": now - 7200},
+            {"platform": "api_server", "state": "interrupted", "created_at": now - 60},
+        ]
+        for content, expected in ((json.dumps(records), "chat:dots chat:slack\n"), ("not json", ""), (None, "")):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                db = sqlite3.connect(root / "executions.db")
+                db.execute("create table executions (job_id text, status text)")
+                db.close()
+                if content is not None:
+                    (root / "pending-resend.json").write_text(content)
+                stub = root / "docker"
+                stub.write_text(f"""#!/bin/sh
+"{sys.executable}" -c "$(printf '%s' "$7" | sed 's#/opt/data/cron#{root}#; s#/opt/data/pending#{root}/pending#')"
+""")
+                stub.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", f'set -euo pipefail; . "{HELPER}"; wait_for_hermes_jobs'],
+                    env={**os.environ, "HERMES_JOB_WAIT_SECONDS": "0", "PATH": f"{tmp}:{os.environ['PATH']}"},
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.stderr, "")
+                self.assertTrue(result.stdout.endswith(expected) if expected else result.stdout == "", result.stdout)
 
     def test_deploy_waits_before_it_stops_the_gateways(self):
         text = DEPLOY.read_text()

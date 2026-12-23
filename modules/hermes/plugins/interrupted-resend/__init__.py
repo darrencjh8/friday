@@ -128,7 +128,12 @@ def _notice_text(record: dict) -> str:
 def _tap_line(record: dict) -> str:
     if record.get("platform") == "slack":
         return f"Reply `resend {record['id']}` to run it once, or `discard {record['id']}` to drop it."
-    return f"Tap /resend_{record['id']} or /discard_{record['id']}."
+    tap = f"Tap /resend_{record['id']} or /discard_{record['id']}."
+    if record.get("platform") != "dots":
+        return tap
+    # The dots card shows whatever precedes the tap text; a quoted offer in it must not win.
+    shown = " ".join(record.get("text", "").split()).replace("Tap /", "tap /")
+    return f"{shown[:300]} {tap}"
 
 
 def _claim_notices(platforms=None) -> list:
@@ -283,6 +288,7 @@ def _claim_command(action, record_id, platform, chat_id, user_id):
             return "dropped", None
         record["state"] = "resending"
         record["boot"] = _BOOT
+        record["created_at"] = time.time()  # a deploy waits for recent chats only
         record["session_id"] = None  # re-stamped by pre_llm_call for the resend turn
         _save(records)
         return "claimed", record.get("text", "")
