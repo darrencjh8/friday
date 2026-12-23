@@ -465,6 +465,40 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("/api/orders", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_url_volatile_words_stay_material(self):
+        # Review PR #666 (High): free-text volatile substitutions (attempt
+        # counts, dates, ...) must not run inside a URL. Its path, query
+        # and fragment are material detail, so /API/Attempt123 ->
+        # /API/attempt123 (case only) and any numeric change there file
+        # new instead of normalizing to attempt# as a duplicate.
+        for old, new in (
+                ("https://example.com/API/Attempt123",
+                 "https://example.com/API/attempt123"),
+                ("https://example.com/API/Attempt123",
+                 "https://example.com/API/Attempt456"),
+                ("https://example.com/api?attempt=123",
+                 "https://example.com/api?attempt=456"),
+                ("https://example.com/api#attempt123",
+                 "https://example.com/api#attempt456"),
+                ("https://example.com/api/2026-12-24",
+                 "https://example.com/api/2026-12-25")):
+            self.assertNotEqual(
+                triage._detail_signature(f"request failed {old}"),
+                triage._detail_signature(f"request failed {new}"), (old, new))
+        # Volatile detail outside the URL still dedupes.
+        self.assertEqual(
+            triage._detail_signature(
+                "attempt 1 request failed https://example.com/API/Attempt123"),
+            triage._detail_signature(
+                "attempt 2 request failed https://example.com/API/Attempt123"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed https://example.com/API/Attempt123")],
+            detail="request failed https://example.com/API/attempt123")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/API/attempt123", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
         # Review friday-os#518: a long numeric shard id is material detail,
         # not a volatile hash to normalize away.

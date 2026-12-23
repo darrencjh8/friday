@@ -216,8 +216,20 @@ def _normalize_detail_line(line):
     text = str(line).strip()
     # URL path, query keys/values and fragment are material detail; only
     # a clearly volatile query value (ts, request_id, token, ...) goes,
-    # and parameter ordering does not matter.
-    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _normalize_url, text,
+    # and parameter ordering does not matter. Stash each normalized URL
+    # behind a placeholder so the free-text volatile substitutions below
+    # (attempt counts, dates, units, labels) never run inside it:
+    # /API/Attempt123 must not collapse to /API/attempt# (PR #666).
+    urls = []
+    sentinel = 0xE000
+    while chr(sentinel) in text or chr(sentinel + 1) in text:
+        sentinel += 2
+
+    def _stash_url(match):
+        urls.append(_normalize_url(match))
+        return f"{chr(sentinel)}{len(urls) - 1}{chr(sentinel + 1)}"
+
+    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _stash_url, text,
                   flags=re.IGNORECASE)
     text = re.sub(r"\d{4}-\d{2}-\d{2}[tT ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
@@ -241,7 +253,10 @@ def _normalize_detail_line(line):
                   lambda m: f"{m.group(1).lower()}{m.group(2)}#", text, flags=re.IGNORECASE)
     text = re.sub(r"(?<!\w)(?:\d+(?:\.\d+)?|#)\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
                   lambda m: f"# {m.group(1).lower()}", text, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", text).strip(" \t-*")
+    text = re.sub(r"\s+", " ", text).strip(" \t-*")
+    for index, url in enumerate(urls):
+        text = text.replace(f"{chr(sentinel)}{index}{chr(sentinel + 1)}", url)
+    return text
 
 
 def _detail_signature(detail):
