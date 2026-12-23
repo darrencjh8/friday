@@ -56,4 +56,13 @@ assert named and named <= allowed, named - allowed
 old = re.compile(r"`(?:gtasks|gcal|gmail|google) (?:tasks|tasklists|events|add|delete|list|read|login|status|logout)\b")
 assert not [m for text in texts for m in old.findall(text)]
 assert not re.search(r"gtasks|gcal|google_login", read("modules/hermes/Dockerfile"))
+# Hermes loads these tools without showing their parameters, so an agent guesses the names of
+# Google's older REST API unless it is given the right ones. The jobs without the Tasks skill
+# carry them in the prompt.
+rest = re.compile(r"\b(?:tasklist|showCompleted|showHidden|showDeleted|dueMin|dueMax)\b")
+assert not [m for text in texts for m in rest.findall(text)]
+prompts = re.findall(r'^PROMPT = """(.*?)^"""', texts[0], re.S | re.M)
+for start in ("The data block above lists what changed", "The data block above has the next 90 days"):
+    prompt, = [p for p in prompts if p.startswith(start)]
+    assert 'list_tasks` and `filter: {"taskListId": "<id>", "state": "UNCOMPLETED"}`' in prompt and "tool_describe" in prompt, start
 print("Google MCP wiring passed")

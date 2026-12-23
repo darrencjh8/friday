@@ -17,7 +17,8 @@ The `mcp__google_tasks__*` tools are Google's own server. The skill keeps its ol
 
 ## Safe operations
 
-- Read lists: `mcp__google_tasks__list_task_lists`. Every other tool takes the list's `taskListId` or a task's `taskId`, not a name.
+- Read lists: `mcp__google_tasks__list_task_lists`, with no list name or filter. Every other tool takes the list's `taskListId` (inside `filter` for `list_tasks`) or a task's `taskId`, not a name.
+- Use only parameter names shown here or by `tool_describe`; call it first for a tool whose parameters you have not seen. Google refuses a call with any other name.
 - Read tasks: `mcp__google_tasks__list_tasks` with `filter: {"taskListId": "<id>", "state": "UNCOMPLETED"}` (`COMPLETED` or `ALL` for the others). One task: `mcp__google_tasks__get_task`.
 - Add a task only when asked: `mcp__google_tasks__create_task` with `taskListId` and `title`; add `description` only for user-provided notes and `scheduledDate` (`YYYY-MM-DD`, with `timeZone` Asia/Singapore) only for a user-confirmed date.
 - Mark a task complete only when asked: list the tasks immediately first, check the title, then `mcp__google_tasks__complete_task` with that `taskId`. `mcp__google_tasks__uncomplete_task` undoes a wrong one.
