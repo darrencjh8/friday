@@ -529,6 +529,11 @@ class LogIssueTriagePluginTest(unittest.TestCase):
                          triage._detail_signature("request failed id 0123456789abcdef"))
         self.assertNotEqual(triage._detail_signature(f"shard {'3' * 16} unavailable"),
                             triage._detail_signature(f"shard {'3' * 15}4 unavailable"))
+        # A letter-bearing hex shard id is material detail too, unlike a
+        # volatile request id (friday-os#518).
+        self.assertNotEqual(
+            triage._detail_signature("database shard abcdef0123456789 unavailable"),
+            triage._detail_signature("database shard 0123456789abcdef unavailable"))
         hashes = triage._signature_hashes(["123456789012"])
         self.assertTrue(all(h.startswith("s") for h in hashes))
         self.assertIsNone(triage._SECRET_RE.search(json.dumps(hashes)))

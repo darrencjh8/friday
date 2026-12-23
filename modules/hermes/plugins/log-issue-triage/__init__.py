@@ -188,9 +188,10 @@ def _normalize_detail_line(line):
     text = re.sub(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(z|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
     text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
-    # Letter-bearing hex is a volatile hash; a pure numeric id (shard)
+    # Letter-bearing hex is a volatile hash; a shard id (numeric or hex)
     # is material detail and stays.
-    text = re.sub(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b", "<id>", text)
+    text = re.sub(r"(\bshards?(?:[\s_-]*(?:id|key))?[\s:=#\"'_-]*)?\b(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b",
+                  lambda match: match.group(0) if match.group(1) else "<id>", text)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) and
     # decimal/version numbers (API version 1.2) stay verbatim.
     text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+(?:\.\d+)?",
