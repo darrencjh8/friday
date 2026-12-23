@@ -424,7 +424,10 @@ jobs:
               run: docker rm -f hermes-image-test || true
 
     # Friday's link page (dots-link) is hermes-dots web/ at the commit pinned in modules/hermes-dots.sha.
+    # Dependabot and fork pull requests get no SUBMODULE_PAT, so the checkout cannot work there. Deploys call this
+    # workflow with their own event name (push, workflow_dispatch), so they always run the job.
     dots-link:
+        if: github.event_name != 'pull_request' || (github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)
         runs-on: ubuntu-latest
         # Checks out and builds only; the hermes-dots checkout uses SUBMODULE_PAT.
         permissions:
