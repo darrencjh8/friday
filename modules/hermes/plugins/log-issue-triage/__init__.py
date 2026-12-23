@@ -216,21 +216,28 @@ def _normalize_detail_line(line):
     text = str(line).strip()
     # URL path, query keys/values and fragment are material detail; only
     # a clearly volatile query value (ts, request_id, token, ...) goes,
-    # and parameter ordering does not matter. Stash each normalized URL
+    # and parameter ordering does not matter. A filesystem path is
+    # material the same way. Stash each normalized URL and each path
     # behind a placeholder so the free-text volatile substitutions below
-    # (attempt counts, dates, units, labels) never run inside it:
-    # /API/Attempt123 must not collapse to /API/attempt# (PR #666).
-    urls = []
+    # (attempt counts, dates, units, labels) never run inside them:
+    # /API/Attempt123 must not collapse to /API/attempt#, and
+    # /archive/2026-12-24/report.csv keeps its date (PR #666).
+    protected = []
     sentinel = 0xE000
     while chr(sentinel) in text or chr(sentinel + 1) in text:
         sentinel += 2
 
-    def _stash_url(match):
-        urls.append(_normalize_url(match))
-        return f"{chr(sentinel)}{len(urls) - 1}{chr(sentinel + 1)}"
+    def _stash(value):
+        protected.append(value)
+        return f"{chr(sentinel)}{len(protected) - 1}{chr(sentinel + 1)}"
 
-    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _stash_url, text,
-                  flags=re.IGNORECASE)
+    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?",
+                  lambda match: _stash(_normalize_url(match)), text, flags=re.IGNORECASE)
+    # Any slash/backslash token is path-like, and a bare filename token
+    # (report-2026-12-24.csv) is a one-segment path: preserve both whole
+    # rather than guessing which characters a path may contain.
+    text = re.sub(r"[^\s]*[/\\][^\s]*|[\w.\-~+%@]*\.[A-Za-z][\w]*",
+                  lambda match: _stash(match.group(0)), text)
     text = re.sub(r"\d{4}-\d{2}-\d{2}[tT ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
     text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
@@ -240,12 +247,15 @@ def _normalize_detail_line(line):
     # loose label (trace <hex>) takes only a hex/uuid-shaped value, and
     # an id/key label a digit-bearing one, so words after a label
     # ("session unavailable" vs "session terminated") stay material.
+    # The label must be complete and delimited from its value: an
+    # identifier merely starting with a label (JobIdentity123) is
+    # material detail and stays verbatim (PR #666).
     text = re.sub(rf"\b({_ID_LABEL}|ts|timestamp|token|access[-_]?token|signature|sig|nonce)"
                   rf"([\s\"']*[:=][\s\"']*)[\w-]{{4,}}",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
-    text = re.sub(rf"\b({_VOLATILE_LABEL})([\s:=#\"'/_-]*)(?:[0-9a-fA-F]{{8}}-[0-9a-fA-F-]{{27,}}|(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{{16,}})\b",
+    text = re.sub(rf"\b({_VOLATILE_LABEL})([\s:=#\"'/_-]+)(?:[0-9a-fA-F]{{8}}-[0-9a-fA-F-]{{27,}}|(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{{16,}})\b",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
-    text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]*)(?=[\w-]*\d)[\w-]{{4,}}",
+    text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]+)(?=[\w-]*\d)[\w-]{{4,}}",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) and
     # decimal/version numbers (API version 1.2) stay verbatim. A real
@@ -257,8 +267,8 @@ def _normalize_detail_line(line):
     text = re.sub(r"(?<!\w)(?:\d+(?:\.\d+)?|#)\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
                   lambda m: f"# {m.group(1).lower()}", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+", " ", text).strip(" \t-*")
-    for index, url in enumerate(urls):
-        text = text.replace(f"{chr(sentinel)}{index}{chr(sentinel + 1)}", url)
+    for index, value in enumerate(protected):
+        text = text.replace(f"{chr(sentinel)}{index}{chr(sentinel + 1)}", value)
     return text
 
 

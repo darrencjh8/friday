@@ -536,6 +536,73 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("shard attempt123 unavailable", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_label_prefix_identifier_case_change_files_new_issue(self):
+        # Review PR #666 (High): a volatile label must be complete and
+        # delimited from its value. JobIdentity123 merely starts with the
+        # job-id label; it is a case-sensitive identifier, so a case-only
+        # (or numeric) change there files new instead of collapsing to
+        # jobid<id> as a duplicate.
+        for old, new in (
+                ("shard JobIdentity123 unavailable",
+                 "shard jobIdentity123 unavailable"),
+                ("shard JobIdentity123 unavailable",
+                 "shard JobIdentity456 unavailable"),
+                ("shard TraceIdentity123 unavailable",
+                 "shard traceIdentity123 unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile labels, delimited from their value, still dedupe.
+        for old, new in (
+                ("request failed job_id abc123", "request failed job_id def456"),
+                ("request failed job_id=abc123", "request failed job_id=def456"),
+                ("request failed trace abcdef0123456789",
+                 "request failed trace 0123456789abcdef"),
+                ("request failed trace: abcdef0123456789",
+                 "request failed trace: 0123456789abcdef")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard JobIdentity123 unavailable")],
+            detail="shard jobIdentity123 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard jobIdentity123 unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_filesystem_path_date_change_files_new_issue(self):
+        # Review PR #666 (High): a filesystem path is material detail like
+        # a URL path, so a date (or count) inside it must not normalize
+        # away; /archive/2026-12-24/... -> /archive/2026-12-25/... files
+        # new instead of collapsing to /archive/<date>/... as a duplicate.
+        for old, new in (
+                ("failed to read /archive/2026-12-24/report.csv",
+                 "failed to read /archive/2026-12-25/report.csv"),
+                ("failed to read archive/2026-12-24/report.csv",
+                 "failed to read archive/2026-12-25/report.csv"),
+                ("failed to read /report-2026-12-24.csv",
+                 "failed to read /report-2026-12-25.csv"),
+                ("failed to read report-2026-12-24.csv",
+                 "failed to read report-2026-12-25.csv"),
+                ("failed to read /archive/Attempt123/report.csv",
+                 "failed to read /archive/attempt123/report.csv")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Volatile detail outside the path still dedupes.
+        self.assertEqual(
+            triage._detail_signature(
+                "attempt 1 failed to read /archive/2026-12-24/report.csv"),
+            triage._detail_signature(
+                "attempt 2 failed to read /archive/2026-12-24/report.csv"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "failed to read /archive/2026-12-24/report.csv")],
+            detail="failed to read /archive/2026-12-25/report.csv")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/archive/2026-12-25/report.csv", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
         # Review friday-os#518: a long numeric shard id is material detail,
         # not a volatile hash to normalize away.
