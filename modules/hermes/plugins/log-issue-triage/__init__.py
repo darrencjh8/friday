@@ -181,17 +181,53 @@ _CRON_RECOVERY_JQ = (
 )
 
 
+# Clearly volatile by label only: per-request/run identifiers, timestamps,
+# tokens and signatures. Everything else (query values, tenant/shard/
+# customer ids, unlabelled hex) is material detail and stays verbatim, so
+# the signature errs toward filing a new issue, never hiding a change.
+_VOLATILE_LABEL = (
+    r"(?:x[-_])?(?:request|trace|correlation|session|execution|span|parent)s?"
+    r"(?:[-_]?(?:id|key))?|(?:run|job)s?[-_]?(?:id|key)"
+    r"|ts|timestamp|token|access[-_]?token|signature|sig|nonce"
+)
+_ID_LABEL = (r"(?:x[-_])?(?:request|trace|correlation|session|execution|span|parent|run|job)s?"
+             r"[-_]?(?:id|key)")
+_VOLATILE_QUERY_KEY_RE = re.compile(
+    rf"^(?:{_ID_LABEL}|ts|timestamp|token|access[-_]?token|signature|sig|nonce"
+    r"|expires?|expiry|cb|cache[-_]?buster|rand(?:om)?|_|uuid|guid)$")
+
+
+def _normalize_url(match):
+    base, query, fragment = match.group(1), match.group(2), match.group(3) or ""
+    if query:
+        params = []
+        for param in query.split("&"):
+            key, sep, _value = param.partition("=")
+            params.append(f"{key}=<volatile>" if sep and _VOLATILE_QUERY_KEY_RE.match(key) else param)
+        query = "?" + "&".join(sorted(params))
+    return base + (query or "") + fragment
+
+
 def _normalize_detail_line(line):
     text = str(line).strip().lower()
-    # Endpoint is material detail; only the volatile query/fragment goes.
-    text = re.sub(r"(https?://[^\s?#)\]]+)(?:[?#]\S*)?", r"\1", text)
+    # URL path, query keys/values and fragment are material detail; only
+    # a clearly volatile query value (ts, request_id, token, ...) goes,
+    # and parameter ordering does not matter.
+    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _normalize_url, text)
     text = re.sub(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(z|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
     text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
-    # Letter-bearing hex is a volatile hash; a shard id (numeric or hex)
-    # is material detail and stays.
-    text = re.sub(r"(\bshards?(?:[\s_-]*(?:id|key))?[\s:=#\"'_-]*)?\b(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b",
-                  lambda match: match.group(0) if match.group(1) else "<id>", text)
+    # A volatile-labelled identifier normalizes; an unlabelled or
+    # tenant/shard/customer identifier stays verbatim. Explicit
+    # assignment (request_id=..., token: ...) takes any value token; a
+    # loose label (trace <hex>) takes only a hex/uuid-shaped value, and
+    # an id/key label a digit-bearing one, so words after a label
+    # ("session unavailable" vs "session terminated") stay material.
+    text = re.sub(rf"\b({_ID_LABEL}|ts|timestamp|token|access[-_]?token|signature|sig|nonce)"
+                  rf"([\s\"']*[:=][\s\"']*)[\w-]{{4,}}", r"\1\2<id>", text)
+    text = re.sub(rf"\b({_VOLATILE_LABEL})([\s:=#\"'/_-]*)(?:[0-9a-f]{{8}}-[0-9a-f-]{{27,}}|(?=[0-9a-f]*[a-f])[0-9a-f]{{16,}})\b",
+                  r"\1\2<id>", text)
+    text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]*)(?=[\w-]*\d)[\w-]{{4,}}", r"\1\2<id>", text)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) and
     # decimal/version numbers (API version 1.2) stay verbatim.
     text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+(?:\.\d+)?",

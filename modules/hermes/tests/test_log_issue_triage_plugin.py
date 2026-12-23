@@ -461,6 +461,26 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("1" * 19 + "2", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_query_status_change_files_new_issue(self):
+        # Review friday-os#518: query parameters are material detail unless
+        # the key is clearly volatile; ?status=401 -> ?status=500 files new.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/api?status=401")],
+            detail="request failed https://example.com/api?status=500")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("status=500", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_tenant_id_change_files_new_issue(self):
+        # Review friday-os#518: an unlabelled or tenant-labelled hex id is
+        # material detail, not a volatile hash to normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "database tenant abcdef0123456789 unavailable")],
+            detail="database tenant 0123456789abcdef unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("0123456789abcdef", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_subset_detail_comments(self):
         result, calls, _ = self._publish_with_open_issues(
             [self._open_cron_issue(241, "a-step: error one\nb-step: error two")],
@@ -520,13 +540,39 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertEqual(
             triage._detail_signature("request failed after 1.23 seconds"),
             triage._detail_signature("request failed after 4.56 seconds"))
-        # Same endpoint, volatile query only: still a duplicate.
+        # Same endpoint, volatile query only: still a duplicate. Query
+        # ordering is not material; every other key/value is verbatim.
         self.assertEqual(
             triage._detail_signature("request failed https://example.com/api/prices?ts=1"),
             triage._detail_signature("request failed https://example.com/api/prices?ts=2"))
-        # Letter-bearing hex hashes stay volatile; pure numeric ids do not.
-        self.assertEqual(triage._detail_signature("request failed id abcdef0123456789"),
-                         triage._detail_signature("request failed id 0123456789abcdef"))
+        self.assertEqual(
+            triage._detail_signature(
+                "request failed https://example.com/api?status=500&request_id=abcdef0123456789&token=aaa111"),
+            triage._detail_signature(
+                "request failed https://example.com/api?token=bbb222&status=500&request_id=0123456789abcdef"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?status=401"),
+            triage._detail_signature("request failed https://example.com/api?status=500"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?tenant=abcdef0123456789"),
+            triage._detail_signature("request failed https://example.com/api?tenant=0123456789abcdef"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api#shard-2"),
+            triage._detail_signature("request failed https://example.com/api#shard-7"))
+        # Only a clearly volatile label makes an identifier volatile;
+        # unlabelled, bare-id and tenant/customer/shard ids stay verbatim.
+        for label in ("request_id", "trace_id", "correlation-id", "session_id",
+                      "run_id", "execution_id", "x-request-id"):
+            self.assertEqual(
+                triage._detail_signature(f"request failed {label}=abcdef0123456789"),
+                triage._detail_signature(f"request failed {label}=0123456789abcdef"), label)
+        for detail in ("request failed abcdef0123456789",
+                       "request failed id abcdef0123456789",
+                       "request failed tenant_id=abcdef0123456789",
+                       "request failed customer_id=abcdef0123456789"):
+            self.assertNotEqual(
+                triage._detail_signature(detail),
+                triage._detail_signature(detail.replace("abcdef0123456789", "0123456789abcdef")), detail)
         self.assertNotEqual(triage._detail_signature(f"shard {'3' * 16} unavailable"),
                             triage._detail_signature(f"shard {'3' * 15}4 unavailable"))
         # A letter-bearing hex shard id is material detail too, unlike a
@@ -534,6 +580,15 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertNotEqual(
             triage._detail_signature("database shard abcdef0123456789 unavailable"),
             triage._detail_signature("database shard 0123456789abcdef unavailable"))
+        # A bare volatile label does not swallow a following state word,
+        # and a loose id label still dedupes a digit-bearing value.
+        self.assertNotEqual(triage._detail_signature("session unavailable"),
+                            triage._detail_signature("session terminated"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?session=expired"),
+            triage._detail_signature("request failed https://example.com/api?session=revoked"))
+        self.assertEqual(triage._detail_signature("request failed run_id abc123"),
+                         triage._detail_signature("request failed run_id def456"))
         hashes = triage._signature_hashes(["123456789012"])
         self.assertTrue(all(h.startswith("s") for h in hashes))
         self.assertIsNone(triage._SECRET_RE.search(json.dumps(hashes)))
