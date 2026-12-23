@@ -57,6 +57,33 @@ class SyncTriggerTests(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertFalse(deploy)
 
+    def test_the_revision_lookup_fails_in_its_own_step(self):
+        """gh prints the error body on stdout, so echo "sha=$(gh ...)" passed a 404 on as the revision."""
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["deploy-if-updated"]["steps"]
+        script = next(s["run"] for s in steps if s.get("id") == "remote")
+        for gh, code, output in (("echo abc123", 0, "sha=abc123\n"), ("echo '{\"status\":\"404\"}'; exit 1", 1, "")):
+            with self.subTest(gh=gh), tempfile.TemporaryDirectory() as tmp:
+                stub, out = Path(tmp) / "gh", Path(tmp) / "out"
+                stub.write_text(f"#!/bin/sh\n{gh}\n")
+                stub.chmod(0o755)
+                out.touch()
+                done = subprocess.run(
+                    ["bash", "-e", "-c", script], capture_output=True,
+                    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out)},
+                )
+                self.assertEqual((code, output), (done.returncode, out.read_text()))
+
+    def test_friday_os_is_read_with_the_app_token(self):
+        """SUBMODULE_PAT is not granted friday-os; the App credentials exist only in the darren-prod environment."""
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["deploy-if-updated"]
+        self.assertEqual("darren-prod", job["environment"])
+        steps = {s.get("id"): s for s in job["steps"]}
+        token = "${{ steps.friday_os_token.outputs.token }}"
+        self.assertEqual("friday-os", steps["friday_os_token"]["with"]["repositories"])
+        self.assertEqual("read", steps["friday_os_token"]["with"]["permission-contents"])
+        self.assertEqual(token, steps["remote"]["env"]["GH_TOKEN"])
+        self.assertEqual(token, steps["friday-os"]["env"]["FRIDAY_OS_TOKEN"])
+
 
 if __name__ == "__main__":
     unittest.main()
