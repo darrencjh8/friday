@@ -451,6 +451,20 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("/api/orders", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_case_only_detail_change_files_new_issue(self):
+        # Review friday-os#518 (High): detail case is material; lowercasing
+        # the whole detail before hashing hid a case-only change (endpoint
+        # path /API/Orders -> /api/orders) as a duplicate.
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/API/Orders"),
+            triage._detail_signature("request failed https://example.com/api/orders"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/API/Orders")],
+            detail="request failed https://example.com/api/orders")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/api/orders", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
         # Review friday-os#518: a long numeric shard id is material detail,
         # not a volatile hash to normalize away.

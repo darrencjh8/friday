@@ -194,7 +194,7 @@ _ID_LABEL = (r"(?:x[-_])?(?:request|trace|correlation|session|execution|span|par
              r"[-_]?(?:id|key)")
 _VOLATILE_QUERY_KEY_RE = re.compile(
     rf"^(?:{_ID_LABEL}|ts|timestamp|token|access[-_]?token|signature|sig|nonce"
-    r"|expires?|expiry|cb|cache[-_]?buster|rand(?:om)?|_|uuid|guid)$")
+    r"|expires?|expiry|cb|cache[-_]?buster|rand(?:om)?|_|uuid|guid)$", re.IGNORECASE)
 
 
 def _normalize_url(match):
@@ -203,18 +203,23 @@ def _normalize_url(match):
         params = []
         for param in query.split("&"):
             key, sep, _value = param.partition("=")
-            params.append(f"{key}=<volatile>" if sep and _VOLATILE_QUERY_KEY_RE.match(key) else param)
+            params.append(f"{key.lower()}=<volatile>" if sep and _VOLATILE_QUERY_KEY_RE.match(key) else param)
         query = "?" + "&".join(sorted(params))
     return base + (query or "") + fragment
 
 
 def _normalize_detail_line(line):
-    text = str(line).strip().lower()
+    # Case is material detail (endpoint path, case-sensitive identifier):
+    # never lowercase the line (friday-os#518). Only volatile labels and
+    # units match case-insensitively and normalize to lowercase below, so
+    # label case alone still dedupes while material case files new.
+    text = str(line).strip()
     # URL path, query keys/values and fragment are material detail; only
     # a clearly volatile query value (ts, request_id, token, ...) goes,
     # and parameter ordering does not matter.
-    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _normalize_url, text)
-    text = re.sub(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(z|[+-]\d{2}:?\d{2})?", "<ts>", text)
+    text = re.sub(r"(https?://[^\s?#)\]]+)(?:\?([^\s#)\]]*))?(#[^\s)\]]*)?", _normalize_url, text,
+                  flags=re.IGNORECASE)
+    text = re.sub(r"\d{4}-\d{2}-\d{2}[tT ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?", "<ts>", text)
     text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
     text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
     # A volatile-labelled identifier normalizes; an unlabelled or
@@ -224,16 +229,18 @@ def _normalize_detail_line(line):
     # an id/key label a digit-bearing one, so words after a label
     # ("session unavailable" vs "session terminated") stay material.
     text = re.sub(rf"\b({_ID_LABEL}|ts|timestamp|token|access[-_]?token|signature|sig|nonce)"
-                  rf"([\s\"']*[:=][\s\"']*)[\w-]{{4,}}", r"\1\2<id>", text)
-    text = re.sub(rf"\b({_VOLATILE_LABEL})([\s:=#\"'/_-]*)(?:[0-9a-f]{{8}}-[0-9a-f-]{{27,}}|(?=[0-9a-f]*[a-f])[0-9a-f]{{16,}})\b",
-                  r"\1\2<id>", text)
-    text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]*)(?=[\w-]*\d)[\w-]{{4,}}", r"\1\2<id>", text)
+                  rf"([\s\"']*[:=][\s\"']*)[\w-]{{4,}}",
+                  lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
+    text = re.sub(rf"\b({_VOLATILE_LABEL})([\s:=#\"'/_-]*)(?:[0-9a-fA-F]{{8}}-[0-9a-fA-F-]{{27,}}|(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{{16,}})\b",
+                  lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
+    text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]*)(?=[\w-]*\d)[\w-]{{4,}}",
+                  lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) and
     # decimal/version numbers (API version 1.2) stay verbatim.
     text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+(?:\.\d+)?",
-                  r"\1\2#", text)
-    text = re.sub(r"\b\d+(?:\.\d+)?\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
-                  r"# \1", text)
+                  lambda m: f"{m.group(1).lower()}{m.group(2)}#", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<!\w)(?:\d+(?:\.\d+)?|#)\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
+                  lambda m: f"# {m.group(1).lower()}", text, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", text).strip(" \t-*")
 
 
