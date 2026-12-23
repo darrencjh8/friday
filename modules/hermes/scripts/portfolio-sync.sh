@@ -120,6 +120,16 @@ try:
         # on every run. Its "partial" shape carries the real problem in errors[].
         if leg == 'taxonomy_export' and status == 'skipped':
             continue
+        if leg == 'taxonomy_export':
+            # The sheet changes only when the owner approves the card in Dots, after this run.
+            waiting, before = r.get('awaiting') or [], r.get('previous')
+            if waiting:
+                print(f'  {leg}: waiting ({", ".join(waiting)} not written until approved in Dots)')
+            if before:
+                why = f' - {"; ".join(before["errors"])}' if before.get('errors') else ''
+                print(f'  {leg}: the update of {before["at"][:10]} was {before["outcome"]}{why}')
+            if waiting and not r.get('errors'):
+                continue
         if leg.startswith('flex') and status is True:
             status = 'ok'
         elif leg.startswith('flex') and status is False:

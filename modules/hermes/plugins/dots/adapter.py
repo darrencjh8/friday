@@ -228,11 +228,12 @@ _HIDDEN_TOOLS = frozenset({"clarify"})
 # ("Tap /loan_<id> or /notloan_<id>", #482) takes the same route. A Muse purchase request from the
 # muse-requests cron ("Tap /buy_<n> or /skip_<n>") tells the agent, as the owner, to buy or refuse
 # issue <n> in friday-os. The card id carries the kind and id, so a tap still works after a
-# gateway restart.
-_OFFER_RE = re.compile(r" ?Tap /(remember|buy|loan|resend)_([a-z0-9]{1,16}) or /(?:forget|skip|notloan|discard)_\2\.?")
+# gateway restart. The tracker's sheet update ("Tap /sheet_<id> or /nosheet_<id>") goes the loan way.
+_OFFER_RE = re.compile(r" ?Tap /(remember|buy|loan|sheet|resend)_([a-z0-9]{1,16}) or /(?:forget|skip|notloan|nosheet|discard)_\2\.?")
 _OFFERS = {  # verb -> card prefix, title, Approve label, Refuse label, Approve text, Refuse text
     "remember": ("learn_", "Remember this mapping?", "Remember", "Forget", "/remember_{}", "/forget_{}"),
     "loan": ("loan_", "Is this a loan account?", "Loan", "Not a loan", "/loan_{}", "/notloan_{}"),
+    "sheet": ("sheet_", "Write these figures to the sheet?", "Approve", "Refuse", "/sheet_{}", "/nosheet_{}"),
     "resend": ("resend_", "Run the interrupted request?", "Resend", "Discard", "/resend_{}", "/discard_{}"),
     "buy": ("muse_", "Muse asks Friday to buy", "Buy", "Refuse",
             "Muse's purchase request darrencjh8/friday-os#{} is approved. Buy it with the shopping skill "
@@ -2274,9 +2275,9 @@ class DotsAdapter(BasePlatformAdapter):
             # A tap while Friday is mid-turn takes the busy path, which steers the running turn and
             # never runs pre_gateway_dispatch, so learning-commands would not see /remember. Run the
             # hook here; None means the plugin answered it. Loan taps (#482) take the same path:
-            # /loan_<id> only the plugin can sign.
+            # /loan_<id> and /sheet_<id> only the plugin can sign.
             runner = getattr(self, "gateway_runner", None)
-            if verb in ("remember", "loan", "resend") and runner is not None:
+            if verb in ("remember", "loan", "sheet", "resend") and runner is not None:
                 result = await runner._hm_pre_gateway_dispatch_hook(event, event.source)
                 if result is None:
                     return

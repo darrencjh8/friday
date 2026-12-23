@@ -138,7 +138,7 @@ export function verifyLoanAnswer(signature, action, id, token) {
     return want.length === have.length && timingSafeEqual(want, have);
 }
 
-function mintOfferId() {
+export function mintOfferId() {
     const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
     return Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join("").toUpperCase();
 }
@@ -234,16 +234,9 @@ export class LoanAccountStore {
     }
 }
 
-/** Post one loan offer to the Hermes learning-offer webhook. Resolves true/false; never throws. */
-export async function sendLoanOffer({ url, secret, offer, fetchImpl = fetch }) {
-    const id = offer.id.toLowerCase();
-    // Single-line name: the Dots adapter only cards a message whose every
-    // line matches the Tap regex, so newlines/quotes must not break it.
-    const safeName = String(offer.name).replace(/[\s"]+/g, " ").trim();
-    const suggestion = offer.suggestion && offer.suggestion !== "unsure" ? ` Jev leans: ${offer.suggestion}.` : "";
-    const body = JSON.stringify({
-        message: `Is "${safeName}" a loan account?${suggestion} Tap /loan_${id} or /notloan_${id}. Nothing is counted until you choose.`,
-    });
+/** Post one offer line to the Hermes learning-offer webhook. Resolves true/false; never throws. */
+export async function sendOffer({ url, secret, message, fetchImpl = fetch }) {
+    const body = JSON.stringify({ message });
     try {
         const response = await fetchImpl(url, {
             method: "POST",
@@ -255,6 +248,18 @@ export async function sendLoanOffer({ url, secret, offer, fetchImpl = fetch }) {
     } catch {
         return false;
     }
+}
+
+export function sendLoanOffer({ url, secret, offer, fetchImpl = fetch }) {
+    const id = offer.id.toLowerCase();
+    // Single-line name: the Dots adapter only cards a message whose every
+    // line matches the Tap regex, so newlines/quotes must not break it.
+    const safeName = String(offer.name).replace(/[\s"]+/g, " ").trim();
+    const suggestion = offer.suggestion && offer.suggestion !== "unsure" ? ` Jev leans: ${offer.suggestion}.` : "";
+    return sendOffer({
+        url, secret, fetchImpl,
+        message: `Is "${safeName}" a loan account?${suggestion} Tap /loan_${id} or /notloan_${id}. Nothing is counted until you choose.`,
+    });
 }
 
 /** Express handler for POST /loan/answer. Never throws; fail-closed without a token. */

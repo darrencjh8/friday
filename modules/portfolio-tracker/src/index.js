@@ -22,6 +22,7 @@ import { mountProcessingRoute } from "./processing.js";
 import { mountBackupRoute } from "./actual_backup.js";
 import { mountOneDriveAuthRoutes } from "./onedrive_oauth.js";
 import { LoanAccountStore, createLoanAnswerHandler } from "./loan-accounts.js";
+import { createSheetAnswerHandler } from "./sheet-approval.js";
 
 // ── Startup guard: fail fast if critical env vars are missing ──
 function guardEnv() {
@@ -154,6 +155,14 @@ async function main() {
         "/loan/answer",
         rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
         createLoanAnswerHandler({ store: loanStore, token: cfg.telegramBotToken }),
+    );
+
+    // The owner's yes or no to a sheet update, signed the same way. Not a tool
+    // route either: no agent may approve a write.
+    app.post(
+        "/sheet/answer",
+        rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+        createSheetAnswerHandler({ approval: () => registry.sheetApproval(), token: cfg.telegramBotToken }),
     );
 
     // Tool schemas endpoint

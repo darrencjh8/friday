@@ -10,6 +10,7 @@ import { brokerDeposits, matchBrokerDeposits } from "./broker_deposits.js";
 import { extractEmailContent } from "./email_handler.js";
 import { extractPdfText } from "./pdf_extractor.js";
 import { SheetsClient } from "./sheets_client.js";
+import { SheetApproval } from "./sheet-approval.js";
 import { pullFromOneDrive, pushToOneDrive } from "./onedrive.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname } from "path";
@@ -532,6 +533,23 @@ export class ToolRegistry {
     /** Shared loan-decision store (#482); index.js injects the one instance the answer route also uses. */
     setLoanStore(store) {
         this._loanStore = store;
+    }
+
+    /** The approval step for sheet writes; the sync asks through it and index.js answers through it. */
+    sheetApproval() {
+        const cfg = this._config;
+        let offerUrl = null;
+        try {
+            offerUrl = new URL("learning-offer", cfg.notifyUrl).href;
+        } catch {
+            // No valid NOTIFY_URL: the request fails with "card could not be sent".
+        }
+        return new SheetApproval({
+            client: new SheetsClient(cfg.googleServiceAccountJson || "{}", cfg.googleSheetId),
+            path: cfg.sheetApprovalPath,
+            offerUrl,
+            secret: cfg.hermesWebhookSecret,
+        });
     }
 
     _loanStoreInstance() {
@@ -2175,7 +2193,7 @@ export class ToolRegistry {
         }
 
         const rates = await this._fetchLiveRates();
-        const cellsWritten = [];
+        const cells = [];
         const errors = [];
 
         for (const taxonomy of taxonomies) {
@@ -2196,12 +2214,14 @@ export class ToolRegistry {
                     [entry.currency || "SGD"]: entry.valuation_native || 0,
                 };
                 let valuationSgd = 0;
+                let complete = true;
                 for (const [cc, nativeVal] of Object.entries(currencies)) {
                     if (cc === "SGD") {
                         valuationSgd += nativeVal;
                     } else if (rates[cc]) {
                         valuationSgd += nativeVal * rates[cc];
                     } else {
+                        complete = false;
                         errors.push(
                             `No exchange rate for ${cc} (classification: ${classification})`,
                         );
@@ -2214,31 +2234,31 @@ export class ToolRegistry {
                     continue;
                 }
 
-                valuationSgd = Math.round(valuationSgd * 100) / 100;
-                try {
-                    const result = await this._updateSheet(
-                        config.googleSheetId,
-                        cell,
-                        [[valuationSgd]],
-                    );
-                    cellsWritten.push({
-                        classification,
-                        cell,
-                        value: valuationSgd,
-                        currencies,
-                        result,
-                    });
-                } catch (e) {
-                    errors.push(
-                        `Failed to write ${classification}→${cell}: ${e.message}`,
-                    );
-                }
+                // Never ask the owner to approve a figure that misses a currency.
+                if (!complete) continue;
+                cells.push({
+                    label: classification,
+                    cell,
+                    value: Math.round(valuationSgd * 100) / 100,
+                });
             }
         }
 
+        let asked = { awaiting: [], previous: null };
+        try {
+            if (cells.length) asked = await this.sheetApproval().request(cells);
+        } catch (e) {
+            console.error(`Sheet approval request failed: ${e.message}`);
+            errors.push(`${cells.map((c) => c.cell).join(", ")}: ${e.message}`);
+        }
+
         return {
-            status: errors.length ? "partial" : "completed",
-            cells_written: cellsWritten,
+            status: errors.length
+                ? "partial"
+                : asked.awaiting.length ? "awaiting_approval" : "completed",
+            // Not written yet: the owner's tap in Dots writes these.
+            awaiting: asked.awaiting,
+            previous: asked.previous,
             errors,
         };
     }

@@ -108,7 +108,7 @@ These commands are delivered by Hermes Agent, which calls this module's MCP tool
 |---|---|
 | `/ibkr` | Prompt to send IBKR flex query XML |
 | `/sync` | Trigger Actual Budget → PP balance sync with auto OneDrive pull+push |
-| `/sheet` | Trigger taxonomy → Google Sheets export |
+| `/sheet` | Trigger the taxonomy export; the sheet changes only after a tap in Dots |
 | `/status` | Show recent activity |
 | `/help` | Show commands |
 

@@ -128,6 +128,13 @@ class LearningOfferCardTest(unittest.TestCase):
         self.assertEqual(self.pushed[0]["type"], "message")
         self.assertEqual(json.dumps(self.pushed[0]).count("/remember_2ygwaxkd"), 1)
 
+    def test_a_sheet_update_becomes_a_card_with_its_figures(self):
+        self.send("New SGD figures for the sheet: A 1,234.5 (G2). Google asks: Allow this? Tap /sheet_abc or /nosheet_abc.")
+        self.assertEqual(self.pushed[0]["approval_id"], "sheet_abc")
+        self.assertEqual(self.pushed[0]["command"],
+                         "New SGD figures for the sheet: A 1,234.5 (G2). Google asks: Allow this?")
+        self.assertEqual([a["label"] for a in self.pushed[0]["actions"]], ["Approve", "Refuse"])
+
     def test_a_muse_request_becomes_a_buy_card(self):
         self.send("USB-C cable (friday-os#12). Tap /buy_12 or /skip_12.")
         card = self.pushed[0]

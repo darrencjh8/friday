@@ -132,6 +132,13 @@ export function formatSyncResult(raw) {
                     `${errs.join("; ") || "partial write"}`,
             );
         }
+        if (tax.awaiting?.length) {
+            legErrs.push(`⏳ Sheets export: ${tax.awaiting.join(", ")} not written until approved in Dots`);
+        }
+        if (tax.previous) {
+            legErrs.push(`⚠️ Sheets export: the update of ${tax.previous.at.slice(0, 10)} was ${tax.previous.outcome}` +
+                `${tax.previous.errors?.length ? ` — ${tax.previous.errors.join("; ")}` : ""}`);
+        }
     }
 
     // portfolio_status is a sixth remote leg. tools.js:1025 stores a failed

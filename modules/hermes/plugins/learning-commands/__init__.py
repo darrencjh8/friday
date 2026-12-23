@@ -1,8 +1,8 @@
-"""Answer expense-tracker learning offers and portfolio loan offers (#482) from tappable commands (#723).
+"""Answer expense-tracker learning offers, portfolio loan offers (#482) and sheet updates from tappable commands (#723).
 
 The model must never hold the call that turns an offer into a fact. A
-/remember_<id>, /forget_<id>, /loan_<id> or /notloan_<id> message from the
-home chat is handled here, before the model sees it, by calling the tracker
+/remember_<id>, /forget_<id>, /loan_<id>, /notloan_<id>, /sheet_<id> or
+/nosheet_<id> message from the home chat is handled here, before the model sees it, by calling the tracker
 with an HMAC the model cannot compute (it has no access to the bot token).
 
 The wiki is the knowledge authority (#783), and the tracker only reads it. So
@@ -28,11 +28,15 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_COMMAND_RE = re.compile(r"^/(remember|forget|loan|notloan)_([a-z0-9]{1,16})(@[A-Za-z0-9_]+)?\s*$")
+_COMMAND_RE = re.compile(r"^/(remember|forget|loan|notloan|sheet|nosheet)_([a-z0-9]{1,16})(@[A-Za-z0-9_]+)?\s*$")
 _DEFAULT_URL = "http://expense-tracker:8080/learning/answer"
 _LOAN_DEFAULT_URL = "http://portfolio-tracker:8081/loan/answer"
+_SHEET_DEFAULT_URL = "http://portfolio-tracker:8081/sheet/answer"
 _LOAN_ACTIONS = ("loan", "notloan")
+_SHEET_ACTIONS = ("sheet", "nosheet")
 _TIMEOUT_SECONDS = 15
+# The tracker writes to Google and reads the cells back before it replies.
+_SHEET_TIMEOUT_SECONDS = 120
 _MAPPING_PAGE = "entities/accounts/merchant-payee-mappings.md"
 _ROW_RE = re.compile(r"^\| `(?P<key>[^`]*)` \| (?P<payee>[^|]*?) \|(?: (?P<override>[^|]*?) \|)?(?: (?P<status>[^|]*?) \|)?")
 # A category the tracker's fact readers would parse as another mapping.
@@ -74,7 +78,13 @@ def sign_loan(action: str, offer_id: str, token: str) -> str:
 
 
 def _call_tracker(action: str, offer_id: str, token: str) -> tuple[int, dict]:
-    if action in _LOAN_ACTIONS:
+    timeout = _TIMEOUT_SECONDS
+    if action in _SHEET_ACTIONS:  # signed like a loan answer; the action is part of the signature
+        url = os.environ.get("SHEET_ANSWER_URL") or _SHEET_DEFAULT_URL
+        signature_header = "X-Loan-Signature"
+        signature = sign_loan(action, offer_id, token)
+        timeout = _SHEET_TIMEOUT_SECONDS
+    elif action in _LOAN_ACTIONS:
         url = os.environ.get("LOAN_ANSWER_URL") or _LOAN_DEFAULT_URL
         signature_header = "X-Loan-Signature"
         signature = sign_loan(action, offer_id, token)
@@ -92,7 +102,7 @@ def _call_tracker(action: str, offer_id: str, token: str) -> tuple[int, dict]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
         try:
@@ -170,6 +180,12 @@ def _reply_text(status: int, body: dict, wiki: str = "") -> str:
         return _EXPIRED
     if status != 200 or not body.get("ok"):
         return _FAILED
+    if body.get("result") == "sheet-written":
+        return f'Sheet updated: {body.get("cells")} cells written and checked.'
+    if body.get("result") == "sheet-refused":
+        return "Refused: the sheet was not changed."
+    if body.get("result") == "sheet-failed":
+        return f'Sheet update failed: {"; ".join(body.get("errors") or [])}'
     if body.get("result") in ("loan", "not-loan"):
         counted = body["result"] == "loan"
         return (

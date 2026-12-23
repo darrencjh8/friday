@@ -16,8 +16,9 @@ that plugin's `pre_gateway_dispatch` hook itself, since a tap while Friday is mi
 otherwise steer the running turn and the model would see the bare command.
 A Muse purchase request from the `muse-requests` cron ("Tap /buy_<n> or /skip_<n>") becomes a
 `muse_<n>` card the same way: Buy tells the agent, as the owner, to buy friday-persona issue `<n>`
-with the shopping skill, and Refuse tells it to comment and close the issue. Both are marked
-"Friday patch".
+with the shopping skill, and Refuse tells it to comment and close the issue. A sheet update from the
+portfolio tracker ("Tap /sheet_<id> or /nosheet_<id>") becomes a `sheet_<id>` card that takes the
+learning offer's route. All are marked "Friday patch".
 
 Local change: after `welcome`, a reconnecting app also gets `approval_resolved` for the latest answered
 approval cards at or before its `last_seq`. A card answered from its notification is updated in place,
