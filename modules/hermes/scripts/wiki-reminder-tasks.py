@@ -84,6 +84,22 @@ def lead_days():
 def paid_window_days():
     return lead_table()[1]
 
+
+@functools.lru_cache(maxsize=None)
+def paid_accounts():
+    """key words -> Actual account, from `paid_account: <key words> = <account>` lines
+    on the same wiki page. The agent makes the keys of Notion items and used to forget
+    the account, so the check it feeds was skipped."""
+    with open(DATES_PAGE, encoding="utf-8") as page:
+        return re.findall(r"^paid_account:\s*([a-z0-9-]+)\s*=\s*(.+?)\s*$", page.read(), re.M)
+
+
+def wiki_paid_account(key):
+    """The account whose words appear whole in this key; "" when none or several do."""
+    found = {account for words, account in paid_accounts() if f"-{words}-" in f"-{key.lower()}-"}
+    return found.pop() if len(found) == 1 else ""
+
+
 # Payment handling class -> (task, exceptions). task "lead" keeps the lead
 # window above; "on-date" creates a "Record:" task only on the charge date;
 # None creates nothing. Exceptions are the only things an auto class may
@@ -133,7 +149,9 @@ def paid_into(account, due, current):
         return None
     if not ids:
         return None
+    # an uncleared row made by a schedule is a forecast, not evidence of a payment
     return any(t.get("account") in ids and (t.get("amount") or 0) > 0
+               and (t.get("cleared") or not t.get("schedule"))
                and (t.get("date") or "") <= current.isoformat() for t in txns)
 
 
@@ -394,6 +412,7 @@ def main(today_override=None, snapshot_path=None, candidates=None):
                           "status": "unclassified",
                           "note": note if isinstance(note, str) else ""})
             continue
+        paid_account = wiki_paid_account(key) or paid_account
         try:
             due = datetime_module.date.fromisoformat(action_date)
         except ValueError:

@@ -405,6 +405,45 @@ class PaidCheckTests(unittest.TestCase):
         code, adds, snapshot = self.run_snapshot([self.loan(paid_account=5)], paid=lambda *a: True)
         self.assertEqual(snapshot["items"][0]["status"], "unclassified")
 
+    def with_wiki(self, *lines, **candidate):
+        """The account each candidate was checked against, with these lines on the wiki page."""
+        seen, original = [], load_helper
+
+        def load():
+            module = original()
+            with open(module.DATES_PAGE, "a", encoding="utf-8") as page:
+                page.write("\n".join(("", *lines, "")))
+            return module
+
+        item = {"key": "bank-a-action-2026-10-17", "type": "monthly", "title": "Pay", "action_date": "2026-10-17", **candidate}
+        with mock.patch.dict(globals(), {"load_helper": load}):
+            self.run_snapshot([item], paid=lambda account, due, current: seen.append(account))
+        return seen
+
+    def test_the_wiki_names_the_account_when_the_agent_leaves_it_out(self):
+        lines = ("paid_account: bank-a = Loan A", "paid_account: bankb = Loan B")
+        self.assertEqual(self.with_wiki(*lines), ["Loan A"])
+        self.assertEqual(self.with_wiki(*lines, key="bankb-2026-10-17"), ["Loan B"])
+        # a whole word of the key, not a piece of another one
+        self.assertEqual(self.with_wiki(*lines, key="bankbook-2026-10-17"), [])
+
+    def test_the_wiki_account_wins_over_the_agents(self):
+        self.assertEqual(self.with_wiki("paid_account: bank-a = Loan A", paid_account="Loan Z"), ["Loan A"])
+
+    def test_two_matching_wiki_lines_are_a_guess_so_neither_is_used(self):
+        self.assertEqual(self.with_wiki("paid_account: bank-a = Loan A", "paid_account: action = Loan B"), [])
+
+    def test_a_scheduled_payment_that_has_not_cleared_is_not_paid(self):
+        due, today = datetime.date(2026, 11, 21), datetime.date(2026, 11, 20)
+        row = {"account": "acc-a", "amount": 50000, "date": "2026-11-17", "schedule": "s"}
+        with mock.patch.dict("os.environ", {"ACTUAL_PRIMARY_BUDGET_FILE": "b"}):
+            for cleared, paid in ((False, False), (True, True)):
+                module, _ = self.actual([{**row, "cleared": cleared}])
+                self.assertEqual(module.paid_into("Loan A", due, today), paid)
+            # entered by hand, not yet cleared: somebody made this payment
+            module, _ = self.actual([{**row, "schedule": None, "cleared": False}])
+            self.assertTrue(module.paid_into("Loan A", due, today))
+
     def actual(self, txns, accounts=({"id": "acc-a", "name": "Loan A"},)):
         module = load_helper()
         fake = mock.Mock()
