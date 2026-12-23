@@ -142,18 +142,32 @@ function inDays(s) {
 
 const store = {networth: null, summary: null, loading: null};
 
+// The sign-in in front of the app answers an expired session with a redirect
+// to its own site, which a fetch cannot follow. Reloading the page can, so the
+// owner gets the login instead of an app that looks down. At most once a
+// minute, so a sign-in that keeps failing cannot reload forever.
+function signInAgain() {
+  const now = Date.now();
+  if (now - pref.get("signin", 0) > 60000) {
+    pref.set("signin", now);
+    location.reload();
+  }
+  throw new Error("sign-in expired");
+}
 async function getJSON(path) {
-  const res = await fetch(API + path, {cache: "no-store"});
+  const res = await fetch(API + path, {cache: "no-store", redirect: "manual"});
+  if (res.type === "opaqueredirect") signInAgain();
   if (!res.ok) throw new Error("HTTP " + res.status);
   return res.json();
 }
+// force: true reads the sources now (slow); "soft" asks the server again.
 async function loadCore(force) {
   if (!force && store.networth && store.summary) return;
   if (store.loading) return store.loading;
   store.loading = (async () => {
     setReloading(true);
     try {
-      store.networth = await getJSON("/networth" + (force ? "?refresh=1" : ""));
+      store.networth = await getJSON("/networth" + (force === true ? "?refresh=1" : ""));
       store.summary = await getJSON("/summary");
     } finally {
       setReloading(false);
@@ -161,6 +175,35 @@ async function loadCore(force) {
     }
   })();
   return store.loading;
+}
+
+/* Data read before this long ago is read again when the owner opens the app
+   or comes back to it. The server answers at once with what it has and reads
+   the sources in the background, so a second look picks up the new figures. */
+const DATA_MAX_AGE = 10 * 60 * 1000, REBUILD_WAIT = 40 * 1000;
+let secondLook = null;
+const dataIsOld = () => !!store.networth &&
+  !(Date.now() - Date.parse(store.networth.generated_at) < DATA_MAX_AGE);
+async function freshen(again = true) {
+  if (document.hidden || !dataIsOld()) return;
+  if (store.loading) await store.loading.catch(() => {});
+  const before = store.networth;
+  try { await loadCore("soft"); }
+  catch (e) { return; }  // offline: keep showing what is there
+  if (store.networth.generated_at !== before.generated_at) await redraw();
+  if (again && dataIsOld()) {
+    clearTimeout(secondLook);
+    secondLook = setTimeout(() => freshen(false), REBUILD_WAIT);
+  }
+}
+// Never redraw under the owner's hands: an open sheet or a field in use waits
+// for the next page they open, which shows the new data anyway.
+async function redraw() {
+  const el = document.activeElement;
+  if (!$("#sheetWrap").hidden || (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName))) return;
+  const y = window.scrollY;
+  await route();
+  window.scrollTo(0, y);
 }
 
 /* ---------- editing (token kept on this device) ---------- */
@@ -2097,6 +2140,7 @@ $("#reloadBtn").onclick = async () => {
   catch (e) { toast("Could not read the data: " + e.message); }
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => route());
+document.addEventListener("visibilitychange", () => freshen());
 applyHidden();
 setupUpdates();
-route();
+route().then(() => freshen());

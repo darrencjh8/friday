@@ -239,6 +239,60 @@ test('tab switch during refresh renders from cache without waiting for the refre
   assert.equal(result.noCache, 'blocked', 'no-cache load still waits for data');
 });
 
+async function data(driver, ctx = {}) {
+  const src2 = src.slice(src.indexOf('const store ='), src.indexOf('/* ---------- editing'));
+  const saved = {};
+  return vm.runInNewContext(src2 + ';(async () => {' + driver + '})()', {
+    API: '/api', setReloading: () => {}, clearTimeout: () => {}, setTimeout: () => 0, window: {scrollY: 0, scrollTo: () => {}},
+    document: {hidden: false, activeElement: null}, $: () => ({hidden: true}), Date,
+    pref: {get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; }}, ...ctx,
+  });
+}
+const answer = (body) => ({ok: true, type: 'basic', json: async () => body});
+
+test('an expired sign-in reloads the page once, not in a loop', async () => {
+  let reloads = 0;
+  const messages = await data(`
+    const out = [];
+    for (let i = 0; i < 3; i++) await loadCore(false).catch((e) => out.push(e.message));
+    return out.join();`, {
+    fetch: async (url, opts) => { assert.equal(opts.redirect, 'manual'); return {ok: false, type: 'opaqueredirect'}; },
+    location: {reload: () => { reloads++; }},
+  });
+  assert.equal(reloads, 1);
+  assert.match(messages, /sign-in expired/);
+});
+
+test('coming back to old data reads it again and redraws', async () => {
+  const now = Date.now(), at = (min) => new Date(now - min * 60000).toISOString();
+  const calls = [];
+  let timers = 0, served = at(30);
+  const ctx = {
+    setTimeout: () => { timers++; return 1; },
+    fetch: async (url) => { calls.push(url); return answer({generated_at: served}); },
+    route: async () => { calls.push('route'); },
+  };
+  const run = (age, more = {}) => {
+    calls.length = 0; timers = 0;
+    return data(`store.networth = {generated_at: "${at(age)}"}; store.summary = {}; await freshen();`, {...ctx, ...more});
+  };
+  await run(5);
+  assert.deepEqual(calls, [], 'recent data is left alone');
+  await run(50);
+  assert.deepEqual(calls, ['/api/networth', '/api/summary', 'route']);
+  assert.equal(timers, 1, 'server still had old data: look again once');
+  served = at(0);
+  await run(50);
+  assert.equal(timers, 0);
+  await run(50, {document: {hidden: false, activeElement: {tagName: 'INPUT'}}});
+  assert.ok(!calls.includes('route'), 'never redraw while typing');
+  await run(50, {document: {hidden: true}});
+  assert.deepEqual(calls, []);
+  const kept = await data(`store.networth = {generated_at: "${at(50)}"}; store.summary = {a: 1};
+    await freshen(); return store.summary.a;`, {fetch: async () => { throw new Error('offline'); }});
+  assert.equal(kept, 1, 'offline keeps the page that is there');
+});
+
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
   const result = await render({available: true, fx_incomplete: false, expected_12m_sgd: 100,
     holdings: [{ticker: 'TEST', currency: 'SGD', payments: [{date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]});
