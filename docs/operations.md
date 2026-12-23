@@ -191,7 +191,9 @@ primary action opens the Friday app (deep link, falling back to the web
 route), the secondary action opens the related bank/broker app — never
 Telegram. Installable PWA: manifest, service worker, and icons served at
 `/manifest.json`, `/sw.js`, `/icons/*`; offline it shows the last-loaded
-figures with their "updated" time, never as live. No database: one user,
+figures with their "updated" time, never as live. Data older than ten minutes
+is read again when the app is opened or comes back to the front, and an expired
+sign-in opens the login page. No database: one user,
 a few dozen accounts, one snapshot a day — JSON files (`config.json`,
 `history.json`, `spx.json`, `last-fetch.json`) plus an in-memory cache are enough. Personal
 settings (budget names, mirrored accounts to leave out, group overrides
