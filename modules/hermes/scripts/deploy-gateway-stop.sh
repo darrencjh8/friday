@@ -11,9 +11,18 @@ wait_for_hermes_jobs() {
   local running shown="" deadline=$((SECONDS + ${HERMES_JOB_WAIT_SECONDS:-4500}))
   while :; do
     if ! running="$(timeout -k 5 30 docker exec -u hermes hermes python3 -c '
-import sqlite3
+import json, sqlite3, time
 db = sqlite3.connect("file:/opt/data/cron/executions.db?mode=ro", uri=True)
-print(*(r[0] for r in db.execute("select job_id from executions where status in (\"claimed\", \"running\")")))
+busy = [r[0] for r in db.execute("select job_id from executions where status in (\"claimed\", \"running\")")]
+# Chats in progress, from the interrupted-resend plugin. A stopped chat can leave
+# its record behind, so one older than 30 minutes does not hold the deploy.
+try:
+    with open("/opt/data/pending-resend.json") as f:
+        busy += ["chat:" + r["platform"] for r in json.load(f)
+                 if r["state"] in ("inflight", "resending") and time.time() - r["created_at"] < 1800]
+except Exception:  # no readable records, so no chat to wait for
+    pass
+print(*busy)
 ')"; then
       echo "  could not read the running jobs, not waiting for them"
       return 0

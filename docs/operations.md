@@ -35,7 +35,7 @@ Skipping step 1 loses everything Friday did on the laptop since cutover.
 
 **Do not deploy or restart production by hand.** Merge to `main` and let CI do it. Manual `workflow_dispatch` runs are the intended escape hatch for component-specific or forced deployments.
 
-A deploy of Hermes first waits for its running scheduled jobs, up to 75 minutes, because a restart fails them. Merges that arrive in the meantime go out together in the next run. For an urgent fix, dispatch with `force_all`, which does not wait. Changes to tests, or to workflows other than `deploy.yml`, deploy nothing.
+A deploy of Hermes first waits for its running scheduled jobs and for chats started in the last 30 minutes, up to 75 minutes in all, because a restart cuts them off. Merges that arrive in the meantime go out together in the next run. For an urgent fix, dispatch with `force_all`, which does not wait. Changes to tests, or to workflows other than `deploy.yml`, deploy nothing.
 
 Other workflows:
 
