@@ -603,6 +603,44 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("/archive/2026-12-25/report.csv", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_alphanumeric_count_value_change_files_new_issue(self):
+        # Review PR #666 (High): the count substitution normalized a
+        # numeric prefix without checking the end of the value, so
+        # attempt 123ABC and attempt 456ABC both became attempt #ABC.
+        # An alphanumeric value after a count word is a material
+        # identifier; only a complete numeric token is a volatile count.
+        for old, new in (
+                ("customer attempt 123ABC unavailable",
+                 "customer attempt 456ABC unavailable"),
+                ("customer attempt 1.5ABC unavailable",
+                 "customer attempt 2.5ABC unavailable"),
+                ("customer attempt 123_ABC unavailable",
+                 "customer attempt 456_ABC unavailable"),
+                ("customer attempt 123-ABC unavailable",
+                 "customer attempt 456-ABC unavailable"),
+                ("customer attempt -123ABC unavailable",
+                 "customer attempt -456ABC unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile counts, complete numeric tokens, still dedupe.
+        for old, new in (
+                ("customer attempt 3 unavailable",
+                 "customer attempt 4 unavailable"),
+                ("customer attempt 3, unavailable",
+                 "customer attempt 4, unavailable"),
+                ("customer count 1.5 unavailable",
+                 "customer count 2.5 unavailable")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "customer attempt 123ABC unavailable")],
+            detail="customer attempt 456ABC unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("customer attempt 456ABC unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
         # Review friday-os#518: a long numeric shard id is material detail,
         # not a volatile hash to normalize away.

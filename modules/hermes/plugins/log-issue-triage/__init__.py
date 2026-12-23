@@ -261,8 +261,12 @@ def _normalize_detail_line(line):
     # decimal/version numbers (API version 1.2) stay verbatim. A real
     # delimiter (space, colon or equals) is required between the count
     # word and the number: Attempt123 / Attempt-123 is a case-sensitive
-    # identifier, not a count, and stays verbatim (PR #666).
-    text = re.sub(r"\b(heartbeat is|age|delta|attempts?|retry|retries|counts?|totals?)([=:\s]+)-?\d+(?:\.\d+)?",
+    # identifier, not a count, and stays verbatim (PR #666). The number
+    # must also be the complete token: attempt 123ABC is an alphanumeric
+    # identifier, so a word/dot/hyphen right after the digits blocks the
+    # match (and backtracking into a partial number, since the next
+    # character is then still a digit or the dot).
+    text = re.sub(r"\b(heartbeat is|age|delta|attempts?|retry|retries|counts?|totals?)([=:\s]+)-?\d+(?:\.\d+)?(?![\w.-])",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}#", text, flags=re.IGNORECASE)
     text = re.sub(r"(?<!\w)(?:\d+(?:\.\d+)?|#)\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
                   lambda m: f"# {m.group(1).lower()}", text, flags=re.IGNORECASE)
