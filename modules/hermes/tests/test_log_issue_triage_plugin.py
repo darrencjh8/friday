@@ -430,6 +430,17 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("database shard 7", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_detail_beyond_next_line_files_new_issue(self):
+        # Review friday-os#518: material detail two lines below the error
+        # line must not disappear from the signature.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed\nconnection context\ndatabase shard 2")],
+            detail="request failed\nconnection context\ndatabase shard 7")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("database shard 7", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_url_path_change_files_new_issue(self):
         # Review friday-os#518: the endpoint path is material detail; only
         # the volatile query/fragment may normalize away.
@@ -501,6 +512,14 @@ class LogIssueTriagePluginTest(unittest.TestCase):
                             triage._detail_signature("request failed status: 500"))
         self.assertNotEqual(triage._detail_signature("HTTP/1.1 401 error"),
                             triage._detail_signature("HTTP/1.1 500 error"))
+        # Decimal/version numbers are material detail, not volatile counts;
+        # a decimal duration still normalizes away.
+        self.assertNotEqual(
+            triage._detail_signature("request failed for API version 1.2"),
+            triage._detail_signature("request failed for API version 1.3"))
+        self.assertEqual(
+            triage._detail_signature("request failed after 1.23 seconds"),
+            triage._detail_signature("request failed after 4.56 seconds"))
         # Same endpoint, volatile query only: still a duplicate.
         self.assertEqual(
             triage._detail_signature("request failed https://example.com/api/prices?ts=1"),

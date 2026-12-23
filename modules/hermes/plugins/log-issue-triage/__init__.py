@@ -159,11 +159,6 @@ def _cron_finding(job_id, job_name, kind, detail, observed_at, **extra):
     return finding
 
 
-_ERROR_LINE_RE = re.compile(
-    r"(?i)error|fail|exception|traceback|timeout|timed out|expired|invalid|denied|"
-    r"refused|reset|broken pipe|no such|not found|permission|unavailable|blocked|"
-    r"killed|upstream-\d|exit"
-)
 # Bounded board projections: markers/hashes only, never full comment bodies,
 # so _run's 12k stdout cap cannot wedge dedupe on a long-lived issue.
 _CRON_ISSUE_JQ = (
@@ -196,30 +191,24 @@ def _normalize_detail_line(line):
     # Letter-bearing hex is a volatile hash; a pure numeric id (shard)
     # is material detail and stays.
     text = re.sub(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b", "<id>", text)
-    text = re.sub(r"-?\d+\.\d+", "#", text)
-    # Volatile counts only; codes/identifiers (status: 401, shard 2) stay.
-    text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+", r"\1\2#", text)
-    text = re.sub(r"\b\d+\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
+    # Volatile counts only; codes/identifiers (status: 401, shard 2) and
+    # decimal/version numbers (API version 1.2) stay verbatim.
+    text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+(?:\.\d+)?",
+                  r"\1\2#", text)
+    text = re.sub(r"\b\d+(?:\.\d+)?\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
                   r"# \1", text)
     return re.sub(r"\s+", " ", text).strip(" \t-*")
 
 
 def _detail_signature(detail):
-    """Material failure lines: error lines if any, else the whole detail.
+    """Every normalized detail line (friday-os#507).
 
-    Detail is often a log tail whose timestamps/model text change daily;
-    which step or error class failed is the material signal (friday-os#507).
+    Material detail can sit on any line, not just an error line or the
+    one after it ("database shard 7" two lines down), so no line is
+    dropped; volatile parts are stripped per line instead.
     """
     lines = [line for line in (_normalize_detail_line(raw) for raw in str(detail).splitlines()) if line]
-    # Error lines plus the line after each: the identifying context
-    # ("database shard 7") often sits there and is material detail.
-    chosen = set()
-    for index, line in enumerate(lines):
-        if _ERROR_LINE_RE.search(line):
-            chosen.add(line)
-            if index + 1 < len(lines):
-                chosen.add(lines[index + 1])
-    signature = sorted(chosen or set(lines))
+    signature = sorted(set(lines))
     if len(signature) > 32:
         overflow = hashlib.sha256(json.dumps(signature).encode("utf-8")).hexdigest()[:12]
         signature = signature[:32] + [f"overflow:{overflow}"]
