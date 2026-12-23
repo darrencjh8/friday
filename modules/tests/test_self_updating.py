@@ -256,6 +256,7 @@ class FreshnessTests(unittest.TestCase):
         self.model = {"history": [{"date": "2026-03-18"}], "rows": []}
         self.check = load("freshness_check", "freshness-check.py")
         self.check.HOME, self.check.WIKI = str(self.root), str(self.root / "wiki")
+        self.check.NETWORTH = "http://127.0.0.1:1"  # never the live app
 
     def jobs(self, jobs):
         (self.root / "cron" / "jobs.json").write_text(json.dumps({"jobs": jobs}))
@@ -285,13 +286,44 @@ class FreshnessTests(unittest.TestCase):
         self.trackers("2026-03-10")
         (self.root / "wiki" / "concepts" / "rates.md").write_text("verify_by: 2026-03-17")
         self.model = {"history": [{"date": "2026-03-16"}], "bill_errors": ["x"],
-                      "rows": [{"name": "Loan", "counted": True, "fresh": {"level": "stale"}},
-                               {"name": "Copy", "counted": False, "fresh": {"level": "stale"}}]}
+                      "rows": [{"name": "Broker", "kind": "portfolio", "counted": True, "fresh": {"level": "stale"}},
+                               {"name": "Bank", "counted": True, "fresh": {"level": "stale"}},
+                               {"name": "Copy", "kind": "portfolio", "counted": False, "fresh": {"level": "stale"}}]}
         late = self.late()
         self.assertEqual(set(late), {"job one", "job two", "reminders check", "trackers", "net worth snapshot",
-                                     "net worth wiki pages", "net worth accounts", "wiki concepts/rates.md"})
+                                     "net worth wiki pages", "net worth prices", "wiki concepts/rates.md"})
         self.assertNotIn("Copy", str(late))
+        self.assertNotIn("Bank", str(late))  # only the owner can fix it: asked, no board issue
         self.assertEqual(late["trackers"], ["Trip ended 2026-03-10 but is still open"])
+
+    def ask(self, day, *names):
+        rows = [{"key": n, "name": n, "currency": "SGD", "counted": True,
+                 "action": {"due": n in names, "reason": f"{n} is late."}} for n in ("Card", "Bank", "Loan")]
+        rows.append({"key": "pp", "name": "Broker", "kind": "portfolio", "action": {"due": True, "reason": "x"}})
+        with mock.patch.object(self.check, "networth_model", return_value={"rows": rows}):
+            return self.check.accounts_to_confirm(self.NOW + datetime.timedelta(days=day))
+
+    def test_a_due_account_is_asked_for_once_then_weekly_until_it_is_done(self):
+        self.assertEqual(self.ask(0, "Card"), ["Card (SGD): Card is late."])
+        self.assertEqual(self.ask(1, "Card"), [])
+        self.assertEqual(self.ask(2, "Card", "Bank"), ["Bank (SGD): Bank is late."])
+        self.assertEqual(self.ask(7, "Card", "Bank"), ["Card (SGD): Card is late."])
+        self.assertEqual(self.ask(8, "Bank"), [])
+        self.assertEqual(self.ask(9, "Card", "Bank"), ["Card (SGD): Card is late.", "Bank (SGD): Bank is late."])
+
+    def test_the_request_is_printed_without_a_board_issue(self):
+        out = io.StringIO()
+        with mock.patch.object(self.check, "find_late", return_value={}), mock.patch.object(self.check, "gh") as gh, \
+                mock.patch.object(self.check, "accounts_to_confirm", return_value=["Card (SGD): late."]), \
+                contextlib.redirect_stdout(out):
+            self.check.main()
+        gh.assert_not_called()
+        self.assertIn("statement", out.getvalue())
+        self.assertIn("- Card (SGD): late.", out.getvalue())
+
+    def test_a_broken_record_asks_again(self):
+        (self.root / "freshness-asked.json").write_text("[broken")
+        self.assertEqual(len(self.ask(0, "Card")), 1)
 
     def test_one_issue_and_one_message_per_item(self):
         late = {"job one": ["failed 2 runs in a row"], "reminder list": ["private detail"], "wiki a.md": ["old"]}
@@ -305,6 +337,7 @@ class FreshnessTests(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(self.check, "find_late", return_value=late), mock.patch.object(self.check, "gh", gh), \
+                mock.patch.object(self.check, "accounts_to_confirm", return_value=[]), \
                 contextlib.redirect_stdout(out):
             self.check.main()
         self.assertEqual([a[2] for a in created], ["[freshness] reminder list"])

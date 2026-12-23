@@ -22,7 +22,7 @@ SCRIPT = MODULES / "hermes-sync" / "sync.sh"
 # sleep heals it (removes $FAIL) once it has been called $HEAL_AFTER times.
 STUBS = {
     "rsync": (
-        'echo "rsync $*" >> "$CALLS"; [ ! -e "$FAIL" ] || { echo "connection refused" >&2; exit 12; }; '
+        'echo "rsync $*" >> "$CALLS"; [ ! -e "$FAIL" ] || [ -n "${RSYNC_OK:-}" ] || { echo "connection refused" >&2; exit 12; }; '
         'case "$*" in *@*:*/accounts/" "*) [ -z "${RSYNC_REFUSE_PULL:-}" ] || grep -q "chmod o+x" "$CALLS" '
         '|| { echo "Permission denied (13)" >&2; exit 23; };; esac'
     ),
@@ -32,6 +32,7 @@ STUBS = {
     "ssh": (
         'echo "ssh $*" >> "$CALLS"; [ -z "${SSH_DOWN:-}" ] || '
         '{ printf "%s\\n" "${SSH_STDERR:-}" >&2; exit 255; }; '
+        'case "$*" in *8642/health*) [ -z "${HERMES_DOWN:-}" ] || [ ! -e "$FAIL" ] || exit 7;; esac; '
         'case "$*" in *"Dots] Refused"*) cat "$REFUSED" 2>/dev/null || true;; esac'
     ),
     "ping": 'echo "ping $*" >> "$CALLS"; [ -z "${PING_DOWN:-}" ] || exit 1',
@@ -198,6 +199,25 @@ class SyncScriptTests(unittest.TestCase):
         self.assertIn("Subject: Friday: hermes-sync cannot log in to the laptop", message)
         self.assertIn(str(tmp / "state" / "laptop_ssh_key"), message)
         self.assertNotIn("the laptop is down", message)
+
+    def test_emails_when_friday_stops_while_the_laptop_is_on(self):
+        # rsync works; only the health check fails, until the 12th sleep heals it.
+        calls, out, tmp = self.run_sync(runs=11, failing=True, HERMES_DOWN="1", RSYNC_OK="1", **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(1, len(mails), calls)
+        self.assertIn("Subject: Friday has stopped", (tmp / "mail").read_text())
+        self.assertIn("hermes-sync: ok", out)
+
+        calls, _, tmp = self.run_sync(
+            runs=15, failing=True, HERMES_DOWN="1", RSYNC_OK="1", HEAL_AFTER="12", **self.MAIL)
+        mails = [c for c in calls if c.startswith("curl ") and "smtps://" in c]
+        self.assertEqual(2, len(mails), calls)
+        self.assertIn("Subject: Friday is running again", (tmp / "mail").read_text())
+
+    def test_a_short_restart_of_friday_is_silent(self):
+        calls, _, _ = self.run_sync(
+            runs=15, failing=True, HERMES_DOWN="1", RSYNC_OK="1", HEAL_AFTER="9", **self.MAIL)
+        self.assertFalse([c for c in calls if c.startswith("curl ")])
 
     def test_laptop_off_network_still_sends_laptop_down(self):
         calls, _, tmp = self.run_sync(
