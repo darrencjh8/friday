@@ -98,6 +98,57 @@ describe("extractEmailContent — multipart", () => {
   });
 });
 
+describe("extractEmailContent — text outside first body", () => {
+  it("keeps text from two HTML parts (second body not dropped)", async () => {
+    const rawEmail = [
+      "From: sender@test.com",
+      "Subject: Two HTML parts",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="boundary789"',
+      "",
+      "--boundary789",
+      "Content-Type: text/html",
+      "",
+      "<html><body><p>External sender notice</p></body></html>",
+      "--boundary789",
+      "Content-Type: text/html",
+      "",
+      "<html><head><title>TT</title></head><body><p>SGD 45.60 at SHOP</p></body></html>",
+      "--boundary789--",
+    ].join("\r\n");
+    const result = await extractEmailContent(rawEmail);
+    expect(result).toContain("External sender notice");
+    expect(result).toContain("SGD 45.60 at SHOP");
+    expect(result).not.toContain("TT");
+  });
+
+  it("keeps text after </body> and drops <title>", async () => {
+    // Two HTML parts so mailparser leaves text empty and htmlBodyText runs;
+    // via a single MIME part, mailparser's own text conversion drops
+    // after-body text on base too.
+    const rawEmail = [
+      "From: sender@test.com",
+      "Subject: After body",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="boundary790"',
+      "",
+      "--boundary790",
+      "Content-Type: text/html",
+      "",
+      "<html><body><p>Hi</p></body></html>",
+      "--boundary790",
+      "Content-Type: text/html",
+      "",
+      "<html><head><title>TT</title></head><body><p>SGD 45.60</p></body></html><p>Total SGD 7.00</p>",
+      "--boundary790--",
+    ].join("\r\n");
+    const result = await extractEmailContent(rawEmail);
+    expect(result).toContain("Hi");
+    expect(result).toContain("Total SGD 7.00");
+    expect(result).not.toContain("TT");
+  });
+});
+
 describe("cleanText — edge cases", () => {
   it("truncates very long text", async () => {
     const longBody = "X".repeat(10000);

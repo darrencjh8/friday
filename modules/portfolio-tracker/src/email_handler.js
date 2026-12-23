@@ -14,10 +14,12 @@ import { extractPdfText } from "./pdf_extractor.js";
 // domutils >=4 and richer selectors are needed.
 function htmlBodyText(html) {
     const doc = parseDocument(html);
-    for (const tag of ["script", "style"])
+    // Whole document, not first <body>: htmlparser2 does not merge repeated
+    // <body> elements (two HTML parts) or move stray text into the body the
+    // way cheerio/parse5 did, so body-only extraction drops amounts silently.
+    for (const tag of ["script", "style", "title"])
         DomUtils.getElementsByTagName(tag, doc).forEach(DomUtils.removeElement);
-    const body = DomUtils.getElementsByTagName("body", doc)[0];
-    return DomUtils.textContent(body || doc);
+    return DomUtils.textContent(doc);
 }
 
 /**
