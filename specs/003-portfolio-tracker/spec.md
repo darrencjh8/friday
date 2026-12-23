@@ -433,6 +433,8 @@ The MCP server uses Streamable HTTP transport (NOT SSE). Why: SSE breaks on cont
 | 17 | `ask_user_confirmation` | Interactive | Pause for user approval before inserting |
 | 18 | `get_pp_status` | Read | Portfolio performance summary |
 | 19 | `query_pp_security` | Read | Query security by ticker/ISIN/name |
+| 20 | `search_memory` | Read | Search facts in portfolio-tracker's `MEMORY.md` (passwords, broker mappings) |
+| 21 | `learn_fact` | Write | Learn a new fact (e.g. broker PDF password). Deduped, last-write-wins for same-key facts |
 
 REST endpoints served at `POST /tools/<slug>`. MCP server exposes equivalent functionality via structured JSON.
 

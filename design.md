@@ -435,12 +435,12 @@ IMAP IDLE monitors the "Trades" folder for PDF confirmations only. The LLM orche
 
 ### 5B.5 Implementation Status
 
-- ✅ MCP server (`src/mcp-server.js`) — 12 tools registered
+- ✅ MCP server (`src/mcp-server.js`) — 14 tools registered
 - ✅ IBKR Flex Web Service (`src/ibkr_flex.js`) — two-step protocol
 - ✅ `_computeSyncAll()` pipeline — deterministic, non-fatal on flex failure
 - ✅ Hermes config — `mcp_servers` lists portfolio-tracker
 - ✅ Telegram commands — `/sync`, `/onedrive` routed through Hermes
-- ✅ 22 REST `/tools/*` endpoints preserved for backward compatibility
+- ✅ 21 REST `/tools/*` endpoints preserved for backward compatibility
 
 ---
 
