@@ -248,8 +248,11 @@ def _normalize_detail_line(line):
     text = re.sub(rf"\b({_ID_LABEL})([\s:=#\"'/_-]*)(?=[\w-]*\d)[\w-]{{4,}}",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}<id>", text, flags=re.IGNORECASE)
     # Volatile counts only; codes/identifiers (status: 401, shard 2) and
-    # decimal/version numbers (API version 1.2) stay verbatim.
-    text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+(?:\.\d+)?",
+    # decimal/version numbers (API version 1.2) stay verbatim. A real
+    # delimiter (space, colon or equals) is required between the count
+    # word and the number: Attempt123 / Attempt-123 is a case-sensitive
+    # identifier, not a count, and stays verbatim (PR #666).
+    text = re.sub(r"\b(heartbeat is|age|delta|attempts?|retry|retries|counts?|totals?)([=:\s]+)-?\d+(?:\.\d+)?",
                   lambda m: f"{m.group(1).lower()}{m.group(2)}#", text, flags=re.IGNORECASE)
     text = re.sub(r"(?<!\w)(?:\d+(?:\.\d+)?|#)\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
                   lambda m: f"# {m.group(1).lower()}", text, flags=re.IGNORECASE)

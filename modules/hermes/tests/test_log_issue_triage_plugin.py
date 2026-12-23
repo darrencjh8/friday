@@ -499,6 +499,43 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("/API/attempt123", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_non_url_identifier_case_change_files_new_issue(self):
+        # Review PR #666 (High): outside a URL, a case-sensitive identifier
+        # that merely starts with a count word (Attempt123) is material
+        # detail. The count substitution must require a real delimiter
+        # (space, colon or equals) so Attempt123 -> attempt123, and any
+        # numeric change there, files new instead of collapsing to
+        # attempt# as a duplicate.
+        for old, new in (
+                ("customer Attempt123 unavailable",
+                 "customer attempt123 unavailable"),
+                ("customer Attempt123 unavailable",
+                 "customer Attempt456 unavailable"),
+                ("shard Attempt-123 unavailable",
+                 "shard attempt-123 unavailable"),
+                ("shard Count123 unavailable", "shard count123 unavailable"),
+                ("shard Retry123 unavailable", "shard retry123 unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile counts, with a real delimiter, still dedupe.
+        for old, new in (
+                ("attempt 3 request failed", "attempt 4 request failed"),
+                ("attempt: 3 request failed", "attempt: 4 request failed"),
+                ("attempt=3 request failed", "attempt=4 request failed"),
+                ("attempts=3 request failed", "attempts=4 request failed"),
+                ("retry 2 request failed", "retry 3 request failed"),
+                ("count: 3 request failed", "count: 4 request failed")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard Attempt123 unavailable")],
+            detail="shard attempt123 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard attempt123 unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
         # Review friday-os#518: a long numeric shard id is material detail,
         # not a volatile hash to normalize away.
