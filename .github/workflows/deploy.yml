@@ -203,12 +203,22 @@ jobs:
                   echo "$CHANGED" | grep -qE "^(\.github/workflows/deploy\.yml|modules/(docker-compose\.yml|deploy\.sh))$" && COMPONENTS="$COMPONENTS codex-router"
                   # A bump of the hermes-dots pin rebuilds the link page.
                   echo "$CHANGED" | grep -q "^modules/hermes-dots\.sha$" && COMPONENTS="$COMPONENTS dots-link"
+                  # The laptop's compose file configures hermes and nothing else.
+                  echo "$CHANGED" | grep -q "^modules/docker-compose\.laptop\.yml$" && COMPONENTS="$COMPONENTS hermes"
+                  echo "$CHANGED" | grep -q "^modules/hermes-sync/"    && COMPONENTS="$COMPONENTS hermes-sync"
+                  echo "$CHANGED" | grep -q "^modules/spare-phone-battery/" && COMPONENTS="$COMPONENTS spare-phone-battery"
+                  echo "$CHANGED" | grep -q "^scripts/fetch-persona-media\.sh$" && COMPONENTS="$COMPONENTS dots-link"
+                  # What no rule above names, less the paths no service uses. It must
+                  # never be dropped because a listed module changed too, so it deploys
+                  # everything. A new rule belongs in this pattern as well; one left
+                  # out deploys too much, not too little.
+                  UNMATCHED=$(echo "$CHANGED" | grep -vE '^(modules/(hermes|expense-tracker|portfolio-tracker|actual-api|codex-router-front|hermes-sync|spare-phone-battery)/|gateway/|modules/(fetch-claude-usage\.py|hermes-dots\.sha|docker-compose\.laptop\.yml)|\.github/workflows/deploy\.yml$|docs/|scripts/|\.gitignore$)|\.(md|bak)$' || true)
                   # Only documentation changed: deploy nothing. `none`, because an
                   # empty output reads as `all` downstream. Any other unmatched
                   # change keeps the safe default below and deploys everything.
                   if [ -z "$COMPONENTS" ] && [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -qvE '(^docs/|\.md$)'; then
                       COMPONENTS=none
-                  elif [ -z "$COMPONENTS" ] || echo "$CHANGED" | grep -qE "^(Dockerfile|deploy\.sh|modules/(docker-compose\.yml|deploy\.sh)$)"; then
+                  elif [ -z "$COMPONENTS" ] || [ -n "$UNMATCHED" ] || echo "$CHANGED" | grep -qE "^(Dockerfile|deploy\.sh|modules/(docker-compose\.yml|deploy\.sh)$)"; then
                       COMPONENTS="all"
                   fi
                   echo "components=$COMPONENTS" >> "$GITHUB_OUTPUT"
