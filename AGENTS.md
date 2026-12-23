@@ -43,6 +43,7 @@
 - When a relevant specification or approved implementation plan exists, invoke spec-auditor before code review. Skip spec-auditor only when no relevant specification exists.
 - Fix validated Critical and High findings before merge. Cosmetic notes, style preferences, and coverage-only suggestions do not block the loop.
 - Require one approval on an unchanged HEAD before merge. Any repository mutation or `REQUEST_CHANGES` after that approval invalidates it. This must stay aligned with `required_clean_rounds` in `darrencjh8/codex-router` `codex/skills/dev-loop/policy.json`, which is authoritative.
+- When asking the owner to review, say first what behaviour changes (now, after, risk), in the message and at the top of the pull request description. Format: `BOARD.md` in `darrencjh8/friday-os`, "When to involve the owner".
 - Push a branch, open a pull request, wait for required GitHub Actions checks, then squash-merge. CI/CD owns deployment after merge.
 
 
