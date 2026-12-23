@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -2493,6 +2494,63 @@ class ReconcileRulesTests(unittest.TestCase):
         r = self.row([self.tx("2026-08-01", True),
                       dict(self.tx("2026-12-01", False), cleared=True)], offbudget=True)
         self.assertEqual(self.fresh(r)["date"], "2026-08-01")
+
+    def closed(self, r, end, today=None):
+        """The row once a statement ending on `end` is in the journal."""
+        r["statement_end"] = end
+        if today:
+            self.today = today
+        r["fresh"] = self.fresh(r)
+        return self.m.refresh_action(r, {}, self.today)
+
+    def test_a_reconciled_statement_counts_to_its_end_date(self):
+        # The last charge is weeks before the end, and new ones wait after it.
+        r = self.row([self.tx("2026-10-20", True), self.tx("2026-11-28", False)])
+        self.assertFalse(self.closed(r, "2026-11-27")["due"])
+        self.assertEqual((r["fresh"]["date"], r["fresh"]["days"]), ("2026-11-27", 7))
+
+    def test_the_next_statement_missing_is_still_flagged(self):
+        r = self.row([self.tx("2026-10-20", True), self.tx("2026-11-28", False)])
+        a = self.closed(r, "2026-11-27", dt.date(2026, 12, 29))
+        self.assertTrue(a["due"])
+        self.assertIn("32 days", a["reason"])
+
+    def test_an_old_unsettled_line_inside_a_closed_statement_is_flagged(self):
+        r = self.row([self.tx("2026-10-20", True), self.tx("2026-11-02", False)])
+        a = self.closed(r, "2026-11-27")
+        self.assertTrue(a["due"])
+        self.assertIn("waiting since", a["reason"])
+
+    def test_a_charge_that_posts_after_the_statement_closed_waits_for_the_next(self):
+        r = self.row([self.tx("2026-11-15", True), self.tx("2026-11-22", False)])
+        self.assertFalse(self.closed(r, "2026-11-25", dt.date(2026, 12, 23))["due"])
+        self.assertEqual(r["fresh"]["days"], 28)
+        # Still unsettled once the next statement is in: flagged again.
+        self.assertTrue(self.closed(r, "2026-12-25", dt.date(2026, 12, 28))["due"])
+
+    def test_a_statement_end_does_not_confirm_a_manual_account(self):
+        r = self.row([self.tx("2026-08-01", True)], offbudget=True)
+        self.assertTrue(self.closed(r, "2026-11-27")["due"])
+        self.assertEqual(r["fresh"]["date"], "2026-08-01")
+
+    def test_statement_ends_come_from_the_expense_tracker_journal(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "statement.db")
+            self.assertEqual(self.m.statement_ends(path, self.today), {})
+            self.assertFalse(os.path.exists(path))
+            db = sqlite3.connect(path)
+            db.execute("create table statement_journal (account_id TEXT, period_end TEXT)")
+            db.executemany("INSERT INTO statement_journal VALUES (?, ?)", [
+                ("c", "2026-10-27"), ("c", "2026-11-27"), ("c", "2027-11-27"),
+                ("c", "27 Nov"), ("d", "2026-11-01")])
+            db.commit()
+            db.close()
+            ends = self.m.statement_ends(path, self.today)
+        self.assertEqual(ends, {"c": "2026-11-27", "d": "2026-11-01"})
+        accts = [{"id": "c", "name": "Card", "offbudget": False}]
+        data = [("B", "SGD", accts, [self.tx("2026-10-20", True)], {})]
+        model, _ = self.m.build_model({}, data, None, self.today, statement_ends=ends)
+        self.assertEqual(model["rows"][0]["fresh"]["date"], "2026-11-27")
 
     def test_the_limit_comes_from_the_wiki(self):
         parse = self.m.parse_stale_after

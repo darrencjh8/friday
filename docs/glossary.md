@@ -58,14 +58,14 @@ remember: it **is** on the MCP surface, so Hermes can call it from a chat turn,
 but it has no HTTP route — and it doubles as an input to the orchestrator's own
 Phase 1 LLM call, which is a third, separate surface.
 
-### expense-tracker — MCP surface (27 tools)
+### expense-tracker — MCP surface (28 tools)
 
 This is the set Hermes calls.
 
 `fetch_context` · `fetch_budgets` · `fetch_budget_month` ·
 `fetch_recent_transactions` · `fetch_unreconciled_transactions` ·
 `insert_transaction` · `process_transaction` · `update_transaction` ·
-`reconcile_transaction` · `unclear_transaction` · `resolve_merchant` ·
+`reconcile_transaction` · `record_statement` · `unclear_transaction` · `resolve_merchant` ·
 `extract_email_content` · `extract_inbox_pdf` · `extract_pdf_text` ·
 `list_inbox_emails` · `read_inbox_email` · `mark_email_read` ·
 `learn_fact` · `search_facts` · `list_facts` · `update_fact` · `delete_fact` ·
@@ -76,11 +76,11 @@ This is the set Hermes calls.
 
 On the HTTP surface at `POST /tools/<name>` but **not** registered on the MCP
 server, so Hermes cannot call them as tools — reach them over REST or through a
-quick command instead. These eleven, exactly:
+quick command instead. These ten, exactly:
 
 `check_duplicate` · `check_statement_duplicate` · `fetch_accounts` ·
 `fetch_categories` · `fetch_payees` · `fetch_statement_history` ·
-`log_decision` · `notify_user` · `record_statement` · `search_memory` ·
+`log_decision` · `notify_user` · `search_memory` ·
 `match_broker_deposit`
 
 Six more are MCP-only, with no HTTP route at all: `fetch_context`,
@@ -106,7 +106,9 @@ on any surface it can call.
 
 `reconcile_transaction` clears Actual Budget transactions (`cleared=true`, with
 an optional statement reference appended to the notes); `unclear_transaction`
-reverses it. `update_transaction` edits a transaction's fields, validating payee
+reverses it. `record_statement` logs a reconciled statement's period in the
+statement journal; the net worth app counts the account's age from its end date.
+`update_transaction` edits a transaction's fields, validating payee
 and category against the live lists — and when a transfer payee and a plain
 payee share a name, a bare `payee_name` selects the *transfer* payee, so pass
 `payee_id` to be explicit. `submit_decision` submits the final structured

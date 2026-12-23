@@ -332,7 +332,7 @@ import re
 t = open('modules/expense-tracker/src/index.js').read()
 m = re.search(r'const toolNames = \[(.*?)\];', t, re.S)
 print(len(re.findall(r'\"[a-z_]+\"', m.group(1))))")
-[ "$mcp_raw" -eq 28 ] || fail "check 6: raw MCP count is $mcp_raw, expected 28"
+[ "$mcp_raw" -eq 29 ] || fail "check 6: raw MCP count is $mcp_raw, expected 29"
 [ "$rest_raw" -eq 33 ] || fail "check 6: raw REST count is $rest_raw, expected 33"
 grep -q 'if (!registry.learningCommandsEnabled)' modules/expense-tracker/src/mcp-server.js || fail "check 6: mcp-server.js no longer gates confirm_learning on learningCommandsEnabled"
 grep -q 'if (learningCommandsOn && name === "confirm_learning") continue;' modules/expense-tracker/src/index.js || fail "check 6: index.js no longer skips confirm_learning when learning is on"
@@ -344,7 +344,7 @@ grep -q "$rest_on mounted over REST ($rest_raw when off" design.md || fail "chec
 mcp_section=$(awk '/^### expense-tracker — MCP surface/,/^### expense-tracker — REST-only/' docs/glossary.md)
 printf '%s' "$mcp_section" | grep -q 'search_wiki' || fail "check 6: glossary.md MCP list is missing search_wiki"
 printf '%s' "$mcp_section" | grep -q 'confirm_learning' && fail "check 6: glossary.md MCP list still contains confirm_learning (learning-on list)"
-grep -q "These eleven, exactly:" docs/glossary.md || fail "check 6: glossary.md does not say eleven REST-only tools"
+grep -q "These ten, exactly:" docs/glossary.md || fail "check 6: glossary.md does not say ten REST-only tools"
 grep -q 'match_broker_deposit' docs/glossary.md || fail "check 6: glossary.md REST-only list is missing match_broker_deposit"
 grep -q "\*\*$rest_on REST" specs/002-expense-tracking/spec.md || fail "check 6: specs/002 does not say REST $rest_on on"
 grep -q "\*\*$mcp_on MCP tools\*\*" specs/002-expense-tracking/spec.md || fail "check 6: specs/002 does not say MCP $mcp_on on"

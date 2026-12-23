@@ -563,7 +563,7 @@ const TOOLS = [
   {
     name: "reconcile_transaction",
     description:
-      "Clear one or more Actual Budget transactions (mark as reconciled). Pass ab_transaction_ids as an array. Each is set cleared=true with an optional statement reference appended to notes.",
+      "Clear one or more Actual Budget transactions (mark as reconciled). Pass ab_transaction_ids as an array. Each is set cleared=true with an optional statement reference appended to notes. When a statement is done, call record_statement once for it.",
     schema: {
       type: "object",
       properties: {
@@ -635,7 +635,7 @@ const TOOLS = [
   {
     name: "record_statement",
     description:
-      "Record a processed statement to prevent double-processing of the same period.",
+      "Record a reconciled statement with its exact period, once per account. Its period_end is the date the net worth app counts the account's age from, and it prevents double-processing of the same period.",
     schema: {
       type: "object",
       properties: {
@@ -2030,6 +2030,9 @@ export class ToolRegistry {
       cleared: results.filter((r) => r.status === "cleared").length,
       failed: results.filter((r) => r.status === "error").length,
       results,
+      ...(statement_ref && {
+        next: "Once every line of this statement is settled, call record_statement once for the account with the period printed on the statement. Without it the net worth app counts the account's age from its last transaction and asks for the statement again.",
+      }),
     };
   }
 
@@ -2092,6 +2095,12 @@ export class ToolRegistry {
     if (!this._statementJournal) {
       throw new Error("Statement journal not configured");
     }
+    const existing = this._statementJournal.checkProcessed(
+      account_id,
+      period_start,
+      period_end,
+    );
+    if (existing) return { id: existing.id, status: "already_recorded" };
     const bid = budget_id || this._config.primaryBudgetFile;
     const sid = this._statementJournal.recordStatement(
       account_id,

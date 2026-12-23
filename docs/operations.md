@@ -235,7 +235,11 @@ router manager key, see below), and rewrite `config.json` atomically. Up-to-date
 rules: bank and card accounts (statement) are out of date when a
 transaction older than the last statement close minus
 `statement_grace_days` (default 7) is still unreconciled, or the oldest
-unreconciled one passes `fresh_days`; manual accounts (default for
+unreconciled one passes `fresh_days`. Their age counts from the end date of the
+latest statement in the expense tracker's journal (`record_statement`), or from
+the newest settled line when that is later or no statement is recorded; an
+unsettled line older than that end date minus `statement_grace_days` keeps its
+own date. Manual accounts (default for
 off-budget ones, set per account) age from the last reconcile. In a shared
 category (`shared_categories`, e.g. rent split with housemates) a repayment
 counts in the month of the nearest bill within 31 days. A category counts

@@ -98,6 +98,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -122,6 +123,10 @@ PP_PULL_URL = os.environ.get(
     "NETWORTH_PP_PULL_URL",
     "http://portfolio-tracker:8081/tools/pp-pull")
 CONFIG = os.environ.get("NETWORTH_CONFIG", "/opt/data/networth/config.json")
+# The expense tracker's journal of reconciled statements, mounted read-only.
+STATEMENT_DB = os.path.join(
+    os.environ.get("EXPENSE_TRACKER_DATA", "/opt/data/expense-tracker-data"),
+    "statement.db")
 HISTORY = os.environ.get("NETWORTH_HISTORY",
                          "/opt/data/networth/history.json")
 # The last successful read of Actual and PP, so a restart (every deploy)
@@ -302,8 +307,31 @@ def next_pay_day(pay_day, today):
     return next_statement_close(int(pay_day), today)
 
 
+def statement_ends(path, today):
+    """{account id: end date of its latest reconciled statement}.
+
+    Empty when the journal cannot be read: ages then count from the newest
+    settled line, which can only look older than it is, never newer.
+    """
+    ends = {}
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(path),
+                             uri=True, timeout=5)
+        try:
+            for account, end in db.execute(
+                    "SELECT account_id, period_end FROM statement_journal"):
+                if _valid_date(end) and end <= today.isoformat():
+                    ends[account] = max(end, ends.get(account, ""))
+        finally:
+            db.close()
+    except sqlite3.Error as exc:
+        sys.stderr.write("networth: statement journal unreadable: %s\n"
+                         % type(exc).__name__)
+    return ends
+
+
 def actual_rows(budget, currency, accounts, transactions, today, months,
-                payees=None, categories=None):
+                payees=None, categories=None, statement_ends=None):
     """Rows for open accounts plus per-row detail (history, recent txns)."""
     payees = payees or {}
     categories = categories or {}
@@ -342,6 +370,7 @@ def actual_rows(budget, currency, accounts, transactions, today, months,
             "offbudget": bool(a.get("offbudget")),
             "balance": monthly[-1] if monthly else 0.0,
             "reconciled": max(settled, default=None), "last_activity": last,
+            "statement_end": (statement_ends or {}).get(a["id"]),
             "locked": max((t["date"] for t in txns if t.get("reconciled")), default=None),
             "unreconciled": len(waiting),
             "oldest_unreconciled": min(waiting, default=None),
@@ -551,19 +580,28 @@ def actual_freshness(row, config, today, fresh_days, stale_days):
     """Data age of an Actual account: how long since it was last confirmed.
 
     The day the owner marked it as checked always confirms it. So does a
-    reconciled statement, on statement and auto accounts. On manual accounts
+    reconciled statement, on statement and auto accounts, up to the day it
+    ends: a quiet month settles no line near that day. On manual accounts
     only Actual's reconcile lock counts: a cleared loan repayment says nothing
     about the balance. A line still waiting since before that keeps the older
     date, unless the owner marked the account as checked after it.
     """
     checked = _valid_date((config.get("checked") or {}).get(row["key"]))
     manual = refresh_mode(row, config) == "manual"
-    last = max((d for d in (row["locked"] if manual else row["reconciled"],
-                            checked) if d), default=None)
+    confirmed = ([row["locked"]] if manual
+                 else [row["reconciled"], row.get("statement_end")])
+    last = max((d for d in confirmed + [checked] if d), default=None)
     waiting = None if manual else row.get("oldest_unreconciled")
     if waiting and checked and waiting <= checked:
         waiting = None
-    f = freshness(min(last, waiting) if last and waiting else last,
+    oldest, end = waiting, row.get("statement_end")
+    if waiting and end:
+        # Same grace as refresh_action: a charge from the last days before
+        # the close posts in the next cycle, so it does not reopen this one.
+        grace = dt.timedelta(days=int(config.get("statement_grace_days", 7)))
+        if waiting > (dt.date.fromisoformat(end) - grace).isoformat():
+            oldest = None
+    f = freshness(min(last, oldest) if last and oldest else last,
                   today, fresh_days, stale_days)
     if waiting:
         f["basis"] = "waiting"
@@ -1936,7 +1974,7 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
 
 def build_model(config, actual_data, pp_status, today, errors=(),
                 wiki_text=None, wiki_mirrors_text=None, ecb=None,
-                wiki_cards_text=None):
+                wiki_cards_text=None, statement_ends=None):
     """Combine both sources into (overview model, per-account details).
 
     actual_data: [(budget, currency, accounts, transactions, payees,
@@ -1945,6 +1983,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     ecb: (rates, as_of) from get_ecb_rates, or None; when given, the ECB
     rates overlay the merged rates and model["fx_as_of"] is the ECB
     reference date, else model["fx_as_of"] is None.
+    statement_ends: {account id: date} from statement_ends(), or None.
     """
     fresh_days = int(config.get("fresh_days", 30))
     stale_days = int(config.get("stale_days", 90))
@@ -1988,7 +2027,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
                          if not c["is_income"]}))
         brows, bdetails, month_labels = actual_rows(
             budget, currency, accounts, txns, today, TREND_MONTHS, payees,
-            categories)
+            categories, statement_ends)
         for r in brows:
             r["values"] = {currency: r["balance"]}
         rows.extend(brows)
@@ -3785,7 +3824,9 @@ def _rebuild_locked(now, raw, pull_pp):
                                  today_local(), errors, wiki_text,
                                  wiki_mirrors_text=wiki_mirrors_text,
                                  ecb=get_ecb_rates(today_local()),
-                                 wiki_cards_text=wiki_cards_text)
+                                 wiki_cards_text=wiki_cards_text,
+                                 statement_ends=statement_ends(
+                                     STATEMENT_DB, today_local()))
     model["bill_errors"] += missing_wiki_data(wiki_text, wiki_cards_text,
                                               model["plan"])
     spending = details.pop("__spending__", None)
