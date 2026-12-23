@@ -61,6 +61,7 @@ class WikiWriteRulesTest(unittest.TestCase):
         self.assertEqual(job["skills"], ["llm-wiki"])
         for fragment in (
             "Work on that one issue only",
+            "when the reply is a final answer, set agent:muse and status:ready",
             "Checks you have not done yourself are never a final answer",
             'starting exactly "Hermes incomplete:"',
             "leave the labels unchanged",

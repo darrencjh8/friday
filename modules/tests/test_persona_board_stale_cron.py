@@ -100,7 +100,8 @@ class PersonaBoardStaleCronTest(unittest.TestCase):
             "comes after it",
             "Never reply [SILENT] after a failed step.",
             "Reply exactly [SILENT] when nothing changes",
-            "remove every other status:* label present, set status:in-review",
+            "remove every other status:* label present, set agent:muse (replacing any other agent:* label) and status:ready",
+            "Apart from rule 1, never change agent: labels",
             "remove every other status:* label present when setting status:backlog",
         ):
             self.assertIn(required, prompt)
