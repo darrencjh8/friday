@@ -282,3 +282,12 @@ it("reports a failed source read without leaking its error", async () => {
     expect(target(result)).toMatchObject({ status: "error", error: "Loan source read failed" });
     expect(JSON.stringify(result)).not.toContain("private source identifier");
 }, 20000);
+
+it("keeps the daily analysis on TAXONOMY_NAMES; only the sheet export reads Regions (Allocation)", async () => {
+    const { registry, bridge } = setup();
+    registry._config.taxonomyNames = ["Regions (Liquid)"];
+    await registry._computeSyncAll();
+    const asked = bridge.queryTaxonomies.mock.calls.map(([names]) => names);
+    expect(asked).toContainEqual(["Regions (Liquid)"]);
+    expect(asked).not.toContainEqual(["Regions (Allocation)"]);
+});

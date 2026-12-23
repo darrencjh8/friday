@@ -26,6 +26,13 @@ const SECRET_FACT_RE = /password|passcode|passwd|\bpin\b|\bnric\b|\bdob\b|date o
 const BULKY_KEYS = new Set(["pdf_bytes_b64", "xml_content"]);
 
 /**
+ * Taxonomy read by the daily sheet export. It is its own setting so the
+ * sheet can classify retirement holdings (CPF-IA/SRS funds) while the daily
+ * analysis, its liquid/illiquid split and portfolio_sync keep TAXONOMY_NAMES.
+ */
+export const SHEET_EXPORT_TAXONOMY = "Regions (Allocation)"; // taxonomy name in the PP file, not a person
+
+/**
  * Return a shallow copy of an args object sanitized for logging: secret values
  * are redacted and bulky values truncated. Non-objects are returned unchanged.
  */
@@ -2138,8 +2145,7 @@ export class ToolRegistry {
         }
         if (
             !config.taxonomySheetMapping ||
-            Object.keys(config.taxonomySheetMapping).length === 0 ||
-            !config.taxonomyNames
+            Object.keys(config.taxonomySheetMapping).length === 0
         ) {
             return {
                 status: "skipped",
@@ -2152,16 +2158,20 @@ export class ToolRegistry {
 
         let taxData;
         try {
-            taxData = await this._ppBridge.queryTaxonomies(
-                config.taxonomyNames,
-            );
+            taxData = await this._ppBridge.queryTaxonomies([
+                SHEET_EXPORT_TAXONOMY,
+            ]);
         } catch (e) {
             return { status: "error", detail: e.message };
         }
 
         const taxonomies = taxData.taxonomies || [];
         if (!taxonomies.length) {
-            return { status: "skipped", reason: "No taxonomy data returned" };
+            // A missing taxonomy would leave the sheet frozen; fail the leg so the cron shows it.
+            return {
+                status: "error",
+                detail: `Taxonomy '${SHEET_EXPORT_TAXONOMY}' not found in the PP file`,
+            };
         }
 
         const rates = await this._fetchLiveRates();
