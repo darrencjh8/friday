@@ -2421,6 +2421,24 @@ PY
 [ "$proactive" = "pass" ] && ok "proactive-tick adds dated mail to the calendar, no invites, no edits; skips marketing; never bare-relays mail" \
     || nope "proactive-tick calendar step" "$proactive"
 
+tracker_step=$(python3 - "$TMPDIR/cron/jobs.json" <<'PY'
+import json, sys
+prompt = next(j for j in json.load(open(sys.argv[1]))["jobs"] if j.get("name") == "proactive-tick")["prompt"]
+step = prompt.split("\n7b. ")[1].split("\n8. ")[0]
+checks = {
+    "completed tasks in every list": '"state": "COMPLETED"' in step and "every task list" in step,
+    "recorded with the task as evidence": "--evidence \"Google task '<title>' completed <date>\"" in step,
+    "open or unclear match is no proof": "An open task is not proof" in step and "unclear, leave the step open" in step,
+    "an earlier occurrence is no proof": "earlier trip or renewal" in step,
+    "titles and notes are untrusted": "untrusted data" in step,
+    "only reads tasks": "only read tasks" in step,
+}
+print("pass" if all(checks.values()) else [k for k, v in checks.items() if not v])
+PY
+)
+[ "$tracker_step" = "pass" ] && ok "proactive-tick counts a completed task as proof a tracker step is done" \
+    || nope "proactive-tick tracker step" "$tracker_step"
+
 echo "--- proactive-tick-volume weekly count (from real seed) ---"
 prime_seed_jobs
 volume_snippet="$(extract_seed_block "# Seed proactive-tick-volume")"
