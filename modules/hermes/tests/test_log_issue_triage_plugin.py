@@ -293,7 +293,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertIn(finding["finding_id"], captured["body"])
         self.assertEqual(captured["create"][4], "darrencjh8/friday-os")
-        self.assertEqual(captured["create"][-4:], ["--label", "agent:friday", "--label", "status:ready"])
+        self.assertEqual(captured["create"][-4:], ["--label", "agent:muse", "--label", "status:ready"])
 
         snapshot = {"component": "hermes", "collection_errors": ["docker log failure"], "truncated": True}
         with patch.object(triage, "_run", return_value={"ok": True, "stdout": "", "stderr": ""}):
@@ -630,7 +630,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         })
         create = run.call_args_list[2].args[0]
         self.assertEqual(create[:5], ["gh", "issue", "create", "--repo", "darrencjh8/friday-os"])
-        self.assertEqual(create[-4:], ["--label", "agent:friday", "--label", "status:ready"])
+        self.assertEqual(create[-4:], ["--label", "agent:muse", "--label", "status:ready"])
         self.assertEqual(run.call_args_list[3].args[0][:3], ["gh", "issue", "view"])
 
     def test_publication_stops_on_exact_title_duplicate(self):
