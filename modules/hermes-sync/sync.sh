@@ -15,6 +15,9 @@
 # SMTP_PASSWORD and ALERT_EMAIL_TO are set. The webhook is hermes on the laptop,
 # so when the laptop is down only the email arrives.
 #
+# It also asks Hermes for its health over SSH, because the folders keep syncing
+# when only Hermes has stopped. That alert goes by email alone.
+#
 # It also watches the Dots gateway, which Tailscale Funnel publishes to the
 # internet: when hermes has logged DOTS_PROBE_ALERT_AT or more refused requests
 # in the last hour, it emails once with the top sources, and arms again once the
@@ -130,6 +133,28 @@ notify() {
     || log "alert not delivered"
 }
 
+hermes_fails=0
+check_hermes() {
+  $SSH "$REMOTE" "curl -fsS -m 10 -o /dev/null http://127.0.0.1:8642/health" >/dev/null 2>&1
+  case $? in
+    0)
+      if [ "$hermes_fails" -ge "$ALERT_AFTER" ]; then
+        email "Friday is running again" "Friday answers again after $hermes_fails failed checks, one a minute."
+      fi
+      hermes_fails=0 ;;
+    255) ;; # SSH itself failed: the sync alert covers an unreachable laptop.
+    *)
+      hermes_fails=$((hermes_fails + 1))
+      log "hermes does not answer ($hermes_fails in a row)"
+      if [ "$hermes_fails" -eq "$ALERT_AFTER" ]; then
+        email "Friday has stopped" \
+"The laptop is on, but Friday has not answered for $ALERT_AFTER minutes. Reminders, backups and alerts are not running.
+
+See on the laptop: docker ps -a --filter name=hermes, then docker logs --tail 50 hermes"
+      fi ;;
+  esac
+}
+
 probes_alerted=0
 check_probes() {
   # An unreachable laptop keeps the previous state: the sync alert covers it.
@@ -209,6 +234,7 @@ while :; do
       fi
     fi
   fi
+  check_hermes
   check_probes
   [ "$RUNS" -gt 0 ] && [ "$run" -ge "$RUNS" ] && exit 0
   sleep "$INTERVAL"

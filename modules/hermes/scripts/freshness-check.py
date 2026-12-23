@@ -6,7 +6,10 @@ run or still hanging, a result file nobody refreshed, a tracker left open after 
 date, a net worth page built on missing
 data, and a wiki fact past its `verify_by: YYYY-MM-DD` date.
 
-Each late item gets one open board issue; the owner is told once, when it is opened. An
+Accounts that need a statement or a balance check are different, because only the owner
+can fix them: they get a request, repeated weekly until done, and no board issue.
+
+Each other late item gets one open board issue; the owner is told once, when it is opened. An
 issue names only the item, never the detail, which can hold private values. Prints
 nothing when nothing is new.
 """
@@ -27,6 +30,7 @@ SGT = datetime.timezone(datetime.timedelta(hours=8))
 FAILED_RUNS = 2
 HUNG_HOURS = 1
 TRACKER_GRACE_DAYS = 2
+ASK_AGAIN_DAYS = 7
 VERIFY_BY = re.compile(r"\bverify_by:\s*(\d{4}-\d{2}-\d{2})")
 
 
@@ -69,9 +73,33 @@ def trackers_late(now):
             yield "trackers", f"{tracker['title']} ended {max(dates)} but is still open"
 
 
-def networth_late(now):
+def networth_model():
     with urllib.request.urlopen(f"{NETWORTH}/api/networth", timeout=300) as response:
-        model = json.load(response)
+        return json.load(response)
+
+
+def accounts_to_confirm(now):
+    """Accounts the net worth app marks due, when not asked for in the last week."""
+    due = {row["key"]: row for row in networth_model().get("rows") or []
+           if row.get("kind") != "portfolio" and (row.get("action") or {}).get("due")}
+    path = os.path.join(HOME, "freshness-asked.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            asked = dict(json.load(handle))
+    except (OSError, json.JSONDecodeError):
+        asked = {}
+    before = (now.date() - datetime.timedelta(days=ASK_AGAIN_DAYS)).isoformat()
+    ask = [key for key in due if asked.get(key, "") <= before]
+    # an account that is no longer due is forgotten, so its next lapse is asked for at once
+    asked = {key: asked[key] for key in due if key in asked} | dict.fromkeys(ask, now.date().isoformat())
+    with open(path + ".tmp", "w", encoding="utf-8") as handle:
+        json.dump(asked, handle)
+    os.replace(path + ".tmp", path)
+    return [f"{due[key]['name']} ({due[key].get('currency')}): {due[key]['action'].get('reason')}" for key in ask]
+
+
+def networth_late(now):
+    model = networth_model()
     last = max((day["date"] for day in model.get("history") or []), default="never")
     if last < (now.date() - datetime.timedelta(days=1)).isoformat():
         yield "net worth snapshot", f"last complete day {last}"
@@ -80,9 +108,10 @@ def networth_late(now):
     for error in model.get("bill_errors") or []:
         yield "net worth wiki pages", error
     stale = [row["name"] for row in model.get("rows") or []
-             if row.get("counted") and (row.get("fresh") or {}).get("level") == "stale"]
+             if row.get("counted") and row.get("kind") == "portfolio"
+             and (row.get("fresh") or {}).get("level") == "stale"]
     if stale:
-        yield "net worth accounts", "not confirmed for a long time: " + ", ".join(stale)
+        yield "net worth prices", "old prices: " + ", ".join(stale)
 
 
 def wiki_late(now):
@@ -117,7 +146,17 @@ def gh(*args):
 
 
 def main():
-    late = find_late(datetime.datetime.now(SGT))
+    now = datetime.datetime.now(SGT)
+    late = find_late(now)
+    try:
+        accounts = accounts_to_confirm(now)
+    except Exception as error:  # noqa: BLE001 - tell the owner rather than stay quiet
+        accounts = []
+        if "networth check" not in late:  # the same outage is already reported there
+            late["account requests"] = [f"could not run: {type(error).__name__}"]
+    if accounts:
+        print("These accounts need an update. Send me the latest statement, or if the balance is right, open the "
+              "account in the net worth app and tap Mark as checked today:\n- " + "\n- ".join(accounts))
     if not late:
         return 0
     try:
