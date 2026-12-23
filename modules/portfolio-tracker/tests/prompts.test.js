@@ -70,12 +70,6 @@ describe("SYSTEM_PROMPT", () => {
         expect(mod.SYSTEM_PROMPT).toContain("pp-sync-all()");
     });
 
-    it("contains TAXONOMY EXPORT WORKFLOW section", async () => {
-        const mod = await import("../src/prompts.js");
-        expect(mod.SYSTEM_PROMPT).toContain("TAXONOMY EXPORT WORKFLOW:");
-        expect(mod.SYSTEM_PROMPT).toContain("query_pp_taxonomies");
-    });
-
     it("instructs asking user to forward PDF when trade email has no attachment", async () => {
         const mod = await import("../src/prompts.js");
         expect(mod.SYSTEM_PROMPT).toContain("forward the PDF via Telegram");

@@ -33,7 +33,7 @@ graph TB
     ACT -->|"WebSocket sync"| AB["Actual Budget server"]
     PT -->|"Java CLI reads/writes"| PP["Portfolio Performance XML"]
     PT -->|"pp-pull / pp-push (Microsoft Graph)"| OD["OneDrive"]
-    PT -->|"update_google_sheet"| GS["Google Sheets"]
+    PT -->|"pp-sync-all, after a tap in Dots"| GS["portfolio sheet (Google)"]
     ROUTER -->|"HTTPS"| DS["DeepSeek API"]
 
     WEBHOOK["Hermes webhook :8644"]
@@ -63,7 +63,7 @@ graph TB
 3. **Context and matching.** Tools read live Portfolio Performance context (`fetch_pp_accounts`, `fetch_pp_securities`, `fetch_pp_portfolio`) and Actual Budget, then match securities by ISIN/ticker and accounts by broker and currency. Multi-trade imports ask for confirmation via `ask_user_confirmation`.
 4. **Writes go through the Java CLI.** `insert_pp_transaction` and `update_pp_balance` are executed by `modules/portfolio-tracker/pp-cli/` (built from `pp-cli/pom.xml` against the Portfolio Performance model JAR), so edits use Portfolio Performance's own model classes.
 5. **OneDrive.** `pp-pull` and `pp-push` sync the Portfolio XML through the Microsoft Graph API (`modules/portfolio-tracker/src/onedrive.js`). There is no rclone or `onedrive-sync` container in the runtime stack.
-6. **Google Sheets.** `query_pp_taxonomies` reads taxonomy data and `update_google_sheet` exports it using the configured service account and `GOOGLE_SHEET_ID`.
+6. **Google Sheets.** `query_pp_taxonomies` reads taxonomy data and `pp-sync-all` exports it to `GOOGLE_SHEET_ID` with the configured service account, after the owner approves the figures in Dots.
 7. **Scheduled sync.** The Hermes container seeds a `finance-portfolio-sync` cron job (`modules/hermes/50-seed-defaults`, schedule `30 14 * * *` SGT, after IBKR builds the prior day's Flex statement) that runs `modules/hermes/scripts/portfolio-sync.sh` as a zero-token call to `POST http://portfolio-tracker:8081/tools/pp-sync-all`.
 8. **From chat.** `modules/hermes/config.yaml` defines the `portfolio-sync` and `portfolio-status` quick commands, which curl `pp-sync-all` and `pp-status` directly.
 

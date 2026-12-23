@@ -195,6 +195,26 @@ class LearningCommandsPluginTest(unittest.TestCase):
         self.assertEqual(captured["body"], {"id": "ABCDEFGH", "action": "loan"})
         self.assertEqual(captured["headers"]["x-loan-signature"], plugin.sign_loan("loan", "abcdefgh", TOKEN))
 
+    def test_sheet_answers_are_signed_and_reported(self):
+        cases = [
+            ("sheet", {"ok": True, "result": "sheet-written", "cells": 5}, "Sheet updated: 5 cells written and checked."),
+            ("sheet", {"ok": True, "result": "sheet-failed", "errors": ["B4 not updated: HTTP 500"]},
+             "Sheet update failed: B4 not updated: HTTP 500"),
+            ("nosheet", {"ok": True, "result": "sheet-refused"}, "Refused: the sheet was not changed."),
+        ]
+        for action, body, expected in cases:
+            gateway, adapter = make_gateway()
+            response = MagicMock(status=200)
+            response.__enter__.return_value = response
+            response.read.return_value = json.dumps(body).encode()
+            with patch.object(plugin.urllib.request, "urlopen", return_value=response) as urlopen:
+                result = run(make_event(f"/{action}_abcdefgh", platform="dots", user_id="owner"), gateway)
+            request = urlopen.call_args.args[0]
+            self.assertEqual(result["action"], "skip")
+            self.assertEqual(request.full_url, "http://portfolio-tracker:8081/sheet/answer")
+            self.assertEqual(request.get_header("X-loan-signature"), plugin.sign_loan(action, "abcdefgh", TOKEN))
+            adapter.send.assert_awaited_once_with(CHAT, expected)
+
     def test_loan_url_override(self):
         with patch.dict(os.environ, {"LOAN_ANSWER_URL": "http://localhost:9/loan"}):
             captured = {}

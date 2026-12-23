@@ -237,7 +237,7 @@ Useful for debugging or when the user only wants to sync the file without runnin
 **I want** all existing functionality to remain intact alongside MCP.
 
 **Acceptance Criteria:**
-- All 22 REST `/tools/*` endpoints still work
+- All 21 REST `/tools/*` endpoints still work
 - IMAP IDLE handler still monitors "Trades" folder (PDF trade confirmations only — IBKR flex is now pulled via web service)
 - AgentOrchestrator and DeepSeek LLM loop continue to work (PDF only)
 - Dedup journal and memory store unchanged
@@ -379,7 +379,7 @@ Taxonomy data is exported to Google Sheets with live FX conversion to SGD:
 - Live exchange rates from `open.er-api.com/v6/latest/USD` (free, no API key)
 - Cell mappings configured via `TAXONOMY_SHEET_MAPPING` env var (format: `key1:cell1,key2:cell2`; each pair is split on its first colon, so a cell may be a range like `A1:B2`)
 - Valuation uses most-recent-price-≤-today from PP price history
-- Writes to `GOOGLE_SHEET_ID` using service account from `GOOGLE_SERVICE_ACCOUNT_JSON`
+- Writes to `GOOGLE_SHEET_ID`, only after the owner approves the figures in Dots, using service account from `GOOGLE_SERVICE_ACCOUNT_JSON`
 - Handles weight-based proration via PP's `Assignment.getWeight()`
 
 ---
@@ -410,7 +410,7 @@ The MCP server uses Streamable HTTP transport (NOT SSE). Why: SSE breaks on cont
 - Tools registered via `server.tool(name, description, zodSchema, handler)`
 - Results returned as `{ content: [{ type: "text", text: JSON.stringify(result) }] }`
 
-### REST Tools (22 — preserved for backward compatibility)
+### REST Tools (21 — preserved for backward compatibility)
 
 | # | Tool | Type | Description |
 |---|---|---|---|
@@ -426,14 +426,13 @@ The MCP server uses Streamable HTTP transport (NOT SSE). Why: SSE breaks on cont
 | 10 | `pp-push` | Write | Upload PP file to OneDrive |
 | 11 | `pp-sync-all` | Sync | Full balance sync: pull → AB budgets → update → push → taxonomy → Sheets |
 | 12 | `query_pp_taxonomies` | Read | Holdings aggregated by taxonomy |
-| 13 | `update_google_sheet` | Write | Write taxonomy data to Google Sheets |
-| 14 | `notify_user` | Write | Legacy gateway webhook notification (MCP path now preferred) |
-| 15 | `check_duplicate` | Read | SHA-256 lookup in SQLite dedup journal |
-| 16 | `learn_mapping` | Write | Persist security/account associations |
-| 17 | `log_decision` | Write | Audit trail entry |
-| 18 | `ask_user_confirmation` | Interactive | Pause for user approval before inserting |
-| 19 | `get_pp_status` | Read | Portfolio performance summary |
-| 20 | `query_pp_security` | Read | Query security by ticker/ISIN/name |
+| 13 | `notify_user` | Write | Legacy gateway webhook notification (MCP path now preferred) |
+| 14 | `check_duplicate` | Read | SHA-256 lookup in SQLite dedup journal |
+| 15 | `learn_mapping` | Write | Persist security/account associations |
+| 16 | `log_decision` | Write | Audit trail entry |
+| 17 | `ask_user_confirmation` | Interactive | Pause for user approval before inserting |
+| 18 | `get_pp_status` | Read | Portfolio performance summary |
+| 19 | `query_pp_security` | Read | Query security by ticker/ISIN/name |
 
 REST endpoints served at `POST /tools/<slug>`. MCP server exposes equivalent functionality via structured JSON.
 

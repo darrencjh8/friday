@@ -1223,12 +1223,6 @@ describe("ToolRegistry — _computeSyncAll with flex pull", () => {
                 }),
             text: () => Promise.resolve(""),
         });
-
-        // Stub Google Sheets update
-        vi.spyOn(registry, "_updateSheet").mockResolvedValue({
-            cells_written: 10,
-            errors: [],
-        });
     });
 
     it("calls pullFlexXml and importIbkr during sync", async () => {
@@ -1325,11 +1319,6 @@ describe("ToolRegistry — _computeSyncAll with flex pull", () => {
             memory2,
             null,
         );
-
-        vi.spyOn(registryNoBridge, "_updateSheet").mockResolvedValue({
-            cells_written: 10,
-            errors: [],
-        });
 
         const result = await registryNoBridge._computeSyncAll();
 

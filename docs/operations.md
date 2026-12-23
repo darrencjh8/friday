@@ -278,7 +278,7 @@ calendar, tasks or sheets. There are three connections:
 | --- | --- | --- |
 | `gmail`, `google-calendar`, `google-tasks` in `mcp_servers` | the agent, in chats and cron prompts | `docker exec -it -u hermes hermes hermes mcp login <name>`, once for each |
 | `modules/hermes/scripts/google_mcp.py` | the cron scripts | `docker exec -it -u hermes hermes python3 /opt/data/scripts/google_mcp.py login` |
-| `modules/portfolio-tracker/src/sheets_client.js` | the taxonomy export | the service account; no login |
+| `modules/portfolio-tracker/src/sheets_client.js` | the taxonomy export | the service account; no login, but each update needs a tap in Dots |
 
 The first two share one OAuth client of type "Desktop app", marked "Use this
 client for an AI-powered agent". Its id and secret are the repository secrets
@@ -290,6 +290,24 @@ skill has the steps and the troubleshooting.
 Google can ask the user to approve single actions, such as deleting a task.
 Scripts and cron runs never approve one; `gtasks-clear-completed` then sends
 one line asking the user to clear the completed tasks himself.
+
+The taxonomy export is the exception, because it can reach the owner. Google
+asks before each change to a shared sheet, and
+[keeps the question open for 7 days](https://developers.google.com/workspace/guides/mcp-elicitation#headless-with-human-review):
+
+1. `pp-sync-all` sends the new figures to Google, one request for each block of
+   neighbouring cells in a column, and gets Google's questions back. Nothing is written.
+2. One card in Dots shows all figures and Google's questions. The job reports
+   `taxonomy_export: waiting (<cells> not written until approved in Dots)`.
+3. Approve makes the `learning-commands` plugin sign a call to
+   `/sheet/answer`. Only then does the tracker answer yes to those questions,
+   with exactly the figures shown, and read the cells back.
+4. The reply in Dots, the tracker's log and the next run's output name every
+   cell that was not updated and why.
+
+Refuse, or no tap, leaves the sheet as it was. The next sync replaces the card,
+and an old card then does nothing. The card offers only "allow once", never
+Google's "always allow".
 
 Verify with `tailscale serve status`. Any client that hardcoded
 `https://your-host.your-tailnet.ts.net/v1` moves to `https://your-host.your-tailnet.ts.net/router/v1`.

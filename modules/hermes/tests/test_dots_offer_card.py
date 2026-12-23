@@ -53,6 +53,12 @@ class OfferCardTap(unittest.TestCase):
         adapter = tap("loan_abc12345", object())
         self.assertEqual(adapter.handle_message.await_args.args[0].text, "/loan_abc12345")
 
+    def test_sheet_approval_never_reaches_the_agent(self):
+        adapter = tap("sheet_abc12345", None)
+        event = adapter.gateway_runner._hm_pre_gateway_dispatch_hook.await_args.args[0]
+        self.assertEqual(event.text, "/sheet_abc12345")
+        adapter.handle_message.assert_not_awaited()
+
     def test_buy_goes_to_the_agent(self):
         adapter = tap("muse_12", None)
         adapter.gateway_runner._hm_pre_gateway_dispatch_hook.assert_not_awaited()

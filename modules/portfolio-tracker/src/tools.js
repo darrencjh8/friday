@@ -10,6 +10,7 @@ import { brokerDeposits, matchBrokerDeposits } from "./broker_deposits.js";
 import { extractEmailContent } from "./email_handler.js";
 import { extractPdfText } from "./pdf_extractor.js";
 import { SheetsClient } from "./sheets_client.js";
+import { SheetApproval } from "./sheet-approval.js";
 import { pullFromOneDrive, pushToOneDrive } from "./onedrive.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname } from "path";
@@ -354,25 +355,6 @@ const TOOL_SCHEMAS = [
     {
         type: "function",
         function: {
-            name: "update_google_sheet",
-            description: "Update a Google Sheet with data.",
-            parameters: {
-                type: "object",
-                properties: {
-                    spreadsheet_id: { type: "string" },
-                    range: { type: "string", description: "A1 notation range" },
-                    values: {
-                        type: "array",
-                        items: { type: "array", items: { type: "string" } },
-                    },
-                },
-                required: ["spreadsheet_id", "range", "values"],
-            },
-        },
-    },
-    {
-        type: "function",
-        function: {
             name: "notify_user",
             description:
                 "Send a notification to the user via the OpenClaw gateway webhook.",
@@ -532,6 +514,23 @@ export class ToolRegistry {
     /** Shared loan-decision store (#482); index.js injects the one instance the answer route also uses. */
     setLoanStore(store) {
         this._loanStore = store;
+    }
+
+    /** The approval step for sheet writes; the sync asks through it and index.js answers through it. */
+    sheetApproval() {
+        const cfg = this._config;
+        let offerUrl = null;
+        try {
+            offerUrl = new URL("learning-offer", cfg.notifyUrl).href;
+        } catch {
+            // No valid NOTIFY_URL: the request fails with "card could not be sent".
+        }
+        return new SheetApproval({
+            client: new SheetsClient(cfg.googleServiceAccountJson || "{}", cfg.googleSheetId),
+            path: cfg.sheetApprovalPath,
+            offerUrl,
+            secret: cfg.hermesWebhookSecret,
+        });
     }
 
     _loanStoreInstance() {
@@ -935,14 +934,6 @@ export class ToolRegistry {
                     return { error: "PP bridge not configured" };
                 return this._ppBridge.queryTaxonomies(
                     args.taxonomy_names || [],
-                );
-
-            // Google Sheets
-            case "update_google_sheet":
-                return this._updateSheet(
-                    args.spreadsheet_id,
-                    args.range,
-                    args.values,
                 );
 
             // General
@@ -2175,7 +2166,7 @@ export class ToolRegistry {
         }
 
         const rates = await this._fetchLiveRates();
-        const cellsWritten = [];
+        const cells = [];
         const errors = [];
 
         for (const taxonomy of taxonomies) {
@@ -2196,12 +2187,14 @@ export class ToolRegistry {
                     [entry.currency || "SGD"]: entry.valuation_native || 0,
                 };
                 let valuationSgd = 0;
+                let complete = true;
                 for (const [cc, nativeVal] of Object.entries(currencies)) {
                     if (cc === "SGD") {
                         valuationSgd += nativeVal;
                     } else if (rates[cc]) {
                         valuationSgd += nativeVal * rates[cc];
                     } else {
+                        complete = false;
                         errors.push(
                             `No exchange rate for ${cc} (classification: ${classification})`,
                         );
@@ -2214,31 +2207,31 @@ export class ToolRegistry {
                     continue;
                 }
 
-                valuationSgd = Math.round(valuationSgd * 100) / 100;
-                try {
-                    const result = await this._updateSheet(
-                        config.googleSheetId,
-                        cell,
-                        [[valuationSgd]],
-                    );
-                    cellsWritten.push({
-                        classification,
-                        cell,
-                        value: valuationSgd,
-                        currencies,
-                        result,
-                    });
-                } catch (e) {
-                    errors.push(
-                        `Failed to write ${classification}→${cell}: ${e.message}`,
-                    );
-                }
+                // Never ask the owner to approve a figure that misses a currency.
+                if (!complete) continue;
+                cells.push({
+                    label: classification,
+                    cell,
+                    value: Math.round(valuationSgd * 100) / 100,
+                });
             }
         }
 
+        let asked = { awaiting: [], previous: null };
+        try {
+            if (cells.length) asked = await this.sheetApproval().request(cells);
+        } catch (e) {
+            console.error(`Sheet approval request failed: ${e.message}`);
+            errors.push(`${cells.map((c) => c.cell).join(", ")}: ${e.message}`);
+        }
+
         return {
-            status: errors.length ? "partial" : "completed",
-            cells_written: cellsWritten,
+            status: errors.length
+                ? "partial"
+                : asked.awaiting.length ? "awaiting_approval" : "completed",
+            // Not written yet: the owner's tap in Dots writes these.
+            awaiting: asked.awaiting,
+            previous: asked.previous,
             errors,
         };
     }
@@ -2344,33 +2337,6 @@ export class ToolRegistry {
             if (headlines.length >= 10) break;
         }
         return headlines;
-    }
-
-    // -----------------------------------------------------------------------
-    // Google Sheets update with retry
-    // -----------------------------------------------------------------------
-
-    async _updateSheet(spreadsheetId, rangeStr, values) {
-        const config = this._config;
-        if (!config.googleServiceAccountJson) {
-            return { error: "Google Sheets not configured" };
-        }
-        const client = new SheetsClient(
-            config.googleServiceAccountJson,
-            spreadsheetId,
-        );
-        let lastError = null;
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                return await client.writeRange(rangeStr, values);
-            } catch (e) {
-                lastError = e;
-                if (attempt < 2) await sleep(2 ** attempt * 1000);
-            }
-        }
-        return {
-            error: `Google Sheets update failed after 3 attempts: ${lastError?.message}`,
-        };
     }
 }
 

@@ -250,6 +250,19 @@ TAX_OK='{"sync_targets":[],
 check "a completed Sheets export is not an error" "$TAX_OK" "" "taxonomy_export: error"
 check "a completed Sheets export renders its status" "$TAX_OK" "taxonomy_export: completed ()"
 
+TAX_WAITING='{"sync_targets":[],
+  "taxonomy_export":{"status":"awaiting_approval","awaiting":["B4","G2"],"errors":[],
+    "previous":{"outcome":"not answered","at":"2026-01-02T03:04:05.000Z"}}}'
+check "an unapproved Sheets export names its cells" "$TAX_WAITING" "taxonomy_export: waiting (B4, G2 not written until approved in Dots)"
+check "an unanswered Sheets approval shows in the next run" "$TAX_WAITING" "taxonomy_export: the update of 2026-01-02 was not answered"
+check "an unapproved Sheets export is not reported as written" "$TAX_WAITING" "" "taxonomy_export: awaiting_approval"
+
+TAX_FAILED_BEFORE='{"sync_targets":[],
+  "taxonomy_export":{"status":"partial","awaiting":["B4"],"errors":["No cell mapping for SG"],
+    "previous":{"outcome":"failed","at":"2026-01-02T03:04:05.000Z","errors":["G2 not updated: HTTP 500"]}}}'
+check "a failed approved write shows in the next run" "$TAX_FAILED_BEFORE" "taxonomy_export: the update of 2026-01-02 was failed - G2 not updated: HTTP 500"
+check "an error still shows beside a waiting approval" "$TAX_FAILED_BEFORE" "taxonomy_export: error (1 cell failed to write - No cell mapping for SG)"
+
 # portfolio_status has no `status` key: tools.js:1025 stores a failed status
 # fetch as {error}. Round 4 flagged it as a silently dropped leg.
 STATUS_ERR='{"sync_targets":[],
