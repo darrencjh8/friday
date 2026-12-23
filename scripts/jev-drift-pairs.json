@@ -224,7 +224,7 @@
     },
     "mcp": {
      "file": "specs/002-expense-tracking/spec.md",
-     "match": "27 MCP tools"
+     "match": "28 MCP tools"
     },
     "default": {
      "run": "grep -m1 -o 'auto-thinking[a-z -]*' modules/expense-tracker/src/config.js"
@@ -239,7 +239,7 @@
    "require": [
     "auto-thinking",
     "32 REST",
-    "27 MCP"
+    "28 MCP"
    ]
   },
   {

@@ -99,6 +99,14 @@ export const toolShapes = {
     statement_ref: z.string().optional().default(""),
     budget_id: z.string().min(1),
   },
+  record_statement: {
+    account_id: z.string().min(1),
+    period_start: z.iso.date(),
+    period_end: z.iso.date(),
+    matched_count: z.number().int().min(0),
+    outlier_count: z.number().int().min(0),
+    budget_id: z.string().min(1),
+  },
   unclear_transaction: {
     ab_transaction_ids: z.array(z.string().min(1)).min(1),
     budget_id: z.string().min(1),
@@ -278,9 +286,15 @@ export function createTools(server, registry) {
   // ── Reconciliation ──────────────────────────────────────────
   server.tool(
     "reconcile_transaction",
-    "Clear one or more Actual Budget transactions (mark as reconciled). Pass ab_transaction_ids as an array. Each is set cleared=true with optional statement_ref appended to notes.",
+    "Clear one or more Actual Budget transactions (mark as reconciled). Pass ab_transaction_ids as an array. Each is set cleared=true with optional statement_ref appended to notes. When a statement is done, call record_statement once for it.",
     toolShapes.reconcile_transaction,
     async (a) => tx(await registry.executeTool("reconcile_transaction", a)),
+  );
+  server.tool(
+    "record_statement",
+    "Record a reconciled statement, once per account, after its lines are settled; also for a statement with no transactions. Use the full account ID and the period printed on the statement, never a guess. The net worth app counts the account's age from period_end. Does not change Actual Budget.",
+    toolShapes.record_statement,
+    async (a) => tx(await registry.executeTool("record_statement", a)),
   );
   server.tool(
     "unclear_transaction",

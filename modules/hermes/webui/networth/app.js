@@ -1017,7 +1017,8 @@ function refreshCard(r) {
   const fridayApp = n.friday_app_url ? n.friday_app_url.replace("{key}", enc(r.key)).replace("{reason}", enc(a.reason || "")) : "";
   const fridayWeb = n.friday_web_url || "";
   const appLink = (n.app_links || {})[r.key];
-  const last = r.source === "Actual" ? (r.reconciled ? `Reconciled up to ${fmtDate(r.reconciled, true)}` : "Never reconciled")
+  const settled = r.refresh_mode !== "manual" && r.statement_end > (r.reconciled || "") ? r.statement_end : r.reconciled;
+  const last = r.source === "Actual" ? (settled ? `Reconciled up to ${fmtDate(settled, true)}` : "Never reconciled")
     : r.price_date ? `Oldest price ${fmtDate(r.price_date, true)}` : r.last_activity ? `Last transaction ${fmtDate(r.last_activity, true)}` : "No updates recorded";
   return `<section class="card">
     <div class="card-head"><h2>${a.due ? "How to update" : "Keeping this up to date"}</h2><span class="small muted">${esc(last)}</span></div>

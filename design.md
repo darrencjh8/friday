@@ -242,7 +242,7 @@ graph TB
 
 ### 5.1 Purpose
 
-An LLM-powered agent that handles receipt emails, extracts structured transactions, and inserts them into Actual Budget. The tool registry exposes 39 tools; 27 of them are registered on the MCP server for Hermes (with learning commands on; 28 with learning off), 32 are mounted as REST `/tools/*` endpoints (33 with learning off), and 3 are on neither surface. The 27 / 32 are surface counts, not a partition of the 39-tool registry: three surfaced tools sit outside the registry (`compact_facts` and `search_facts` on MCP, `match_broker_deposit` on REST), and with learning commands on a fourth registry tool, `confirm_learning`, is on neither surface — so "3 on neither surface" counts only the tools that are never on either surface. The LLM orchestrator, IMAP handling, and memory are now owned by Hermes — expense-tracker is a tool server.
+An agent, powered by an LLM, that handles receipt emails, extracts structured transactions, and inserts them into Actual Budget. The tool registry exposes 39 tools; 28 of them are registered on the MCP server for Hermes (with learning commands on; 29 with learning off), 32 are mounted as REST `/tools/*` endpoints (33 with learning off), and 3 are on neither surface. The 28 / 32 are surface counts, not a partition of the 39-tool registry: three surfaced tools sit outside the registry (`compact_facts` and `search_facts` on MCP, `match_broker_deposit` on REST), and with learning commands on a fourth registry tool, `confirm_learning`, is on neither surface — so "3 on neither surface" counts only the tools that are never on either surface. The LLM orchestrator, IMAP handling, and memory are now owned by Hermes — expense-tracker is a tool server.
 
 ### 5.2 Technology Stack
 
@@ -272,7 +272,7 @@ Expense-tracker exposes an MCP server at `:8080/mcp`. Hermes handles email inges
 
 ### 5.5 Implementation Status
 
-- ✅ 27 tools registered on the MCP server with learning commands on (28 when off, since `confirm_learning` is registered only then); 39 tools in the registry, 32 mounted over REST (33 when off, since `confirm_learning` is skipped when learning is on); `check_schedule_collision`, `fetch_schedules` and `submit_decision` are on neither surface
+- ✅ 28 tools registered on the MCP server with learning commands on (29 when off, since `confirm_learning` is registered only then); 39 tools in the registry, 32 mounted over REST (33 when off, since `confirm_learning` is skipped when learning is on); `check_schedule_collision`, `fetch_schedules` and `submit_decision` are on neither surface
 - ✅ Dedup journal (dedup.db + statement.db)
 - ✅ PDF extraction (pdftotext)
 - ✅ WASM embeddings baked into Docker image
