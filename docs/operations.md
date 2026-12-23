@@ -18,7 +18,7 @@ Production deploys are performed by `.github/workflows/deploy.yml` on a **self-h
 
 1. Triggers on push to `main`, or manually via `workflow_dispatch` (which can force all components or name them explicitly).
 2. Checks out this repo and the separate `darrencjh8/codex-router` repo into `modules/codex-router`.
-3. Auto-detects which components changed from the pushed commit; anything unclear, or a change to `docker-compose.yml` / `deploy.sh` / a root `Dockerfile`, falls back to `all`.
+3. Auto-detects which components changed from the pushed commit; a changed path no rule names, or a change to `docker-compose.yml` / `deploy.sh` / a root `Dockerfile`, falls back to `all`.
 4. Runs `modules/build.sh` for those components.
 5. Runs `modules/deploy.sh --component ... --non-interactive --skip-build` with secrets and variables injected as environment.
 6. Records the deployed codex-router revision as a workflow artifact.

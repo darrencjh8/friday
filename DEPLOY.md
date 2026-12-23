@@ -49,6 +49,9 @@ There is no `gateway/` directory in the repository (`git ls-files gateway` retur
    - changes to `modules/docker-compose.yml` or `modules/deploy.sh` → `codex-router` first, then overridden to `all` by the rule below
    - changes to `modules/codex-router-front/` → `codex-router`
    - changes to `modules/fetch-claude-usage.py` → `codex-router`
+   - `modules/hermes-sync/` → `hermes-sync`; `modules/spare-phone-battery/` → `spare-phone-battery`
+   - `modules/docker-compose.laptop.yml` → `hermes`; `scripts/fetch-persona-media.sh` → `dots-link`
+   - any other path → `all`, also when a listed module changed too. Docs, tests, `scripts/`, `.gitignore` and the other workflows never widen a deploy
    - a change to `Dockerfile` or `deploy.sh` at the repo root, or to `modules/docker-compose.yml` or `modules/deploy.sh` (there is no root `Dockerfile` or root `deploy.sh`, so in practice only the last two fire this rule), or nothing matched → `all`
    - The `gateway/` rule is a vestige; that directory no longer exists.
 4. **Create data dirs:** `mkdir -p /home/runner/data/{expense-tracker/data,expense-tracker/state,portfolio-tracker/data,hermes/{data,workspace},codex-router}`.
