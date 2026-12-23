@@ -890,7 +890,8 @@ checks = {
     "board_only": "Do not write to either wiki" in prompt and "agent:hermes" in prompt,
     # A copied live value is stale within days (friday-os #429, #430).
     "no_live_values": "facts, balances, date windows" not in prompt and "Never propose a value that is read live" in prompt,
-    "digest_table": "| Area | Change | Since |" in prompt,
+    # Filed issues belong to the board listener; the owner sees only what is not filed.
+    "digest_leaves_out_filed_issues": "Leave out everything filed as a board issue" in prompt and "| Area | Change | Since |" not in prompt,
     # Weekly digest carries only actionable lines, never "all good" reassurances.
     "digest_actionable_only": "leave out passing checks" in prompt and "ending with the lint result" not in prompt,
     # Repos and GitHub issues moved to wiki-repo-docs.
@@ -1001,7 +1002,8 @@ checks = {
     "skills": j.get("skills") == ["llm-wiki", "github-issues", "knowledge-base-maintenance"],
     "repos": all(r in prompt for r in ("friday", "codex-router", "friday-memory")),
     "issue_dedupe": "Do not file duplicates" in prompt,
-    "silent": "reply exactly [SILENT]" in prompt,
+    "silent": "reply exactly [SILENT], also when you filed issues" in prompt,
+    "fetch_failure_is_reported": "A failed repo fetch is a failed step" in prompt,
     # Repo baselines come from the repo entity pages, not the frozen raw file.
     "repo_baseline_pages": "repo entity pages" in prompt,
     "completed_baseline_rule": "completed baseline" in prompt,
@@ -1012,7 +1014,7 @@ print("pass" if not bad else "fail " + repr(bad))
 PY
 )
 case "$repos_fields" in
-    pass) ok "repos job: daily 03:30 · dots · silent unless an issue was filed or a fetch failed" ;;
+    pass) ok "repos job: daily 03:30 · dots · silent unless a step failed" ;;
     *) nope "repos fields" "$repos_fields" ;;
 esac
 
@@ -2375,8 +2377,8 @@ checks = {
     "reminders_no_digest": "Never send the routine digest" in reminders,
     "idle_runs_silent": all("reply exactly [SILENT]" in b for b in (triage, compact, reminders, repos, wiki)),
     "compact_quiet_when_not_needed": "change nothing and reply exactly [SILENT]" in compact and "saying no compaction needed" not in compact,
-    "wiki_weekly_quiet_when_nothing": "no proposed diffs, actions" in wiki and "reply exactly [SILENT]" in wiki,
-    "repos_table": "| Repo | Issue | Link |" in repos and "Repo docs" in repos,
+    "wiki_weekly_quiet_when_nothing": "When nothing is left to report, reply exactly [SILENT]" in wiki,
+    "repos_no_issue_list": "| Repo | Issue | Link |" not in repos,
     "proposals_job": '"script": "curator-proposals.py"' in proposals and '"no_agent": True' in proposals and '"deliver": "telegram"' in proposals,
     "mnemosyne_ignores_alerts": "System push alert" in cfg and "Replying to: \"Cronjob" in cfg,
     "wiki_runs_lint": "scripts/lint.py" in wiki,
