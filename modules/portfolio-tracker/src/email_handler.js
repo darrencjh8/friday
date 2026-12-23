@@ -5,8 +5,20 @@
  * Parses MIME emails, extracts text/html content, handles PDF attachments.
  */
 
-import { load } from "cheerio";
+import { parseDocument, DomUtils } from "htmlparser2";
 import { extractPdfText } from "./pdf_extractor.js";
+
+// ponytail: htmlparser2+DomUtils (domutils 4) instead of cheerio, whose
+// latest release still pins domutils 3 (friday-os#457); only tag/text
+// extraction was ever used. Upgrade path: back to cheerio if it ships
+// domutils >=4 and richer selectors are needed.
+function htmlBodyText(html) {
+    const doc = parseDocument(html);
+    for (const tag of ["script", "style"])
+        DomUtils.getElementsByTagName(tag, doc).forEach(DomUtils.removeElement);
+    const body = DomUtils.getElementsByTagName("body", doc)[0];
+    return DomUtils.textContent(body || doc);
+}
 
 /**
  * Extract clean text content from a raw email (RFC 2822).
@@ -47,9 +59,7 @@ export async function extractEmailContent(rawEmail, password = null) {
         resultParts.push(msg.text.trim());
     } else if (msg.html) {
         // Strip HTML if no plain text
-        const $ = load(msg.html);
-        $("script, style").remove();
-        const text = $("body").text() || $.text();
+        const text = htmlBodyText(msg.html);
         resultParts.push(text.replace(/\s+/g, " ").trim());
     } else {
         resultParts.push("[No readable text content]");
@@ -93,9 +103,7 @@ export async function extractEmailContent(rawEmail, password = null) {
 function fallbackExtract(raw) {
     const text = raw.toString("utf8");
     try {
-        const $ = load(text);
-        $("script, style").remove();
-        return $("body").text().replace(/\s+/g, " ").trim();
+        return htmlBodyText(text).replace(/\s+/g, " ").trim();
     } catch {
         return text
             .replace(/<[^>]*>/g, "")

@@ -3,16 +3,28 @@
  * Ported 1:1 from src/extractors/ (Python) — enhanced with MIME multipart + PDF attachment handling.
  */
 
-import { load } from "cheerio";
+import { parseDocument, DomUtils } from "htmlparser2";
 import { simpleParser } from "mailparser";
 import { execFile } from "child_process";
 import { writeFileSync, unlinkSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+// ponytail: htmlparser2+DomUtils (domutils 4) instead of cheerio, whose
+// latest release still pins domutils 3 (friday-os#457); only tag/text
+// extraction was ever used. Upgrade path: back to cheerio if it ships
+// domutils >=4 and richer selectors are needed.
+function htmlBodyText(html) {
+    const doc = parseDocument(html);
+    for (const tag of ["script", "style"])
+        DomUtils.getElementsByTagName(tag, doc).forEach(DomUtils.removeElement);
+    const body = DomUtils.getElementsByTagName("body", doc)[0];
+    return DomUtils.textContent(body || doc);
+}
+
 /**
  * Extract readable text from a raw email (MIME bytes), including PDF attachments.
- * Uses mailparser for proper MIME parsing, cheerio for HTML→text, and
+ * Uses mailparser for proper MIME parsing, htmlparser2 for HTML→text, and
  * pdftotext for PDF attachments.
  *
  * @param {Buffer|string} rawEmail - raw MIME email bytes or string
@@ -20,7 +32,7 @@ import { join } from "path";
  * @param {{keepLines?: boolean}} [options] - keepLines keeps the email's own line
  *   breaks (evidence for classification). The default flattens whitespace, which
  *   is what the parsers and Phase 1 read.
- *   ponytail: an HTML-only email is already flattened by cheerio, so keepLines
+ *   ponytail: an HTML-only email is already flattened by htmlBodyText, so keepLines
  *   cannot recover its breaks; block-aware HTML text is the upgrade path.
  * @returns {Promise<string>} extracted plain text
  */
@@ -45,9 +57,7 @@ export async function extractEmailContent(rawEmail, password = null, { keepLines
         // HTML body (fallback if no plain text)
         if (parsed.html && !parsed.text) {
             try {
-                const $ = load(parsed.html);
-                $("script, style").remove();
-                const text = $("body").text().replace(/\s+/g, " ").trim();
+                const text = htmlBodyText(parsed.html).replace(/\s+/g, " ").trim();
                 if (text) parts.push(text);
             } catch {}
         }
@@ -83,11 +93,9 @@ export async function extractEmailContent(rawEmail, password = null, { keepLines
         const result = tidy(parts.join("\n"));
         if (result) return result;
 
-        // Fallback: try cheerio directly on raw bytes (handles non-MIME HTML)
+        // Fallback: try htmlparser2 directly on raw bytes (handles non-MIME HTML)
         try {
-            const $ = load(raw.toString("utf8"));
-            $("script, style").remove();
-            return $("body").text().replace(/\s+/g, " ").trim();
+            return htmlBodyText(raw.toString("utf8")).replace(/\s+/g, " ").trim();
         } catch {
             return raw
                 .toString("utf8")
@@ -96,11 +104,9 @@ export async function extractEmailContent(rawEmail, password = null, { keepLines
                 .trim();
         }
     } catch {
-        // mailparser failed — fall back to cheerio
+        // mailparser failed — fall back to htmlparser2
         try {
-            const $ = load(raw.toString("utf8"));
-            $("script, style").remove();
-            return $("body").text().replace(/\s+/g, " ").trim();
+            return htmlBodyText(raw.toString("utf8")).replace(/\s+/g, " ").trim();
         } catch {
             return String(rawEmail)
                 .replace(/<[^>]*>/g, "")
