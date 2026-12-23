@@ -134,8 +134,9 @@ def _snapshot_module():
 def paid_into(account, due, current):
     """True when Actual shows money into `account` this cycle, False when not,
     None when Actual cannot tell (the reminder is then created as before).
+    LookupError when Actual has no account by that name.
 
-    ponytail: SGD budget only; a MYR account is not found and reads as None.
+    ponytail: SGD budget only; a MYR account is not found.
     """
     try:
         snap = _snapshot_module()
@@ -148,7 +149,7 @@ def paid_into(account, due, current):
     except Exception:  # noqa: BLE001 - an unreadable Actual never hides a reminder
         return None
     if not ids:
-        return None
+        raise LookupError(account)
     # an uncleared row made by a schedule is a forecast, not evidence of a payment
     return any(t.get("account") in ids and (t.get("amount") or 0) > 0
                and (t.get("cleared") or not t.get("schedule"))
@@ -412,7 +413,8 @@ def main(today_override=None, snapshot_path=None, candidates=None):
                           "status": "unclassified",
                           "note": note if isinstance(note, str) else ""})
             continue
-        paid_account = wiki_paid_account(key) or paid_account
+        wiki_account = wiki_paid_account(key)
+        paid_account = wiki_account or paid_account
         try:
             due = datetime_module.date.fromisoformat(action_date)
         except ValueError:
@@ -470,7 +472,15 @@ def main(today_override=None, snapshot_path=None, candidates=None):
                 entry["status"] = "skipped"
             items.append(entry)
             continue
-        if paid_account and handling == "manual-pay" and paid_into(paid_account, due, current):
+        paid = False
+        if paid_account and handling == "manual-pay":
+            try:
+                paid = paid_into(paid_account, due, current)
+            except LookupError:
+                if wiki_account:  # renamed or closed: without a message the check would just stop
+                    problems.append(f"paid-check: {key}: Actual has no account named {wiki_account!r}; "
+                                    "correct its paid_account line on wiki important-dates.md")
+        if paid:
             skipped.append(key)
             entry["status"] = "paid"
             items.append(entry)

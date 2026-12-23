@@ -430,6 +430,25 @@ class PaidCheckTests(unittest.TestCase):
     def test_the_wiki_account_wins_over_the_agents(self):
         self.assertEqual(self.with_wiki("paid_account: bank-a = Loan A", paid_account="Loan Z"), ["Loan A"])
 
+    def test_a_wiki_account_missing_from_actual_is_reported_and_still_reminds(self):
+        def gone(account, due, current):
+            raise LookupError(account)
+        item = {"key": "loan-a", "type": "monthly", "title": "Pay", "action_date": "2026-10-17"}
+        for from_wiki, reported in ((True, 1), (False, 0)):  # the agent's own guess is not worth a message
+            candidate = item if from_wiki else {**item, "paid_account": "Loan A"}
+            account = "Loan A" if from_wiki else ""
+            original = load_helper
+
+            def load(account=account):
+                module = original()
+                module.wiki_paid_account = lambda key: account
+                return module
+
+            with mock.patch.dict(globals(), {"load_helper": load}):
+                _, adds, snapshot = self.run_snapshot([candidate], paid=gone)
+            self.assertEqual(len(adds), 1)
+            self.assertEqual(len([p for p in snapshot["problems"] if "Loan A" in p]), reported)
+
     def test_two_matching_wiki_lines_are_a_guess_so_neither_is_used(self):
         self.assertEqual(self.with_wiki("paid_account: bank-a = Loan A", "paid_account: action = Loan B"), [])
 
@@ -463,7 +482,8 @@ class PaidCheckTests(unittest.TestCase):
                                      {"account": "acc-b", "amount": 50000, "date": "2026-11-17"}])
             self.assertFalse(module.paid_into("Loan A", due, today))
             module, _ = self.actual([], accounts=())
-            self.assertIsNone(module.paid_into("Loan A", due, today))
+            with self.assertRaises(LookupError):
+                module.paid_into("Loan A", due, today)
             module, fake = self.actual([])
             fake.http_json.side_effect = OSError("down")
             self.assertIsNone(module.paid_into("Loan A", due, today))
