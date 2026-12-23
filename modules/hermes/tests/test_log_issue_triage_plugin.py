@@ -16,6 +16,7 @@ PLUGIN_PATH = Path(__file__).resolve().parents[1] / "plugins/log-issue-triage/__
 spec = importlib.util.spec_from_file_location("log_issue_triage_plugin", PLUGIN_PATH)
 triage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(triage)
+REAL_RUN = triage._run
 
 
 class LogIssueTriagePluginTest(unittest.TestCase):
@@ -27,6 +28,10 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.state_patch.start()
         self.addCleanup(self.state_patch.stop)
         self.addCleanup(self.state_tmp.cleanup)
+        # Health checks comment recoveries on the board; never call real gh.
+        self.run_patch = patch.object(triage, "_run", return_value={"ok": True, "returncode": 0, "stdout": "[]", "stderr": ""})
+        self.run_patch.start()
+        self.addCleanup(self.run_patch.stop)
 
     def test_registers_only_narrow_plugin_tools(self):
         class Context:
@@ -80,7 +85,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         # resolve the private issue repo under the wrong credential.
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "GH_CONFIG_DIR": "/drifted", "TRIAGE_KEEP": "1"}
-        with patch.dict(os.environ, env), patch.object(triage.subprocess, "run", return_value=completed) as run:
+        with patch.dict(os.environ, env), patch.object(triage, "_run", REAL_RUN), patch.object(triage.subprocess, "run", return_value=completed) as run:
             result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-os"])
             triage._run(["docker", "ps"])
         self.assertTrue(result["ok"])
@@ -333,52 +338,215 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
         self.assertEqual(result["status"], "verified")
 
-    def _publish_with_open_issues(self, open_issues, comment_ok=True):
-        # friday-os#241/#279/#291/#301/#308: a new timestamp in the log tail gave
-        # the same daily failure a new finding ID, so it was filed again each day.
+    def _open_cron_issue(self, number, detail, *, title="[cron] finance-portfolio-sync: execution_failed",
+                         last_marker=None, episode_count=1, legacy=False):
+        episode = "Scheduler health episode: " + "a" * 32 + " 2026-12-19"
+        return {
+            "number": number, "title": title, "url": f"u{number}",
+            "episode_count": episode_count,
+            "last_marker": episode if last_marker is None else last_marker,
+            "last_episode": episode,
+            "hashes": [] if legacy else triage._signature_hashes(triage._detail_signature(detail)),
+            "detail": detail if legacy else "",
+        }
+
+    def _publish_with_open_issues(self, open_issues, *, detail="2026-12-20T06:30:56+00:00 sync step failed",
+                                  observed_at="2026-12-20T10:30:52+00:00", comment_ok=True, list_ok=True):
+        # friday-os#507: same failure daily = one issue + dated comment; a
+        # materially different detail = a new issue naming the change.
         finding = {
             "finding_id": "e" * 32, "job_id": "aee1c123bb29", "job_name": "finance-portfolio-sync",
-            "kind": "execution_failed", "detail": "2026-12-20T06:30:56+00:00 sync step failed",
-            "observed_at": "2026-12-20T10:30:52+00:00", "schedule": {"kind": "cron", "expr": "30 14 * * *"},
+            "kind": "execution_failed", "detail": detail,
+            "observed_at": observed_at, "schedule": {"kind": "cron", "expr": "30 14 * * *"},
         }
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        calls = []
+        calls, bodies = [], {}
 
         def fake_run(args, **kwargs):
             calls.append(args)
             if args[:3] == ["gh", "issue", "list"]:
-                by_title = args[args.index("--state") + 1] == "open"
-                return {"ok": True, "returncode": 0, "stdout": json.dumps(open_issues if by_title else []), "stderr": ""}
-            if args[:3] == ["gh", "issue", "comment"]:
-                self.assertIn(finding["finding_id"], Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
-                return {"ok": comment_ok, "returncode": 0 if comment_ok else 1, "stdout": "", "stderr": "boom"}
-            if args[:3] == ["gh", "issue", "create"]:
-                return {"ok": False, "returncode": 1, "stdout": "", "stderr": "create reached"}
+                return {"ok": list_ok, "returncode": 0 if list_ok else 1,
+                        "stdout": json.dumps(open_issues), "stderr": "list boom"}
+            if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
+                bodies[args[2]] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
+                if args[2] == "comment":
+                    return {"ok": comment_ok, "returncode": 0 if comment_ok else 1, "stdout": "", "stderr": "boom"}
+                return {"ok": True, "returncode": 0,
+                        "stdout": "https://github.com/darrencjh8/friday-os/issues/999\n", "stderr": ""}
+            if args[:3] == ["gh", "issue", "view"]:
+                return {"ok": True, "returncode": 0, "stdout": json.dumps({
+                    "number": 999, "title": "[cron] finance-portfolio-sync: execution_failed",
+                    "body": bodies["create"], "url": "https://github.com/darrencjh8/friday-os/issues/999",
+                }), "stderr": ""}
             raise AssertionError(args)
 
         with patch.object(triage, "_run", side_effect=fake_run):
-            return triage._publish_cron_failure({"finding_id": finding["finding_id"]}), calls
+            return triage._publish_cron_failure({"finding_id": finding["finding_id"]}), calls, bodies
 
-    def test_cron_failure_with_new_detail_updates_the_oldest_open_issue(self):
+    def test_cron_failure_same_detail_next_day_comments_on_open_issue(self):
         title = "[cron] finance-portfolio-sync: execution_failed"
-        result, calls = self._publish_with_open_issues([
-            {"number": 291, "title": title, "url": "u291"}, {"number": 241, "title": title, "url": "u241"},
+        result, calls, bodies = self._publish_with_open_issues([
+            self._open_cron_issue(291, "2026-12-19T06:30:00+00:00 sync step failed"),
+            self._open_cron_issue(241, "2026-12-19T06:30:00+00:00 sync step failed"),
         ])
-        self.assertEqual(result, {"status": "duplicate", "issues": [{"number": 241, "title": title, "url": "u241"}]})
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["issues"][0]["number"], 241)
         self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
+        self.assertIn("Still failing: observed 2026-12-20 (run 2); failure detail unchanged.", bodies["comment"])
+        self.assertIn("Scheduler health signature: [\"s", bodies["comment"])
 
-    def test_cron_failure_files_a_new_issue_when_only_other_failures_are_open(self):
-        result, calls = self._publish_with_open_issues([
-            {"number": 5, "title": "[cron] finance-portfolio-sync: delivery_failed", "url": "u5"},
-        ])
-        self.assertEqual(result, {"status": "publish_failed", "detail": "create reached"})
+    def test_cron_failure_same_day_retry_does_not_comment_again(self):
+        issue = self._open_cron_issue(241, "sync step failed")
+        issue["last_episode"] = "Scheduler health episode: " + "b" * 32 + " 2026-12-20"
+        issue["last_marker"] = issue["last_episode"]
+        result, calls, _ = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertFalse([c for c in calls if c[2] in ("comment", "create")])
+
+    def test_cron_failure_materially_different_detail_files_new_issue(self):
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "price_update: error (status: 401)")],
+            detail="price_update: error (status: 500)\nflex_pull: error (token expired)")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+        self.assertIn("Materially different from open #241", bodies["create"])
+        self.assertIn("status: 500", bodies["create"])
+        self.assertIn("flex_pull", bodies["create"])
+
+    def test_cron_failure_identifier_integer_change_files_new_issue(self):
+        result, _, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard 2 unavailable")], detail="shard 7 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard 7 unavailable", bodies["create"])
+
+    def test_cron_failure_context_line_change_files_new_issue(self):
+        # Review friday-os#518: the identifying line after the error line is
+        # material detail and must not disappear from the signature.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed\ndatabase shard 2")],
+            detail="request failed\ndatabase shard 7")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("database shard 7", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
-    def test_cron_failure_reports_a_failed_comment(self):
-        result, _ = self._publish_with_open_issues(
-            [{"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed", "url": "u241"}], comment_ok=False)
+    def test_cron_failure_subset_detail_comments(self):
+        result, calls, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "a-step: error one\nb-step: error two")],
+            detail="a-step: error one")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+
+    def test_cron_failure_recurrence_after_recovery_files_new_issue(self):
+        issue = self._open_cron_issue(
+            241, "sync step failed",
+            last_marker="Scheduler health recovery: finance-portfolio-sync 2026-12-19")
+        result, calls, bodies = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+        self.assertIn("Recurrence after recovery on open #241", bodies["create"])
+
+    def test_cron_failure_empty_signature_files_new_issue(self):
+        result, calls, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "sync step failed")], detail="---")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_legacy_issue_without_markers_still_matches(self):
+        issue = self._open_cron_issue(241, "sync step failed", last_marker="", legacy=True)
+        result, calls, _ = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+
+    def test_cron_failure_files_new_when_only_other_failures_open(self):
+        result, calls, _ = self._publish_with_open_issues([
+            self._open_cron_issue(5, "sync step failed",
+                                  title="[cron] finance-portfolio-sync: delivery_failed"),
+        ])
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_reports_failed_comment_and_failed_dedupe_fetch(self):
+        result, _, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "sync step failed")], detail="sync step failed", comment_ok=False)
         self.assertEqual(result, {"status": "publish_failed", "detail": "boom"})
+        result, calls, _ = self._publish_with_open_issues([], list_ok=False)
+        self.assertEqual(result["status"], "dedupe_check_failed")
+        self.assertFalse([c for c in calls if c[2] in ("comment", "create")])
+
+    def test_detail_signature_normalizes_volatile_but_keeps_codes(self):
+        self.assertEqual(triage._detail_signature("ticker heartbeat is 301 seconds old"),
+                         triage._detail_signature("ticker heartbeat is 90000 seconds old"))
+        self.assertNotEqual(triage._detail_signature("request failed status: 401"),
+                            triage._detail_signature("request failed status: 500"))
+        self.assertNotEqual(triage._detail_signature("HTTP/1.1 401 error"),
+                            triage._detail_signature("HTTP/1.1 500 error"))
+        hashes = triage._signature_hashes(["123456789012"])
+        self.assertTrue(all(h.startswith("s") for h in hashes))
+        self.assertIsNone(triage._SECRET_RE.search(json.dumps(hashes)))
+        long_detail = "\n".join(f"step{i}: error {'x' * 60}" for i in range(30))
+        self.assertLessEqual(len(triage._detail_signature(long_detail)), 33)
+
+    def _health_with_open_cron_issues(self, open_issues, *, status="completed", error=None,
+                                      finished_at="2026-12-20T06:32:00+00:00"):
+        now = dt.datetime(2026, 12, 20, 10, 30, tzinfo=dt.timezone.utc)
+        calls, bodies = [], []
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            if args[:3] == ["gh", "issue", "list"]:
+                return {"ok": True, "returncode": 0, "stdout": json.dumps(open_issues), "stderr": ""}
+            if args[:3] == ["gh", "issue", "comment"]:
+                bodies.append(Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
+                return {"ok": True, "returncode": 0, "stdout": "", "stderr": ""}
+            raise AssertionError(args)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-1", "name": "finance-portfolio-sync", "enabled": True,
+                "schedule": {"kind": "cron", "expr": "30 14 * * *"},
+                "last_status": "ok" if status == "completed" and not error else "error",
+                "next_run_at": "2026-12-21T06:30:00+00:00",
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                "job-1", status, "2026-12-20T06:30:00+00:00", finished_at, error, "delivered",
+                "2026-12-20T06:30:00+00:00"))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now), \
+                    patch.object(triage, "_run", side_effect=fake_run):
+                result = triage._cron_health({})
+        return result, calls, bodies
+
+    def test_cron_recovery_commented_once_per_episode(self):
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-19"}
+        result, calls, bodies = self._health_with_open_cron_issues([issue])
+        self.assertEqual(result["status"], "healthy")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertIn("Recovered: finance-portfolio-sync succeeded", bodies[0])
+        self.assertIn("Scheduler health recovery: finance-portfolio-sync 2026-12-19", bodies[0])
+        recovered = dict(issue, last_marker="Scheduler health recovery: finance-portfolio-sync 2026-12-19")
+        _, calls, _ = self._health_with_open_cron_issues([recovered])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_recovery_not_claimed_for_success_before_the_failure(self):
+        # Review friday-os#518: success at 06:32, failure episode observed
+        # later that day; the earlier success is not a recovery.
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: invocation_overdue",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-20T09:00:00+00:00"}
+        result, calls, _ = self._health_with_open_cron_issues([issue])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_recovery_not_claimed_while_still_failing(self):
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-19"}
+        result, calls, _ = self._health_with_open_cron_issues(
+            [issue], status="failed", error="sync step failed")
+        self.assertEqual(result["status"], "degraded")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
     def test_secret_filter_ignores_ordinary_words_starting_with_keywords(self):
         for text in (

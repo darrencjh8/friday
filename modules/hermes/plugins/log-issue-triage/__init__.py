@@ -159,6 +159,130 @@ def _cron_finding(job_id, job_name, kind, detail, observed_at, **extra):
     return finding
 
 
+_ERROR_LINE_RE = re.compile(
+    r"(?i)error|fail|exception|traceback|timeout|timed out|expired|invalid|denied|"
+    r"refused|reset|broken pipe|no such|not found|permission|unavailable|blocked|"
+    r"killed|upstream-\d|exit"
+)
+# Bounded board projections: markers/hashes only, never full comment bodies,
+# so _run's 12k stdout cap cannot wedge dedupe on a long-lived issue.
+_CRON_ISSUE_JQ = (
+    r'[.[] | {number, title, url, markers: (([.body] + [.comments[].body])'
+    r' | map(scan("(?m)^Scheduler health (?:episode|recovery|signature):.*$")) | add // []),'
+    r' detail: (.body | [scan("(?s)- Detail: (.*)\n\nScheduler health finding ID:")]'
+    r' | first // [""] | .[0][0:600])}'
+    r' | {number, title, url,'
+    r' episode_count: ([.markers[] | select(startswith("Scheduler health episode:"))] | length),'
+    r' last_marker: (.markers[-1] // ""),'
+    r' last_episode: ([.markers[] | select(startswith("Scheduler health episode:"))] | last // ""),'
+    r' hashes: ([.markers[] | select(startswith("Scheduler health signature:"))'
+    r' | (try (ltrimstr("Scheduler health signature: ") | fromjson[]) catch empty)] | unique | .[0:64]),'
+    r' detail: (if ([.markers[] | select(startswith("Scheduler health signature:"))] | length) > 0'
+    r' then "" else .detail end)}]'
+)
+_CRON_RECOVERY_JQ = (
+    r'[.[] | {number, title, last_marker: (([.body] + [.comments[].body])'
+    r' | map(scan("(?m)^Scheduler health (?:episode|recovery):.*$")) | add // [] | last // "")}]'
+)
+
+
+def _normalize_detail_line(line):
+    text = str(line).strip().lower()
+    text = re.sub(r"https?://\S+", "url", text)
+    text = re.sub(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(z|[+-]\d{2}:?\d{2})?", "<ts>", text)
+    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "<date>", text)
+    text = re.sub(r"\b\d{2}:\d{2}(:\d{2})?\b", "<time>", text)
+    text = re.sub(r"\b[0-9a-f]{16,}\b", "<id>", text)
+    text = re.sub(r"-?\d+\.\d+", "#", text)
+    # Volatile counts only; codes/identifiers (status: 401, shard 2) stay.
+    text = re.sub(r"\b(heartbeat is|age|delta|attempt|retry|count|total)([=:\s]*)-?\d+", r"\1\2#", text)
+    text = re.sub(r"\b\d+\s*(seconds?|minutes?|hours?|days?|ms|retries|attempts|times|bytes|mb|gb|%)\b",
+                  r"# \1", text)
+    return re.sub(r"\s+", " ", text).strip(" \t-*")
+
+
+def _detail_signature(detail):
+    """Material failure lines: error lines if any, else the whole detail.
+
+    Detail is often a log tail whose timestamps/model text change daily;
+    which step or error class failed is the material signal (friday-os#507).
+    """
+    lines = [line for line in (_normalize_detail_line(raw) for raw in str(detail).splitlines()) if line]
+    # Error lines plus the line after each: the identifying context
+    # ("database shard 7") often sits there and is material detail.
+    chosen = set()
+    for index, line in enumerate(lines):
+        if _ERROR_LINE_RE.search(line):
+            chosen.add(line)
+            if index + 1 < len(lines):
+                chosen.add(lines[index + 1])
+    signature = sorted(chosen or set(lines))
+    if len(signature) > 32:
+        overflow = hashlib.sha256(json.dumps(signature).encode("utf-8")).hexdigest()[:12]
+        signature = signature[:32] + [f"overflow:{overflow}"]
+    return signature
+
+
+def _signature_hashes(lines):
+    # Letter prefix: an all-digit hash trips the secret filter's digit-run
+    # branch and _run's stdout redaction.
+    return ["s" + hashlib.sha256(line.encode("utf-8")).hexdigest()[:12] for line in lines]
+
+
+def _comment_recoveries(candidates):
+    """Comment one recovery per failure episode on open [cron] issues."""
+    if not _PUBLISH_LOCK.acquire(blocking=False):
+        return [], "busy"
+    try:
+        search = _run([
+            "gh", "issue", "list", "--repo", _ISSUE_REPO, "--state", "open", "--limit", "50",
+            "--search", '"[cron]" in:title', "--json", "number,title,body,comments",
+            "--jq", _CRON_RECOVERY_JQ,
+        ], timeout=45)
+        if not search["ok"]:
+            return [], "failed"
+        try:
+            issues = json.loads(search["stdout"])
+        except ValueError:
+            return [], "failed"
+        recoveries, failed = [], False
+        for issue in issues:
+            title = str(issue.get("title", ""))
+            if not title.startswith("[cron] ") or ": " not in title:
+                continue
+            job_name = title[len("[cron] "):].rsplit(": ", 1)[0]
+            finished = candidates.get(job_name)
+            last_marker = str(issue.get("last_marker", ""))
+            if finished is None or last_marker.startswith("Scheduler health recovery:"):
+                continue
+            episode_stamp = last_marker.rsplit(" ", 1)[-1] if last_marker.startswith("Scheduler health episode:") else ""
+            episode_date = episode_stamp[:10]
+            episode_time = _parse_time(episode_stamp)
+            if episode_time and finished <= episode_time:
+                continue
+            if not episode_time and episode_date and finished.date().isoformat() < episode_date:
+                continue
+            body = (
+                f"Recovered: {job_name} succeeded, finished {finished.isoformat()}.\n\n"
+                f"Scheduler health recovery: {job_name} {episode_date or finished.date().isoformat()}\n"
+            )
+            if _SECRET_RE.search(body.replace(job_name, "job")):
+                failed = True
+                continue
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="triage-recovery-", delete=True) as body_file:
+                body_file.write(body)
+                body_file.flush()
+                result = _run(["gh", "issue", "comment", str(issue["number"]), "--repo", _ISSUE_REPO,
+                               "--body-file", body_file.name], timeout=60)
+            if result["ok"]:
+                recoveries.append({"number": issue["number"], "job_name": job_name})
+            else:
+                failed = True
+        return recoveries, ("failed" if failed else None)
+    finally:
+        _PUBLISH_LOCK.release()
+
+
 def _cron_health(args):
     del args
     now = _now()
@@ -172,6 +296,7 @@ def _cron_health(args):
         return {"status": "health_check_failed", "detail": "cron jobs file is missing or invalid"}
 
     findings = []
+    successes = {}
     heartbeat_path = _CRON_ROOT / "ticker_heartbeat"
     try:
         # Hermes writes "<epoch> <pid>"; older stamps are a bare epoch.
@@ -185,6 +310,8 @@ def _cron_health(args):
         findings.append(_cron_finding("scheduler", "cron-scheduler", "ticker_unavailable", "ticker heartbeat is missing or invalid", now))
     elif heartbeat_age > _CRON_STALE_TICKER_SECONDS:
         findings.append(_cron_finding("scheduler", "cron-scheduler", "ticker_stale", f"ticker heartbeat is {int(heartbeat_age)} seconds old", now))
+    else:
+        successes["cron-scheduler"] = now
 
     latest = {}
     oldest_claimed = None
@@ -235,6 +362,10 @@ def _cron_health(args):
             findings.append(_cron_finding(job_id, job_name, "execution_failed", error or f"execution ended with status {status}", now, schedule=job.get("schedule"), execution_status=status))
         elif delivery in ("failed", "unverified"):
             findings.append(_cron_finding(job_id, job_name, "delivery_failed", f"delivery outcome was {delivery}", now, schedule=job.get("schedule"), execution_status=status))
+        if status == "completed" and not error and delivery not in ("failed", "unverified"):
+            finished = _parse_time(finished_at)
+            if finished:
+                successes[job_name] = finished
         scheduled_at = _parse_time(scheduled)
         claimed = _parse_time(claimed_at)
         next_run = _parse_time(job.get("next_run_at"))
@@ -246,12 +377,20 @@ def _cron_health(args):
         if scheduled_at and claimed and claimed - scheduled_at > dt.timedelta(seconds=_CRON_STALE_TICKER_SECONDS):
             findings.append(_cron_finding(job_id, job_name, "invocation_late", "execution started more than five minutes after its scheduled instant", now, schedule=job.get("schedule"), execution_status=status))
 
+    # A job with any finding this run has not recovered, whatever its last
+    # execution row says. Recovery comments are best-effort and never mask
+    # findings (friday-os#507).
+    failing = {finding["job_name"] for finding in findings}
+    candidates = {name: finished for name, finished in successes.items() if name not in failing}
+    recoveries, recovery_error = _comment_recoveries(candidates) if candidates else ([], None)
     return {
         "status": "degraded" if findings else "healthy",
         "checked_at": now.isoformat(),
         "job_count": sum(1 for job in jobs if isinstance(job, dict) and job.get("enabled", True)),
         "finding_count": len(findings),
         "findings": findings,
+        "recoveries": recoveries,
+        **({"recovery_check": recovery_error} if recovery_error else {}),
         **({"finding_id": findings[0]["finding_id"]} if len(findings) == 1 else {}),
     }
 
@@ -569,12 +708,24 @@ def _publish_once(args):
 
 
 def _publish_cron_failure(args):
+    if not _PUBLISH_LOCK.acquire(blocking=False):
+        return {"status": "publication_in_progress", "detail": "another issue publication is being reconciled"}
+    try:
+        return _publish_cron_failure_once(args)
+    finally:
+        _PUBLISH_LOCK.release()
+
+
+def _publish_cron_failure_once(args):
     finding_id = str(args.get("finding_id", ""))
     finding = _CRON_FINDINGS.get(finding_id)
     if not finding:
         return {"status": "blocked", "detail": "use a finding ID returned by the current cron health check"}
     repo = _ISSUE_REPO
     title = f"[cron] {finding['job_name']}: {finding['kind']}"
+    observed_date = str(finding["observed_at"])[:10]
+    signature_lines = _detail_signature(finding["detail"])
+    signature_hashes = _signature_hashes(signature_lines)
     body = (
         "## Scheduler health finding\n\n"
         f"- Job: `{finding['job_name']}` (`{finding['job_id']}`)\n"
@@ -583,6 +734,8 @@ def _publish_cron_failure(args):
         f"- Schedule: `{json.dumps(finding.get('schedule'), sort_keys=True)}`\n"
         f"- Detail: {finding['detail']}\n\n"
         f"Scheduler health finding ID: `{finding_id}`\n"
+        f"Scheduler health episode: {finding_id} {finding['observed_at']}\n"
+        f"Scheduler health signature: {json.dumps(signature_hashes)}\n"
     )
     # Structured IDs are system-generated hex, not secrets; an all-digit job
     # ID would otherwise trip the digit-run branch. Mask standalone
@@ -614,6 +767,7 @@ def _publish_cron_failure(args):
         f"[cron] {finding['job_name']}:",
         f"- Job: `{finding['job_name']}` (`{finding['job_id']}`)",
         f"Scheduler health finding ID: `{finding_id}`",
+        f"Scheduler health episode: {finding_id} {finding['observed_at']}",
     ]
 
     def _masked(text):
@@ -633,43 +787,76 @@ def _publish_cron_failure(args):
 
     if _SECRET_RE.search(_masked(title)) or _SECRET_RE.search(_masked(body)):
         return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
-    marker_search = _run([
-        "gh", "issue", "list", "--repo", repo, "--state", "all", "--limit", "1000",
-        "--search", f"{finding_id} in:body,comments", "--json", "number,title,url",
-    ], timeout=45)
-    if not marker_search["ok"]:
-        return {"status": "dedupe_check_failed", "detail": marker_search.get("stderr", "")}
-    try:
-        prior = json.loads(marker_search["stdout"])
-    except (TypeError, ValueError):
-        return {"status": "dedupe_check_failed", "detail": "invalid GitHub reproduction-marker response"}
-    if prior:
-        return {"status": "duplicate", "issues": prior}
-    # finding_id hashes the log tail, which can change on every run (timestamps,
-    # model-written text). One open issue per job and failure kind: later
-    # evidence, possibly a new cause, goes on that issue as a comment.
+    # One open issue per job, failure kind and material detail (friday-os#507):
+    # same detail comments on the open issue, unseen error detail files a new
+    # issue naming the change, recurrence after a recovery comment files new.
+    # The projection is marker-sized; see _CRON_ISSUE_JQ.
     title_search = _run([
-        "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
-        "--search", f'"{title}" in:title', "--json", "number,title,url",
+        "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "10",
+        "--search", f'"{title}" in:title', "--json", "number,title,url,body,comments",
+        "--jq", _CRON_ISSUE_JQ,
     ], timeout=45)
     if not title_search["ok"]:
         return {"status": "dedupe_check_failed", "detail": title_search.get("stderr", "")}
     try:
         # _run redacts gh stdout, so an all-digit job name comes back redacted.
         titles = (title, _SECRET_RE.sub("[REDACTED]", title))
-        still_open = [issue for issue in json.loads(title_search["stdout"]) if issue.get("title") in titles]
+        still_open = [issue for issue in json.loads(title_search["stdout"])
+                      if isinstance(issue, dict) and issue.get("title") in titles]
     except ValueError:
         return {"status": "dedupe_check_failed", "detail": "invalid GitHub open-issue response"}
+
+    def known_hashes(issue):
+        hashes = set(issue.get("hashes") or [])
+        if not hashes and issue.get("detail"):
+            hashes = set(_signature_hashes(_detail_signature(issue["detail"])))
+        return hashes
+
+    new_hashes = set(signature_hashes)
+    # An empty signature (punctuation-only detail) never subset-matches:
+    # it files new rather than hiding in an old issue (friday-os#507).
+    subset = [issue for issue in still_open if new_hashes and new_hashes <= known_hashes(issue)]
+    active = [issue for issue in subset
+              if not str(issue.get("last_marker", "")).startswith("Scheduler health recovery:")]
+    recovered = [issue for issue in subset if issue not in active]
+    if active and any(str(issue.get("last_episode", "")).rsplit(" ", 1)[-1][:10] == observed_date
+                      for issue in active):
+        return {"status": "duplicate",
+                "issues": [{"number": i["number"], "title": i["title"], "url": i.get("url", "")} for i in active]}
+    if active:
+        oldest = min(active, key=lambda issue: issue["number"])
+        run_count = int(oldest.get("episode_count") or 0) + 1
+        final_body = (f"Still failing: observed {observed_date} (run {run_count}); "
+                      f"failure detail unchanged.\n\n{body}")
+        if _SECRET_RE.search(_masked(final_body)):
+            return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="triage-cron-", delete=True) as body_file:
+            body_file.write(final_body)
+            body_file.flush()
+            result = _run(["gh", "issue", "comment", str(oldest["number"]), "--repo", repo,
+                           "--body-file", body_file.name], timeout=60)
+        if not result["ok"]:
+            return {"status": "publish_failed", "detail": result.get("stderr", "")}
+        return {"status": "duplicate",
+                "issues": [{"number": oldest["number"], "title": oldest["title"], "url": oldest.get("url", "")}]}
+    if still_open:
+        oldest = min(still_open, key=lambda issue: issue["number"])
+        seen = set().union(*(known_hashes(issue) for issue in still_open)) if still_open else set()
+        unseen = [line for line, hashed in zip(signature_lines, signature_hashes) if hashed not in seen]
+        if recovered:
+            header = f"Recurrence after recovery on open #{min(i['number'] for i in recovered)}."
+        else:
+            header = f"Materially different from open #{oldest['number']}: new error detail not seen there."
+        if unseen:
+            header += "\nNew detail: " + "; ".join(unseen)
+        body = f"{header}\n\n{body}"
+        if _SECRET_RE.search(_masked(body)):
+            return {"status": "blocked", "detail": "scheduler evidence contains content matched by the sensitive-data filter"}
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix="triage-cron-", delete=True) as body_file:
         body_file.write(body)
         body_file.flush()
-        if still_open:
-            oldest = min(still_open, key=lambda issue: issue["number"])
-            result = _run(["gh", "issue", "comment", str(oldest["number"]), "--repo", repo, "--body-file", body_file.name], timeout=60)
-            if not result["ok"]:
-                return {"status": "publish_failed", "detail": result.get("stderr", "")}
-            return {"status": "duplicate", "issues": [oldest]}
-        result = _run(["gh", "issue", "create", "--repo", repo, "--title", title, "--body-file", body_file.name, *_ISSUE_LABELS], timeout=60)
+        result = _run(["gh", "issue", "create", "--repo", repo, "--title", title,
+                       "--body-file", body_file.name, *_ISSUE_LABELS], timeout=60)
     if not result["ok"]:
         return {"status": "publish_failed", "detail": result.get("stderr", "")}
     url = result.get("stdout", "").strip().splitlines()[-1] if result.get("stdout", "").strip() else ""
@@ -715,7 +902,7 @@ _PUBLISH_SCHEMA = {
 }
 _CRON_HEALTH_SCHEMA = {
     "name": "triage_check_cron_health",
-    "description": "Read the live cron jobs, ticker heartbeat, and execution history; report missed, late, failed, or undelivered enabled jobs.",
+    "description": "Read the live cron jobs, ticker heartbeat, and execution history; report missed, late, failed, or undelivered enabled jobs, and comment one recovery on open cron-failure issues whose job succeeded again.",
     "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
 }
 _PUBLISH_CRON_SCHEMA = {
