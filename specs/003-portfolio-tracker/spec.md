@@ -433,8 +433,8 @@ The MCP server uses Streamable HTTP transport (NOT SSE). Why: SSE breaks on cont
 | 17 | `ask_user_confirmation` | Interactive | Pause for user approval before inserting |
 | 18 | `get_pp_status` | Read | Portfolio performance summary |
 | 19 | `query_pp_security` | Read | Query security by ticker/ISIN/name |
-| 20 | `search_memory` | Read | Search learned security/account notes (e.g. broker mappings); credential-looking facts (password/passcode/passwd, PIN, NRIC, date of birth) are filtered out before results are returned, so credentials are never returned |
-| 21 | `learn_fact` | Write | Queue a fact as a wiki proposal for the owner's review — proposal-only, not saved or replaced directly (no last-write-wins); credential-looking facts (as above) are refused, and an identical pending proposal is queued only once |
+| 20 | `search_memory` | Read | Search learned security/account notes (e.g. broker mappings); a keyword filter drops facts mentioning password/passcode/passwd, PIN, NRIC or date of birth before results are returned — keyword-based only, not a guarantee that every credential is caught |
+| 21 | `learn_fact` | Write | Queue a fact as a wiki proposal for the owner's review — proposal-only, not saved or replaced directly (no last-write-wins); facts matching the same keyword filter are refused (same keyword-only limitation), and an identical pending proposal is queued only once |
 
 REST endpoints served at `POST /tools/<slug>`. MCP server exposes equivalent functionality via structured JSON.
 
