@@ -196,6 +196,12 @@ class TestSeed(unittest.TestCase):
             self.assertEqual((again["id"], again["schedule_display"], again["enabled"]), (job["id"], "mine", False))
             self.assertNotEqual(again["prompt"], "old")
 
+    def test_an_unreachable_page_is_not_a_failed_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job, = self.seed(Path(tmp) / "jobs.json")
+        self.assertIn("A page that returns 404 or cannot be reached is not a failed step: try another official source", job["prompt"])
+        self.assertIn("a required step failed (the web tool itself is unavailable, Gmail, or `tracker`)", job["prompt"])
+
 
 if __name__ == "__main__":
     unittest.main()
