@@ -2832,5 +2832,20 @@ print("cron: moved to dots: " + (", ".join(moved) if moved else "none"))
 PYEOF
 fi
 
+# Refresh running chats when SOUL.md changed. Hermes replays the system prompt
+# stored with each chat, so a long-running one (the Dots owner chat) would keep
+# the old rules for ever. This asks each chat to rebuild its prompt once, on its
+# next turn; history is kept. Runs last, after every step that edits SOUL.md. The
+# hash is saved only on success, so a failed request is retried at the next boot.
+soul_hash=$(sha256sum /opt/data/SOUL.md 2>/dev/null | cut -d' ' -f1) || true
+if [ -n "$soul_hash" ] && [ -f /opt/data/state.db ] \
+    && [ "$soul_hash" != "$(cat /opt/data/.soul-refreshed 2>/dev/null)" ]; then
+    if su -m -s /bin/sh hermes -c 'HOME=/opt/data/home HERMES_HOME=/opt/data timeout 60 /opt/hermes/bin/hermes sessions refresh-prompts'; then
+        echo "$soul_hash" > /opt/data/.soul-refreshed
+    else
+        echo "WARNING: running chats keep their old SOUL.md rules; retrying at the next boot" >&2
+    fi
+fi
+
 # Ensure all seeded files are owned by hermes (container runs as hermes)
 chown -R hermes:hermes /opt/data 2>/dev/null || true
