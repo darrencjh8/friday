@@ -303,7 +303,12 @@ asks before each change to a shared sheet, and
 
 1. `pp-sync-all` sends the new figures to Google, one request for each block of
    neighbouring cells in a column, and gets Google's questions back. Nothing is written.
-2. One card in Dots shows all figures and Google's questions. The job reports
+2. One card in Dots starts with "Looks normal", or "Check this" and the reason,
+   then shows each region's share and the cash, old and new, and last the exact
+   cell values. "Check this" means a figure moved 10% or more, a region's share
+   moved one percentage point or more, a figure is missing, the current sheet
+   values could not be read, or Google's question was not the usual one (the
+   card then shows it). The limits are in `sheet-approval.js`. The job reports
    `taxonomy_export: waiting (<cells> not written until approved in Dots)`.
 3. Approve makes the `learning-commands` plugin sign a call to
    `/sheet/answer`. Only then does the tracker answer yes to those questions,

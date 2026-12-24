@@ -18,7 +18,8 @@ A Muse purchase request from the `muse-requests` cron ("Tap /buy_<n> or /skip_<n
 `muse_<n>` card the same way: Buy tells the agent, as the owner, to buy friday-persona issue `<n>`
 with the shopping skill, and Refuse tells it to comment and close the issue. A sheet update from the
 portfolio tracker ("Tap /sheet_<id> or /nosheet_<id>") becomes a `sheet_<id>` card that takes the
-learning offer's route. All are marked "Friday patch".
+learning offer's route. Its lines above the last one, which start with the verdict, are the card's title,
+because the app shows the title whole and cuts the text below it at four lines. All are marked "Friday patch".
 
 Local change: after `welcome`, a reconnecting app also gets `approval_resolved` for the latest answered
 approval cards at or before its `last_seq`. A card answered from its notification is updated in place,

@@ -45,6 +45,55 @@ export function groupCells(cells) {
 /** One line, and no slash: a slash could put a command of its own in the card. */
 const plain = (text) => String(text).replace(/[/\s]+/g, " ").trim().slice(0, 300);
 
+// "Check this" from here up. A normal market day stays below both; a lost holding or a wrong region does not.
+const MAX_MOVE = 0.1; // of a figure's old value
+const MAX_SHARE_MOVE = 0.01; // one percentage point of the regions' total
+
+/** Google's usual question, for exactly this range. Anything else is shown to the owner. */
+function isUsualQuestion(question, range) {
+    const m = /^You are about to update values in the spreadsheet \*\*"[^\n]*"\*\*\.\s+\*\*Range:\*\* `([^`\n]+)`\s+Allow this app to use update_values for this file\?$/
+        .exec(question.trim());
+    const [asked, ours] = [m?.[1] ?? "", range].map((r) => r.replaceAll("'", ""));
+    return asked === ours || asked.endsWith(`!${ours}`);
+}
+
+/**
+ * The part of the card to judge at a glance, as lines: the verdict, each region's
+ * share of all regions, then cash. `cells` carry `old`, undefined when the sheet
+ * shows no number; `problems` are reasons to check found elsewhere.
+ */
+export function summarize(cells, problems = []) {
+    const isCash = (c) => /cash/i.test(c.label);
+    const regions = cells.filter((c) => !isCash(c));
+    const sum = (key) => regions.reduce((total, c) => total + c[key], 0);
+    const [oldTotal, newTotal] = [sum("old"), sum("value")];
+    const reasons = [...problems];
+    const lines = [];
+    const upDown = (n) => (n < 0 ? "down" : "up");
+    const percent = (n) => (Number.isFinite(n) ? `${(n * 100).toFixed(1)}%` : "?");
+    const amount = (n) => (n === undefined ? "?" : Math.round(n).toLocaleString("en-US"));
+
+    for (const c of [...regions, ...cells.filter(isCash)]) {
+        const label = isCash(c) ? "Cash" : plain(c.label);
+        const move = same(c.old, c.value) ? 0 : (c.value - c.old) / Math.abs(c.old);
+        const [before, after] = [c.old / oldTotal, c.value / newTotal];
+        const shareMove = isCash(c) ? 0 : after - before;
+        if (c.old === undefined) {
+            if (!problems.length) reasons.push(`no number in the sheet for ${label}`);
+        } else if (!Number.isFinite(move)) {
+            reasons.push(`${label} was 0`);
+        } else if (Math.abs(move) >= MAX_MOVE) {
+            reasons.push(`${label} ${upDown(move)} ${percent(Math.abs(move))}`);
+        } else if (Math.abs(shareMove) >= MAX_SHARE_MOVE) {
+            reasons.push(`${label} share ${upDown(shareMove)} ${(Math.abs(shareMove) * 100).toFixed(1)} points`);
+        }
+        lines.push(isCash(c)
+            ? `${label} ${amount(c.old)} → ${amount(c.value)} SGD`
+            : `${label} ${percent(before)} → ${percent(after)}`);
+    }
+    return [reasons.length ? `Check this: ${reasons.join(", ")}` : "Looks normal", ...lines];
+}
+
 export class SheetApproval {
     constructor({ client, path, offerUrl, secret, fetchImpl = fetch }) {
         Object.assign(this, { client, path, offerUrl, secret, fetchImpl });
@@ -61,11 +110,12 @@ export class SheetApproval {
     }
 
     /**
-     * Ask the owner to approve these cells: [{cell, value, label}].
+     * Ask the owner to approve these cells: [{cell, value, label}]. `missing` names
+     * the figures the sync could not work out, so the card can say so.
      * Returns {awaiting: [cell], previous}; awaiting is empty when the sheet already
      * shows the figures. Throws when Google or Dots could not be asked.
      */
-    async request(cells) {
+    async request(cells, missing = []) {
         const { pending, last } = this._read();
         const previous = pending
             ? { outcome: "not answered", at: pending.createdAt }
@@ -74,10 +124,23 @@ export class SheetApproval {
         this._write({ pending: null, last: previous });
 
         const requests = [];
+        const compared = [];
+        let unread = false;
+        const problems = missing.length ? [`no new figure for ${missing.map(plain).join(", ")}`] : [];
+        const oddQuestions = [];
         for (const group of groupCells(cells)) {
-            const now = await this.client.readColumn(group.range);
+            let now = [];
+            try {
+                now = await this.client.readColumn(group.range);
+            } catch (e) {
+                // Still ask: the owner can judge the new figures, told that nothing was compared.
+                console.error(`Sheet read before approval failed for ${group.range}: ${e.message}`);
+                unread = true;
+            }
+            compared.push(...group.cells.map((c, i) => ({ ...c, old: now[i] })));
             if (group.cells.every((c, i) => same(now[i], c.value))) continue;
             const { question, state } = await this.client.requestWrite(group.range, group.cells.map((c) => [c.value]));
+            if (!isUsualQuestion(question, group.range)) oddQuestions.push(plain(question));
             requests.push({ ...group, question, state });
         }
         if (!requests.length) {
@@ -87,13 +150,16 @@ export class SheetApproval {
 
         const id = mintOfferId();
         const asked = requests.flatMap((r) => r.cells);
-        const figures = asked.map((c) => `${plain(c.label)} ${c.value.toLocaleString("en-US")} (${plain(c.cell)})`);
-        const questions = [...new Set(requests.map((r) => plain(r.question)))];
+        if (unread) problems.unshift("the current sheet values could not be read");
+        if (oddQuestions.length) problems.push("Google asks something new");
+        const figures = asked.map((c) => `${plain(c.cell)} ${c.value.toLocaleString("en-US", { minimumFractionDigits: 2 })}`);
+        const summary = [...summarize(compared, problems), ...oddQuestions.map((q) => `Google asks: ${q}`)];
         // Saved first: a card must never arrive before its answer can be matched.
         this._write({ pending: { id, createdAt: new Date().toISOString(), requests }, last: null });
         const sent = Boolean(this.offerUrl && this.secret) && await sendOffer({
             url: this.offerUrl, secret: this.secret, fetchImpl: this.fetchImpl,
-            message: `New SGD figures for the sheet: ${figures.join(", ")}. Google asks: ${questions.join(" ")} ` +
+            // Dots shows the last line in a box of four lines at most, the others in full.
+            message: `${summary.join("\n")}\nWrites ${figures.join(", ")}. ` +
                 `Tap /sheet_${id.toLowerCase()} or /nosheet_${id.toLowerCase()}.`,
         });
         if (!sent) {

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { signLoanAnswer } from "../src/loan-accounts.js";
-import { SheetApproval, createSheetAnswerHandler, groupCells } from "../src/sheet-approval.js";
+import { SheetApproval, createSheetAnswerHandler, groupCells, summarize } from "../src/sheet-approval.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { Config } from "../src/config.js";
 import { ToolRegistry, SHEET_EXPORT_TAXONOMY } from "../src/tools.js";
@@ -56,7 +56,7 @@ describe("ToolRegistry — _exportTaxonomiesToSheet", () => {
 
         expect(result).toEqual({ status: "awaiting_approval", awaiting: ["C2"], previous: null, errors: [] });
         expect(registry.request).toHaveBeenCalledTimes(1);
-        expect(registry.request).toHaveBeenCalledWith([{ label: "Equity", cell: "C2", value: 100 }]);
+        expect(registry.request).toHaveBeenCalledWith([{ label: "Equity", cell: "C2", value: 100 }], []);
     }, 30000);
 
     it("still reports a real classification with no cell", async () => {
@@ -91,7 +91,7 @@ describe("ToolRegistry — _exportTaxonomiesToSheet", () => {
         const result = await registry._exportTaxonomiesToSheet();
 
         expect(result.status).toBe("awaiting_approval");
-        expect(registry.request).toHaveBeenCalledWith([{ label: "Equity", cell: "C2", value: 100 }]);
+        expect(registry.request).toHaveBeenCalledWith([{ label: "Equity", cell: "C2", value: 100 }], []);
     }, 30000);
 
     it("fails the leg, writing nothing, when the PP file lacks the taxonomy", async () => {
@@ -128,6 +128,20 @@ describe("ToolRegistry — _exportTaxonomiesToSheet", () => {
 
         expect(result.errors).toEqual(["No exchange rate for USD (classification: Equity)"]);
         expect(registry.request).not.toHaveBeenCalled();
+    }, 30000);
+
+    it("tells the card which figures are missing", async () => {
+        const registry = registryWith([
+            { value: "Equity", currency: "SGD", valuation_native: 100 },
+            { value: "gold", currencies: { USD: 50 } },
+            { value: "Bonds", currency: "SGD", valuation_native: 7 },
+        ]);
+        registry._config.taxonomySheetMapping = { Equity: "C2", gold: "C3", crypto: "C4" };
+
+        await registry._exportTaxonomiesToSheet();
+
+        expect(registry.request).toHaveBeenCalledWith(
+            [{ label: "Equity", cell: "C2", value: 100 }], ["gold", "crypto", "Bonds"]);
     }, 30000);
 });
 
@@ -170,15 +184,67 @@ describe("groupCells", () => {
     });
 });
 
+describe("summarize", () => {
+    const verdict = (a, b, cash) => summarize([
+        { label: "A", old: a[0], value: a[1] }, { label: "B", old: b[0], value: b[1] },
+        { label: "My cash", old: cash[0], value: cash[1] }])[0];
+    it("is normal just below both limits", () => {
+        expect(verdict([600, 650], [400, 432], [100, 109.9])).toBe("Looks normal");
+    });
+    it("names each figure that moved 10% or a share that moved one point", () => {
+        expect(verdict([600, 528], [400, 400], [100, 110]))
+            .toBe("Check this: A down 12.0%, B share up 3.1 points, Cash up 10.0%");
+    });
+    it("never calls a missing, blank or zero old value normal", () => {
+        expect(verdict([undefined, 600], [400, 400], [100, 100])).toBe("Check this: no number in the sheet for A");
+        expect(verdict([600, 600], [400, 400], [undefined, 100])).toBe("Check this: no number in the sheet for Cash");
+        expect(verdict([600, 600], [400, 400], [0, 100])).toBe("Check this: Cash was 0");
+    });
+});
+
 describe("SheetApproval", () => {
     it("shows one card with every figure and writes nothing", async () => {
         const result = await approval.request(CELLS);
         expect(result).toEqual({ awaiting: ["B4", "G2", "G3"], previous: null });
         expect(cards).toHaveLength(1);
-        expect(cards[0]).toContain("C D 40 (B4), A 20 (G2), B 30.5 (G3)");
-        expect(cards[0]).toContain("Google asks: Allow this?");
+        expect(cards[0]).toContain("\nWrites B4 40.00, G2 20.00, G3 30.50. Tap /sheet_");
+        expect(cards[0]).toMatch(/^Check this: .*Google asks something new/);
+        expect(cards[0]).toContain("\nGoogle asks: Allow this?");
         expect(cards[0].match(/\/\w+/g)).toHaveLength(2); // Google's text cannot add a command
         expect(client.confirmWrite).not.toHaveBeenCalled();
+    });
+
+    const usual = (range) => `You are about to update values in the spreadsheet **"x"**.\n\n` +
+        `**Range:** \`'t'!${range}\` Allow this app to use update_values for this file?`;
+    const askAsUsual = () => client.requestWrite.mockImplementation(async (range) => ({ question: usual(range), state: "s" }));
+
+    it("shows a normal day in a few short lines, counting unchanged cells too", async () => {
+        askAsUsual();
+        Object.assign(sheet, { "G2:G3": [600, 400], B4: [50] });
+        await approval.request([
+            { cell: "G2", value: 606, label: "A" }, { cell: "G3", value: 400, label: "B" }, { cell: "B4", value: 50, label: "My cash" }]);
+        expect(cards[0].replace(/ Tap .*/, "")).toBe(
+            "Looks normal\nA 60.0% → 60.2%\nB 40.0% → 39.8%\nCash 50 → 50 SGD\nWrites G2 606.00, G3 400.00.");
+    });
+
+    it("says to check when the sheet cannot be read, and still writes nothing", async () => {
+        askAsUsual();
+        client.readColumn.mockRejectedValue(new Error("HTTP 503"));
+        expect((await approval.request(CELLS)).awaiting).toEqual(["B4", "G2", "G3"]);
+        expect(cards[0]).toMatch(/^Check this: the current sheet values could not be read\n/);
+        expect(cards[0]).toContain("A ? → 22.1%");
+        expect(client.confirmWrite).not.toHaveBeenCalled();
+    });
+
+    it("says to check when a figure is missing or a question names another range", async () => {
+        askAsUsual();
+        Object.assign(sheet, { "G2:G3": [20, 30], B4: [40] });
+        await approval.request(CELLS, ["gold"]);
+        expect(cards[0]).toMatch(/^Check this: no new figure for gold\n/);
+        client.requestWrite.mockResolvedValue({ question: usual("G2:G9"), state: "s" });
+        await approval.request(CELLS);
+        expect(cards[1]).toMatch(/^Check this: Google asks something new\n/);
+        expect(cards[1]).toContain("G2:G9");
     });
 
     it("writes exactly the shown figures after one yes, once", async () => {
