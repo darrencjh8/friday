@@ -44,7 +44,7 @@ def deletable(tasks, today):
 
 
 def main(today=None):
-    # Same clock as wiki-reminder-tasks.py, which also uses date.today() in this container.
+    # The container's UTC date: never ahead of Singapore, so no reminder is deleted early.
     today = today or datetime.date.today()
     ids = [task_id for item in google_mcp.task_lists()
            for task_id in deletable(google_mcp.tasks(item["id"], completed=True), today)]

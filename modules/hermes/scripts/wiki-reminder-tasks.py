@@ -297,7 +297,10 @@ def create_task(title, notes, due):
 
 
 def today():
-    return datetime_module.date.today()
+    # Singapore date, as wiki-due-reminders.py stamps the snapshot: the container
+    # clock is UTC, and a date mismatch replaces the snapshot instead of adding to it.
+    sgt = datetime_module.timezone(datetime_module.timedelta(hours=8))
+    return datetime_module.datetime.now(sgt).date()
 
 
 SNAPSHOT_VERSION = 1

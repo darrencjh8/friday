@@ -231,6 +231,39 @@ class HelperTests(unittest.TestCase):
         adds = named(calls, "create_task")
         self.assertEqual(len(adds), 1)
 
+    def test_no_extra_candidates_before_utc_midnight_keeps_the_snapshot(self):
+        # friday-os#536: the pre-run script dates the snapshot in Singapore
+        # time, the container clock is UTC. A later helper call in the same
+        # Singapore day must add to that snapshot, not replace it.
+        instant = datetime.datetime(2026, 10, 14, 18, 0, tzinfo=datetime.timezone.utc)
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+        class UtcDate(datetime.date):
+            @classmethod
+            def today(cls):
+                return instant.date()
+
+        module = load_helper()
+        module.datetime_module = mock.Mock(wraps=datetime, datetime=Clock, date=UtcDate,
+                                           timezone=datetime.timezone, timedelta=datetime.timedelta)
+        with tempfile.TemporaryDirectory() as tmp:
+            snap_path = Path(tmp) / "reminders.json"
+            before = {"run_date": "2026-10-15", "items": [{"key": "bill-a", "status": "created"}],
+                      "problems": ["conflict: x"], "summary": {"closed": 1}}
+            snap_path.write_text(json.dumps(before), encoding="utf-8")
+            with mock.patch.object(module.google_mcp, "call", fake_google([], {"Planned": []})), \
+                    mock.patch.object(sys, "stdout"):
+                code = module.main(snapshot_path=str(snap_path), candidates=[])
+            snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertEqual(snap["items"], before["items"])
+        self.assertEqual(snap["problems"], before["problems"])
+        self.assertEqual(snap["summary"]["closed"], 1)
+
     def test_snapshot_out_writes_structured_items(self):
         import tempfile
         module = load_helper()
