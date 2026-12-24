@@ -161,23 +161,27 @@ def _cron_finding(job_id, job_name, kind, detail, observed_at, **extra):
 
 # Bounded board projections: markers/hashes only, never full comment bodies,
 # so _run's 12k stdout cap cannot wedge dedupe on a long-lived issue.
-_CRON_ISSUE_JQ = (
-    r'[.[] | {number, title, url, markers: (([.body] + [.comments[].body])'
-    r' | map(scan("(?m)^Scheduler health (?:episode|recovery|signature):.*$")) | add // []),'
-    r' detail: (.body | [scan("(?s)- Detail: (.*)\n\nScheduler health finding ID:")]'
-    r' | first // [""] | .[0][0:600])}'
-    r' | {number, title, url,'
-    r' episode_count: ([.markers[] | select(startswith("Scheduler health episode:"))] | length),'
-    r' last_marker: (.markers[-1] // ""),'
-    r' last_episode: ([.markers[] | select(startswith("Scheduler health episode:"))] | last // ""),'
-    r' hashes: ([.markers[] | select(startswith("Scheduler health signature:"))'
-    r' | (try (ltrimstr("Scheduler health signature: ") | fromjson[]) catch empty)] | unique | .[0:64]),'
-    r' detail: (if ([.markers[] | select(startswith("Scheduler health signature:"))] | length) > 0'
-    r' then "" else .detail end)}]'
-)
+def _cron_issue_jq(title):
+    # Exact-title select in jq (friday-os#543): same-search decoys never
+    # reach the stdout cap, so the search can read past 10 results.
+    # json.dumps output is a valid jq string literal.
+    return (
+        f'[.[] | select(.title == {json.dumps(title)}) | {{number, title, url, markers: ([([.body] + [.comments[].body])[]'
+        r' | scan("(?m)^Scheduler health (?:episode|recovery|signature):.*$")]),'
+        r' detail: (.body | [scan("(?s)- Detail: (.*)\n\nScheduler health finding ID:")]'
+        r' | first // [""] | .[0][0:600])}'
+        r' | {number, title, url,'
+        r' episode_count: ([.markers[] | select(startswith("Scheduler health episode:"))] | length),'
+        r' last_marker: (.markers[-1] // ""),'
+        r' last_episode: ([.markers[] | select(startswith("Scheduler health episode:"))] | last // ""),'
+        r' hashes: ([.markers[] | select(startswith("Scheduler health signature:"))'
+        r' | (try (ltrimstr("Scheduler health signature: ") | fromjson[]) catch empty)] | unique | .[0:64]),'
+        r' detail: (if ([.markers[] | select(startswith("Scheduler health signature:"))] | length) > 0'
+        r' then "" else .detail end)}]'
+    )
 _CRON_RECOVERY_JQ = (
-    r'[.[] | {number, title, last_marker: (([.body] + [.comments[].body])'
-    r' | map(scan("(?m)^Scheduler health (?:episode|recovery):.*$")) | add // [] | last // "")}]'
+    r'[.[] | {number, title, last_marker: ([([.body] + [.comments[].body])[]'
+    r' | scan("(?m)^Scheduler health (?:episode|recovery):.*$")] | last // "")}]'
 )
 
 
@@ -862,11 +866,11 @@ def _publish_cron_failure_once(args):
     # One open issue per job, failure kind and material detail (friday-os#507):
     # same detail comments on the open issue, unseen error detail files a new
     # issue naming the change, recurrence after a recovery comment files new.
-    # The projection is marker-sized; see _CRON_ISSUE_JQ.
+    # The projection is marker-sized; see _cron_issue_jq.
     title_search = _run([
-        "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "10",
+        "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
         "--search", f'"{title}" in:title', "--json", "number,title,url,body,comments",
-        "--jq", _CRON_ISSUE_JQ,
+        "--jq", _cron_issue_jq(title),
     ], timeout=45)
     if not title_search["ok"]:
         return {"status": "dedupe_check_failed", "detail": title_search.get("stderr", "")}
@@ -914,7 +918,12 @@ def _publish_cron_failure_once(args):
     if still_open:
         oldest = min(still_open, key=lambda issue: issue["number"])
         seen = set().union(*(known_hashes(issue) for issue in still_open)) if still_open else set()
-        unseen = [line for line, hashed in zip(signature_lines, signature_hashes) if hashed not in seen]
+        # The synthetic overflow line is a hash, not evidence: render it as
+        # fixed text, or all-digit hex trips the digit-run filter below
+        # and blocks publishing (friday-os#543). Exact match only, so a
+        # real detail line starting "overflow:" still shows verbatim.
+        unseen = ["overflow detail changed" if re.fullmatch(r"overflow:[0-9a-f]{12}", line) else line
+                  for line, hashed in zip(signature_lines, signature_hashes) if hashed not in seen]
         if recovered:
             header = f"Recurrence after recovery on open #{min(i['number'] for i in recovered)}."
         else:
