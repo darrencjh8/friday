@@ -144,6 +144,14 @@ class WikiWriteRulesTest(unittest.TestCase):
                 self.assertNotIn("write what you learn", skill)
                 self.assertNotIn("list in the session", skill)
 
+    def test_chat_skills_name_the_owner_chat_exception(self):
+        # SOUL.md holds the rule; a skill that forbids chat writes points to it.
+        for name in ("gtasks-cli", "goals", "networth-mirrors", "trackers"):
+            with self.subTest(skill=name):
+                skill = (HERMES / f"skills/{name}/SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("except when the owner's own message in the Dots owner chat asks for it (rule in SOUL.md)",
+                              " ".join(skill.split()))
+
     def test_networth_ui_prompt_does_not_authorize_chat_wiki_writes(self):
         app = (HERMES / "webui/networth/app.js").read_text(encoding="utf-8")
         self.assertNotIn("Record what you learn in the wiki", app)
