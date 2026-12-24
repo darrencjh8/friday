@@ -375,8 +375,10 @@ class LogIssueTriagePluginTest(unittest.TestCase):
                 if select:
                     issues = [issue for issue in issues
                               if issue.get("title") == json.loads(select.group(1))]
+                # _run retains only the last stdout_limit chars (12k default).
+                stdout = json.dumps(issues)[-kwargs.get("stdout_limit", 12000):]
                 return {"ok": list_ok, "returncode": 0 if list_ok else 1,
-                        "stdout": json.dumps(issues), "stderr": "list boom"}
+                        "stdout": stdout, "stderr": "list boom"}
             if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
                 bodies[args[2]] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
                 if args[2] == "comment":
@@ -745,6 +747,22 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertEqual(list_call[list_call.index("--limit") + 1], "1000")
         self.assertIn('select(.title == "[cron] finance-portfolio-sync: execution_failed")',
                       list_call[list_call.index("--jq") + 1])
+
+    def test_cron_failure_duplicate_found_among_many_exact_title_issues(self):
+        # Review PR #674: ~10 open exact-title issues with long multi-line
+        # failures (33 hashes each) push the projected JSON past _run's
+        # 12k stdout cap; truncation broke json.loads and every later
+        # failure returned dedupe_check_failed instead of deduping.
+        def long_detail(variant):
+            return "\n".join(f"failure step {i} variant {variant}" for i in range(33))
+
+        issues = [self._open_cron_issue(100 + i, long_detail(i)) for i in range(20)]
+        issues.append(self._open_cron_issue(241, long_detail(99)))
+        result, calls, _ = self._publish_with_open_issues(issues, detail=long_detail(99))
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["issues"][0]["number"], 241)
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
 
     def test_cron_failure_all_digit_overflow_signature_not_blocked(self):
         # friday-os#543: >32 distinct detail lines adds a synthetic

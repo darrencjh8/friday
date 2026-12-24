@@ -85,7 +85,7 @@ def _test_public_summary(output):
     return "\n".join(lines)
 
 
-def _run(args, *, timeout=120, input_text=None, input_bytes=None, cwd=None):
+def _run(args, *, timeout=120, input_text=None, input_bytes=None, cwd=None, stdout_limit=12000):
     """Run one fixed executable without a shell; never return credential-bearing errors."""
     if input_text is not None and input_bytes is not None:
         raise ValueError("only one input type may be provided")
@@ -115,7 +115,7 @@ def _run(args, *, timeout=120, input_text=None, input_bytes=None, cwd=None):
     return {
         "ok": result.returncode == 0,
         "returncode": result.returncode,
-        "stdout": _SECRET_RE.sub("[REDACTED]", stdout[-12000:]),
+        "stdout": _SECRET_RE.sub("[REDACTED]", stdout[-stdout_limit:]),
         "stderr": _SECRET_RE.sub("[REDACTED]", stderr[-2000:]),
     }
 
@@ -160,7 +160,15 @@ def _cron_finding(job_id, job_name, kind, detail, observed_at, **extra):
 
 
 # Bounded board projections: markers/hashes only, never full comment bodies,
-# so _run's 12k stdout cap cannot wedge dedupe on a long-lived issue.
+# so _run's stdout cap cannot wedge dedupe on a long-lived issue. Every
+# projected field is bounded below (markers 320 chars, hashes 64 x 13 chars,
+# legacy detail 600 chars; title/url are GitHub-bounded), so one issue
+# projects to under ~10.5k chars even fully JSON-escaped and the whole
+# 1000-issue search stays under this cap (review PR #674: many exact-title
+# issues together exceeded the default 12k cap and broke dedupe).
+_CRON_DEDUPE_STDOUT_LIMIT = 12_000_000
+
+
 def _cron_issue_jq(title):
     # Exact-title select in jq (friday-os#543): same-search decoys never
     # reach the stdout cap, so the search can read past 10 results.
@@ -172,16 +180,17 @@ def _cron_issue_jq(title):
         r' | first // [""] | .[0][0:600])}'
         r' | {number, title, url,'
         r' episode_count: ([.markers[] | select(startswith("Scheduler health episode:"))] | length),'
-        r' last_marker: (.markers[-1] // ""),'
-        r' last_episode: ([.markers[] | select(startswith("Scheduler health episode:"))] | last // ""),'
+        r' last_marker: ((.markers[-1] // "")[0:320]),'
+        r' last_episode: (([.markers[] | select(startswith("Scheduler health episode:"))] | last // "")[0:320]),'
         r' hashes: ([.markers[] | select(startswith("Scheduler health signature:"))'
-        r' | (try (ltrimstr("Scheduler health signature: ") | fromjson[]) catch empty)] | unique | .[0:64]),'
+        r' | (try (ltrimstr("Scheduler health signature: ") | fromjson[]) catch empty)'
+        r' | select(type == "string") | .[0:13]] | unique | .[0:64]),'
         r' detail: (if ([.markers[] | select(startswith("Scheduler health signature:"))] | length) > 0'
         r' then "" else .detail end)}]'
     )
 _CRON_RECOVERY_JQ = (
-    r'[.[] | {number, title, last_marker: ([([.body] + [.comments[].body])[]'
-    r' | scan("(?m)^Scheduler health (?:episode|recovery):.*$")] | last // "")}]'
+    r'[.[] | {number, title, last_marker: (([([.body] + [.comments[].body])[]'
+    r' | scan("(?m)^Scheduler health (?:episode|recovery):.*$")] | last // "")[0:320])}]'
 )
 
 
@@ -871,7 +880,7 @@ def _publish_cron_failure_once(args):
         "gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "1000",
         "--search", f'"{title}" in:title', "--json", "number,title,url,body,comments",
         "--jq", _cron_issue_jq(title),
-    ], timeout=45)
+    ], timeout=45, stdout_limit=_CRON_DEDUPE_STDOUT_LIMIT)
     if not title_search["ok"]:
         return {"status": "dedupe_check_failed", "detail": title_search.get("stderr", "")}
     try:
