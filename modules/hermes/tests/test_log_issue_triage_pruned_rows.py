@@ -35,7 +35,8 @@ class PrunedRowCronHealthTest(unittest.TestCase):
             ))
             db.commit()
             db.close()
-            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now):
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now), \
+                    patch.object(triage, "_run", return_value={"ok": True, "stdout": "[]", "stderr": ""}):
                 return triage._cron_health({})
 
     def test_pruned_row_reports_metadata_not_missing_record(self):

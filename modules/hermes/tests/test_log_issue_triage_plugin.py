@@ -16,6 +16,7 @@ PLUGIN_PATH = Path(__file__).resolve().parents[1] / "plugins/log-issue-triage/__
 spec = importlib.util.spec_from_file_location("log_issue_triage_plugin", PLUGIN_PATH)
 triage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(triage)
+REAL_RUN = triage._run
 
 
 class LogIssueTriagePluginTest(unittest.TestCase):
@@ -27,6 +28,10 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.state_patch.start()
         self.addCleanup(self.state_patch.stop)
         self.addCleanup(self.state_tmp.cleanup)
+        # Health checks comment recoveries on the board; never call real gh.
+        self.run_patch = patch.object(triage, "_run", return_value={"ok": True, "returncode": 0, "stdout": "[]", "stderr": ""})
+        self.run_patch.start()
+        self.addCleanup(self.run_patch.stop)
 
     def test_registers_only_narrow_plugin_tools(self):
         class Context:
@@ -80,7 +85,7 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         # resolve the private issue repo under the wrong credential.
         completed = type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         env = {"GH_TOKEN": "stale-gh", "GITHUB_TOKEN": "stale-github", "GH_CONFIG_DIR": "/drifted", "TRIAGE_KEEP": "1"}
-        with patch.dict(os.environ, env), patch.object(triage.subprocess, "run", return_value=completed) as run:
+        with patch.dict(os.environ, env), patch.object(triage, "_run", REAL_RUN), patch.object(triage.subprocess, "run", return_value=completed) as run:
             result = triage._run(["gh", "issue", "list", "--repo", "darrencjh8/friday-os"])
             triage._run(["docker", "ps"])
         self.assertTrue(result["ok"])
@@ -333,52 +338,525 @@ class LogIssueTriagePluginTest(unittest.TestCase):
             result = triage._publish_cron_failure({"finding_id": finding["finding_id"]})
         self.assertEqual(result["status"], "verified")
 
-    def _publish_with_open_issues(self, open_issues, comment_ok=True):
-        # friday-os#241/#279/#291/#301/#308: a new timestamp in the log tail gave
-        # the same daily failure a new finding ID, so it was filed again each day.
+    def _open_cron_issue(self, number, detail, *, title="[cron] finance-portfolio-sync: execution_failed",
+                         last_marker=None, episode_count=1, legacy=False):
+        episode = "Scheduler health episode: " + "a" * 32 + " 2026-12-19"
+        return {
+            "number": number, "title": title, "url": f"u{number}",
+            "episode_count": episode_count,
+            "last_marker": episode if last_marker is None else last_marker,
+            "last_episode": episode,
+            "hashes": [] if legacy else triage._signature_hashes(triage._detail_signature(detail)),
+            "detail": detail if legacy else "",
+        }
+
+    def _publish_with_open_issues(self, open_issues, *, detail="2026-12-20T06:30:56+00:00 sync step failed",
+                                  observed_at="2026-12-20T10:30:52+00:00", comment_ok=True, list_ok=True):
+        # friday-os#507: same failure daily = one issue + dated comment; a
+        # materially different detail = a new issue naming the change.
         finding = {
             "finding_id": "e" * 32, "job_id": "aee1c123bb29", "job_name": "finance-portfolio-sync",
-            "kind": "execution_failed", "detail": "2026-12-20T06:30:56+00:00 sync step failed",
-            "observed_at": "2026-12-20T10:30:52+00:00", "schedule": {"kind": "cron", "expr": "30 14 * * *"},
+            "kind": "execution_failed", "detail": detail,
+            "observed_at": observed_at, "schedule": {"kind": "cron", "expr": "30 14 * * *"},
         }
         triage._CRON_FINDINGS[finding["finding_id"]] = finding
-        calls = []
+        calls, bodies = [], {}
 
         def fake_run(args, **kwargs):
             calls.append(args)
             if args[:3] == ["gh", "issue", "list"]:
-                by_title = args[args.index("--state") + 1] == "open"
-                return {"ok": True, "returncode": 0, "stdout": json.dumps(open_issues if by_title else []), "stderr": ""}
-            if args[:3] == ["gh", "issue", "comment"]:
-                self.assertIn(finding["finding_id"], Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
-                return {"ok": comment_ok, "returncode": 0 if comment_ok else 1, "stdout": "", "stderr": "boom"}
-            if args[:3] == ["gh", "issue", "create"]:
-                return {"ok": False, "returncode": 1, "stdout": "", "stderr": "create reached"}
+                return {"ok": list_ok, "returncode": 0 if list_ok else 1,
+                        "stdout": json.dumps(open_issues), "stderr": "list boom"}
+            if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
+                bodies[args[2]] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
+                if args[2] == "comment":
+                    return {"ok": comment_ok, "returncode": 0 if comment_ok else 1, "stdout": "", "stderr": "boom"}
+                return {"ok": True, "returncode": 0,
+                        "stdout": "https://github.com/darrencjh8/friday-os/issues/999\n", "stderr": ""}
+            if args[:3] == ["gh", "issue", "view"]:
+                return {"ok": True, "returncode": 0, "stdout": json.dumps({
+                    "number": 999, "title": "[cron] finance-portfolio-sync: execution_failed",
+                    "body": bodies["create"], "url": "https://github.com/darrencjh8/friday-os/issues/999",
+                }), "stderr": ""}
             raise AssertionError(args)
 
         with patch.object(triage, "_run", side_effect=fake_run):
-            return triage._publish_cron_failure({"finding_id": finding["finding_id"]}), calls
+            return triage._publish_cron_failure({"finding_id": finding["finding_id"]}), calls, bodies
 
-    def test_cron_failure_with_new_detail_updates_the_oldest_open_issue(self):
+    def test_cron_failure_same_detail_next_day_comments_on_open_issue(self):
         title = "[cron] finance-portfolio-sync: execution_failed"
-        result, calls = self._publish_with_open_issues([
-            {"number": 291, "title": title, "url": "u291"}, {"number": 241, "title": title, "url": "u241"},
+        result, calls, bodies = self._publish_with_open_issues([
+            self._open_cron_issue(291, "2026-12-19T06:30:00+00:00 sync step failed"),
+            self._open_cron_issue(241, "2026-12-19T06:30:00+00:00 sync step failed"),
         ])
-        self.assertEqual(result, {"status": "duplicate", "issues": [{"number": 241, "title": title, "url": "u241"}]})
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["issues"][0]["number"], 241)
         self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
+        self.assertIn("Still failing: observed 2026-12-20 (run 2); failure detail unchanged.", bodies["comment"])
+        self.assertIn("Scheduler health signature: [\"s", bodies["comment"])
 
-    def test_cron_failure_files_a_new_issue_when_only_other_failures_are_open(self):
-        result, calls = self._publish_with_open_issues([
-            {"number": 5, "title": "[cron] finance-portfolio-sync: delivery_failed", "url": "u5"},
-        ])
-        self.assertEqual(result, {"status": "publish_failed", "detail": "create reached"})
+    def test_cron_failure_same_day_retry_does_not_comment_again(self):
+        issue = self._open_cron_issue(241, "sync step failed")
+        issue["last_episode"] = "Scheduler health episode: " + "b" * 32 + " 2026-12-20"
+        issue["last_marker"] = issue["last_episode"]
+        result, calls, _ = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertFalse([c for c in calls if c[2] in ("comment", "create")])
+
+    def test_cron_failure_materially_different_detail_files_new_issue(self):
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "price_update: error (status: 401)")],
+            detail="price_update: error (status: 500)\nflex_pull: error (token expired)")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+        self.assertIn("Materially different from open #241", bodies["create"])
+        self.assertIn("status: 500", bodies["create"])
+        self.assertIn("flex_pull", bodies["create"])
+
+    def test_cron_failure_identifier_integer_change_files_new_issue(self):
+        result, _, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard 2 unavailable")], detail="shard 7 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard 7 unavailable", bodies["create"])
+
+    def test_cron_failure_context_line_change_files_new_issue(self):
+        # Review friday-os#518: the identifying line after the error line is
+        # material detail and must not disappear from the signature.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed\ndatabase shard 2")],
+            detail="request failed\ndatabase shard 7")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("database shard 7", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
-    def test_cron_failure_reports_a_failed_comment(self):
-        result, _ = self._publish_with_open_issues(
-            [{"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed", "url": "u241"}], comment_ok=False)
+    def test_cron_failure_detail_beyond_next_line_files_new_issue(self):
+        # Review friday-os#518: material detail two lines below the error
+        # line must not disappear from the signature.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed\nconnection context\ndatabase shard 2")],
+            detail="request failed\nconnection context\ndatabase shard 7")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("database shard 7", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_url_path_change_files_new_issue(self):
+        # Review friday-os#518: the endpoint path is material detail; only
+        # the volatile query/fragment may normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/api/prices")],
+            detail="request failed https://example.com/api/orders")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/api/orders", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_case_only_detail_change_files_new_issue(self):
+        # Review friday-os#518 (High): detail case is material; lowercasing
+        # the whole detail before hashing hid a case-only change (endpoint
+        # path /API/Orders -> /api/orders) as a duplicate.
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/API/Orders"),
+            triage._detail_signature("request failed https://example.com/api/orders"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/API/Orders")],
+            detail="request failed https://example.com/api/orders")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/api/orders", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_url_volatile_words_stay_material(self):
+        # Review PR #666 (High): free-text volatile substitutions (attempt
+        # counts, dates, ...) must not run inside a URL. Its path, query
+        # and fragment are material detail, so /API/Attempt123 ->
+        # /API/attempt123 (case only) and any numeric change there file
+        # new instead of normalizing to attempt# as a duplicate.
+        for old, new in (
+                ("https://example.com/API/Attempt123",
+                 "https://example.com/API/attempt123"),
+                ("https://example.com/API/Attempt123",
+                 "https://example.com/API/Attempt456"),
+                ("https://example.com/api?attempt=123",
+                 "https://example.com/api?attempt=456"),
+                ("https://example.com/api#attempt123",
+                 "https://example.com/api#attempt456"),
+                ("https://example.com/api/2026-12-24",
+                 "https://example.com/api/2026-12-25")):
+            self.assertNotEqual(
+                triage._detail_signature(f"request failed {old}"),
+                triage._detail_signature(f"request failed {new}"), (old, new))
+        # Volatile detail outside the URL still dedupes.
+        self.assertEqual(
+            triage._detail_signature(
+                "attempt 1 request failed https://example.com/API/Attempt123"),
+            triage._detail_signature(
+                "attempt 2 request failed https://example.com/API/Attempt123"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed https://example.com/API/Attempt123")],
+            detail="request failed https://example.com/API/attempt123")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/API/attempt123", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_non_url_identifier_case_change_files_new_issue(self):
+        # Review PR #666 (High): outside a URL, a case-sensitive identifier
+        # that merely starts with a count word (Attempt123) is material
+        # detail. The count substitution must require a real delimiter
+        # (space, colon or equals) so Attempt123 -> attempt123, and any
+        # numeric change there, files new instead of collapsing to
+        # attempt# as a duplicate.
+        for old, new in (
+                ("customer Attempt123 unavailable",
+                 "customer attempt123 unavailable"),
+                ("customer Attempt123 unavailable",
+                 "customer Attempt456 unavailable"),
+                ("shard Attempt-123 unavailable",
+                 "shard attempt-123 unavailable"),
+                ("shard Count123 unavailable", "shard count123 unavailable"),
+                ("shard Retry123 unavailable", "shard retry123 unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile counts, with a real delimiter, still dedupe.
+        for old, new in (
+                ("attempt 3 request failed", "attempt 4 request failed"),
+                ("attempt: 3 request failed", "attempt: 4 request failed"),
+                ("attempt=3 request failed", "attempt=4 request failed"),
+                ("attempts=3 request failed", "attempts=4 request failed"),
+                ("retry 2 request failed", "retry 3 request failed"),
+                ("count: 3 request failed", "count: 4 request failed")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard Attempt123 unavailable")],
+            detail="shard attempt123 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard attempt123 unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_label_prefix_identifier_case_change_files_new_issue(self):
+        # Review PR #666 (High): a volatile label must be complete and
+        # delimited from its value. JobIdentity123 merely starts with the
+        # job-id label; it is a case-sensitive identifier, so a case-only
+        # (or numeric) change there files new instead of collapsing to
+        # jobid<id> as a duplicate.
+        for old, new in (
+                ("shard JobIdentity123 unavailable",
+                 "shard jobIdentity123 unavailable"),
+                ("shard JobIdentity123 unavailable",
+                 "shard JobIdentity456 unavailable"),
+                ("shard TraceIdentity123 unavailable",
+                 "shard traceIdentity123 unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile labels, delimited from their value, still dedupe.
+        for old, new in (
+                ("request failed job_id abc123", "request failed job_id def456"),
+                ("request failed job_id=abc123", "request failed job_id=def456"),
+                ("request failed trace abcdef0123456789",
+                 "request failed trace 0123456789abcdef"),
+                ("request failed trace: abcdef0123456789",
+                 "request failed trace: 0123456789abcdef")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "shard JobIdentity123 unavailable")],
+            detail="shard jobIdentity123 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("shard jobIdentity123 unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_filesystem_path_date_change_files_new_issue(self):
+        # Review PR #666 (High): a filesystem path is material detail like
+        # a URL path, so a date (or count) inside it must not normalize
+        # away; /archive/2026-12-24/... -> /archive/2026-12-25/... files
+        # new instead of collapsing to /archive/<date>/... as a duplicate.
+        for old, new in (
+                ("failed to read /archive/2026-12-24/report.csv",
+                 "failed to read /archive/2026-12-25/report.csv"),
+                ("failed to read archive/2026-12-24/report.csv",
+                 "failed to read archive/2026-12-25/report.csv"),
+                ("failed to read /report-2026-12-24.csv",
+                 "failed to read /report-2026-12-25.csv"),
+                ("failed to read report-2026-12-24.csv",
+                 "failed to read report-2026-12-25.csv"),
+                ("failed to read /archive/Attempt123/report.csv",
+                 "failed to read /archive/attempt123/report.csv")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Volatile detail outside the path still dedupes.
+        self.assertEqual(
+            triage._detail_signature(
+                "attempt 1 failed to read /archive/2026-12-24/report.csv"),
+            triage._detail_signature(
+                "attempt 2 failed to read /archive/2026-12-24/report.csv"))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "failed to read /archive/2026-12-24/report.csv")],
+            detail="failed to read /archive/2026-12-25/report.csv")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("/archive/2026-12-25/report.csv", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_alphanumeric_count_value_change_files_new_issue(self):
+        # Review PR #666 (High): the count substitution normalized a
+        # numeric prefix without checking the end of the value, so
+        # attempt 123ABC and attempt 456ABC both became attempt #ABC.
+        # An alphanumeric value after a count word is a material
+        # identifier; only a complete numeric token is a volatile count.
+        for old, new in (
+                ("customer attempt 123ABC unavailable",
+                 "customer attempt 456ABC unavailable"),
+                ("customer attempt 1.5ABC unavailable",
+                 "customer attempt 2.5ABC unavailable"),
+                ("customer attempt 123_ABC unavailable",
+                 "customer attempt 456_ABC unavailable"),
+                ("customer attempt 123-ABC unavailable",
+                 "customer attempt 456-ABC unavailable"),
+                ("customer attempt -123ABC unavailable",
+                 "customer attempt -456ABC unavailable")):
+            self.assertNotEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        # Genuine volatile counts, complete numeric tokens, still dedupe.
+        for old, new in (
+                ("customer attempt 3 unavailable",
+                 "customer attempt 4 unavailable"),
+                ("customer attempt 3, unavailable",
+                 "customer attempt 4, unavailable"),
+                ("customer count 1.5 unavailable",
+                 "customer count 2.5 unavailable")):
+            self.assertEqual(
+                triage._detail_signature(old),
+                triage._detail_signature(new), (old, new))
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "customer attempt 123ABC unavailable")],
+            detail="customer attempt 456ABC unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("customer attempt 456ABC unavailable", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_long_numeric_shard_change_files_new_issue(self):
+        # Review friday-os#518: a long numeric shard id is material detail,
+        # not a volatile hash to normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, f"database shard {'1' * 20} unavailable")],
+            detail=f"database shard {'1' * 19}2 unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("1" * 19 + "2", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_query_status_change_files_new_issue(self):
+        # Review friday-os#518: query parameters are material detail unless
+        # the key is clearly volatile; ?status=401 -> ?status=500 files new.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "request failed https://example.com/api?status=401")],
+            detail="request failed https://example.com/api?status=500")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("status=500", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_repeated_query_key_order_files_new_issue(self):
+        # Review PR #666: relative order of a repeated material key is
+        # material (an endpoint choosing the first tenant targets a
+        # different tenant), so swapping it files new instead of deduping.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed https://example.com/api?tenant=alpha&tenant=beta")],
+            detail="request failed https://example.com/api?tenant=beta&tenant=alpha")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("tenant=beta&tenant=alpha", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_tenant_id_change_files_new_issue(self):
+        # Review friday-os#518: an unlabelled or tenant-labelled hex id is
+        # material detail, not a volatile hash to normalize away.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "database tenant abcdef0123456789 unavailable")],
+            detail="database tenant 0123456789abcdef unavailable")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("0123456789abcdef", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_subset_detail_comments(self):
+        result, calls, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "a-step: error one\nb-step: error two")],
+            detail="a-step: error one")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+
+    def test_cron_failure_recurrence_after_recovery_files_new_issue(self):
+        issue = self._open_cron_issue(
+            241, "sync step failed",
+            last_marker="Scheduler health recovery: finance-portfolio-sync 2026-12-19")
+        result, calls, bodies = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+        self.assertIn("Recurrence after recovery on open #241", bodies["create"])
+
+    def test_cron_failure_empty_signature_files_new_issue(self):
+        result, calls, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "sync step failed")], detail="---")
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_legacy_issue_without_markers_still_matches(self):
+        issue = self._open_cron_issue(241, "sync step failed", last_marker="", legacy=True)
+        result, calls, _ = self._publish_with_open_issues([issue], detail="sync step failed")
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+
+    def test_cron_failure_files_new_when_only_other_failures_open(self):
+        result, calls, _ = self._publish_with_open_issues([
+            self._open_cron_issue(5, "sync step failed",
+                                  title="[cron] finance-portfolio-sync: delivery_failed"),
+        ])
+        self.assertEqual(result["status"], "verified")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_reports_failed_comment_and_failed_dedupe_fetch(self):
+        result, _, _ = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "sync step failed")], detail="sync step failed", comment_ok=False)
         self.assertEqual(result, {"status": "publish_failed", "detail": "boom"})
+        result, calls, _ = self._publish_with_open_issues([], list_ok=False)
+        self.assertEqual(result["status"], "dedupe_check_failed")
+        self.assertFalse([c for c in calls if c[2] in ("comment", "create")])
+
+    def test_detail_signature_normalizes_volatile_but_keeps_codes(self):
+        self.assertEqual(triage._detail_signature("ticker heartbeat is 301 seconds old"),
+                         triage._detail_signature("ticker heartbeat is 90000 seconds old"))
+        self.assertNotEqual(triage._detail_signature("request failed status: 401"),
+                            triage._detail_signature("request failed status: 500"))
+        self.assertNotEqual(triage._detail_signature("HTTP/1.1 401 error"),
+                            triage._detail_signature("HTTP/1.1 500 error"))
+        # Decimal/version numbers are material detail, not volatile counts;
+        # a decimal duration still normalizes away.
+        self.assertNotEqual(
+            triage._detail_signature("request failed for API version 1.2"),
+            triage._detail_signature("request failed for API version 1.3"))
+        self.assertEqual(
+            triage._detail_signature("request failed after 1.23 seconds"),
+            triage._detail_signature("request failed after 4.56 seconds"))
+        # Same endpoint, volatile query only: still a duplicate. Query
+        # ordering is not material; every other key/value is verbatim.
+        self.assertEqual(
+            triage._detail_signature("request failed https://example.com/api/prices?ts=1"),
+            triage._detail_signature("request failed https://example.com/api/prices?ts=2"))
+        self.assertEqual(
+            triage._detail_signature(
+                "request failed https://example.com/api?status=500&request_id=abcdef0123456789&token=aaa111"),
+            triage._detail_signature(
+                "request failed https://example.com/api?token=bbb222&status=500&request_id=0123456789abcdef"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?status=401"),
+            triage._detail_signature("request failed https://example.com/api?status=500"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?tenant=abcdef0123456789"),
+            triage._detail_signature("request failed https://example.com/api?tenant=0123456789abcdef"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api#shard-2"),
+            triage._detail_signature("request failed https://example.com/api#shard-7"))
+        # Only a clearly volatile label makes an identifier volatile;
+        # unlabelled, bare-id and tenant/customer/shard ids stay verbatim.
+        for label in ("request_id", "trace_id", "correlation-id", "session_id",
+                      "run_id", "execution_id", "x-request-id"):
+            self.assertEqual(
+                triage._detail_signature(f"request failed {label}=abcdef0123456789"),
+                triage._detail_signature(f"request failed {label}=0123456789abcdef"), label)
+        for detail in ("request failed abcdef0123456789",
+                       "request failed id abcdef0123456789",
+                       "request failed tenant_id=abcdef0123456789",
+                       "request failed customer_id=abcdef0123456789"):
+            self.assertNotEqual(
+                triage._detail_signature(detail),
+                triage._detail_signature(detail.replace("abcdef0123456789", "0123456789abcdef")), detail)
+        self.assertNotEqual(triage._detail_signature(f"shard {'3' * 16} unavailable"),
+                            triage._detail_signature(f"shard {'3' * 15}4 unavailable"))
+        # A letter-bearing hex shard id is material detail too, unlike a
+        # volatile request id (friday-os#518).
+        self.assertNotEqual(
+            triage._detail_signature("database shard abcdef0123456789 unavailable"),
+            triage._detail_signature("database shard 0123456789abcdef unavailable"))
+        # A bare volatile label does not swallow a following state word,
+        # and a loose id label still dedupes a digit-bearing value.
+        self.assertNotEqual(triage._detail_signature("session unavailable"),
+                            triage._detail_signature("session terminated"))
+        self.assertNotEqual(
+            triage._detail_signature("request failed https://example.com/api?session=expired"),
+            triage._detail_signature("request failed https://example.com/api?session=revoked"))
+        self.assertEqual(triage._detail_signature("request failed run_id abc123"),
+                         triage._detail_signature("request failed run_id def456"))
+        hashes = triage._signature_hashes(["123456789012"])
+        self.assertTrue(all(h.startswith("s") for h in hashes))
+        self.assertIsNone(triage._SECRET_RE.search(json.dumps(hashes)))
+        long_detail = "\n".join(f"step{i}: error {'x' * 60}" for i in range(30))
+        self.assertLessEqual(len(triage._detail_signature(long_detail)), 33)
+
+    def _health_with_open_cron_issues(self, open_issues, *, status="completed", error=None,
+                                      finished_at="2026-12-20T06:32:00+00:00"):
+        now = dt.datetime(2026, 12, 20, 10, 30, tzinfo=dt.timezone.utc)
+        calls, bodies = [], []
+        def fake_run(args, **kwargs):
+            calls.append(args)
+            if args[:3] == ["gh", "issue", "list"]:
+                return {"ok": True, "returncode": 0, "stdout": json.dumps(open_issues), "stderr": ""}
+            if args[:3] == ["gh", "issue", "comment"]:
+                bodies.append(Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
+                return {"ok": True, "returncode": 0, "stdout": "", "stderr": ""}
+            raise AssertionError(args)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-1", "name": "finance-portfolio-sync", "enabled": True,
+                "schedule": {"kind": "cron", "expr": "30 14 * * *"},
+                "last_status": "ok" if status == "completed" and not error else "error",
+                "next_run_at": "2026-12-21T06:30:00+00:00",
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                "job-1", status, "2026-12-20T06:30:00+00:00", finished_at, error, "delivered",
+                "2026-12-20T06:30:00+00:00"))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now), \
+                    patch.object(triage, "_run", side_effect=fake_run):
+                result = triage._cron_health({})
+        return result, calls, bodies
+
+    def test_cron_recovery_commented_once_per_episode(self):
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-19"}
+        result, calls, bodies = self._health_with_open_cron_issues([issue])
+        self.assertEqual(result["status"], "healthy")
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertIn("Recovered: finance-portfolio-sync succeeded", bodies[0])
+        self.assertIn("Scheduler health recovery: finance-portfolio-sync 2026-12-19", bodies[0])
+        recovered = dict(issue, last_marker="Scheduler health recovery: finance-portfolio-sync 2026-12-19")
+        _, calls, _ = self._health_with_open_cron_issues([recovered])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_recovery_not_claimed_for_success_before_the_failure(self):
+        # Review friday-os#518: success at 06:32, failure episode observed
+        # later that day; the earlier success is not a recovery.
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: invocation_overdue",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-20T09:00:00+00:00"}
+        result, calls, _ = self._health_with_open_cron_issues([issue])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_recovery_not_claimed_while_still_failing(self):
+        issue = {"number": 241, "title": "[cron] finance-portfolio-sync: execution_failed",
+                 "last_marker": "Scheduler health episode: " + "a" * 32 + " 2026-12-19"}
+        result, calls, _ = self._health_with_open_cron_issues(
+            [issue], status="failed", error="sync step failed")
+        self.assertEqual(result["status"], "degraded")
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
     def test_secret_filter_ignores_ordinary_words_starting_with_keywords(self):
         for text in (
