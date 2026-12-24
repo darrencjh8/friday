@@ -5,7 +5,10 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shutil
 import sqlite3
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -365,8 +368,17 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         def fake_run(args, **kwargs):
             calls.append(args)
             if args[:3] == ["gh", "issue", "list"]:
+                # Honour --limit, then the jq exact-title select, as gh does.
+                issues = open_issues[:int(args[args.index("--limit") + 1])]
+                select = re.search(r'select\(\.title == ("(?:[^"\\]|\\.)*")\)',
+                                   args[args.index("--jq") + 1]) if "--jq" in args else None
+                if select:
+                    issues = [issue for issue in issues
+                              if issue.get("title") == json.loads(select.group(1))]
+                # _run retains only the last stdout_limit chars (12k default).
+                stdout = json.dumps(issues)[-kwargs.get("stdout_limit", 12000):]
                 return {"ok": list_ok, "returncode": 0 if list_ok else 1,
-                        "stdout": json.dumps(open_issues), "stderr": "list boom"}
+                        "stdout": stdout, "stderr": "list boom"}
             if args[:3] in (["gh", "issue", "comment"], ["gh", "issue", "create"]):
                 bodies[args[2]] = Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8")
                 if args[2] == "comment":
@@ -718,6 +730,86 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         ])
         self.assertEqual(result["status"], "verified")
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
+    def test_cron_failure_duplicate_found_behind_ten_search_results(self):
+        # friday-os#543: the duplicate search read only 10 open issues, so a
+        # matching issue behind 10 same-search results was filed again.
+        decoys = [self._open_cron_issue(100 + i, "other failure",
+                                        title=f"[cron] other-job-{i}: execution_failed")
+                  for i in range(10)]
+        match = self._open_cron_issue(241, "2026-12-19T06:30:00+00:00 sync step failed")
+        result, calls, _ = self._publish_with_open_issues(decoys + [match])
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["issues"][0]["number"], 241)
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
+        list_call = next(c for c in calls if c[:3] == ["gh", "issue", "list"])
+        self.assertEqual(list_call[list_call.index("--limit") + 1], "1000")
+        self.assertIn('select(.title == "[cron] finance-portfolio-sync: execution_failed")',
+                      list_call[list_call.index("--jq") + 1])
+
+    def test_cron_failure_duplicate_found_among_many_exact_title_issues(self):
+        # Review PR #674: ~10 open exact-title issues with long multi-line
+        # failures (33 hashes each) push the projected JSON past _run's
+        # 12k stdout cap; truncation broke json.loads and every later
+        # failure returned dedupe_check_failed instead of deduping.
+        def long_detail(variant):
+            return "\n".join(f"failure step {i} variant {variant}" for i in range(33))
+
+        issues = [self._open_cron_issue(100 + i, long_detail(i)) for i in range(20)]
+        issues.append(self._open_cron_issue(241, long_detail(99)))
+        result, calls, _ = self._publish_with_open_issues(issues, detail=long_detail(99))
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(result["issues"][0]["number"], 241)
+        self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "comment"]], ["241"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "create"]])
+
+    def test_cron_failure_all_digit_overflow_signature_not_blocked(self):
+        # friday-os#543: >32 distinct detail lines adds a synthetic
+        # overflow:<12 hex> signature line; all-digit hex in the new-detail
+        # header tripped the sensitive-data filter and blocked publishing.
+        detail = overflow = None
+        for nonce in range(10000):
+            candidate = "\n".join([f"failure line {i}" for i in range(33)]
+                                  + [f"tail variant {nonce}"])
+            lines = [line for line in triage._detail_signature(candidate)
+                     if re.fullmatch(r"overflow:[0-9a-f]{12}", line)]
+            if lines and lines[0].split(":")[1].isdigit():
+                detail, overflow = candidate, lines[0]
+                break
+        self.assertIsNotNone(detail)
+        result, _, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(241, "other failure")], detail=detail)
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("overflow detail changed", bodies["create"])
+        self.assertNotIn(overflow, bodies["create"])
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_cron_issue_jq_projection_runs_in_real_jq(self):
+        # The fake gh above simulates the projection; run it in real jq so
+        # scan/marker semantics cannot drift from gh's gojq unnoticed.
+        title = "[cron] finance-portfolio-sync: execution_failed"
+        body = ("- Detail: sync step failed\n\nScheduler health finding ID: `abc`\n"
+                "Scheduler health episode: " + "a" * 32 + " 2026-12-19\n"
+                'Scheduler health signature: ["sabc123"]\n')
+        issues = [
+            {"number": 1, "title": "[cron] other-job: execution_failed", "url": "u1",
+             "body": body, "comments": []},
+            {"number": 241, "title": title, "url": "u241", "body": body,
+             "comments": [{"body": "Scheduler health episode: " + "b" * 32 + " 2026-12-20"}]},
+        ]
+        for program, expected in ((triage._cron_issue_jq(title), [241]),
+                                  (triage._CRON_RECOVERY_JQ, [1, 241])):
+            result = subprocess.run(["jq", "-c", program], input=json.dumps(issues),
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([issue["number"] for issue in json.loads(result.stdout)], expected)
+        projected = json.loads(subprocess.run(
+            ["jq", "-c", triage._cron_issue_jq(title)], input=json.dumps(issues),
+            capture_output=True, text=True, timeout=10).stdout)[0]
+        self.assertEqual(projected["episode_count"], 2)
+        self.assertEqual(projected["hashes"], ["sabc123"])
+        self.assertTrue(projected["last_episode"].endswith("2026-12-20"))
 
     def test_cron_failure_reports_failed_comment_and_failed_dedupe_fetch(self):
         result, _, _ = self._publish_with_open_issues(
