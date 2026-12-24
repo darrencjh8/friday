@@ -204,7 +204,10 @@ def _normalize_url(match):
         for param in query.split("&"):
             key, sep, _value = param.partition("=")
             params.append(f"{key.lower()}=<volatile>" if sep and _VOLATILE_QUERY_KEY_RE.match(key) else param)
-        query = "?" + "&".join(sorted(params))
+        # Stable sort by key only: reordering distinct keys dedupes, but
+        # relative order of a repeated material key is preserved (an
+        # endpoint choosing the first value targets a different tenant).
+        query = "?" + "&".join(sorted(params, key=lambda param: param.partition("=")[0]))
     return base + (query or "") + fragment
 
 
@@ -216,7 +219,8 @@ def _normalize_detail_line(line):
     text = str(line).strip()
     # URL path, query keys/values and fragment are material detail; only
     # a clearly volatile query value (ts, request_id, token, ...) goes,
-    # and parameter ordering does not matter. A filesystem path is
+    # and ordering of distinct parameters does not matter (repeated-key
+    # order does). A filesystem path is
     # material the same way. Stash each normalized URL and each path
     # behind a placeholder so the free-text volatile substitutions below
     # (attempt counts, dates, units, labels) never run inside them:

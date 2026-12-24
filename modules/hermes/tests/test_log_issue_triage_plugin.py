@@ -661,6 +661,18 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         self.assertIn("status=500", bodies["create"])
         self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
 
+    def test_cron_failure_repeated_query_key_order_files_new_issue(self):
+        # Review PR #666: relative order of a repeated material key is
+        # material (an endpoint choosing the first tenant targets a
+        # different tenant), so swapping it files new instead of deduping.
+        result, calls, bodies = self._publish_with_open_issues(
+            [self._open_cron_issue(
+                241, "request failed https://example.com/api?tenant=alpha&tenant=beta")],
+            detail="request failed https://example.com/api?tenant=beta&tenant=alpha")
+        self.assertEqual(result["status"], "verified")
+        self.assertIn("tenant=beta&tenant=alpha", bodies["create"])
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "issue", "comment"]])
+
     def test_cron_failure_tenant_id_change_files_new_issue(self):
         # Review friday-os#518: an unlabelled or tenant-labelled hex id is
         # material detail, not a volatile hash to normalize away.
