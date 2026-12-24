@@ -96,7 +96,7 @@ class WikiReminderTaskTests(unittest.TestCase):
         # L1: the gate sits after the 4a paragraph, before step 6.
         gate = due.index("Do not run step 6 until the 4a check table above is complete")
         self.assertGreater(gate, due.index("4a. Status comes from the live sources"))
-        self.assertLess(gate, due.index("6. Create reminder tasks"))
+        self.assertLess(gate, due.index("\n6. "))
 
     def test_inconclusive_payment_check_never_blocks_reminders(self):
         # friday-os#309: an automatic-payment posting that cannot be
@@ -115,7 +115,16 @@ class WikiReminderTaskTests(unittest.TestCase):
             "required step", due)
         # The branch sits in step 3a, before task creation in step 6.
         self.assertLess(due.index("inconclusive payment check"),
-                        due.index("6. Create reminder tasks"))
+                        due.index("\n6. "))
+
+    def test_no_extra_candidates_or_a_conflict_is_not_a_failed_run(self):
+        text = SEED.read_text(encoding="utf-8")
+        due = text.split('"name": "wiki-due-reminders"')[0].rsplit("PROMPT = ", 1)[1]
+        step_6 = due.split("\n6. ", 1)[1].split("\n7. ", 1)[0]
+        self.assertIn("When you have no extra candidates, skip this step: that is a success, not a failed or partial stage", step_6)
+        self.assertIn("A reminder conflict on its own is a problem to report under step 7, never a [CRON_FAILURE]", due)
+        # A pre-run script that created no tasks still fails the run.
+        self.assertIn('"tasks were not created" there is a failed required step', due)
 
 
 if __name__ == "__main__":
