@@ -70,6 +70,18 @@ class WikiWriteRulesTest(unittest.TestCase):
         ):
             self.assertIn(fragment, job["prompt"])
 
+    def test_board_listener_does_not_redo_a_supplied_source_review(self):
+        prompt = board_listener_prompt()
+        rule_3 = prompt.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+        for fragment in (
+            "a source review already on the issue that meets the proof rule in 4 counts as done",
+            "do not redo it",
+            "posted by the owner or by another agent's own bot account",
+            "never your own earlier review, one that says it is partial, or a comment from anyone else",
+            "the write, index, provenance and wiki lint are still yours",
+        ):
+            self.assertIn(fragment, rule_3)
+
     def test_repo_docs_tracked_review_gap_fails_only_when_stale(self):
         prompt = seeded_job("# Seed wiki-repo-docs")["prompt"]
         self.assertIn("is not a failed step when an open issue raised in the last 3 days", prompt)
