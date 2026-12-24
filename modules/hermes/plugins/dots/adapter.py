@@ -230,6 +230,7 @@ _HIDDEN_TOOLS = frozenset({"clarify"})
 # issue <n> in friday-os. The card id carries the kind and id, so a tap still works after a
 # gateway restart. The tracker's sheet update ("Tap /sheet_<id> or /nosheet_<id>") goes the loan way.
 _OFFER_RE = re.compile(r" ?Tap /(remember|buy|loan|sheet|resend)_([a-z0-9]{1,16}) or /(?:forget|skip|notloan|nosheet|discard)_\2\.?")
+_SHEET_VERDICTS = ("Looks normal", "Check this")  # first line of the tracker's sheet card
 _OFFERS = {  # verb -> card prefix, title, Approve label, Refuse label, Approve text, Refuse text
     "remember": ("learn_", "Remember this mapping?", "Remember", "Forget", "/remember_{}", "/forget_{}"),
     "loan": ("loan_", "Is this a loan account?", "Loan", "Not a loan", "/loan_{}", "/notloan_{}"),
@@ -2428,6 +2429,10 @@ class DotsAdapter(BasePlatformAdapter):
                    metadata: Optional[dict[str, Any]] = None) -> SendResult:
         chat = self._known(chat_id)
         lines = [line for line in content.splitlines() if line.strip()]
+        summary = ""
+        if len(lines) > 1 and lines[0].startswith(_SHEET_VERDICTS) and "Tap /sheet_" in lines[-1]:
+            # Friday patch: one sheet card. The app cuts `command` at four lines but shows the title whole.
+            summary, lines = "\n".join(lines[:-1]), lines[-1:]
         if lines and all(_OFFER_RE.search(line) for line in lines):  # Friday patch: offer cards
             for line in lines:
                 match = _OFFER_RE.search(line)
@@ -2435,13 +2440,13 @@ class DotsAdapter(BasePlatformAdapter):
                 card = prefix + match.group(2)
                 event = self._history.add({
                     "type": "approval", "id": card, "approval_id": card, "ts": _now_ms(), "chat": chat,
-                    "title": title, "description": title,
+                    "title": title, "description": summary or title,
                     "command": _OFFER_RE.sub("", line).strip(),
                     "actions": [{"label": yes, "choice": "once", "style": "primary"},
                                 {"label": no, "choice": "deny", "style": "danger"}],
                 })
                 await self._push(event)
-                self._notify("approval", card, event["command"], chat)
+                self._notify("approval", card, f"{summary}\n{event['command']}".strip(), chat)
             return SendResult(success=True, message_id=card)
         review = _REVIEW_RE.search(content)
         if review:  # Friday patch: review cards

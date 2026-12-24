@@ -2168,6 +2168,7 @@ export class ToolRegistry {
         const rates = await this._fetchLiveRates();
         const cells = [];
         const errors = [];
+        const unmapped = [];
 
         for (const taxonomy of taxonomies) {
             for (const entry of taxonomy.values || []) {
@@ -2204,6 +2205,7 @@ export class ToolRegistry {
                 const cell = config.taxonomySheetMapping[classification];
                 if (!cell) {
                     errors.push(`No cell mapping for '${classification}'`);
+                    unmapped.push(classification);
                     continue;
                 }
 
@@ -2219,7 +2221,10 @@ export class ToolRegistry {
 
         let asked = { awaiting: [], previous: null };
         try {
-            if (cells.length) asked = await this.sheetApproval().request(cells);
+            const ready = new Set(cells.map((c) => c.cell));
+            const missing = Object.entries(config.taxonomySheetMapping)
+                .filter(([, cell]) => !ready.has(cell)).map(([label]) => label);
+            if (cells.length) asked = await this.sheetApproval().request(cells, [...missing, ...unmapped]);
         } catch (e) {
             console.error(`Sheet approval request failed: ${e.message}`);
             errors.push(`${cells.map((c) => c.cell).join(", ")}: ${e.message}`);
