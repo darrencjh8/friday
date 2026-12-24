@@ -35,7 +35,7 @@ flowchart TB
 
     subgraph PT["Portfolio Tracker (Node.js)"]
         MCP_S["MCP Server<br/>POST/GET/DELETE /mcp<span style='color:green'> (NEW)</span>"]
-        REST["REST API<br/>22 /tools/*<br/>(unchanged)"]
+        REST["REST API<br/>21 /tools/*<br/>(unchanged)"]
         ORCH["LLM Orchestrator<br/>DeepSeek tool-call loop<br/>(unchanged — PDF only)"]
         TOOLS["Tool Registry<br/>(unchanged)"]
         IMAP_H["IMAP IDLE handler<br/>'Trades' folder<br/>(PDF only)"]
@@ -298,8 +298,8 @@ no LLM involvement. The orchestrator is preserved for:
 
 | Tool | Params | Returns |
 |---|---|---|
-| `portfolio_search_memory` | `query: string` | Search facts in portfolio-tracker's `MEMORY.md` (passwords, broker mappings) |
-| `portfolio_learn_fact` | `fact: string` | Learn a new fact (e.g. broker PDF password). Deduped, last-write-wins for same-key facts |
+| `portfolio_search_memory` | `query: string` | Search learned security/account notes (e.g. broker mappings); a keyword filter drops facts mentioning password/passcode/passwd, PIN, NRIC or date of birth before results are returned — keyword-based only, not a guarantee that every credential is caught |
+| `portfolio_learn_fact` | `fact: string` | Queue a fact as a wiki proposal for the owner's review — proposal-only, not saved or replaced directly (no last-write-wins); facts matching the same keyword filter are refused (same keyword-only limitation), and an identical pending proposal is queued only once |
 
 > **Total: 14 MCP tools** registered in `mcp-server.js` (`portfolio_sync`, 3 OneDrive auth, 2 OneDrive IO, 6 portfolio data, 2 memory).
 
