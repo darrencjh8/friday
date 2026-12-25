@@ -1,6 +1,6 @@
 ---
 name: trackers
-description: Keep the user's trackers (a trip, a renewal, a deadline, and the dated steps each one needs) through the tracker CLI. Use when he answers a tracker proposal or a step you raised, asks what you are tracking or keeping an eye on for him, asks you to track something, says a step is done, or asks why something coming up was missed or what you check ahead of time.
+description: Keep the user's trackers (a trip, a renewal, a deadline, and the dated steps each one needs) through the tracker CLI. Use when he states a fact that bears on something you track (an expiry date, a booking, a document he has), answers a tracker proposal or a step you raised, asks what you are tracking or keeping an eye on for him, asks you to track something, says a step is done, or asks why something coming up was missed or what you check ahead of time.
 ---
 
 # Trackers
@@ -14,10 +14,12 @@ Where the look-ahead finds things: the next 90 days of his primary calendar and 
   `{"id": "kebab-case", "title": "...", "kind": "trip", "date": "YYYY-MM-DD", "end": "YYYY-MM-DD", "summary": "...", "steps": [{"id": "...", "title": "...", "detail": "...", "from": "YYYY-MM-DD", "due": "YYYY-MM-DD", "url": "https://official-page", "status": "done", "evidence": "..."}]}`
   Every step gets a date, done ones too, because the app sorts steps by date: `from` is when he can or should start, `due` is the last day, or the day it happens (a flight, a night's stay, a booking's date); dates can still be added to a done step; give `status` only for a step already done, with its evidence. Steps you leave out are kept.
 - He says yes to a proposal, or asks you to track something himself: `tracker status <id> active`. He does not want it: `tracker status <id> dropped`.
+- He states a fact that bears on a tracked step, even without naming the tracker: update it before you reply. `tracker list`, then mark the step done if his fact settles it, or fix its detail with `tracker put` if it does not, and correct a summary that is now out of date. Say in one line what changed.
+- Never swap a step he has answered for a new check of your own. A doubt worth raising is one question in your reply; the step stays closed unless he says otherwise.
 - A step is finished: `tracker step <id> <step> done --evidence "<what shows it>"`. His word is evidence. Not needed: `dropped`.
 
 ## When he says yes to a step
 
-Do what you offered: check it, prepare it, or fill in the form on the official site in your browser. Hand him the browser (`browser_request_takeover`) for a login, passport or card details, a payment, and the final submit. One yes covers that one step only. Mark it done only after you see the confirmation.
+Do what you offered: check it, prepare it, or fill in the form on the official site in your browser. Hand him the browser (`browser_request_takeover`) for a login, passport or card details, a payment, and the final submit. One yes covers that one step only. Mark it done after you see the confirmation, or when he says it is done.
 
-Never put passport, card or booking numbers in a tracker. If he tells you a lasting fact about himself that you were missing, offer to have it added to the wiki; never write the wiki from chat, except when the owner's own message in the Dots owner chat asks for it (rule in SOUL.md).
+Never put passport, card or booking numbers in a tracker. A lasting fact he states about himself in the Dots owner chat also goes to the wiki in the same turn (rule in SOUL.md); from any other chat, never write the wiki.
