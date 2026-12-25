@@ -5,6 +5,7 @@
  * Full schemas and handlers for all tools. No stubs. No TODOs.
  */
 
+import { parseDocument, DomUtils } from "htmlparser2";
 import { parseIBKRFlexQuery } from "./ibkr_parser.js";
 import { brokerDeposits, matchBrokerDeposits } from "./broker_deposits.js";
 import { extractEmailContent } from "./email_handler.js";
@@ -2312,25 +2313,8 @@ export class ToolRegistry {
                     const tokens = title.split(/\s+/).filter(Boolean);
                     const singleCharTokens = tokens.filter((t) => t.length === 1).length;
                     if (tokens.length > 5 && singleCharTokens / tokens.length > 0.3) continue;
-                    // Decode HTML entities and strip URLs for clean summary
-                    const decoded = title
-                        .replace(/&amp;/g, "&")
-                        .replace(/&lt;/g, "<")
-                        .replace(/&gt;/g, ">")
-                        .replace(/&quot;/g, '"')
-                        .replace(/&#39;/g, "'")
-                        .replace(/&#x27;/g, "'")
-                        .replace(/&apos;/g, "'")
-                        .replace(/&nbsp;/g, " ")
-                        .replace(/&mdash;/g, "\u2014")
-                        .replace(/&ndash;/g, "\u2013")
-                        .replace(/&ldquo;/g, "\u201C")
-                        .replace(/&rdquo;/g, "\u201D")
-                        .replace(/&lsquo;/g, "\u2018")
-                        .replace(/&rsquo;/g, "\u2019")
-                        .replace(/&hellip;/g, "\u2026")
-                        .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
-                        .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+                    // One parser pass, so an escaped entity (&amp;lt;) is not decoded twice
+                    const decoded = DomUtils.textContent(parseDocument(title, { recognizeCDATA: true })).replace(/\u00a0/g, " ");
                     // Skip concatenated anti-scraping titles (no spaces, very long)
                     if (!decoded.includes(" ") && decoded.length > 40) continue;
                     headlines.push(`- ${ticker} — ${decoded}`);
