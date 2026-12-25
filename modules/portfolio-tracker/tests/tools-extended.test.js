@@ -2307,6 +2307,22 @@ describe("ToolRegistry — _buildAnalysis", () => {
         expect(headlines[0]).not.toContain("&hellip;");
     });
 
+    it("decodes each news title exactly once", async () => {
+        // An escaped entity is literal text: "&amp;lt;" means "&lt;", not "<".
+        const item = (title) => `<item><title>${title}</title><link>https://example.com/n</link>`
+            + `<pubDate>${new Date().toUTCString()}</pubDate></item>`;
+        const rss = "<rss><channel>"
+            + item("Escape &amp;lt;b&amp;gt; and &#38;quot; in S&amp;P &lt;500&gt; news")
+            + item("<![CDATA[Plain R&D title]]>")
+            + item("Bad code point &#99999999; keeps the rest")
+            + "</channel></rss>";
+        fetch.mockResolvedValueOnce({ status: 200, text: () => Promise.resolve(rss) });
+        const headlines = await registry._fetchNews(["AMD"]);
+        expect(headlines[0]).toBe("- AMD — Escape &lt;b&gt; and &quot; in S&P <500> news");
+        expect(headlines[1]).toBe("- AMD — Plain R&D title");
+        expect(headlines[2]).toContain("keeps the rest");
+    });
+
     it("strips Google News redirect URLs from news output", async () => {
         const rss = '<?xml version="1.0"?><rss><channel>'
             + '<item><title>NVDA beats estimates</title>'
