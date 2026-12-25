@@ -9,6 +9,10 @@ Local change: `DotsAdapter._attach_screen_supervisor` in `adapter.py` (marked "F
 a CDP supervisor to Hermes' running browser when none is live, so the live screen and takeover work
 with `browser_exec`. Attach failures are logged as a warning.
 
+Local change: the live screen is shaped like the phone while the owner drives it, sends only changed
+frames to the apps watching, and waits for apps that acknowledge frames (`screen_ack`). The same change
+is in `server/hermes-plugin-dots` of darrencjh8/hermes-dots.
+
 Local change: `DotsAdapter.send` shows an expense-tracker learning offer ("Tap /remember_<id> or
 /forget_<id>") as an approval card, and `_on_approval` answers a `learn_<id>` card once by sending
 `/remember_<id>` (Approve) or `/forget_<id>` (Refuse) as the owner, for the `learning-commands` plugin. It runs

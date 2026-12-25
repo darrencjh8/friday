@@ -83,7 +83,12 @@ MAX_PUSH_TOKENS = 4
 MAX_VOICE_BYTES = 6 * 1024 * 1024  # ~25 min of 32 kb/s AAC: plenty for a voice note
 MAX_FILE_BYTES = 20 * 1024 * 1024  # attachments in either direction
 SCREEN_FPS_DELAY = 0.3  # seconds between frames while the app watches the browser
-TAKEOVER_FPS_DELAY = 0.12  # faster while the owner drives the page: their taps must feel immediate
+TAKEOVER_FPS_DELAY = 0.05  # faster while the owner drives the page: their taps must feel immediate
+SCREEN_IN_FLIGHT = 2  # frames sent to an app that acknowledges them before it has caught up
+SCREEN_ACK_TIMEOUT = 3.0  # an ack this late is taken as lost, so the view never freezes
+SCREEN_DENSITY = 2  # pixels per CSS pixel of a page shaped like the phone
+SCREEN_MOVING = 0.6  # seconds of lighter frames after a tap or a scroll
+SCREEN_LIGHT = 0.4  # their scale, against 1.0 for a sharp frame: about a quarter of the bytes
 # Keys the app can send while the owner drives the agent's browser (CDP key, code, Windows key code).
 _KEYS = {"Enter": ("Enter", "Enter", 13, "\r"), "Backspace": ("Backspace", "Backspace", 8, ""),
          "Tab": ("Tab", "Tab", 9, ""), "Escape": ("Escape", "Escape", 27, "")}
@@ -1023,6 +1028,14 @@ class _Push:
             self._store.write_text(json.dumps(self.tokens), encoding="utf-8")
 
 
+def _screen_size(frame: dict[str, Any]) -> Optional[tuple[int, int]]:
+    """Room the app has for the page, in CSS pixels; None when absent or not a plausible screen."""
+    size = frame.get("width"), frame.get("height")
+    if all(type(v) in (int, float) and 200 <= v <= 2000 for v in size):
+        return int(size[0]), int(size[1])
+    return None
+
+
 class DotsAdapter(BasePlatformAdapter):
     """aiohttp WebSocket server; every authenticated socket receives the conversation live."""
 
@@ -1086,6 +1099,10 @@ class DotsAdapter(BasePlatformAdapter):
         self._screen_attach_warned: Optional[str] = None
         self._screen_sessions: dict[str, str] = {}  # page targetId -> attached CDP session
         self._screen_viewport = (1280, 720)
+        # Page currently shaped like the phone: (cdp, page session, (width, height)), None when it has its own size.
+        self._screen_fit: Optional[tuple[Any, str, tuple[int, int]]] = None
+        self._screen_wake = asyncio.Event()  # an input or a new watcher: capture without waiting
+        self._screen_moving_until = 0.0
         # Takeover requests from the browser_request_takeover tool: id -> (event, owner's note).
         self._takeovers: dict[str, tuple[threading.Event, list[str]]] = {}  # CSS size of the last captured page, for input mapping
 
@@ -1395,7 +1412,18 @@ class DotsAdapter(BasePlatformAdapter):
         elif kind == "screen_watch":
             self._clients[ws]["watch"] = bool(frame.get("on"))
             self._clients[ws]["takeover"] = bool(frame.get("takeover"))
+            # Newer apps: the room they have for the page, and an ack per frame. Older ones send neither.
+            self._clients[ws].update(size=_screen_size(frame), ack=bool(frame.get("ack")), in_flight=[], shown=None)
             self._set_screen_watch()
+        elif kind == "screen_ack":
+            acked = frame.get("ts")
+            state = self._clients[ws]
+            if type(acked) in (int, float):
+                now = time.monotonic()
+                for ts, sent_at, sharp in state.get("in_flight", []):
+                    if sharp and ts <= acked:  # sharp frames use a quarter of the link at most: a tap must get through
+                        state["sharp_after"] = now + 3 * (now - sent_at)
+                state["in_flight"] = [sent for sent in state.get("in_flight", []) if sent[0] > acked]
         elif kind == "screen_input":
             await self._screen_input(frame)
         elif kind == "takeover_done":
@@ -1984,11 +2012,32 @@ class DotsAdapter(BasePlatformAdapter):
             self.track_tool(self._push_one_frame())
 
     def _set_screen_watch(self) -> None:
+        self._screen_wake.set()
         if self._screen_watch and (self._screen_task is None or self._screen_task.done()):
             self._screen_task = asyncio.ensure_future(self._stream_screen())
 
-    def _capture_frame(self, scale: float) -> Optional[dict[str, Any]]:
-        """One JPEG of the agent's page through Hermes' CDP seam for plugins (blocking: run in a thread)."""
+    def _fit_page(self, cdp: Any, session: str, size: Optional[tuple[int, int]]) -> None:
+        """Shape the page like the owner's phone while they drive it; None gives it its own size back.
+        ``mobile`` makes a page with no mobile layout zoom out to fit, as on a phone."""
+        fit = self._screen_fit
+        if size == (fit[2] if fit else None) and (fit is None or (fit[0] is cdp and fit[1] == session)):
+            return
+        if fit is not None and (size is None or fit[1] != session):
+            try:
+                fit[0].call("Emulation.clearDeviceMetricsOverride", session_id=fit[1], timeout=4)
+            except (TimeoutError, RuntimeError) as exc:  # page or browser gone, and its size with it
+                logger.debug("[%s] page size not restored: %s", self.name, exc)
+        self._screen_fit = None
+        if size is not None:
+            cdp.call("Emulation.setDeviceMetricsOverride", {
+                "width": size[0], "height": size[1], "deviceScaleFactor": SCREEN_DENSITY, "mobile": True,
+            }, session_id=session, timeout=4)
+            self._screen_fit = (cdp, session, size)
+
+    def _capture_frame(self, scale: float, size: Optional[tuple[int, int]] = None) -> Optional[dict[str, Any]]:
+        """One picture of the agent's page through Hermes' CDP seam for plugins (blocking: run in a thread).
+        With ``size``, the page is first shaped to it and ``scale`` is relative to that size; only newer
+        apps send one, and they get WebP, a third lighter than JPEG."""
         task_id = self._browser_task
         if not task_id:
             return None
@@ -2001,13 +2050,16 @@ class DotsAdapter(BasePlatformAdapter):
                 cdp = self._screen_cdp = SUPERVISOR_REGISTRY.capture(task_id, timeout=3)
                 self._screen_sessions = {}
             session = self._visible_page_session(cdp)
+            self._fit_page(cdp, session, size)
             metrics = cdp.call("Page.getLayoutMetrics", session_id=session, timeout=4)["result"]
             view = metrics.get("cssVisualViewport") or metrics.get("layoutViewport") or {}
             width, height = int(view.get("clientWidth", 1280)), int(view.get("clientHeight", 720))
             self._screen_viewport = (width, height)
             shot = cdp.call("Page.captureScreenshot", {
-                "format": "jpeg", "quality": 55, "optimizeForSpeed": True,
-                "clip": {"x": view.get("pageX", 0), "y": view.get("pageY", 0), "width": width, "height": height, "scale": scale},
+                "format": "webp" if size else "jpeg", "quality": (45 if scale >= 1 else 30) if size else 55, "optimizeForSpeed": True,
+                "clip": {"x": view.get("pageX", 0), "y": view.get("pageY", 0), "width": width, "height": height,
+                         # a page zoomed out to fit has more CSS pixels than the phone
+                         "scale": scale * size[0] / max(width, 1) if size else scale},
             }, session_id=session, timeout=6)["result"]
             history = cdp.call("Page.getNavigationHistory", session_id=session, timeout=4)["result"]
             entry = history["entries"][history["currentIndex"]]
@@ -2058,7 +2110,10 @@ class DotsAdapter(BasePlatformAdapter):
     async def _screen_input(self, frame: dict[str, Any]) -> None:
         """The owner drives the agent's page from the app (login, captcha, cookie wall…).
         Coordinates arrive as fractions of the image and map onto the CSS viewport."""
+        if frame.get("action") in ("click", "scroll"):
+            self._screen_moving_until = time.monotonic() + SCREEN_MOVING
         ok = await asyncio.to_thread(self._dispatch_input, frame)
+        self._screen_wake.set()
         if ok and not self._screen_watch:
             await self._push_one_frame()
 
@@ -2145,20 +2200,75 @@ class DotsAdapter(BasePlatformAdapter):
             await self._push({"type": "screen_frame", "live": False, "ts": _now_ms(), **frame})
 
     async def _stream_screen(self) -> None:
-        """Frames while the app watches; a quieter poll while no browser runs (it may start any moment)."""
+        """Frames while an app watches, then the page gets its own size back."""
+        while self._screen_watch:
+            try:
+                await self._stream_frames()
+            finally:
+                if self._screen_fit is not None:
+                    cdp, session, _ = self._screen_fit
+                    await asyncio.to_thread(self._fit_page, cdp, session, None)
+
+    def _screen_ready(self, sharp: bool) -> list[Any]:
+        """Watching apps that can take a frame now: those that acknowledge frames never get far behind."""
+        now = time.monotonic()
+        ready = []
+        for ws, state in self._clients.items():
+            if not state["watch"]:
+                continue
+            in_flight = state["in_flight"] = [
+                sent for sent in state.get("in_flight", []) if now - sent[1] < SCREEN_ACK_TIMEOUT]
+            if sharp and (in_flight or now < state.get("sharp_after", 0.0)):
+                continue
+            if len(in_flight) < SCREEN_IN_FLIGHT:
+                ready.append(ws)
+        return ready
+
+    async def _screen_pause(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self._screen_wake.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+
+    async def _stream_frames(self) -> None:
+        """Only changed frames, only to the apps watching; a quieter poll while no browser runs (it may
+        start any moment)."""
         idle_sent = False
         while self._screen_watch:
-            frame = await asyncio.to_thread(self._capture_frame, SCREEN_SCALE)
-            if frame:
-                idle_sent = False
-                await self._push({"type": "screen_frame", "live": True, "ts": _now_ms(), **frame})
-                takeover = any(c.get("takeover") for c in self._clients.values())
-                await asyncio.sleep(TAKEOVER_FPS_DELAY if takeover else SCREEN_FPS_DELAY)
-            else:
+            self._screen_wake.clear()
+            driver = next((c for c in self._clients.values() if c["watch"] and c["takeover"]), None)
+            size = driver.get("size") if driver else None
+            sharp = size is not None and time.monotonic() >= self._screen_moving_until
+            ready = self._screen_ready(sharp)
+            if not ready:
+                await self._screen_pause(0.03)  # an ack may come any moment
+                continue
+            scale = SCREEN_SCALE if size is None else 1.0 if sharp else SCREEN_LIGHT
+            frame = await asyncio.to_thread(self._capture_frame, scale, size)
+            if sharp and time.monotonic() < self._screen_moving_until:
+                continue  # touched meanwhile: this picture is out of date, and heavy
+            if not frame:
                 if not idle_sent:
+                    for state in self._clients.values():
+                        state["shown"] = None
                     await self._push({"type": "screen_idle"})
                     idle_sent = True
-                await asyncio.sleep(1.5)
+                await self._screen_pause(1.5)
+                continue
+            idle_sent = False
+            shown = (frame["data"], frame["url"], frame["title"])
+            for ws in ready:
+                state = self._clients.get(ws)
+                if state is None or not state["watch"] or state.get("shown") == shown:
+                    continue
+                state["shown"] = shown
+                ts = _now_ms()
+                message = {"type": "screen_frame", "live": True, "ts": ts, **frame}
+                if state.get("ack"):
+                    state["in_flight"].append((ts, time.monotonic(), sharp))
+                    message["ack"] = True
+                await self._push(message, ws)
+            await self._screen_pause(TAKEOVER_FPS_DELAY if driver else SCREEN_FPS_DELAY)
 
     # -- Activity ----------------------------------------------------------------------------------
 
