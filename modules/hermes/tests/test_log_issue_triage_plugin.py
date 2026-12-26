@@ -134,6 +134,45 @@ class LogIssueTriagePluginTest(unittest.TestCase):
         records = list((Path(self.state_tmp.name) / "proofs").glob("*.json"))
         self.assertEqual(len(records), 2)
 
+    def _one_time_job_health(self, *, job=None, row=("completed", None, "failed"), hours_ago=9):
+        """Check health with one finished job; row is (status, error, delivery_outcome)."""
+        now = dt.datetime(2026, 10, 9, 12, 0, tzinfo=dt.timezone.utc)
+        ran = (now - dt.timedelta(hours=hours_ago)).isoformat()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "jobs.json").write_text(json.dumps({"jobs": [{
+                "id": "job-once", "name": "one-time-job", "enabled": False, "state": "completed",
+                "schedule": {"kind": "once", "run_at": ran}, "last_status": "delivery_failed",
+                "last_run_at": ran, "next_run_at": None, **(job or {}),
+            }]}), encoding="utf-8")
+            (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
+            db = sqlite3.connect(root / "executions.db")
+            db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
+            if row:
+                db.execute("INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           ("job-once", row[0], ran, ran, row[1], row[2], ran))
+            db.commit()
+            db.close()
+            with patch.object(triage, "_CRON_ROOT", root), patch.object(triage, "_now", return_value=now):
+                return [f["kind"] for f in triage._cron_health({})["findings"]]
+
+    def test_cron_health_reports_one_time_job_whose_message_was_lost(self):
+        self.assertEqual(self._one_time_job_health(), ["delivery_failed"])
+
+    def test_cron_health_reports_one_time_job_that_failed(self):
+        self.assertEqual(self._one_time_job_health(row=("failed", "boom", None)), ["execution_failed"])
+
+    def test_cron_health_ignores_finished_one_time_jobs_without_a_recent_failure(self):
+        self.assertEqual(self._one_time_job_health(
+            job={"last_status": "ok"}, row=("completed", None, "delivered")), [])
+        self.assertEqual(self._one_time_job_health(hours_ago=49), [])
+        self.assertEqual(self._one_time_job_health(row=None), [])
+
+    def test_cron_health_ignores_disabled_recurring_and_paused_jobs(self):
+        self.assertEqual(self._one_time_job_health(
+            job={"schedule": {"kind": "cron", "expr": "0 * * * *"}, "state": "paused"}), [])
+        self.assertEqual(self._one_time_job_health(job={"state": "paused"}), [])
+
     def test_cron_health_reports_overdue_invocation(self):
         now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
