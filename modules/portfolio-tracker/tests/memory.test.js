@@ -70,6 +70,16 @@ describe("MemoryStore", () => {
     });
   });
 
+  it("ignores a __proto__ mapping type instead of writing to Object.prototype", () => {
+    try {
+      store.learn("__proto__", "Polluted", "yes");
+      expect({}.polluted).toBeUndefined();
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      delete Object.prototype.polluted;
+    }
+  });
+
   describe("recall", () => {
     it("returns null for unknown key", () => {
       expect(store.recall("securities", "nonexistent")).toBeNull();

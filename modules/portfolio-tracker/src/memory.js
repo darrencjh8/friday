@@ -10,6 +10,9 @@ export class MemoryStore {
   constructor(mappingsPath = 'data/mappings.json') {
     this._path = mappingsPath;
     this._data = {
+      // No prototype: an unvalidated mapping type such as "__proto__" must
+      // miss, not resolve to Object.prototype.
+      __proto__: null,
       securities: {},
       accounts: {},
       categories: {},
