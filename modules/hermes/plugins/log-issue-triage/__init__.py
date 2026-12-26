@@ -39,6 +39,7 @@ _CRON_ROOT = Path("/opt/data/cron")
 _CRON_FINDINGS: dict[str, dict] = {}
 _CRON_STALE_TICKER_SECONDS = 300
 _CRON_RUNNING_STALE_SECONDS = 7200
+_CRON_ONE_TIME_WINDOW = dt.timedelta(hours=48)  # the check runs daily
 # Runtime terminal job statuses that mean "ran fine": `ok` (delivered or local)
 # and `delivery_queued` (agent success handed to the seed's managed delivery).
 _CRON_SUCCESS_STATUSES = ("ok", "delivery_queued")
@@ -416,11 +417,25 @@ def _cron_health(args):
         return {"status": "health_check_failed", "detail": "cron execution history is missing or unreadable"}
 
     for job in jobs:
-        if not isinstance(job, dict) or not job.get("enabled", True):
+        if not isinstance(job, dict):
             continue
         job_id = str(job.get("id", ""))
         job_name = str(job.get("name", job_id))
         row = latest.get(job_id)
+        finished_once = False
+        if not job.get("enabled", True):
+            # Hermes disables a one-time job once it has run, so its failure is only
+            # visible here. Only recent runs count: a one-time job never runs again,
+            # so it can never recover.
+            schedule = job.get("schedule")
+            claimed = _parse_time(row[2]) if row else None
+            finished_once = (
+                isinstance(schedule, dict) and schedule.get("kind") == "once"
+                and job.get("state") == "completed"
+                and claimed is not None and now - claimed <= _CRON_ONE_TIME_WINDOW
+            )
+            if not finished_once:
+                continue
         if row is None:
             next_run = _parse_time(job.get("next_run_at"))
             if next_run and next_run < now - dt.timedelta(seconds=_CRON_STALE_TICKER_SECONDS):
@@ -447,6 +462,8 @@ def _cron_health(args):
             findings.append(_cron_finding(job_id, job_name, "execution_failed", error or f"execution ended with status {status}", now, schedule=job.get("schedule"), execution_status=status))
         elif delivery in ("failed", "unverified"):
             findings.append(_cron_finding(job_id, job_name, "delivery_failed", f"delivery outcome was {delivery}", now, schedule=job.get("schedule"), execution_status=status))
+        if finished_once:
+            continue
         if status == "completed" and not error and delivery not in ("failed", "unverified"):
             finished = _parse_time(finished_at)
             if finished:
