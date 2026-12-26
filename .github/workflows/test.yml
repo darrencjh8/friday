@@ -17,6 +17,9 @@ on:
             SUBMODULE_PAT:
             FRIDAY_PAT:
 
+permissions:
+    contents: read
+
 jobs:
     expense-tracker:
         runs-on: ubuntu-latest
