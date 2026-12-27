@@ -57,4 +57,25 @@ describe("index.js with Hermes's bot configured (#723)", () => {
         expect(paths).toContain("/tools/list-pending-learning");
         expect(paths.filter((p) => p.startsWith("/tools/")).some((p) => /answer|remember|forget/.test(p))).toBe(false);
     });
+
+    it("limits the answer route to 30 requests a minute", async () => {
+        vi.resetModules();
+        await import("../src/index.js");
+        await vi.waitFor(() => expect(postMock).toHaveBeenCalled());
+        const [, ...handlers] = postMock.mock.calls.find(([p]) => p === "/learning/answer");
+        const { default: express } = await vi.importActual("express");
+        const app = express();
+        app.post("/learning/answer", ...handlers);
+        const server = await new Promise((resolve) => {
+            const s = app.listen(0, "127.0.0.1", () => resolve(s));
+        });
+        try {
+            const url = `http://127.0.0.1:${server.address().port}/learning/answer`;
+            const statuses = [];
+            for (let i = 0; i < 31; i++) statuses.push((await fetch(url, { method: "POST" })).status);
+            expect(statuses).toEqual([...Array(30).fill(403), 429]);
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
 });
