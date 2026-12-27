@@ -4,6 +4,7 @@
  */
 
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { Config } from "./config.js";
 import { createKnowledgeStore } from "./wiki-knowledge.js";
 import { ToolRegistry, StatementJournal } from "./tools.js";
@@ -182,6 +183,7 @@ async function main() {
     }
     app.post(
         "/learning/answer",
+        rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
         createAnswerHandler({ registry, token: cfg.telegramBotToken, chatId: cfg.telegramHomeChannel }),
     );
 
