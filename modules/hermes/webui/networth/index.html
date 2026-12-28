@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f4f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f3f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Net worth</title>
+<title>Nett</title>
 <script>
   // Served under .../networth (directly, or via the reminders proxy at
   // /reminders/networth), at / when run alone. Derive the mount from the
@@ -39,7 +39,7 @@
       fetch(MOUNT + "/api/client-log?m=" + encodeURIComponent(String(msg).slice(0, 400)));
     } catch (e) {}
     var v = document.getElementById("view");
-    if (v) v.innerHTML = '<div style="margin:24px 4px;padding:16px;border-radius:16px;background:var(--crit-soft);color:var(--crit);font:14px/1.5 system-ui">' +
+    if (v) v.innerHTML = '<div style="margin:24px 4px;padding:16px;border-radius:16px;background:var(--crit-soft);color:var(--crit);font-size:15px">' +
       "<b>The app could not start.</b><br>" + String(msg).replace(/[<&]/g, "") +
       '<br><br><button onclick="location.reload()" style="font:inherit;padding:8px 14px;border-radius:10px;border:0;background:var(--crit);color:#fff">Try again</button></div>';
   };
@@ -62,7 +62,7 @@
     <header class="topbar" id="topbar">
       <span id="back"></span>
       <span class="tb-actions">
-        <button class="icon-btn cur-btn" id="curBtn" aria-label="Show amounts in another currency" title="Show amounts in another currency" hidden>SGD</button>
+        <label class="icon-btn cur-btn" title="Show amounts in another currency" hidden><span id="curSym" aria-hidden="true">S$</span><select id="curBtn" aria-label="Show amounts in another currency"></select></label>
         <button class="icon-btn" id="hideBtn" aria-label="Hide amounts" title="Hide amounts"></button>
         <button class="icon-btn" id="reloadBtn" aria-label="Read the latest data" title="Read the latest data"></button>
         <button class="icon-btn more-btn" id="moreBtn" aria-label="More tools: to update, investments, dividends, checks, settings" aria-haspopup="dialog" aria-expanded="false"></button>
@@ -70,9 +70,9 @@
     </header>
     <div class="pagehead">
       <div class="crumbs" id="crumbs" hidden></div>
-      <h1 id="title">Net worth</h1>
+      <h1 id="title">Nett</h1>
     </div>
-    <div id="view" aria-live="polite"><p style="margin:32px 4px;color:#8a91a1;font:15px system-ui">Loading your numbers…</p></div>
+    <div id="view" aria-live="polite"><p style="margin:32px 4px;color:var(--ink-3)">Loading your numbers…</p></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
 </div>
