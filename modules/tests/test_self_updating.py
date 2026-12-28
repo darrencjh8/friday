@@ -13,6 +13,7 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).parents[1] / "hermes" / "scripts"
 TODAY = datetime.date(2026, 3, 18)  # a Wednesday
+BILLS_DEFAULT_BILL = "| gym | gym club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
 
 
 def load(name, filename):
@@ -75,7 +76,9 @@ class ReminderScriptTests(unittest.TestCase):
             (accounts / page).write_text(text)
         (self.root / "entities" / "friday-agent.md").write_text("**Reminder task list:** the list named `Planned`.")
         self.snapshot = self.root / "reminders.json"
-        env = mock.patch.dict(os.environ, {"WIKI_PATH": str(self.root), "REMINDERS_SNAPSHOT": str(self.snapshot)})
+        self.charge_state = self.root / "charge-state.json"
+        env = mock.patch.dict(os.environ, {"WIKI_PATH": str(self.root), "REMINDERS_SNAPSHOT": str(self.snapshot),
+                                           "CHARGE_CHECK_STATE": str(self.charge_state)})
         env.start()
         self.addCleanup(env.stop)
         self.job = load("wiki_due_reminders", "wiki-due-reminders.py")
@@ -126,10 +129,10 @@ class ReminderScriptTests(unittest.TestCase):
         self.assertEqual((status["habit-read"], status["notion-x"], status["gym"]), ("created", "pending", "exception"))
         self.assertEqual(snap["summary"]["created"], 5)
 
-    def charges(self, *rows, bill="| gym | gym club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"):
+    def charges(self, *rows, bill=BILLS_DEFAULT_BILL, day=TODAY):
         text = "\n".join(BILLS.splitlines()[:3] + [bill])
         keys = ("date", "amount", "currency", "account", "text")
-        return "\n".join(self.job.charge_report(text, TODAY, [dict(zip(keys, row)) for row in rows]))
+        return "\n".join(self.job.charge_report(text, day, [dict(zip(keys, row)) for row in rows]))
 
     def test_charges_the_script_can_settle(self):
         self.assertIn("posted: gym (2026-03-11", self.charges(("2026-03-11", 90.0, "SGD", "other", "gym club pte")))
@@ -150,6 +153,64 @@ class ReminderScriptTests(unittest.TestCase):
         variable = "| power | power co | | SGD | monthly | 2026-01-10 | bank | auto-charge-watch | Other | |"
         two = [("2026-03-12", 71.5, "SGD", "bank", "power co"), ("2026-03-13", 8.0, "SGD", "bank", "power bank")]
         self.assertIn("CHECK power", self.charges(*two, bill=variable))
+
+    def charges_day(self, day, *rows, bill=None):
+        return self.charges(*rows, bill=bill or BILLS_DEFAULT_BILL, day=day)
+
+    def test_first_day_and_same_day_rerun_still_print_check(self):
+        first = self.charges()
+        self.assertIn("CHECK gym", first)
+        state = json.loads(self.charge_state.read_text())
+        self.assertEqual(state["rows"]["gym"]["due"], "2026-03-10")
+        self.assertEqual(state["rows"]["gym"]["reported"], TODAY.isoformat())
+        self.assertTrue(state["rows"]["gym"]["fingerprint"])
+        self.assertFalse(list(self.charge_state.parent.glob("*.tmp")))
+        self.assertIn("CHECK gym", self.charges())  # same-day rerun
+
+    def test_unchanged_missing_charge_reported_once_next_day(self):
+        self.assertIn("CHECK gym", self.charges())
+        nxt = self.charges_day(TODAY + datetime.timedelta(days=1))
+        self.assertNotIn("CHECK gym", nxt)
+        self.assertIn("already reported on 2026-03-18", nxt)
+        self.assertIn("gym", nxt)
+        # still quiet on the third day, keeping the first report date
+        third = self.charges_day(TODAY + datetime.timedelta(days=2))
+        self.assertNotIn("CHECK gym", third)
+        self.assertIn("already reported on 2026-03-18", third)
+
+    def test_changed_charge_or_amount_prints_check_again(self):
+        self.charges()
+        tomorrow = TODAY + datetime.timedelta(days=1)
+        changed_seen = self.charges_day(tomorrow, ("2026-03-11", 95.0, "SGD", "blue card", "gym club"))
+        self.assertIn("CHECK gym", changed_seen)
+        self.charges_day(TODAY)
+        changed_bill = "| gym | gym club | 95 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
+        self.assertIn("CHECK gym", self.charges_day(tomorrow, bill=changed_bill))
+
+    def test_new_due_date_prints_check_again(self):
+        self.charges()
+        moved = "| gym | gym club | 90 | SGD | monthly | 2026-01-11 | blue card | auto-charge-watch | Other | |"
+        out = self.charges_day(TODAY + datetime.timedelta(days=1), bill=moved)
+        self.assertIn("CHECK gym", out)
+        self.assertIn("due 2026-03-11", out)
+
+    def test_missing_or_broken_state_file_prints_check(self):
+        self.charges()
+        self.charge_state.write_text("{not json")
+        out = self.charges_day(TODAY + datetime.timedelta(days=1))
+        self.assertIn("CHECK gym", out)
+        self.charge_state.unlink()
+        self.assertIn("CHECK gym", self.charges_day(TODAY + datetime.timedelta(days=1)))
+
+    def test_posted_or_removed_rows_drop_their_state(self):
+        self.charges()
+        posted = self.charges_day(TODAY + datetime.timedelta(days=1),
+                                       ("2026-03-11", 90.0, "SGD", "blue card", "gym club"))
+        self.assertIn("posted: gym (", posted)
+        self.assertNotIn("gym", json.loads(self.charge_state.read_text())["rows"])
+        other = "| power | power co | 50 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
+        self.charges_day(TODAY + datetime.timedelta(days=2), bill=other)  # gone from list -> dropped
+        self.assertEqual(set(json.loads(self.charge_state.read_text())["rows"]), {"power"})  # gym dropped
 
     def test_one_charge_settles_one_bill(self):
         two = "\n".join(f"| {name} | {name} club | 90 | SGD | monthly | 2026-01-10 | blue card | auto-charge-watch | Other | |"
