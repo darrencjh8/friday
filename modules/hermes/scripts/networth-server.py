@@ -4583,7 +4583,7 @@ def _web_file(name):
 WEB_FILES = {"/app.css": ("app.css", "text/css; charset=utf-8"),
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
              "/hanken.woff2": ("hanken.woff2", "font/woff2")}
-# The only shape an artwork path may take, so no request leaves ART_DIR.
+# The only shape an artwork file may have; others in the folder are ignored.
 ART_PATH = re.compile(r"(?:cards|logos)/[a-z0-9-]+\.(webp|png|jpg)\Z")
 ART_TYPES = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg"}
 
@@ -4684,18 +4684,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 else:
                     self._send(body, ctype)
             elif path.startswith("/art/"):
-                match = ART_PATH.match(path[len("/art/"):])
+                # Open what the folder lists, never the requested text.
+                wanted = path[len("/art/"):]
+                found = next(
+                    (os.path.join(ART_DIR, kind, name)
+                     for kind in ("cards", "logos")
+                     for name in _art_names(kind)
+                     if ART_PATH.match("%s/%s" % (kind, name))
+                     and "%s/%s" % (kind, name) == wanted), None)
                 try:
-                    # Open what the folder lists, never the requested text.
-                    found = match and next(
-                        (os.path.join(ART_DIR, kind, name)
-                         for kind in ("cards", "logos")
-                         for name in _art_names(kind)
-                         if "%s/%s" % (kind, name) == match.group(0)), None)
-                    if not found:
+                    if found is None:
                         raise OSError
                     with open(found, "rb") as f:
-                        self._send(f.read(), ART_TYPES[match.group(1)])
+                        self._send(f.read(),
+                                   ART_TYPES[found.rsplit(".", 1)[1]])
                 except OSError:
                     self._send("not found", "text/plain", 404)
             elif path == "/manifest.json":
