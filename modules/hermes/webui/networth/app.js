@@ -382,8 +382,8 @@ function applyCur() {
   b.parentElement.hidden = list.length < 2;
 }
 function setCur(c) {
-  dispCur = c;
-  pref.set("cur", c);
+  dispCur = curChoices().find((x) => x === c) || "SGD";
+  pref.set("cur", dispCur);
   applyCur();
   route();
 }

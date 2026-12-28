@@ -155,3 +155,10 @@ test('account actions say what they do, one row each', () => {
     assert.doesNotMatch(html, /class="btn/);
   }
 });
+
+test('only a listed currency can be chosen', () => {
+  const saved = [];
+  const context = {dispCur: '', curChoices: () => ['SGD', 'MYR'], pref: {set: (k, v) => saved.push(v)}, applyCur() {}, route() {}};
+  vm.runInNewContext(part('function setCur(', '\n}') + '\n}\nsetCur("MYR"); setCur("<img>");', context);
+  assert.deepEqual(saved, ['MYR', 'SGD']);
+});
