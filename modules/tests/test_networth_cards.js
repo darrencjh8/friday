@@ -115,7 +115,7 @@ const web = (name) => fs.readFileSync(path.join(__dirname, '../hermes/webui/netw
 
 test('one typeface, one text scale, three weights', () => {
   const css = web('app.css'), all = css + src + web('index.html');
-  assert.doesNotMatch(all, /monospace|font-family:(?! "hanken")/);
+  assert.doesNotMatch(all, /monospace|font-family:(?! "inter")/);
   for (const [, px] of all.matchAll(/font(?:-size)?: ?(?:\d{3} )?([\d.]+)px/g)) {
     assert.ok(['11', '12', '13', '15', '17', '20', '24', '32', '36', '48'].includes(px), px + 'px');
   }

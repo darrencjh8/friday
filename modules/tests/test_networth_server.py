@@ -1206,7 +1206,7 @@ class NewRoutesTests(unittest.TestCase):
                             for i in man["icons"]))
 
     def test_font_is_served(self):
-        status, ctype, body = self.get("/hanken.woff2")
+        status, ctype, body = self.get("/inter.woff2")
         self.assertEqual((status, ctype), (200, "font/woff2"))
         self.assertTrue(body.startswith(b"wOF2"))
 

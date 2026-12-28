@@ -8,8 +8,8 @@
    500, 600. test_networth_cards.js holds the file to that. */
 /* Font licence: https://scripts.sil.org/OFL; the copyright notice is in the font file. */
 @font-face {
-  font-family: "hanken"; font-weight: 400 700; font-display: swap;
-  src: url(hanken.woff2) format("woff2");
+  font-family: "inter"; font-weight: 400 700; font-display: swap;
+  src: url(inter.woff2) format("woff2");
 }
 :root {
   color-scheme: light;
@@ -32,7 +32,7 @@
   --accent-soft: rgba(23, 24, 26, .06);
   --accent-ink: #ffffff;
   --bar: #c9c9c6;
-  --font: "hanken", system-ui, sans-serif;
+  --font: "inter", system-ui, sans-serif;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --radius: 16px;
   --radius-sm: 10px;

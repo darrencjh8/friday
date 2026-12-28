@@ -4517,7 +4517,7 @@ MANIFEST_JSON = json.dumps(MANIFEST)
 SW_TEMPLATE = r"""// Front-end version __VERSION__: any change to the app's files changes
 // this file, so the browser sees a new worker and the app can offer it.
 const CACHE = "networth-__VERSION__";
-const ASSETS = ["./", "./app.css", "./app.js", "./hanken.woff2", "./manifest.json",
+const ASSETS = ["./", "./app.css", "./app.js", "./inter.woff2", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", (e) => {
   // Cache the new version, then wait: the page decides when to switch
@@ -4559,7 +4559,7 @@ self.addEventListener("fetch", (e) => {
 def web_version():
     """Short hash of the front-end files and the worker template."""
     h = hashlib.sha256(SW_TEMPLATE.encode())
-    for name in ("index.html", "app.js", "app.css", "hanken.woff2"):
+    for name in ("index.html", "app.js", "app.css", "inter.woff2"):
         h.update(name.encode() + b"\0" + (_web_file(name) or b""))
     return h.hexdigest()[:12]
 
@@ -4582,7 +4582,7 @@ def _web_file(name):
 
 WEB_FILES = {"/app.css": ("app.css", "text/css; charset=utf-8"),
              "/app.js": ("app.js", "application/javascript; charset=utf-8"),
-             "/hanken.woff2": ("hanken.woff2", "font/woff2")}
+             "/inter.woff2": ("inter.woff2", "font/woff2")}
 # The only shape an artwork file may have; others in the folder are ignored.
 ART_PATH = re.compile(r"(?:cards|logos)/[a-z0-9-]+\.(webp|png|jpg)\Z")
 ART_TYPES = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg"}
