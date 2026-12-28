@@ -3528,7 +3528,10 @@ def attach_art(rows):
             if ART_PATH.match(path):
                 found.setdefault(kind, {})[name.rsplit(".", 1)[0]] = path
     for r in rows:
-        slug = _slug((r.get("name") or "").replace("+", " plus "))
+        # The currency tells apart accounts that share a name:
+        # cards/demo-pay-myr.webp takes only the ringgit one.
+        slug = _slug("%s %s" % ((r.get("name") or "").replace("+", " plus "),
+                                r.get("currency") or ""))
         r["art"] = {}
         for kind, files in found.items():
             fits = {s: fit for s in files
@@ -4551,7 +4554,17 @@ MANIFEST = {
     "display": "standalone",
     "start_url": ".",
 }
-MANIFEST_JSON = json.dumps(MANIFEST)
+
+
+def manifest_json(dark=False):
+    """The manifest in the page's theme.
+
+    A manifest holds one background colour, and Android uses it for the
+    start-up screen and for the strip behind the system buttons.
+    """
+    colour = {"theme_color": "#0b0b0c", "background_color": "#0b0b0c"}
+    return json.dumps(dict(MANIFEST, **colour) if dark else MANIFEST)
+
 
 SW_TEMPLATE = r"""// Front-end version __VERSION__: any change to the app's files changes
 // this file, so the browser sees a new worker and the app can offer it.
@@ -4575,22 +4588,31 @@ self.addEventListener("activate", (e) => {
 function withTimeout(p, ms) {
   return Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
 }
-// Network first (data must be current), with a time limit so a hung
-// connection falls back to the saved copy instead of a stuck screen.
+const save = (req, res) => {
+  if (res && res.ok) {
+    const copy = res.clone();
+    caches.open(CACHE).then((c) => c.put(req, copy));
+  }
+  return res;
+};
+// The app itself comes from this version's cache, so it opens at once; a new
+// version arrives as a new worker. A page marked ?signin=1 goes to the network
+// so the sign-in in front of the app can answer. Data is always read from the
+// network, with a time limit so a hung connection cannot stick the screen.
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
-  const isApi = url.pathname.includes("/api/");
-  e.respondWith(withTimeout(fetch(e.request, {cache: "no-store"}), isApi ? 60000 : 10000).then((res) => {
-    if (res && res.ok && !isApi) {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
-    }
-    return res;
-  }).catch(() => caches.match(e.request).then((r) => r || (
-    e.request.mode === "navigate" ? caches.match("./") :
-    new Response(JSON.stringify({error: "offline"}), {status: 503,
-      headers: {"Content-Type": "application/json"}})))));
+  const page = e.request.mode === "navigate";
+  if (page && url.searchParams.has("signin")) return;
+  if (url.pathname.includes("/api/")) {
+    e.respondWith(withTimeout(fetch(e.request, {cache: "no-store"}), 60000).catch(() =>
+      new Response(JSON.stringify({error: "offline"}), {status: 503,
+        headers: {"Content-Type": "application/json"}})));
+    return;
+  }
+  e.respondWith(caches.open(CACHE).then((c) => c.match(page ? "./" : e.request)).then((hit) =>
+    hit || withTimeout(fetch(e.request, {cache: "no-store"}), 10000).then((res) =>
+      page ? res : save(e.request, res))));
 });
 """
 
@@ -4740,7 +4762,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     self._send("not found", "text/plain", 404)
             elif path == "/manifest.json":
-                self._send(MANIFEST_JSON, "application/manifest+json")
+                self._send(manifest_json(q.get("theme") == ["dark"]),
+                           "application/manifest+json")
             elif path == "/sw.js":
                 self._send(service_worker(), "application/javascript")
             elif path == "/api/version":

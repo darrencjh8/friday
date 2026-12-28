@@ -65,6 +65,7 @@
   --accent-ink: #161617; --bar: #47484c;
 }
 
+html { background: var(--bg); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; }
 body {
@@ -88,7 +89,7 @@ button { font: inherit; color: inherit; }
 /* ---------- layout ---------- */
 
 .main {
-  padding: 0 16px calc(var(--tab-h) + 40px + env(safe-area-inset-bottom));
+  padding: 0 16px calc(var(--tab-h) + 22px + env(safe-area-inset-bottom));
   max-width: 760px; margin: 0 auto;
 }
 .topbar {
@@ -121,6 +122,9 @@ button { font: inherit; color: inherit; }
 /* Page header sits below the back row and scrolls away; a breadcrumb
    line appears above it when the page has a parent. */
 .pagehead { padding: 4px 2px 0; }
+/* Once scrolled, the page fades out under the floating buttons. */
+.topbar::before { content: ""; position: absolute; z-index: -1; inset: 0 0 -56px; background: linear-gradient(var(--bg) 80%, transparent); opacity: 0; transition: opacity .18s var(--ease); pointer-events: none; }
+.topbar.scrolled::before { opacity: 1; }
 .pagehead h1 {
   margin: 0; font: 600 24px/1.2 var(--font); letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -130,8 +134,11 @@ button { font: inherit; color: inherit; }
 /* No back button: the title takes the top row's left end, where the
    back button would sit, instead of leaving an empty band. */
 body.no-back .pagehead {
-  margin-top: calc(-1 * (var(--top-h) + env(safe-area-inset-top)) + 13px);
-  padding-right: 148px;
+  margin-top: calc(-1 * (var(--top-h) + env(safe-area-inset-top)));
+  height: calc(var(--top-h) + env(safe-area-inset-top));
+  padding-top: calc(13px + env(safe-area-inset-top)); padding-right: 148px;
+  /* The title stays with the buttons and the tabs below it. */
+  position: sticky; top: 0; z-index: 21; pointer-events: none;
 }
 
 /* Tools bottom sheet (mobile): the overflow actions expand into a
@@ -158,6 +165,10 @@ body.no-back .pagehead {
 .sheet-item .badge { position: absolute; top: -3px; right: calc(50% - 36px); }
 @media (min-width: 960px) { .sheet-wrap { display: none; } }
 
+/* The page fades out behind the floating tab bar instead of showing around it. */
+@media (max-width: 959px) {
+  body::after { content: ""; position: fixed; z-index: 25; inset: auto 0 0; height: calc(var(--tab-h) + 34px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 38%); pointer-events: none; }
+}
 .tabbar {
   position: fixed; z-index: 30;
   left: 12px; right: 12px;
@@ -213,7 +224,7 @@ body.no-back .pagehead {
 .card {
   background: var(--surface); border-radius: var(--radius);
   border: 1px solid var(--rule);
-  padding: 20px; margin-top: 16px; position: relative;
+  padding: 20px; margin-top: 12px; position: relative;
 }
 .card.flush { padding: 6px 0; overflow: hidden; }
 .card.flush > .card-head { padding: 14px 20px 6px; margin-bottom: 0; }
@@ -221,11 +232,42 @@ body.no-back .pagehead {
 .card-head h2 { margin: 0; font: 600 17px/1.3 var(--font); }
 .card-head .link { font-size: 13px; font-weight: 400; color: var(--accent-text); white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
 .link { font-size: 13px; font-weight: 400; color: var(--accent-text); display: inline-flex; align-items: center; gap: 2px; }
+/* Tabs: a page's sections, one at a time on a phone. One strip per page, always
+   first under the title: same place, same height, equal columns, and it stays
+   there while the page scrolls. Panes that are off keep their width, so a chart
+   drawn in one still fits when it is opened. */
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; height: 46px; padding: 3px; border-radius: 14px; background: var(--surface); border: 1px solid var(--rule); position: sticky; top: calc(var(--top-h) + env(safe-area-inset-top)); z-index: 20; }
+.tabs button { padding: 0; border: 0; border-radius: 10px; background: transparent; cursor: pointer; font: 500 13px var(--font); color: var(--ink-3); white-space: nowrap; }
+.tabs button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--surface-2); color: var(--ink); }
+.tabs + .search { margin-top: 12px; }
+@media (max-width: 959px) {
+  .wide-only { display: none !important; }
+  .pane:not(.on) { visibility: hidden; height: 0; overflow: hidden; }
+}
+@media (min-width: 960px) {
+  .tabs:not(.keep) { display: none; }
+  .tabs.keep { width: 260px; position: static; }
+  .panes.two, .panes.side, .panes.home { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; align-items: start; }
+  .panes.side, .panes.home { grid-template-columns: minmax(0, 1fr) 400px; }
+  .pane { min-width: 0; }
+  .home > .pane-main { display: contents; }
+  .home .hero { grid-area: 1 / 1 / 3 / 2; }
+  .home > .pane-spend { grid-area: 3 / 1; }
+  .home > .pane-news { grid-area: 3 / 2; }
+  .panes .stats.tiles { grid-template-columns: 1fr 1fr; }
+}
+
 .section-title { margin: 30px 2px 8px; font-size: 17px; font-weight: 600; color: var(--ink); display: flex; justify-content: space-between; align-items: baseline; }
 
 /* hero (plain card) */
 .hero {
   padding: 24px 24px 16px;
+}
+@media (max-width: 959px) {
+  .home .hero { padding: 16px 20px 8px; }
+  .home .hero-value.total { margin: 4px 0 10px; }
+  .home .split .segmented button { padding: 0 9px; }
+  .home .split { gap: 20px; margin: 10px 0 6px; padding-top: 10px; }
 }
 
 .muted { color: var(--ink-3); }
@@ -308,14 +350,13 @@ b { font-weight: 500; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: var(--ink); }
 .search input::placeholder { color: var(--ink-3); }
 
-.notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; margin-top: 14px; background: var(--surface); font-size: 15px; }
+.notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: var(--radius); margin-top: 12px; background: var(--surface); border: 1px solid var(--rule); font-size: 15px; }
+.card .notice { background: var(--surface-2); border: 0; }
 .notice svg { flex: none; margin-top: 1px; }
-.notice.warn { background: var(--warn-soft); }
 .notice.warn svg { color: var(--warn); }
-.notice.crit { background: var(--crit-soft); }
 .notice.crit svg { color: var(--crit); }
 .notice.info svg { color: var(--accent); }
-button.notice { width: 100%; border: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+button.notice { width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 
 /* ---------- lists ---------- */
 
@@ -336,6 +377,7 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .tile.warn { background: var(--warn-soft); color: var(--warn); }
 .tile.crit { background: var(--crit-soft); color: var(--crit); }
 .item .body { flex: 1; min-width: 0; }
+.item.note .body { font-size: 15px; line-height: 1.4; color: var(--ink-2); }
 .item .title { font-weight: 500; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .item .sub { font-size: 13px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .item .sub.wrapok { white-space: normal; display: block; }
@@ -343,6 +385,15 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .item .trail .money, .item .trail .amount { font-weight: 600; font-size: 15px; }
 .item .trail .sub { margin-top: 2px; }
 .item .chev { color: var(--ink-3); flex: none; margin-right: -4px; }
+
+/* An account group: folded to one row until tapped. */
+details.group { padding: 0; margin-top: 10px; }
+details.group > summary { list-style: none; cursor: pointer; min-height: 68px; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary .title { font-size: 17px; font-weight: 600; }
+details.group > summary .chev { transition: transform .18s var(--ease); transform: rotate(90deg); }
+details.group[open] > summary .chev { transform: rotate(-90deg); }
+details.group > .item:not(summary)::before { content: ""; position: absolute; top: 0; left: 74px; right: 20px; height: 1px; background: var(--rule); }
 
 .group-head { display: flex; justify-content: space-between; align-items: baseline; padding: 18px 20px 8px; font-size: 17px; font-weight: 600; color: var(--ink); }
 .group-head .money { font-weight: 600; }
@@ -364,7 +415,8 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .change b { font-weight: 400; }
 .split { display: flex; gap: 32px; margin: 20px 0 4px; padding-top: 16px; border-top: 1px solid var(--rule); }
 .split div { display: flex; flex-direction: column; gap: 2px; }
-.split span { font-size: 12px; color: var(--ink-3); }
+.split .segmented { flex-direction: row; gap: 0; margin-left: auto; align-self: center; }
+.split > div > span:first-child { font-size: 12px; color: var(--ink-3); }
 .split .money { font-size: 15px; }
 .chart-head { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 8px; }
 .chart-head .t { font-size: 13px; color: var(--ink-2); }
@@ -374,6 +426,7 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .asof { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .group-head .asof { margin-left: 6px; }
 .asof svg { width: 12px; height: 12px; color: var(--good); }
+.card > .stats:first-child { margin-top: 0; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 20px 12px; margin-top: 16px; }
 .stats.tiles { grid-template-columns: 1fr 1fr; margin-top: 0; }
 @media (min-width: 960px) { .stats.tiles { grid-template-columns: repeat(4, 1fr); } }
@@ -465,6 +518,7 @@ details.explain > summary::after { content: "›"; font-size: 17px; line-height:
 details.explain[open] > summary::after { transform: rotate(90deg); }
 details.explain > :not(summary) { margin-top: 6px; }
 details.card > summary.card-head { cursor: pointer; }
+details.card:not([open]) > summary.card-head { margin-bottom: 0; }
 details.card > summary.card-head::-webkit-details-marker { display: none; }
 details.card > summary.card-head::after { content: "›"; font-size: 20px; line-height: 1; color: var(--ink-3); transition: transform .15s; }
 details.card[open] > summary.card-head::after { transform: rotate(90deg); }
@@ -485,6 +539,7 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 /* ---------- misc ---------- */
 
 .month-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -8px 8px; }
+.card.flush > .month-switch { margin: 2px 12px 0; }
 .month-switch .label { font: 500 17px var(--font); }
 .upkeep-head { padding: 14px 20px 10px; }
 .upkeep-head h2 { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
@@ -495,6 +550,11 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .kv dt { color: var(--ink-2); font-weight: 500; }
 .kv dd { margin: 0; text-align: right; font-weight: 600; }
 .skeleton { border-radius: 8px; height: 16px; margin: 10px 0; background: var(--surface-2); }
+.skeleton.row-sk { height: 34px; margin: 14px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton { animation: wait 1.2s ease-in-out infinite alternate; }
+  @keyframes wait { to { opacity: .45; } }
+}
 .empty-state { text-align: center; padding: 30px 16px; color: var(--ink-3); }
 .empty-state .ok { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto 10px; background: var(--good-soft); color: var(--good); }
 .empty-state b { color: var(--ink); display: block; font-size: 17px; margin-bottom: 2px; }
@@ -506,12 +566,6 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .cal { flex: none; width: 40px; text-align: center; line-height: 1.2; }
 .cal .m { font-size: 12px; color: var(--ink-3); }
 .cal .d { font-size: 20px; font-weight: 500; }
-.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 14px 20px 0; font-size: 12px; font-weight: 500; color: var(--ink-2); }
-.cal-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
-.lg-bill { background: var(--crit); }
-.lg-exdiv { background: var(--ink-3); }
-.lg-div { background: var(--good); }
-.lg-other { background: var(--accent); }
 .kv dt.bd-detail { color: var(--ink-3); font-size: 12px; font-weight: 500; }
 .page-enter { animation: enter .22s cubic-bezier(.2,.8,.2,1); }
 @keyframes enter { from { transform: translateY(6px); } }
