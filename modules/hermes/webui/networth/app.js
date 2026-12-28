@@ -375,11 +375,11 @@ dispCur = pref.get("cur", "SGD");
 function applyCur() {
   const b = $("#curBtn");
   if (!b) return;
-  const {cur} = curNow();
-  b.textContent = cur;
-  b.title = "Show amounts in another currency (now " + cur + ")";
-  b.setAttribute("aria-label", b.title);
-  b.hidden = curChoices().length < 2;
+  const {cur} = curNow(), list = curChoices();
+  $("#curSym").textContent = curSymbol(cur).trim();
+  b.innerHTML = list.map((c) => `<option value="${c}">${c}${CUR_SYMBOL[c] ? " · " + CUR_SYMBOL[c] : ""}</option>`).join("");
+  b.value = cur;
+  b.parentElement.hidden = list.length < 2;
 }
 function setCur(c) {
   dispCur = c;
@@ -398,6 +398,113 @@ function applyTheme(t) {
   if (t) document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
   pref.set("theme", t || "");
+}
+
+/* ---------- identity: app mark, card faces, bank logos ---------- */
+
+const APP = "Nett";
+const LOGO = `<svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="22" fill="var(--ink)"/>
+  <g fill="none" stroke="var(--surface)"><path stroke-width="10" d="M33 56V22M33 39c0-9 6-14 15-14s15 5 15 14v17"/><path stroke-width="4.5" d="M24 67h48M24 77h48"/></g></svg>`;
+
+const artImg = (file) => `<img src="${MOUNT}/art/${esc(file)}" alt="" decoding="async">`;
+/** A card's face: its artwork when the server has it, else a plain drawn card. */
+function face(r) {
+  return r.art?.card ? `<span class="face">${artImg(r.art.card)}</span>`
+    : `<span class="face"><span class="drawn"><span>${esc(r.name)}</span><span class="chip"></span></span></span>`;
+}
+/** The bank or broker behind an account: its logo, else its initials. */
+function mark(r) {
+  return `<span class="logo">${r.art?.logo ? artImg(r.art.logo)
+    : esc(r.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase())}</span>`;
+}
+/** A group on Home: its three biggest cards fanned, or up to four logos. */
+function groupMark(g) {
+  const kind = g === "Credit cards" ? "card" : "logo";
+  const files = [...new Set(store.networth.rows.filter((r) => r.group === g && r.counted && r.art?.[kind])
+    .sort((a, b) => Math.abs(b.sgd) - Math.abs(a.sgd)).map((r) => r.art[kind]))];
+  if (!files.length) return `<span class="tile">${icon(GROUP_META[g]?.icon || "box")}</span>`;
+  if (kind === "card") return `<span class="fan">${files.slice(0, 3).map((f) => `<span class="face">${artImg(f)}</span>`).join("")}</span>`;
+  if (files.length === 1) return `<span class="logo">${artImg(files[0])}</span>`;
+  return `<span class="folder">${files.slice(0, 4).map(artImg).join("")}</span>`;
+}
+function isStale(r) {
+  return !!r.action?.due || ["stale", "never"].includes((r.fresh || {}).level);
+}
+
+/** Chip colours for a card whose main colour is r, g, b (0-255): near-black
+ *  is lifted so the chip still shows, and the ink always reads at 4.5:1. */
+function chipTone(r, g, b) {
+  const lum = (c) => c.map((v) => v / 255).map((v) => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0);
+  const mix = (c, to, k) => c.map((v) => Math.round(v + (to - v) * k));
+  let c = [r, g, b].map(Math.round);
+  if (lum(c) < .02) c = mix(c, 255, .17);
+  const dark = lum(c) > .19;
+  for (let i = 0; i < 20 && (dark ? (lum(c) + .05) / .0585 : 1.05 / (lum(c) + .05)) < 4.6; i++) c = mix(c, dark ? 255 : 0, .06);
+  return {bg: "#" + c.map((v) => v.toString(16).padStart(2, "0")).join(""), ink: dark ? "#17181a" : "#ffffff"};
+}
+/** Colour a card's chip from the part of the artwork it floats over. */
+function toneChip(pick) {
+  const img = pick.querySelector("img"), due = pick.querySelector(".due");
+  if (!img) return;
+  const run = () => {
+    const c = document.createElement("canvas"), W = img.naturalWidth, H = img.naturalHeight;
+    c.width = c.height = 8;
+    const x = c.getContext("2d");
+    x.drawImage(img, W * .6, H * .02, W * .38, H * .26, 0, 0, 8, 8);
+    const d = [...x.getImageData(0, 0, 8, 8).data];
+    // The median is the card's own colour; a mean would mix in its logo.
+    const t = chipTone(...[0, 1, 2].map((k) => d.filter((_, i) => i % 4 === k).sort((a, b) => a - b)[32]));
+    due.style.background = t.bg;
+    due.style.color = t.ink;
+  };
+  if (img.complete && img.naturalWidth) run(); else img.onload = run;
+}
+
+/** Credit cards as a wallet: every card shows its top and what it owes;
+ *  tapping one opens it in full with its details. */
+function cardStack(list) {
+  const bills = store.networth.plan?.bills || [];
+  return `<div class="wallet"><div class="stack" data-stack>${list.map((r) => {
+    const owed = Math.abs(r.sgd) >= .5, close = bills.find((b) => b.key === r.key && b.kind === "card");
+    const rows = [[r.sgd > 0 && owed ? "In credit" : "Owed", owed ? mhtml(Math.abs(r.sgd)) : "Nothing"]];
+    if (r.currency && r.currency !== curNow().cur && owed) rows.push(["In " + r.currency, mhtml(Math.abs(r.balance), {cur: r.currency})]);
+    if (close) rows.push(["Statement closes", esc(fmtDate(close.due))]);
+    if (!r.counted) rows.push(["Not counted", esc(mirrorText(r) || "Same money as another account")]);
+    rows.push(["Status", esc(freshText(r))]);
+    return `<div class="slot"><button class="pick" aria-expanded="false" aria-label="${esc(r.name)}${isStale(r) ? ", needs an update" : ""}">${face(r)}
+      <span class="due">${isStale(r) ? '<i class="dot aging"></i>' : ""}${owed ? (r.sgd > 0 ? "+" : "") + mhtml(Math.abs(r.sgd)) : "Nothing owed"}</span></button>
+      <div class="info"><h3>${esc(r.name)}</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>
+      <a class="btn" href="${MOUNT}/accounts/${enc(r.key)}" data-link>Open account</a></div></div>`;
+  }).join("")}</div></div>`;
+}
+/** Place the cards. open = the expanded card, or -1: the last one shows in full. */
+function layStack(root, open, {peek, wide}) {
+  let y = 0, height = 0;
+  [...root.children].forEach((slot, i) => {
+    const pick = slot.querySelector(".pick"), face = pick.offsetHeight, info = slot.querySelector(".info").offsetHeight;
+    const on = i === open, full = !on ? face : wide ? Math.max(face, info) + 16 : face + info;
+    slot.style.transform = `translateY(${y}px)`;
+    slot.classList.toggle("open", on);
+    pick.setAttribute("aria-expanded", on);
+    height = Math.max(height, y + full);
+    y += on ? full : peek;
+  });
+  root.style.height = height + "px";
+  root.dataset.open = open;
+}
+function bindStacks(view) {
+  $$("[data-stack]", view).forEach((root) => {
+    const lay = (open) => layStack(root, open, {
+      peek: parseFloat(getComputedStyle(root).getPropertyValue("--peek")),
+      wide: matchMedia("(min-width: 960px)").matches});
+    [...root.children].forEach((slot, i) => {
+      const pick = slot.querySelector(".pick");
+      pick.onclick = () => lay(+root.dataset.open === i ? -1 : i);
+      toneChip(pick);
+    });
+    lay(+(root.dataset.open ?? -1));
+  });
 }
 
 /* ---------- groups ---------- */
@@ -421,41 +528,33 @@ function groupOrder() {
 function freshText(r) {
   const f = r.fresh || {};
   if (r.source === "Actual") {
-    if (r.refresh_mode === "manual") return f.days == null ? "Never checked" : "Checked " + daysAgo(f.days);
+    if (r.refresh_mode === "manual") return f.days == null ? "Not checked yet" : "Checked " + daysAgo(f.days);
     if (f.basis === "all_reconciled") return "All reconciled";
     if (f.basis === "waiting") return `${r.unreconciled} to reconcile, oldest ${fmtDate(r.oldest_unreconciled)}`;
-    return f.days == null ? "Never reconciled" : "Reconciled " + daysAgo(f.days);
+    return f.days == null ? "Not reconciled yet" : "Reconciled " + daysAgo(f.days);
   }
   if (r.price_date) return "Prices from " + daysAgo(f.days);
   return f.days == null ? "No updates recorded" : "Updated " + daysAgo(f.days);
 }
-/** The as-of stamp: mono 11px, green tick when current, amber clock when out of date. */
+const AGING = '<i class="dot aging"></i>';
+/** The as-of stamp: green tick when current, amber dot when out of date. */
 function stamp(r) {
   const f = r.fresh || {};
-  const stale = r.action?.due || ["stale", "never"].includes(f.level);
-  if (r.price_date) return `<span class="asof ${stale ? "stale" : "ok"}">${icon(stale ? "clock" : "tick")}prices ${esc(fmtDate(r.price_date))}</span>`;
-  if (f.days == null) return `<span class="asof stale">${icon("clock")}${esc(freshText(r))}</span>`;
+  const stale = isStale(r);
+  if (r.price_date) return `<span class="asof">${stale ? AGING : icon("tick")}prices ${esc(fmtDate(r.price_date))}</span>`;
+  if (f.days == null) return `<span class="asof">${AGING}${esc(freshText(r))}</span>`;
   // The as-of date is the data date minus the age in days.
   const base = store.networth?.as_of ? parseDate(store.networth.as_of) : new Date();
   base.setDate(base.getDate() - f.days);
   const ds = base.getFullYear() + "-" + String(base.getMonth() + 1).padStart(2, "0") + "-" + String(base.getDate()).padStart(2, "0");
-  return `<span class="asof ${stale ? "stale" : "ok"}">${icon(stale ? "clock" : "tick")}as of ${esc(fmtDate(ds))}</span>`;
+  return `<span class="asof">${stale ? AGING : icon("tick")}as of ${esc(fmtDate(ds))}</span>`;
 }
-/** A group's stamp comes from its stalest counted member account (max
- *  f.days, null = never). Not-counted mirror copies never stamp a group:
- *  they can sit stale/never for years while the counted money is fresh. */
+/** How many counted accounts in a group are out of date; each account's own
+ *  row says why. Not-counted mirror copies never count here: they can sit
+ *  stale for years while the counted money is fresh. */
 function groupStamp(rows) {
-  const counted = (rows || []).filter((r) => r.counted);
-  let worst = null;
-  for (const r of counted.length ? counted : rows || []) {
-    const f = r.fresh || {};
-    if (!worst) { worst = r; continue; }
-    const wf = worst.fresh || {};
-    const d = f.days == null ? Infinity : f.days;
-    const wd = wf.days == null ? Infinity : wf.days;
-    if (d > wd || (d === wd && ["stale", "never"].includes(f.level) && !["stale", "never"].includes(wf.level))) worst = r;
-  }
-  return worst ? stamp(worst) : "";
+  const due = (rows || []).filter((r) => r.counted && isStale(r)).length;
+  return due ? `<span class="asof"><i class="dot aging"></i>${due} to update</span>` : "";
 }
 
 /* ---------- charts ---------- */
@@ -468,7 +567,8 @@ function lineChart(el, points, opts = {}) {
   }
   const W = Math.max(280, Math.round(el.clientWidth || 640)), H = opts.height || 190, L = opts.left ?? 54, R = 12, T = 10, B = 24;
   const ys = points.map((p) => p.y);
-  let lo = Math.min(...ys), hi = Math.max(...ys);
+  const all = ys.concat((opts.compare || []).filter(Number.isFinite));
+  let lo = Math.min(...all), hi = Math.max(...all);
   if (opts.zero && lo > 0) lo = 0;
   const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.05 || 1;
   lo -= pad; hi += pad;
@@ -485,7 +585,7 @@ function lineChart(el, points, opts = {}) {
   if (lo < 0 && hi > 0) s += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--ink-3)" stroke-dasharray="2 3"/>`;
   const step = Math.max(1, Math.ceil(points.length / Math.max(3, Math.floor(W / 90))));
   points.forEach((p, i) => {
-    if (i % step === 0 || i === points.length - 1) {
+    if (i === points.length - 1 || (i % step === 0 && points.length - 1 - i >= step * .8)) {
       s += `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${esc(p.xLabel)}</text>`;
     }
   });
@@ -560,7 +660,7 @@ function barChart(el, items, opts = {}) {
     s += `<g class="bar" data-i="${i}" style="cursor:pointer">
       <rect x="${cx - W / items.length / 2}" y="0" width="${W / items.length}" height="${H}" fill="transparent"/>
       <rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${h}" rx="5"
-        fill="${it.on ? "var(--accent)" : "var(--ink-3)"}"/>
+        fill="${it.on ? "var(--accent)" : "var(--bar)"}"/>
       <text x="${cx}" y="${H - 6}" text-anchor="middle" style="${it.on ? "fill:var(--ink);font-weight:500" : ""}">${esc(it.label)}</text>
       ${it.on ? `<text x="${cx}" y="${y - 5}" text-anchor="middle" style="fill:var(--ink);font-weight:500">${esc(money(it.value, {compact: true}))}</text>` : ""}
     </g>`;
@@ -602,7 +702,7 @@ function renderNav(active) {
     const b = p === "/refresh" && badge ? `<span class="count">${badge}</span>` : "";
     return `<a class="nav-item ${on ? "active" : ""}" href="${MOUNT}${p}" data-link>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
-  $("#sidebar").innerHTML = `<div class="brand"><span class="mark"><span></span></span>Net worth</div>` +
+  $("#sidebar").innerHTML = `<div class="brand">${LOGO}${APP}</div>` +
     `<div class="nav-label">Overview</div>` + TABS.map(side).join("") +
     `<div class="nav-label">Tools</div>` + SIDE_EXTRA.map(side).join("") +
     `<div class="spacer"></div><div class="foot">${store.networth ? "Data read " + esc(fmtStamp(store.networth.generated_at)) : ""}</div>`;
@@ -625,7 +725,7 @@ function closeSheet() {
 const PARENT = {"/": "Home", "/accounts": "Accounts"};
 function setTitle(t, back) {
   $("#title").textContent = t;
-  document.title = t === "Home" ? "Net worth" : t + " · Net worth";
+  document.title = t === "Home" ? APP : t + " · " + APP;
   $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
   document.body.classList.toggle("no-back", !back);
   const crumbs = $("#crumbs");
@@ -767,7 +867,7 @@ async function viewHome(view) {
     <div>
       <section class="card hero">
         <div class="hero-label">Net worth <span class="stamp">as of ${esc(fmtStamp(n.generated_at))}</span></div>
-        <div class="hero-value">${mhtml(s.total)}</div>
+        <div class="hero-value total">${mhtml(s.total)}</div>
         ${change != null && changeSince && changeSince < n.as_of ? `<div class="change"><b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(changeSince))}</div>` : `<div class="change">Daily history starts ${esc(fmtDate((s.trend_daily[0] || {}).date || n.as_of))}</div>`}
         <div class="split">
           <div><span>You have</span>${mhtml(s.have)}</div>
@@ -795,7 +895,7 @@ async function viewHome(view) {
         <div class="card-head"><h2>What you own</h2><a class="link" href="${MOUNT}/accounts" data-link>Accounts${icon("chev")}</a></div>
         <div class="composition">${assets.map((g) => `<span style="width:${100 * n.groups[g] / assetTotal}%;background:${stepColor(g)}" title="${esc(groupName(g))}"></span>`).join("")}</div>
         <div class="list" style="margin-top:6px">${groups.map((g) => `<a class="item" href="${MOUNT}/accounts?group=${enc(g)}" data-link>
-          <span class="tile">${icon(GROUP_META[g]?.icon || "box")}</span>
+          ${groupMark(g)}
           <span class="body"><span class="title">${esc(groupName(g))}</span>
           <span class="sub">${n.groups[g] > 0 && assetTotal ? Math.round(100 * n.groups[g] / assetTotal) + "% of assets" : "Owed"}</span></span>
           <span class="trail">${amt(n.groups[g])}<span class="sub">${groupStamp(n.rows.filter((r) => r.group === g))}</span></span></a>`).join("")}</div>
@@ -922,10 +1022,11 @@ async function viewAccounts(view) {
       if (!list.length) return "";
       const total = list.filter((r) => r.counted).reduce((a, r) => a + r.sgd, 0);
       return `<section class="card flush"><div class="group-head"><span>${esc(groupName(g))} ${groupStamp(list)}</span>${amt(total)}</div>
-        ${list.map(accountItem).join("")}</section>`;
+        ${g === "Credit cards" ? cardStack(list) : list.map(accountItem).join("")}</section>`;
     }).join("");
     const mism = filter === "due" ? mismatchItem() : "";
     $("#acctList").innerHTML = (mism ? `<section class="card flush">${mism}</section>` : "") + (sections || `<div class="card empty-state"><div class="ok">${icon("tick")}</div><p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`);
+    bindStacks(view);
   };
 
   view.innerHTML = `${banners()}
@@ -989,12 +1090,11 @@ function mirrorNotice(r) {
   return `<div class="notice ${bad ? "warn" : "info"}">${icon(bad ? "alert" : "link")}<div>This is the counted copy. The same money is also recorded in:<ul style="margin:4px 0 0;padding-left:18px">${items}</ul></div></div>`;
 }
 function accountItem(r) {
-  const meta = GROUP_META[r.group] || {};
   const native = r.source === "Actual" && r.currency !== "SGD" ? `<span class="sub">${money(r.balance, {cur: r.currency})}</span>` : "";
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
-    <span class="tile">${icon(meta.icon || "box")}</span>
-    <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px;font-size:11px">not counted</span>'}</span>
-    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false && !expectedOf(r.mirror) ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false && !expectedOf(r.mirror) ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${expectedOf(r.mirror) ? ` · <span class="muted">${expectedLabel(expectedOf(r.mirror))}</span>` : r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : `${stamp(r)}`}</span></span>
+    ${mark(r)}
+    <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px">not counted</span>'}</span>
+    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false && !expectedOf(r.mirror) ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false && !expectedOf(r.mirror) ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${expectedOf(r.mirror) ? ` · <span class="muted">${expectedLabel(expectedOf(r.mirror))}</span>` : r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : isStale(r) ? stamp(r) : ""}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
 }
 
@@ -1005,11 +1105,11 @@ async function viewAccount(view, key) {
   setTitle(r.name, "/accounts");
   const src = r.source === "Actual" ? `Actual · ${r.currency} budget` : "Portfolio Performance";
   view.innerHTML = `
-    <section class="card">
+    <section class="card${r.group === "Credit cards" ? " with-face" : ""}">${r.group === "Credit cards" ? face(r) : ""}<div>
       <div class="row between"><div class="hero-label">${esc(groupName(r.group))} · ${esc(src)}</div>${stamp(r)}</div>
       <div class="hero-value">${mhtml(r.sgd, {dp: 2})}</div>
       ${r.source === "Actual" && r.currency !== "SGD" ? `<div class="small muted">${money(r.balance, {cur: r.currency, dp: 2})}</div>` : ""}
-      ${mirrorNotice(r)}
+      ${mirrorNotice(r)}</div>
     </section>
     ${refreshCard(r)}
     <div id="acctDetail"><section class="card"><div class="skeleton"></div><div class="skeleton"></div></section></div>`;
@@ -1057,24 +1157,29 @@ async function viewAccount(view, key) {
 function refreshCard(r) {
   const n = store.networth;
   const a = r.action || {};
-  const fridayApp = n.friday_app_url ? n.friday_app_url.replace("{key}", enc(r.key)).replace("{reason}", enc(a.reason || "")) : "";
-  const fridayWeb = n.friday_web_url || "";
+  const friday = n.friday_app_url ? n.friday_app_url.replace("{key}", enc(r.key)).replace("{reason}", enc(a.reason || "")) : n.friday_web_url || "";
   const appLink = (n.app_links || {})[r.key];
   const settled = r.refresh_mode !== "manual" && r.statement_end > (r.reconciled || "") ? r.statement_end : r.reconciled;
-  const last = r.source === "Actual" ? (settled ? `Reconciled up to ${fmtDate(settled, true)}` : "Never reconciled")
+  const last = r.source === "Actual" ? (settled ? `Reconciled up to ${fmtDate(settled, true)}` : "Not reconciled yet")
     : r.price_date ? `Oldest price ${fmtDate(r.price_date, true)}` : r.last_activity ? `Last transaction ${fmtDate(r.last_activity, true)}` : "No updates recorded";
-  return `<section class="card">
-    <div class="card-head"><h2>${a.due ? "How to update" : "Keeping this up to date"}</h2><span class="small muted">${esc(last)}</span></div>
-    ${a.due && a.reason ? `<div class="notice ${["stale", "never"].includes(r.fresh.level) ? "crit" : "warn"}" style="margin-top:0">${icon("alert")}<div>${esc(a.reason)}</div></div>` : ""}
-    <ol class="steps">${(a.steps || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
-    ${r.source === "Actual" && r.unreconciled ? `<p class="small muted" style="margin:10px 0 0">${r.unreconciled} transaction${r.unreconciled > 1 ? "s" : ""} not reconciled yet${r.oldest_unreconciled ? ", oldest " + esc(fmtDate(r.oldest_unreconciled, true)) : ""}.</p>` : ""}
-    <div class="row wrap" style="margin-top:14px">
-      <button class="btn primary" data-ask="${esc(r.key)}">${icon("send")}Ask Friday</button>
-      ${fridayApp ? `<a class="btn" href="${esc(fridayApp)}">Open Friday</a>` : fridayWeb ? `<a class="btn" href="${esc(fridayWeb)}" target="_blank" rel="noopener">Open Friday</a>` : ""}
-      ${appLink ? `<a class="btn" href="${esc(appLink)}" target="_blank" rel="noopener">Open bank app</a>` : ""}
-      ${r.kind !== "portfolio" ? `<button class="btn" data-checked="${esc(r.key)}">${icon("tick")}Mark as checked today</button>` : ""}
-      ${a.due ? `<button class="btn" data-snooze="${esc(r.key)}">Remind me in a week</button>` : ""}
-    </div></section>`;
+  const fresh = !a.due && (r.fresh || {}).level === "fresh";
+  const viaFriday = "Update with Friday";
+  // A row says what will happen; `to` is a link's address, else a button's data attribute.
+  const act = (ic, title, sub, attr, to) => {
+    const inner = `<span class="tile">${icon(ic)}</span><span class="body"><span class="title">${title}</span><span class="sub wrapok">${sub}</span></span>${icon("chev", "chev")}`;
+    return to ? `<a class="item" href="${esc(to)}">${inner}</a>` : `<button class="item" ${attr}="${esc(r.key)}">${inner}</button>`;
+  };
+  return `<section class="card flush upkeep">
+    <div class="upkeep-head"><h2>${a.due ? `<i class="dot aging"></i>Needs an update` : fresh ? `${icon("tick")}Up to date` : "Last update"}</h2>
+      <p class="small muted">${esc(last)}${a.due && a.reason ? ". " + esc(a.reason) : ""}</p>
+      ${fresh ? "" : (a.steps || []).map((s) => `<p>${esc(s)}</p>`).join("")}
+      ${r.source === "Actual" && r.unreconciled ? `<p class="small muted">${r.unreconciled} transaction${r.unreconciled > 1 ? "s" : ""} not reconciled yet${r.oldest_unreconciled ? ", oldest " + esc(fmtDate(r.oldest_unreconciled, true)) : ""}.</p>` : ""}</div>
+    ${friday ? act("send", viaFriday, n.friday_app_url ? "Opens the Friday app with this account filled in" : "Opens the Friday app, where you can send the statement", "", friday)
+      : act("send", viaFriday, "Writes the message for you. Add the statement and send", "data-ask")}
+    ${r.kind !== "portfolio" ? act("tick", "The balance is correct", "Marks the account as checked today", "data-checked") : ""}
+    ${appLink ? act("link", "Open the bank app", "To check the balance or get a statement", "", appLink) : ""}
+    ${a.due ? act("clock", "Remind me in a week", "Hides it from To update until then", "data-snooze") : ""}
+  </section>`;
 }
 function bindRefreshButtons(root) {
   $$("[data-snooze]", root).forEach((b) => b.onclick = () => {
@@ -1200,7 +1305,7 @@ async function viewSpending(view) {
       const p = c.budgeted ? 100 * c.spent / c.budgeted : (c.spent > 0 ? 100 : 0);
       const over = c.budgeted && c.spent > c.budgeted;
       return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
-        <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
+        <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px">shared</span>' : ""}</span>
         <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
         <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
         <div class="sub" style="margin-top:4px">${c.count} transaction${c.count === 1 ? "" : "s"}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
@@ -1252,15 +1357,15 @@ async function viewSpending(view) {
           ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
             <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
           ${(sp.excluded_categories || []).length ? `<div class="divider"></div>
-          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Not counted</h2><span class="small muted">money that funds spending booked elsewhere</span></div>
+          <div class="card-head" style="margin-bottom:4px"><h2>Not counted</h2><span class="small muted">money that funds spending booked elsewhere</span></div>
           <div class="list">${sp.excluded_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
             <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
           ${Object.keys(sp.merged || {}).length ? `<div class="divider"></div>
-          <div class="card-head" style="margin-bottom:4px"><h2 style="font-size:15px">Merged categories</h2></div>
+          <div class="card-head" style="margin-bottom:4px"><h2>Merged categories</h2></div>
           ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
             <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
           <div class="divider"></div>
-          <div class="card-head" style="margin-bottom:6px"><h2 style="font-size:15px">How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
+          <div class="card-head" style="margin-bottom:6px"><h2>How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
           ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
             <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
         </section>
@@ -1386,7 +1491,7 @@ async function viewCategories(view) {
   const cats = data.categories;
   const targets = cats.filter((c) => !c.merged_into).map((c) => c.name).sort((a, b) => a.localeCompare(b));
   const row = (c) => `<details class="catrow" data-name="${esc(c.name)}">
-    <summary class="item plain"><span class="body"><span class="title">${esc(c.name)}${c.shared ? ' <span class="pill accent" style="padding:1px 7px;font-size:11px">shared</span>' : ""}</span>
+    <summary class="item plain"><span class="body"><span class="title">${esc(c.name)}${c.shared ? ' <span class="pill accent" style="padding:1px 7px">shared</span>' : ""}</span>
       <span class="sub">${c.merged_into ? `Counted as <b>${esc(c.merged_into)}</b>` : esc(KIND_LABELS[c.kind] || c.kind) + (c.kind_set ? "" : " (from group)")}${c.merged_from.length ? " · includes " + esc(c.merged_from.join(", ")) : ""} · ${esc(c.currencies.join(" + "))}</span></span>
       <span class="trail">${amt(c.spent_12m)}<span class="sub">12 months</span></span></summary>
     <div class="catctl">
@@ -1452,10 +1557,10 @@ async function viewInsights(view) {
   view.innerHTML = `${banners()}
   <section class="card">
     <div class="stats tiles">
-      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Investable cash</div><div class="value big">${mhtml(ins.investable_cash)}</div><div class="tiny muted">after bills due</div></div>
-      <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Emergency fund</div><div class="value big">${runway == null ? "–" : runway + " mo"}</div><div class="tiny muted">spending covered</div></div>
-      <div class="stat"><span class="tile stat-ic">${icon("trend")}</span><div class="label">Saving rate</div><div class="value big">${pct(ins.savings_rate)}</div><div class="tiny muted">of income kept</div></div>
-      <div class="stat"><span class="tile ${ratio == null ? "" : ratio >= 0.5 ? "crit" : ratio >= 0.3 ? "warn" : ""} stat-ic">${icon("alert")}</span><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
+      <div class="stat"><div class="label">Investable cash</div><div class="value big">${mhtml(ins.investable_cash)}</div><div class="tiny muted">after bills due</div></div>
+      <div class="stat"><div class="label">Emergency fund</div><div class="value big">${runway == null ? "–" : runway + " mo"}</div><div class="tiny muted">spending covered</div></div>
+      <div class="stat"><div class="label">Saving rate</div><div class="value big">${pct(ins.savings_rate)}</div><div class="tiny muted">of income kept</div></div>
+      <div class="stat"><div class="label">Debt</div><div class="value big">${ratio == null ? "–" : pct(ratio)} ${ratioPill}</div><div class="tiny muted">of assets owed</div></div>
     </div>
   </section>
   <section class="card" id="divVsBills"><div class="skeleton"></div></section>
@@ -1470,7 +1575,7 @@ async function viewInsights(view) {
   <section class="card" id="fcCard"><div class="skeleton"></div></section>
   ${(s.notes || []).length ? `<section class="card flush"><div class="card-head"><h2>What changed</h2></div>
     ${s.notes.map((nt) => `<a class="item" href="${MOUNT}${esc(nt.route || "/")}" data-link><span class="tile">${icon("info")}</span>
-      <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:14px">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
+      <span class="body"><span class="sub wrapok" style="color:var(--ink-2);font-size:15px">${esc(fxText(nt.text))}</span></span>${icon("chev", "chev")}</a>`).join("")}</section>` : ""}
   <details class="card">
     <summary class="card-head"><h2>How it adds up</h2></summary>
     <div class="small muted" style="margin-bottom:6px">Investable cash — cash after keeping ${ins.emergency_months ?? 6} months of costs aside, paying the bills due before pay day${ins.loan_payoffs_soon ? " and the loans due within 3 months" : ""}.</div>
@@ -1537,9 +1642,9 @@ async function viewMore(view) {
   setTitle("More");
   const due = dueCount();
   const item = (p, ic, title, sub, badge) => `<a class="item" href="${MOUNT}${p}" data-link><span class="tile">${icon(ic)}</span>
-    <span class="body"><span class="title">${title}</span><span class="sub">${sub}</span></span>${badge ? `<span class="badge">${badge}</span>` : ""}${icon("chev", "chev")}</a>`;
+    <span class="body"><span class="title">${title}</span><span class="sub wrapok">${sub}</span></span>${badge ? `<span class="badge">${badge}</span>` : ""}${icon("chev", "chev")}</a>`;
   view.innerHTML = `<section class="card flush">
-    ${item("/refresh", "upload", "To update", due ? due + " accounts need a fresh statement or price" : "Everything is up to date", due)}
+    ${item("/refresh", "upload", "To update", due ? due + (due === 1 ? " account needs" : " accounts need") + " a fresh statement or price" : "Everything is up to date", due)}
     ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
     ${item("/dividends", "bank", "Dividends", "Expected payouts, ex-dates and forecast")}
     ${item("/cost-basis", "trend", "Cost basis", "Effective cost and lifetime profit per holding")}
@@ -1547,7 +1652,7 @@ async function viewMore(view) {
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
   </section>
-  <p class="tiny muted" style="margin:14px 4px;font-family:var(--mono)">Data read ${esc(fmtStamp(store.networth.generated_at))}. Read-only: this app never changes Actual or Portfolio Performance.</p>`;
+  <p class="tiny muted" style="margin:14px 4px">Data read ${esc(fmtStamp(store.networth.generated_at))}. Read-only: this app never changes Actual or Portfolio Performance.</p>`;
 }
 
 /* ---------- To update ---------- */
@@ -1564,7 +1669,7 @@ async function viewRefresh(view) {
   ];
   const order = (a, b) => (b.fresh.days ?? 1e9) - (a.fresh.days ?? 1e9);
   const item = (r) => `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
-    <span class="tile ${["stale", "never"].includes(r.fresh.level) ? "crit" : "warn"}">${icon(GROUP_META[r.group]?.icon || "box")}</span>
+    ${mark(r)}
     <span class="body"><span class="title">${esc(r.name)}</span><span class="sub" style="white-space:normal">${esc(r.action.reason || freshText(r))}</span></span>
     <span class="trail">${amt(r.sgd)}</span>${icon("chev", "chev")}</a>`;
   const mism = mismatchItem();
@@ -1638,11 +1743,11 @@ async function fillDividendCard(expanded) {
     const pays = expanded ? `<div class="div-pays">${h.payments.map((p) =>
       `<span class="pill" title="${esc(fmtDate(p.date, true))} · ${esc(money(p.gross_native, {cur: h.currency}))} gross${dividendTaxNote(p)}${p.announced ? " · announced" : " · expected"}">${esc(fmtDate(p.date))} · ${esc(money(p.amount_native, {cur: h.currency}))}${p.withholding_pct ? " net" : ""}</span>`).join("")}</div>` : "";
     const ports = expanded && h.portfolios && h.portfolios.length
-      ? `<span class="sub">${esc(h.portfolios.join(", "))}</span>` : "";
+      ? `<span class="sub wrapok">${esc(h.portfolios.join(", "))}</span>` : "";
     return `<div class="item">
     <span class="tile">${esc((h.ticker || "?").slice(0, 4))}</span>
     <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>
-    <span class="sub">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>${ports}${pays}</span>
+    <span class="sub wrapok">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>${ports}${pays}</span>
     <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">${h.payments.length} payments · 12 mo</span></span></div>`;
   }).join("");
   el.innerHTML = `
@@ -1734,10 +1839,10 @@ async function fillCombinedCalendar() {
       ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
     vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
     <div class="stats tiles">
-      <div class="stat"><span class="tile stat-ic">${icon("bank")}</span><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after US tax</div></div>
-      <div class="stat"><span class="tile good stat-ic">${icon("shield")}</span><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
-      <div class="stat"><span class="tile stat-ic">${icon("spending")}</span><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">about ${amt(annualBills / 12)} a month · incl. rent share</div></div>
-      <div class="stat"><span class="tile stat-ic">${icon("plan")}</span><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
+      <div class="stat"><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after US tax</div></div>
+      <div class="stat"><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
+      <div class="stat"><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">about ${amt(annualBills / 12)} a month · incl. rent share</div></div>
+      <div class="stat"><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
     </div>
     ${annualBillsDetails(plan)}`;
   } else if (vsCard) vsCard.hidden = true;
@@ -2130,10 +2235,8 @@ $("#moreBtn").onclick = () => $("#sheetWrap").hidden ? openSheet() : closeSheet(
 document.addEventListener("click", (e) => { if (e.target.closest("[data-close-sheet]")) closeSheet(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 $("#hideBtn").onclick = () => { hidden = !hidden; pref.set("hide", hidden ? "1" : "0"); applyHidden(); };
-$("#curBtn").onclick = () => {
-  const list = curChoices();
-  setCur(list[(list.indexOf(curNow().cur) + 1) % list.length]);
-};
+$("#curBtn").onchange = (e) => setCur(e.target.value);
+addEventListener("resize", () => bindStacks(document));
 $("#reloadBtn").innerHTML = icon("refresh");
 $("#reloadBtn").onclick = async () => {
   try { await loadCore(true); toast("Data read just now"); route(); }
