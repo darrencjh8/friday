@@ -180,7 +180,7 @@ class WikiSourceSnapshotTest(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
                 self.assertEqual(weekly.main(), 0)
-        found = {r["source"]: r for r in map(json.loads, out.getvalue().splitlines()[2:])}
+        found = {r["source"]: r for r in map(json.loads, out.getvalue().splitlines()[2:-1])}
         self.assertEqual(os.listdir(self.mod.RAW), [])
         self.assertTrue(found["actual-sgd"]["file"].startswith(home.name))
         self.assertEqual(os.stat(found["actual-sgd"]["file"]).st_mode & 0o077, 0)
@@ -189,6 +189,7 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertEqual(len([f for f in os.listdir(snap.RAW) if f.startswith("actual-sgd")]), 2)
         self.assertTrue(os.path.exists(found["actual-sgd"]["changes"]))
         self.assertEqual(os.stat(found["actual-sgd"]["changes"]).st_mode & 0o077, 0)
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["status"], "ok")
 
     def test_weekly_run_compares_each_changed_source_itself(self) -> None:
         # The job used to stop before comparing the captures (friday-os#582).
@@ -209,6 +210,44 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertIn('- "balance": 12345,', lines)
         self.assertIn('+ "balance": 1,', lines)
         self.assertFalse([line for line in lines if line[:1] in "+-" and "ratio" in line])
+
+    def test_weekly_run_splits_the_full_read_over_four_weeks(self) -> None:
+        # Reading every page in one run made it stop early (friday-os#582).
+        path = SCRIPT.with_name("wiki-finance-sources.py")
+        spec = importlib.util.spec_from_file_location("wiki_finance_sources", path)
+        weekly = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(weekly)
+        weekly.snapshot.WIKI = weekly.snapshot.HOME = self.mod.WIKI
+        day = lambda n: datetime.date(2027, 1, n)
+        pages, topics = Path(self.mod.WIKI, "entities", "sub"), Path(self.mod.WIKI, "memories", "topics")
+        pages.mkdir(parents=True)
+        topics.mkdir(parents=True)
+        for n in range(9):
+            (pages / f"p{n}.md").write_text(f"---\ncreated: 2026-01-0{9 - n}\n---\n")
+            (topics / f"t{n}.md").write_text("x")
+
+        weeks = [weekly.full_read(day(n)) for n in (4, 11, 18, 25)]
+        self.assertEqual([w for w, _ in weeks], [1, 2, 3, 4])
+        read = [p for _, (wiki, _) in weeks for p in wiki]
+        self.assertEqual(len(read), 10)  # nine pages plus concepts/wiki-maintenance.md
+        self.assertEqual(len(set(read)), 10)
+        self.assertEqual(len({t for _, (_, memory) in weeks for t in memory}), 9)
+        self.assertEqual(weekly.full_read(day(29)), (5, [[], []]))
+        self.assertEqual([weekly.full_read(day(n))[0] for n in (1, 7, 8, 28)], [1, 1, 2, 4])
+
+        (Path(self.mod.WIKI, "concepts", "wiki-maintenance.md")).unlink()
+        before = weekly.full_read(day(11))[1][0]
+        (pages / "a-new.md").write_text("---\ncreated: 2027-01-05\n---\n")
+        self.assertEqual([p for p in weekly.full_read(day(11))[1][0] if "a-new" not in p], before)
+
+    def test_weekly_run_reports_an_unreadable_wiki(self) -> None:
+        path = SCRIPT.with_name("wiki-finance-sources.py")
+        spec = importlib.util.spec_from_file_location("wiki_finance_sources", path)
+        weekly = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(weekly)
+        weekly.snapshot.WIKI = "/none"
+        with self.assertRaisesRegex(RuntimeError, "no wiki pages"):
+            weekly.full_read(datetime.date(2027, 1, 4))
 
     def test_actual_meta_marks_the_transaction_window_complete(self) -> None:
         # actual-api /transactions returns every row in the window (no paging, no cap),
