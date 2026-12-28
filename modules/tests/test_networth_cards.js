@@ -1,0 +1,164 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const src = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.js'), 'utf8');
+const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+
+function identity() {
+  const context = {
+    store: {networth: {plan: {bills: [{key: 'c1', kind: 'card', due: '2027-01-18'}]}}},
+    MOUNT: '/networth', enc: encodeURIComponent, icon: () => '',
+    esc: (x) => String(x).replace(/</g, '&lt;'), curNow: () => ({cur: 'SGD', rate: 1}),
+    mhtml: (v, o = {}) => (o.cur || 'SGD') + ' ' + v, fmtDate: (x) => x,
+    freshText: () => 'All reconciled', mirrorText: () => 'Mirror of X',
+  };
+  vm.runInNewContext(part('/* ---------- identity', '/* ---------- groups') +
+    '\nthis.api = {chipTone, cardStack, layStack, mark, isStale};', context);
+  return context.api;
+}
+const card = (over) => ({key: 'c1', name: 'Demo card', sgd: -765, balance: -765,
+  currency: 'SGD', counted: true, art: {}, fresh: {level: 'fresh'}, ...over});
+
+function luminance(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test('the amount stays readable on a chip of any card colour', () => {
+  const {chipTone} = identity();
+  for (let r = 0; r <= 255; r += 15) for (let g = 0; g <= 255; g += 15) for (let b = 0; b <= 255; b += 15) {
+    const t = chipTone(r, g, b);
+    assert.ok(contrast(t.bg, t.ink) >= 4.5, `${r},${g},${b} -> ${JSON.stringify(t)}`);
+  }
+});
+
+test('an averaged, fractional colour still gives a valid chip colour', () => {
+  const t = identity().chipTone(220.53125, 219.25, 218.984375);
+  assert.match(t.bg, /^#[0-9a-f]{6}$/);
+  assert.equal(t.ink, '#17181a');
+});
+
+test('a chip on a black card is lifted off the card colour', () => {
+  assert.ok(contrast(identity().chipTone(4, 4, 11).bg, '#04040b') > 1.3);
+});
+
+test('a card shows its amount, its details and a link to the account', () => {
+  const html = identity().cardStack([card()]);
+  assert.match(html, /class="due"[^>]*>SGD 765/);
+  assert.match(html, /Statement closes<\/dt><dd>2027-01-18/);
+  assert.match(html, /href="\/networth\/accounts\/c1"/);
+});
+
+test('zero, foreign, overpaid, stale and uncounted cards say so', () => {
+  const {cardStack} = identity();
+  assert.match(cardStack([card({sgd: 0})]), /Nothing owed/);
+  assert.match(cardStack([card({currency: 'MYR', balance: -2000})]), /In MYR<\/dt><dd>MYR 2000/);
+  assert.match(cardStack([card({sgd: 20, balance: 20})]), /In credit<\/dt><dd>SGD/);
+  assert.match(cardStack([card({fresh: {level: 'stale'}})]), /needs an update/);
+  assert.doesNotMatch(cardStack([card()]), /needs an update/);
+  assert.match(cardStack([card({counted: false})]), /Not counted/);
+});
+
+test('account names are escaped on drawn cards, art and logos', () => {
+  const {cardStack, mark} = identity();
+  assert.doesNotMatch(cardStack([card({name: '<img src=x>'})]) + mark({name: '<b>', art: {}}), /<img src=x>|<b>/);
+});
+
+test('opening a card pushes the ones below it down, and only one is open', () => {
+  const {layStack} = identity();
+  const make = () => {
+    const pick = {offsetHeight: 200, attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); }};
+    const s = {pick, style: {}, open: false, classList: {toggle: (_, on) => { s.open = on; }},
+      querySelector: (q) => q === '.pick' ? pick : {offsetHeight: 100}};
+    return s;
+  };
+  const root = {children: [make(), make(), make()], style: {}, dataset: {}};
+  const y = () => root.children.map((s) => +s.style.transform.match(/\(([\d.]+)px/)[1]);
+  layStack(root, -1, {peek: 60, wide: false});
+  assert.deepEqual(y(), [0, 60, 120]);
+  assert.equal(root.style.height, '320px');
+  layStack(root, 1, {peek: 60, wide: false});
+  assert.deepEqual(y(), [0, 60, 360]);
+  assert.deepEqual(root.children.map((s) => s.open), [false, true, false]);
+  assert.equal(root.children[1].pick.attrs['aria-expanded'], 'true');
+});
+
+test('the chart range includes the comparison line', () => {
+  const context = {esc: String, money: String, $: () => ({addEventListener() {}, setAttribute() {}})};
+  vm.runInNewContext(part('function lineChart(', '/** Vertical bars') + '\nthis.lineChart = lineChart;', context);
+  const el = {clientWidth: 400};
+  context.lineChart(el, [{y: 100, xLabel: 'a'}, {y: 110, xLabel: 'b'}, {y: 120, xLabel: 'c'}],
+    {compare: [100, 40, 130], height: 190});
+  const dashed = el.innerHTML.match(/stroke-dasharray="4 4" d="([^"]+)"/)[1];
+  for (const [, , yy] of dashed.matchAll(/([\d.-]+),([\d.-]+)/g)) assert.ok(+yy >= 0 && +yy <= 190 - 24, yy);
+});
+
+test('a group counts its out-of-date accounts and never borrows one account\'s status', () => {
+  const context = {};
+  vm.runInNewContext(`${part('function isStale(', '\n}')}\n}\n${part('function groupStamp(', '/* ---------- charts')}
+    this.groupStamp = groupStamp;`, context);
+  const row = (name, level, days, counted = true) => ({name, counted, fresh: {level, days}});
+  assert.equal(context.groupStamp([row('a', 'fresh', 3)]), '');
+  assert.match(context.groupStamp([row('a', 'fresh', 3), row('b', 'never', null), row('m', 'never', null, false)]), />1 to update</);
+  assert.match(context.groupStamp([row('a', 'stale', 50), row('b', 'never', null)]), />2 to update</);
+});
+
+const web = (name) => fs.readFileSync(path.join(__dirname, '../hermes/webui/networth', name), 'utf8');
+
+test('one typeface, one text scale, three weights', () => {
+  const css = web('app.css'), all = css + src + web('index.html');
+  assert.doesNotMatch(all, /monospace|font-family:(?! "inter")/);
+  for (const [, px] of all.matchAll(/font(?:-size)?: ?(?:\d{3} )?([\d.]+)px/g)) {
+    assert.ok(['11', '12', '13', '15', '17', '20', '24', '32', '36', '48'].includes(px), px + 'px');
+  }
+  for (const [, w] of all.matchAll(/font(?:-weight)?: ?(\d{3})\b(?! 700;)/g)) assert.ok(['400', '500', '600'].includes(w), w);
+});
+
+test('the currency button shows the symbol and offers a list to pick from', () => {
+  const sym = {}, select = {parentElement: {}};
+  const context = {$: (q) => q === '#curSym' ? sym : select, curNow: () => ({cur: 'MYR'}),
+    curChoices: () => ['SGD', 'MYR', 'JPY'], curSymbol: (c) => ({SGD: 'S$', MYR: 'RM'})[c] || c + ' ',
+    CUR_SYMBOL: {SGD: 'S$', MYR: 'RM'}};
+  vm.runInNewContext(part('function applyCur(', 'function setCur(') + '\napplyCur();', context);
+  assert.equal(sym.textContent, 'RM');
+  assert.equal(select.value, 'MYR');
+  assert.match(select.innerHTML, /<option value="SGD">SGD · S\$<\/option>.*<option value="JPY">JPY<\/option>/);
+  assert.equal(select.parentElement.hidden, false);
+  assert.match(web('index.html'), /<select id="curBtn" aria-label=/);
+  assert.match(src, /\$\("#curBtn"\)\.onchange = \(e\) => setCur\(e\.target\.value\)/);
+});
+
+test('account actions say what they do, one row each', () => {
+  const context = {store: {networth: {}}, MOUNT: '/networth', enc: encodeURIComponent, icon: (n) => `[${n}]`,
+    esc: String, fmtDate: (x) => x, groupName: String};
+  vm.runInNewContext(part('function refreshCard(', 'function bindRefreshButtons(') + '\nthis.refreshCard = refreshCard;', context);
+  const row = (due, level) => ({key: 'k', source: 'Actual', refresh_mode: 'statement', reconciled: '2026-12-24',
+    fresh: {level}, action: {due, reason: due ? 'No statement for 60 days.' : null, steps: ['Send the statement.']}});
+  const fresh = context.refreshCard(row(false, 'fresh')), due = context.refreshCard(row(true, 'stale'));
+  assert.match(fresh, /Up to date/);
+  assert.doesNotMatch(fresh, /Send the statement\.|data-snooze|open friday/i);
+  assert.match(due, /Needs an update/);
+  assert.match(due, /No statement for 60 days\..*Send the statement\./s);
+  assert.match(due, /data-snooze/);
+  for (const html of [fresh, due]) {
+    const rows = html.match(/<(button|a) class="item".*?<\/\1>/gs);
+    assert.ok(rows.length >= 2);
+    rows.forEach((r) => assert.match(r, /class="title">[^<]+<\/span><span class="sub wrapok">[^<]+</));
+    assert.doesNotMatch(html, /class="btn/);
+  }
+});
+
+test('only a listed currency can be chosen', () => {
+  const saved = [];
+  const context = {dispCur: '', curChoices: () => ['SGD', 'MYR'], pref: {set: (k, v) => saved.push(v)}, applyCur() {}, route() {}};
+  vm.runInNewContext(part('function setCur(', '\n}') + '\n}\nsetCur("MYR"); setCur("<img>");', context);
+  assert.deepEqual(saved, ['MYR', 'SGD']);
+});

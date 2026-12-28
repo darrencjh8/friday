@@ -89,6 +89,8 @@ Nothing is logged except errors.
 import argparse
 import csv
 import datetime as dt
+import difflib
+import functools
 import hashlib
 import hmac
 import http.cookiejar
@@ -191,6 +193,10 @@ WIKI_CARDS = os.environ.get(
     "NETWORTH_WIKI_CARDS",
     "/opt/data/home/wiki/entities/accounts/banks-cards.md")
 WEB_DIR = os.environ.get("NETWORTH_WEB_DIR", "/opt/hermes-defaults/networth-web")
+# Optional card faces and bank logos (cards/*.webp, logos/*.png), private to
+# this install: which accounts exist and the banks' artwork stay out of the
+# public repo. Without the folder the app draws plain cards and initials.
+ART_DIR = os.environ.get("NETWORTH_ART_DIR", "/opt/data/networth/art")
 TZ_NAME = os.environ.get("NETWORTH_TZ", "Asia/Singapore")
 YAHOO_SPX_URL = ("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC"
                  "?range=10y&interval=1d")
@@ -1091,10 +1097,10 @@ def insight_notes(model, details, history, benchmark=None):
         row = next((r for r in model["rows"] if r["key"] == best), None)
         if row:
             notes.append({
-                "text": "%s moved your net worth most: %sS$%.0f vs last "
+                "text": "%s moved your net worth most: %sS$%s vs last "
                         "month." % (row["name"],
                                     "+" if best_change >= 0 else "-",
-                                    abs(best_change)),
+                                    format(round(abs(best_change)), ",")),
                 "route": "/accounts/" + urllib.parse.quote(best)})
     # Benchmark check-up (only when the S&P 500 series is available).
     if benchmark and benchmark.get("available"):
@@ -1113,8 +1119,9 @@ def insight_notes(model, details, history, benchmark=None):
                 next_month):
             notes.append({
                 "text": ("A bill that only comes once a year is due next "
-                         "month: %s (S$%.0f, due %s).")
-                        % (b["name"], b["amount"], b["due"]),
+                         "month: %s (S$%s, due %s).")
+                        % (b["name"], format(round(b["amount"]), ","),
+                           b["due"]),
                 "route": "/plan"})
             break
     return notes
@@ -3441,6 +3448,62 @@ def _slug(name):
     return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
 
 
+def _art_names(kind):
+    try:
+        return os.listdir(os.path.join(ART_DIR, kind))
+    except OSError:
+        return []
+
+
+def _art_fit(stem, name):
+    """How well a file name fits the start of an account name, None if not.
+
+    Word by word. Longer words may hold a typo or a plural; .87 still keeps
+    apart banks whose names differ by a letter or two.
+    """
+    want, have = stem.split("-"), name.split("-")
+    if len(have) < len(want):
+        return None
+    score = 0
+    for a, b in zip(want, have):
+        same = 1 if a == b else (
+            difflib.SequenceMatcher(a=a, b=b).ratio()
+            if min(len(a), len(b)) >= 5 else 0)
+        if same < .87:
+            return None
+        score += same
+    return score
+
+
+def attach_art(rows):
+    """Give each row the artwork whose file name starts its account name.
+
+    cards/demo-duo.webp fits "demo duo visa"; the best fit wins, so
+    cards/demo-duo-plus.webp takes "demo duo+ visa". The file time in the URL
+    makes a replaced picture show at once.
+    """
+    found = {}
+    for kind in ("cards", "logos"):
+        for name in _art_names(kind):
+            path = "%s/%s" % (kind, name)
+            if ART_PATH.match(path):
+                found.setdefault(kind, {})[name.rsplit(".", 1)[0]] = path
+    for r in rows:
+        slug = _slug((r.get("name") or "").replace("+", " plus "))
+        r["art"] = {}
+        for kind, files in found.items():
+            fits = {s: fit for s in files
+                    if (fit := _art_fit(s, slug)) is not None}
+            if not fits:
+                continue
+            path = files[max(fits, key=fits.get)]
+            try:
+                stamp = int(os.path.getmtime(os.path.join(ART_DIR, path)))
+            except OSError:
+                continue
+            r["art"][kind[:-1]] = "%s?v=%d" % (path, stamp)
+
+
 def _parse_day(value):
     try:
         return dt.date.fromisoformat(str(value)[:10])
@@ -3827,6 +3890,7 @@ def _rebuild_locked(now, raw, pull_pp):
                                  wiki_cards_text=wiki_cards_text,
                                  statement_ends=statement_ends(
                                      STATEMENT_DB, today_local()))
+    attach_art(model["rows"])
     model["bill_errors"] += missing_wiki_data(wiki_text, wiki_cards_text,
                                               model["plan"])
     spending = details.pop("__spending__", None)
@@ -4382,31 +4446,47 @@ def _png_chunk(chunk_type, data):
             + struct.pack(">I", crc & 0xFFFFFFFF))
 
 
+@functools.lru_cache(maxsize=None)
 def _icon_png(size):
-    """Small PNG: blue field, three white bars rising left to right.
+    """App icon: an "n" over the double rule that closes a ledger total.
 
-    A simple mark for this app (not Sum's Sigma). Built with stdlib only.
+    Drawn on a 96-unit square with the stdlib only; everything sits inside
+    the middle 60%, so the same file serves as the maskable icon.
     """
-    bg = bytes((11, 110, 236))      # One UI blue
-    white = bytes((255, 255, 255))
-    bw = max(4, size // 8)
-    gap = max(2, size // 16)
-    total_w = 3 * bw + 2 * gap
-    x0 = (size - total_w) // 2
-    baseline = size - size // 8
-    bars = []
-    for i in range(3):
-        h = int(size * (0.35 + 0.2 * i))
-        bars.append((x0 + i * (bw + gap), x0 + i * (bw + gap) + bw,
-                     baseline - h))
+    dark, light = (23, 24, 26), (243, 243, 241)
+    sub = 4  # rows sampled per pixel row; columns use exact coverage
+
+    def spans(y):
+        """Light stretches (x0, x1) of the drawing at height y."""
+        if 64.75 <= y < 69.25 or 74.75 <= y < 79.25:
+            return [(24, 72)]
+        if not 20 <= y < 56:
+            return []
+        stem = [(28, 38)] if y >= 22 else []
+        if y >= 39:
+            return stem + [(58, 68)]
+        outer = 20 * math.sqrt(1 - ((39 - y) / 19) ** 2)
+        inner = (10 * math.sqrt(1 - ((39 - y) / 9) ** 2)
+                 if y > 30 else 0)
+        arch = [(48 - outer, 48 - inner), (48 + inner, 48 + outer)]
+        if not stem:
+            return arch
+        # The stem and the arch's left leg overlap: join them.
+        left = (28, max(38, arch[0][1]))
+        return [left, (max(left[1], arch[1][0]), arch[1][1])]
+
     raw = bytearray()
-    for y in range(size):
+    for py in range(size):
+        cover = [0.0] * size
+        for k in range(sub):
+            for x0, x1 in spans((py + (k + .5) / sub) * 96 / size):
+                a, b = x0 * size / 96, x1 * size / 96
+                for px in range(int(a), min(size, math.ceil(b))):
+                    cover[px] += max(0.0, min(b, px + 1) - max(a, px)) / sub
         raw.append(0)  # filter: none
-        row = bytearray(bg * size)
-        for (x_start, x_end, top) in bars:
-            if top <= y < baseline:
-                row[x_start * 3:x_end * 3] = white * (x_end - x_start)
-        raw += row
+        for c in cover:
+            raw += bytes(round(d + (l - d) * min(1.0, c))
+                         for d, l in zip(dark, light))
     png = bytearray(b"\x89PNG\r\n\x1a\n")
     png += _png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2,
                                            0, 0, 0))
@@ -4415,12 +4495,9 @@ def _icon_png(size):
     return bytes(png)
 
 
-_ICON_192 = _icon_png(192)
-_ICON_512 = _icon_png(512)
-
 MANIFEST = {
-    "name": "Net Worth",
-    "short_name": "Net Worth",
+    "name": "Nett",
+    "short_name": "Nett",
     "description": "Net worth, CPF & HDB, for Singapore — read-only.",
     "icons": [
         {"src": "icons/icon-192.png", "sizes": "192x192",
@@ -4430,8 +4507,8 @@ MANIFEST = {
         {"src": "icons/icon-512.png", "sizes": "512x512",
          "type": "image/png", "purpose": "maskable"},
     ],
-    "theme_color": "#0b6eec",
-    "background_color": "#f4f4f5",
+    "theme_color": "#f3f3f1",
+    "background_color": "#f3f3f1",
     "display": "standalone",
     "start_url": ".",
 }
@@ -4440,7 +4517,7 @@ MANIFEST_JSON = json.dumps(MANIFEST)
 SW_TEMPLATE = r"""// Front-end version __VERSION__: any change to the app's files changes
 // this file, so the browser sees a new worker and the app can offer it.
 const CACHE = "networth-__VERSION__";
-const ASSETS = ["./", "./app.css", "./app.js", "./manifest.json",
+const ASSETS = ["./", "./app.css", "./app.js", "./inter.woff2", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", (e) => {
   // Cache the new version, then wait: the page decides when to switch
@@ -4482,7 +4559,7 @@ self.addEventListener("fetch", (e) => {
 def web_version():
     """Short hash of the front-end files and the worker template."""
     h = hashlib.sha256(SW_TEMPLATE.encode())
-    for name in ("index.html", "app.js", "app.css"):
+    for name in ("index.html", "app.js", "app.css", "inter.woff2"):
         h.update(name.encode() + b"\0" + (_web_file(name) or b""))
     return h.hexdigest()[:12]
 
@@ -4504,7 +4581,11 @@ def _web_file(name):
 
 
 WEB_FILES = {"/app.css": ("app.css", "text/css; charset=utf-8"),
-             "/app.js": ("app.js", "application/javascript; charset=utf-8")}
+             "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+             "/inter.woff2": ("inter.woff2", "font/woff2")}
+# The only shape an artwork file may have; others in the folder are ignored.
+ART_PATH = re.compile(r"(?:cards|logos)/[a-z0-9-]+\.(webp|png|jpg)\Z")
+ART_TYPES = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg"}
 
 # --------------------------------------------------------------------------
 # HTTP handler
@@ -4602,6 +4683,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send("not found", "text/plain", 404)
                 else:
                     self._send(body, ctype)
+            elif path.startswith("/art/"):
+                # Open what the folder lists, never the requested text.
+                wanted = path[len("/art/"):]
+                found = next(
+                    (os.path.join(ART_DIR, kind, name)
+                     for kind in ("cards", "logos")
+                     for name in _art_names(kind)
+                     if ART_PATH.match("%s/%s" % (kind, name))
+                     and "%s/%s" % (kind, name) == wanted), None)
+                try:
+                    if found is None:
+                        raise OSError
+                    with open(found, "rb") as f:
+                        self._send(f.read(),
+                                   ART_TYPES[found.rsplit(".", 1)[1]])
+                except OSError:
+                    self._send("not found", "text/plain", 404)
             elif path == "/manifest.json":
                 self._send(MANIFEST_JSON, "application/manifest+json")
             elif path == "/sw.js":
@@ -4609,9 +4707,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == "/api/version":
                 self._json({"version": web_version()})
             elif path == "/icons/icon-192.png":
-                self._send(_ICON_192, "image/png")
+                self._send(_icon_png(192), "image/png")
             elif path == "/icons/icon-512.png":
-                self._send(_ICON_512, "image/png")
+                self._send(_icon_png(512), "image/png")
             elif path == "/api/networth":
                 self._send(current_model(refresh=self._refresh_flag(q)),
                            "application/json")

@@ -846,6 +846,12 @@ class ProjectionTests(unittest.TestCase):
         self.assertIsNone(self.m._dividends_ytd_sgd(st, rates))
         self.assertIsNone(self.m._dividends_ytd_sgd(None, rates))
 
+    def test_insight_note_amounts_have_thousands_separators(self):
+        key = self.model["rows"][0]["key"]
+        details = {key: {"history": {"values_sgd": [0, -12345.0]}}}
+        notes = self.m.insight_notes(self.model, details, [])
+        self.assertTrue(any("-S$12,345 " in n["text"] for n in notes), notes)
+
     def test_insight_notes_have_routes_and_no_recommendations(self):
         notes = self.m.insight_notes(self.model, self.details, [])
         self.assertTrue(notes)
@@ -1191,13 +1197,73 @@ class NewRoutesTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("application/manifest+json", ctype)
         man = json.loads(body)
-        self.assertEqual(man["name"], "Net Worth")
+        self.assertEqual(man["name"], "Nett")
         self.assertEqual(man["display"], "standalone")
         self.assertTrue(man["start_url"])
         self.assertTrue(any(i["sizes"] == "192x192"
                             for i in man["icons"]))
         self.assertTrue(any(i["sizes"] == "512x512"
                             for i in man["icons"]))
+
+    def test_font_is_served(self):
+        status, ctype, body = self.get("/inter.woff2")
+        self.assertEqual((status, ctype), (200, "font/woff2"))
+        self.assertTrue(body.startswith(b"wOF2"))
+
+    def use_art(self, *names):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name in names:
+            path = os.path.join(tmp.name, "art", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"image")
+        with open(os.path.join(tmp.name, "secret.png"), "wb") as f:
+            f.write(b"secret")
+        self.m.ART_DIR = os.path.join(tmp.name, "art")
+
+    def test_art_is_served_from_the_private_folder_only(self):
+        self.use_art("cards/demo.webp", "cards/notes.txt")
+        self.assertEqual(self.get("/art/cards/demo.webp?v=1"),
+                         (200, "image/webp", b"image"))
+        self.assertEqual(self.get("/networth/art/cards/demo.webp")[0], 200)
+        for path in ("/art/cards/missing.webp", "/art/cards/notes.txt",
+                     "/art/../secret.png", "/art/cards/../../secret.png",
+                     "/art/cards/%2e%2e/%2e%2e/secret.png", "/art/other/x.png"):
+            with self.assertRaises(urllib.error.HTTPError, msg=path) as err:
+                self.get(path)
+            self.assertEqual(err.exception.code, 404, path)
+
+    def test_art_matches_accounts_by_file_name(self):
+        self.use_art("cards/demo.webp", "cards/demo-duo.webp",
+                     "cards/demo-duo-plus.png", "logos/demo.png")
+        rows = [{"name": n} for n in (
+            "Demo card", "Demo duo visa", "Demo duo+ visa", "demolition",
+            "other")]
+        self.m.attach_art(rows)
+        cards = [r["art"].get("card", "").split("?")[0] for r in rows]
+        self.assertEqual(cards, ["cards/demo.webp", "cards/demo-duo.webp",
+                                 "cards/demo-duo-plus.png", "", ""])
+        self.assertEqual(rows[0]["art"]["logo"].split("?")[0],
+                         "logos/demo.png")
+        self.assertEqual(rows[4]["art"], {})
+
+    def test_art_tolerates_a_typo_but_not_another_name(self):
+        self.use_art("logos/demobank.png", "logos/provident-fund.png",
+                     "logos/abc.png")
+        rows = [{"name": n} for n in (
+            "Provdent fund", "demo's provident", "debank", "abd one",
+            "Demobanks")]
+        self.m.attach_art(rows)
+        logos = [r["art"].get("logo", "").split("?")[0] for r in rows]
+        self.assertEqual(logos, ["logos/provident-fund.png", "", "", "",
+                                 "logos/demobank.png"])
+
+    def test_art_folder_is_optional(self):
+        self.m.ART_DIR = "/nonexistent"
+        rows = [{"name": "Demo card"}]
+        self.m.attach_art(rows)
+        self.assertEqual(rows[0]["art"], {})
 
     def test_service_worker_and_icons(self):
         status, ctype, body = self.get("/sw.js")
