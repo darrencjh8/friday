@@ -137,7 +137,7 @@ written by the daily job's pre-run script and added to by its agent) plus authen
 candidates table in `daily-habits.md`. No account data beyond your own
 task titles; tailnet-only. Verify with `tailscale serve status`.
 
-Net worth app (`/networth`): stdlib web app that adds up
+Net worth app (`/networth`, shown to the user as **Nett**): stdlib web app that adds up
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
@@ -188,7 +188,7 @@ filled in from board issue #76. The "To update" list shows each account
 that needs updating, why (age, or a card statement
 that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web
-route), the secondary action opens the related bank/broker app — never
+route, or a ready-written message to share when neither is set), the secondary action opens the related bank/broker app — never
 Telegram. Installable PWA: manifest, service worker, and icons served at
 `/manifest.json`, `/sw.js`, `/icons/*`; offline it shows the last-loaded
 figures with their "updated" time, never as live. Data older than ten minutes
@@ -212,6 +212,19 @@ balances, so tailnet-only. It has no port of its own on the network: the
 reminders server on 8300 forwards GET and POST `/networth/*` to it inside
 the container.
 Verify with `tailscale serve status`.
+
+Card faces and bank logos in Nett are private files, never in this public
+repo: `/opt/data/networth/art/cards/` and `/opt/data/networth/art/logos/`
+(another folder with `NETWORTH_ART_DIR`), as `.webp`, `.png` or `.jpg`. The
+file name is the only mapping: it is the start of the account name in lower
+case with hyphens, and the best match wins, so `demo-bank.png` covers
+every "Demo Bank ..." account and `demo-bank-gold.webp` only "Demo Bank Gold
+...". "+" in an account name is written `plus`. Words of five
+letters or more may differ by a typo or a plural; an abbreviation needs its
+own copy of the file. Without a file, a card is
+drawn plainly and a bank shows its initials, so the folder is optional. New
+files appear after the next refresh. The currency list at the top right
+changes the display currency only.
 
 Mirrors: when the same money is recorded in more than one place, count
 the copy kept in its own currency by the app made for that kind of
