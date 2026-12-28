@@ -17,7 +17,7 @@ import { DedupJournal } from "./dedup.js";
 
 import { StatementProcessor } from "./statement/orchestrator.js";
 import { ProcessingService, RequestJournal, createProcessHandler } from "./processing.js";
-import { LearningNotifier, createAnswerHandler } from "./learning-notify.js";
+import { LearningNotifier, createAnswerHandler, createNotificationAnswerHandler } from "./learning-notify.js";
 import { migratePendingLearning } from "./learning.js";
 
 // ── Crash diagnostics ──────────────────────────────────────────────
@@ -195,12 +195,18 @@ async function main() {
         tools: registry,
         journal: new RequestJournal(cfg.processingDbPath),
     });
-    for (const kind of ["transaction", "statement"]) {
+    for (const kind of ["transaction", "statement", "notification"]) {
         app.post(
             `/process/${kind}`,
             createProcessHandler({ service: processing, kind, secret: cfg.notifySecret }),
         );
     }
+
+    app.post(
+        "/notification/answer",
+        rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+        createNotificationAnswerHandler({ service: processing, token: cfg.telegramBotToken }),
+    );
 
     for (const name of toolNames) {
         if (learningCommandsOn && name === "confirm_learning") continue;

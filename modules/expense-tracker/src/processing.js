@@ -16,6 +16,9 @@
  *    as needing reconciliation;
  *  - runs one request at a time, because the tool registry still carries
  *    per-email context.
+ *
+ * A phone notification (src/notification.js) takes the same route as its own
+ * kind, and the owner's answer to its card as another.
  */
 
 import { createHash, createHmac, timingSafeEqual } from "crypto";
@@ -24,6 +27,8 @@ import { dirname } from "path";
 import Database from "better-sqlite3";
 import { extractEmailContent } from "./extractors.js";
 import { logger } from "./logging.js";
+import { offerMessage } from "./learning-notify.js";
+import { answerAsk, processNotification } from "./notification.js";
 
 export const STATUS = Object.freeze({
   PROCESSED: "processed",
@@ -40,6 +45,9 @@ const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 // Base64 of this stays under the app-wide 10mb JSON body limit.
 const MAX_EVIDENCE_BYTES = 7 * 1024 * 1024;
 const BASE64_RE = /^[A-Za-z0-9+/\r\n]*={0,2}\s*$/;
+
+const ASK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const POSTED_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
 
 /** Orchestrator / statement-processor action → contract status. */
 const ACTION_STATUS = {
@@ -77,6 +85,11 @@ export class RequestJournal {
       result TEXT,
       updated_at TEXT NOT NULL
     )`);
+    this._db.exec(`CREATE TABLE IF NOT EXISTS notification_asks (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`);
   }
 
   get(requestId) {
@@ -104,6 +117,24 @@ export class RequestJournal {
       .run(JSON.stringify(result), new Date().toISOString(), requestId);
   }
 
+  /** A question about a notification, kept until its card is answered or expires. */
+  putAsk(id, data) {
+    const now = Date.now();
+    this._db
+      .prepare("DELETE FROM notification_asks WHERE created_at < ?")
+      .run(new Date(now - ASK_TTL_MS).toISOString());
+    this._db
+      .prepare("INSERT INTO notification_asks (id, data, created_at) VALUES (?, ?, ?)")
+      .run(id, JSON.stringify(data), new Date(now).toISOString());
+  }
+
+  getAsk(id) {
+    const row = this._db
+      .prepare("SELECT data FROM notification_asks WHERE id = ? AND created_at >= ?")
+      .get(id, new Date(Date.now() - ASK_TTL_MS).toISOString());
+    return row ? JSON.parse(row.data) : null;
+  }
+
   /** A thrown error leaves no booking behind, so the request may be retried. */
   release(requestId) {
     this._db.prepare("DELETE FROM processing_requests WHERE request_id = ?").run(requestId);
@@ -123,6 +154,27 @@ function decodeEvidence(evidence) {
   if (!bytes.length) return { reason: "missing_evidence" };
   if (bytes.length > MAX_EVIDENCE_BYTES) return { reason: "evidence_too_large" };
   return { bytes };
+}
+
+/** The notification in the evidence, or a reason string. */
+function decodeNotification(evidence) {
+  const b64 = evidence?.notification_b64;
+  if (typeof b64 !== "string" || Object.keys(evidence).length !== 1) return { reason: "unsupported_evidence" };
+  if (b64.length > 16 * 1024) return { reason: "evidence_too_large" };
+  let raw;
+  try {
+    raw = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+  } catch {
+    return { reason: "bad_notification" };
+  }
+  const note = Object.fromEntries(
+    ["app", "label", "title", "text", "posted_at"].map((k) => [k, typeof raw?.[k] === "string" ? raw[k].trim() : ""]),
+  );
+  if (!/^[A-Za-z0-9_.]{3,200}$/.test(note.app) || !(note.title || note.text)) return { reason: "bad_notification" };
+  if (!POSTED_AT_RE.test(note.posted_at) || Number.isNaN(Date.parse(note.posted_at))) {
+    return { reason: "bad_notification" };
+  }
+  return { note };
 }
 
 /** Header values from the raw email, for the orchestrator's sender signals. */
@@ -152,6 +204,22 @@ export class ProcessingService {
     return this._serialised(() => this._process("statement", request));
   }
 
+  processNotification(request) {
+    return this._serialised(() => this._process("notification", request));
+  }
+
+  /** The owner's tap on a notification card. A second tap replays the first. */
+  answerNotification(id, choice) {
+    return this._serialised(() => {
+      const ask = this._journal.getAsk(id);
+      if (!ask) return { status: STATUS.INVALID, reason: "expired" };
+      if (!Number.isInteger(choice) || !ask.options[choice]) return { status: STATUS.INVALID, reason: "bad_choice" };
+      return this._run("notification_answer", `answer:${id}`, () =>
+        answerAsk(this._orchestrator, this._journal, ask, choice),
+      );
+    });
+  }
+
   _serialised(fn) {
     const run = this._queue.then(fn, fn);
     this._queue = run.catch(() => {});
@@ -169,6 +237,15 @@ export class ProcessingService {
     if (calibrate !== undefined && (typeof calibrate !== "boolean" || (calibrate && dryRun !== true))) {
       return { request_id: requestId, status: STATUS.INVALID, reason: "bad_jev_calibration" };
     }
+    if (kind === "notification") {
+      const { note, reason } = decodeNotification(evidence);
+      if (!note || dryRun) {
+        return { request_id: requestId, status: STATUS.INVALID, reason: reason || "dry_run_unsupported" };
+      }
+      return this._run(kind, requestId, () =>
+        processNotification(this._orchestrator, this._journal, note, requestId),
+      );
+    }
     const decoded = decodeEvidence(evidence);
     if (!decoded.bytes) return { request_id: requestId, status: STATUS.INVALID, reason: decoded.reason };
     if (dryRun) {
@@ -178,15 +255,8 @@ export class ProcessingService {
       return this._dryRun(requestId, decoded.bytes, { calibrate: calibrate === true });
     }
 
-    const prior = this._journal.get(requestId);
-    if (prior) {
-      if (prior.kind !== kind) {
-        return { request_id: requestId, status: STATUS.INVALID, reason: "request_id_kind_mismatch" };
-      }
-      if (prior.state === "done") return { ...prior.result, replay: true };
-      logger.warn({ event: "processing_needs_reconciliation", request_id: requestId });
-      return { request_id: requestId, status: STATUS.FAILED, reason: "needs_reconciliation" };
-    }
+    const prior = this._replay(kind, requestId);
+    if (prior) return prior;
 
     if (kind === "statement") {
       const text = await extractEmailContent(decoded.bytes).catch(() => "");
@@ -196,14 +266,48 @@ export class ProcessingService {
       }
     }
 
+    return this._run(kind, requestId, () =>
+      kind === "statement"
+        ? this._statements.processStatement(requestId, decoded.bytes, READ_ONLY_MAILBOX)
+        : this._orchestrator.processEmail(
+            requestId,
+            decoded.bytes,
+            READ_ONLY_MAILBOX,
+            headerOf(decoded.bytes, "From"),
+            headerOf(decoded.bytes, "Subject"),
+          ),
+    );
+  }
+
+  /** What an earlier request with this id already came to, or null. */
+  _replay(kind, requestId) {
+    const prior = this._journal.get(requestId);
+    if (!prior) return null;
+    if (prior.kind !== kind) {
+      return { request_id: requestId, status: STATUS.INVALID, reason: "request_id_kind_mismatch" };
+    }
+    if (prior.state === "done") return { ...prior.result, replay: true };
+    logger.warn({ event: "processing_needs_reconciliation", request_id: requestId });
+    return { request_id: requestId, status: STATUS.FAILED, reason: "needs_reconciliation" };
+  }
+
+  /** Runs `work` once for this id, with its messages and learning offer captured. */
+  async _run(kind, requestId, work) {
+    const prior = this._replay(kind, requestId);
+    if (prior) return prior;
+    const notification = kind.startsWith("notification");
+    // The pipeline marks and logs "the current email"; a notification has none.
+    if (notification) this._tools.setEmailContext(requestId, null, READ_ONLY_MAILBOX);
     const messages = [];
     let candidate = null;
+    let offerText = "";
     this._journal.begin(requestId, kind);
     this._tools.setNotificationSink(async (message) => {
       messages.push(String(message));
       return true;
     });
     this._tools.setOfferSink(async (offer) => {
+      if (notification) offerText = offerMessage(offer);
       candidate = {
         id: offer.id,
         descriptor: offer.descriptor,
@@ -214,16 +318,7 @@ export class ProcessingService {
     });
     let outcome;
     try {
-      outcome =
-        kind === "statement"
-          ? await this._statements.processStatement(requestId, decoded.bytes, READ_ONLY_MAILBOX)
-          : await this._orchestrator.processEmail(
-              requestId,
-              decoded.bytes,
-              READ_ONLY_MAILBOX,
-              headerOf(decoded.bytes, "From"),
-              headerOf(decoded.bytes, "Subject"),
-            );
+      outcome = await work();
     } catch (error) {
       logger.error({ event: "processing_failed", request_id: requestId, error: error.message });
       this._journal.release(requestId);
@@ -235,12 +330,14 @@ export class ProcessingService {
 
     const action = outcome?.action || "error";
     // A statement run that crashed (action "error") is released too: a rerun reconciles against what is
-    // already booked, and storing the failure as final left the statement stuck for good.
-    if (action === "llm_unavailable" || (kind === "statement" && action === "error")) {
+    // already booked, and storing the failure as final left the statement stuck for good. A notification's
+    // rerun looks for its row first, and asks about one it finds.
+    if (action === "llm_unavailable" || ((kind === "statement" || notification) && action === "error")) {
       // Nothing was booked; like the old watcher, leave it retryable (#694).
       this._journal.release(requestId);
       return { request_id: requestId, kind, status: STATUS.FAILED, reason: "error", action, messages };
     }
+    if (offerText) messages.push(offerText);
     const result = {
       request_id: requestId,
       kind,
@@ -250,6 +347,7 @@ export class ProcessingService {
       messages,
       mapping_candidate: candidate,
     };
+    if (outcome?.learn) result.learn = outcome.learn;
     if (outcome?.transaction_id) result.transaction_id = outcome.transaction_id;
     this._journal.finish(requestId, result);
     return result;
@@ -291,13 +389,13 @@ const sha256 = (s) => createHash("sha256").update(String(s)).digest("hex");
 
 /** HMAC over kind, request_id and the evidence digest. */
 export function signProcessRequest(body, secret, kind = "transaction") {
-  const evidence = body?.evidence?.raw_email_b64 ?? "";
+  const evidence = body?.evidence?.raw_email_b64 ?? body?.evidence?.notification_b64 ?? "";
   return createHmac("sha256", String(secret))
     .update(`${kind}:${body?.request_id ?? ""}:${sha256(evidence)}`)
     .digest("hex");
 }
 
-/** Express handler for POST /process/{transaction,statement}. */
+/** Express handler for POST /process/{transaction,statement,notification}. */
 export function createProcessHandler({ service, kind, secret }) {
   return async (req, res) => {
     const given = req.get?.("X-Process-Signature");
@@ -317,7 +415,9 @@ export function createProcessHandler({ service, kind, secret }) {
     const result =
       kind === "statement"
         ? await service.processStatement(req.body)
-        : await service.processTransaction(req.body);
+        : kind === "notification"
+          ? await service.processNotification(req.body)
+          : await service.processTransaction(req.body);
     return res.json(result);
   };
 }

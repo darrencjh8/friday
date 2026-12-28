@@ -221,6 +221,32 @@ function paymentMethodFacts(text) {
 }
 
 /**
+ * What the owner taught about phone notifications: each confirmed kind and what
+ * to do with it, and whether a known kind may book without asking. Not fact
+ * sentences: a notification's wording must never answer a merchant search.
+ * @param {string} wikiDir
+ */
+export function notificationKinds(wikiDir) {
+  const p = join(wikiDir, "wallet-notifications.md");
+  const text = existsSync(p) ? readFileSync(p, "utf8") : "";
+  const kinds = [];
+  for (const row of tableRecords(text, "Notification")) {
+    const { app, account } = row;
+    const notification = key(row.notification);
+    const action = row.action?.toLowerCase();
+    const other_account = row["other account"] || "";
+    if (!notification || !app || !/^confirmed$/i.test(row.status || "")) continue;
+    const complete =
+      action === "skip" ||
+      ((action === "spend" || action === "receive") && account) ||
+      (action === "transfer" && account && other_account);
+    if (complete) kinds.push({ notification, app: key(app), action, account: account || "", other_account });
+  }
+  const auto = sectionBullets(text, "Settings").some((b) => /^automatic booking:\s*on\b/i.test(b));
+  return { auto, kinds };
+}
+
+/**
  * The payee-categories rows as fact sentences. Each is keyed on a payee, never
  * on a merchant, so search marks them (`payeeCategory`) for the resolver.
  * @param {string} wikiDir
@@ -308,6 +334,10 @@ export class WikiKnowledgeStore extends MemoryStore {
     return results.map((r) =>
       this._payeeCategory.has(String(r.text).toLowerCase()) ? { ...r, payeeCategory: true } : r,
     );
+  }
+
+  notificationKinds() {
+    return notificationKinds(this._opts.wikiDir);
   }
 
   // ── write side: proposals only ───────────────────────────────

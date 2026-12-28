@@ -34,6 +34,12 @@ Local change: `DotsAdapter.send` shows an email-intake review request ("Book it 
 Statement or Portfolio sends `/replay_<id>_<tx|stmt|pf>` as the owner for the `intake-commands`
 plugin, running its hook the same way; Ignore sends nothing. Marked "Friday patch".
 
+Local addition: a `notification` socket frame carries one payment notification from the phone (apps the
+owner ticked in the app) to the expense tracker's signed `/process/notification`, and is answered with
+`ok` once the tracker has it. Phone only. `DotsAdapter.send` shows the tracker's question ("Answer
+/wallet_<id>: ...") as a `wallet_<id>` choice card, and `_on_wallet` answers it once by sending
+`/wallet_<id>_<n>` as the owner for the `learning-commands` plugin.
+
 Local addition: `vault_get`, `vault_add` and `vault_remove` socket frames manage Hermes' encrypted
 autofill vault (the store behind `hermes vault`): logins, cards and addresses. Only the phone may use
 them, never a paired browser; replies carry metadata only and no value is ever logged.
