@@ -2383,7 +2383,8 @@ checks = {
     "mnemosyne_ignores_alerts": "System push alert" in cfg and "Replying to: \"Cronjob" in cfg,
     "wiki_runs_lint": "scripts/lint.py" in wiki,
     "wiki_lint_fallback": "full read" in wiki and "missing" in wiki,
-    "wiki_monthly_full_read": "day of the month is 7 or less" in wiki,
+    "wiki_scope_from_wiki_page": 'section "Schedule and scope"' in wiki,
+    "wiki_reads_only_this_weeks_pages": wiki.count("full_read_week") == 2 and "full read of all" not in wiki and "complete audit" not in wiki,
     "rich_messages": re.search(r"^    telegram:\n        extra:\n            rich_messages: true$", cfg, re.M) is not None,
 }
 bad = [k for k, v in checks.items() if not v]
