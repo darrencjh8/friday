@@ -13,7 +13,9 @@ Always exits 0 with the outcome on stdout: the agent reads it and reports proble
 Bills are read with the net worth app's parser, so both apply one set of rules.
 """
 import datetime
+import hashlib
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -28,6 +30,7 @@ WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 MISSED_DAYS = 7  # a one-off that never got a task is reported this long, then dropped
 CHARGE_LOOKBACK_DAYS = 27  # under a month, so a monthly bill has one charge date in it
 EARLY_DAYS, POSTING_DAYS = 5, 5  # a charge posts up to this long before or after its date
+CHARGE_STATE = "/opt/data/reminders/charge-checks.json"
 
 
 def load(name, filename):
@@ -172,11 +175,38 @@ def match_charge(bill, charges):
     return sure, similar
 
 
-def charge_report(text, today, charges):
-    """Lines on every automatic charge due lately: posted, still in time, or left to check."""
+def _load_charge_state(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = json.load(handle).get("rows")
+        return rows if isinstance(rows, dict) else {}
+    except Exception:  # noqa: BLE001 - missing or broken state means report it
+        return {}
+
+
+def _save_charge_state(path, rows):
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "rows": rows}, handle)
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a state write failure must not hide today's report
+
+
+def charge_report(text, today, charges, state_path=None):
+    """Lines on every automatic charge due lately: posted, still in time, or left to check.
+
+    A charge printed as CHECK is remembered in state_path: on later days an
+    unchanged one (same id, due date and fingerprint) is listed as already
+    reported instead of CHECK. Same-day reruns, changes and bad state say CHECK.
+    """
+    state_path = state_path or os.environ.get("CHARGE_CHECK_STATE") or CHARGE_STATE
+    previous = _load_charge_state(state_path)
     start = today - datetime.timedelta(days=CHARGE_LOOKBACK_DAYS)
     show = "{date} {currency} {amount:.2f} on {account}".format_map
-    posted, waiting, check, used = [], [], [], []
+    posted, waiting, check, reported, used, next_rows = [], [], [], [], [], {}
     bills = [bill for bill in networth.parse_structured_bills(text, start, include_collect=True)[0]
              if bill["handling"].startswith("auto") and bill["due"] <= today.isoformat()]
     matches = [match_charge(bill, charges) for bill in bills]
@@ -193,12 +223,28 @@ def charge_report(text, today, charges):
             waiting.append(f"{bill['id']} (due {bill['due']})")
         else:
             seen = "; ".join(f"{show(c)}: {' '.join(c['text'].split())[:60]}" for c in similar[:3]) or "nothing similar"
-            check.append(f"- CHECK {bill['id']}: due {bill['due']}, expected {bill['currency'] or ''} "
-                         f"{bill.get('amount_gross_native') or bill['amount_native'] or 'any amount'}, "
-                         f"payer {bill['payer']}, handling {bill['handling']}. Seen: {seen}")
+            detail = (f"due {bill['due']}, expected {bill['currency'] or ''} "
+                      f"{bill.get('amount_gross_native') or bill['amount_native'] or 'any amount'}, "
+                      f"payer {bill['payer']}, handling {bill['handling']}. Seen: {seen}")
+            fp = hashlib.sha256(detail.encode("utf-8")).hexdigest()
+            old = previous.get(bill["id"])
+            old = old if isinstance(old, dict) else {}
+            try:
+                old_day = datetime.date.fromisoformat(str(old.get("reported", "")))
+            except ValueError:
+                old_day = None
+            if old.get("due") == bill["due"] and old.get("fingerprint") == fp and old_day and old_day < today:
+                reported.append(f"- already reported on {old_day.isoformat()} (unchanged, finished): "
+                                f"{bill['id']} (due {bill['due']})")
+                next_rows[bill["id"]] = {"due": bill["due"], "fingerprint": fp, "reported": old_day.isoformat()}
+            else:
+                check.append(f"- CHECK {bill['id']}: {detail}")
+                next_rows[bill["id"]] = {"due": bill["due"], "fingerprint": fp, "reported": today.isoformat()}
+    # only rows still needing a check stay remembered: posted or delisted rows drop out
+    _save_charge_state(state_path, next_rows)
     return ["Automatic charges, matched against Actual Budget:", f"- posted: {', '.join(posted) or 'none'}",
             f"- still within {POSTING_DAYS} days of the charge date: {', '.join(waiting) or 'none'}",
-            *(check or ["- nothing left to check"])]
+            *reported, *(check or ["- nothing left to check"])]
 
 
 def notion_report(rows_, today, days):
