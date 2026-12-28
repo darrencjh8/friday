@@ -381,5 +381,80 @@ class RememberWikiWriteTest(unittest.TestCase):
         self.assertEqual(self.page(), before)
 
 
+WALLET_PAGE = """---
+title: Wallet notifications
+updated: 2026-12-29
+---
+
+## Settings
+
+- Automatic booking: off
+
+## Notification kinds
+
+| Notification | App | Action | Account | Other account | Status | Source |
+|---|---|---|---|---|---|---|
+
+## Notes
+
+- none
+"""
+LEARN = {"notification": "Payment: You paid RM# to {merchant}", "app": "com.demo.wallet", "action": "spend",
+         "account": "Demo Wallet", "other_account": ""}
+
+
+class WalletCardTest(unittest.TestCase):
+    def setUp(self):
+        self._wiki_tmp, self.wiki = make_wiki()
+        self.addCleanup(self._wiki_tmp.cleanup)
+        self.page = self.wiki / "entities/accounts/wallet-notifications.md"
+        self.page.write_text(WALLET_PAGE)
+        patcher = patch.dict(os.environ, {**ENV, "WIKI_PATH": str(self.wiki)}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.gateway, self.adapter = make_gateway()
+
+    def answer(self, body, status=200, text="/wallet_abcd2345_1", **source):
+        with patch.object(plugin, "_post", return_value=(status, body)) as post:
+            self.result = run(make_event(text, **source), self.gateway)
+        self.post = post
+        return [c.args[1] for c in self.adapter.send.await_args_list]
+
+    def test_the_choice_is_signed_and_the_kind_is_learned(self):
+        replies = self.answer({"status": "processed", "messages": ["RM12.30 logged"], "learn": LEARN})
+        self.assertEqual(self.result["action"], "skip")
+        # The signature is shared with modules/expense-tracker/tests/notification.test.js.
+        self.assertEqual(self.post.call_args.args[1:4], (
+            {"id": "abcd2345", "choice": 1}, "X-Learning-Signature",
+            "2086e7290b7b13fae8681df52a1af8e7c9d93aac0dd939885aa25b5363bbc697"))
+        self.assertEqual(replies[0], "RM12.30 logged")
+        self.assertIn("Learned", replies[1])
+        page = self.page.read_text()
+        self.assertRegex(page, r"\|---\|\n\| `Payment: You paid RM# to \{merchant\}` \| com\.demo\.wallet \| spend "
+                               r"\| Demo Wallet \|  \| confirmed \| owner-tap [\d-]+ \|\n\n## Notes")
+        self.assertIn("Automatic booking: off", page)
+
+    def test_a_later_answer_replaces_the_row(self):
+        self.answer({"status": "processed", "learn": LEARN})
+        self.answer({"status": "skipped", "learn": {**LEARN, "action": "skip", "account": ""}})
+        self.assertEqual(self.page.read_text().count("com.demo.wallet"), 1)
+        self.assertIn("| skip |", self.page.read_text())
+
+    def test_unsafe_cells_and_a_missing_page_are_reported_not_written(self):
+        self.assertEqual(plugin._write_wallet_row({**LEARN, "account": "A | B"}), "rejected")
+        self.page.unlink()
+        self.assertIn("could not be saved", self.answer({"status": "processed", "learn": LEARN})[-1])
+
+    def test_failures_and_repeats_are_said_plainly(self):
+        self.assertIn("/wallet_abcd2345_1", self.answer({"status": "failed"})[-1])
+        self.assertIn("expired", self.answer({"status": "invalid", "reason": "expired"})[-1])
+        self.assertIn("already answered", self.answer({"status": "processed", "replay": True, "learn": LEARN})[-1])
+        self.assertNotIn("com.demo.wallet", self.page.read_text())
+
+    def test_only_the_owner_may_answer(self):
+        self.assertEqual(self.answer({}, chat_id="999"), [])
+        self.post.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

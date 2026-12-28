@@ -9,6 +9,10 @@ The wiki is the knowledge authority (#783), and the tracker only reads it. So
 an answered /remember is also written here, as one exact-key row on the wiki's
 merchant mapping page: the owner's signed tap is the approval, and no model is
 involved. Every other chat-based wiki write stays closed (#460).
+
+A /wallet_<id>_<n> message is the owner's choice on a wallet notification card.
+It is signed the same way, and the kind of notification it taught is written as
+one row on the wiki's wallet-notifications page.
 """
 
 from __future__ import annotations
@@ -29,6 +33,11 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _COMMAND_RE = re.compile(r"^/(remember|forget|loan|notloan|sheet|nosheet)_([a-z0-9]{1,16})(@[A-Za-z0-9_]+)?\s*$")
+_WALLET_RE = re.compile(r"^/wallet_([a-z0-9]{8})_(\d)(@[A-Za-z0-9_]+)?\s*$")
+_WALLET_DEFAULT_URL = "http://expense-tracker:8080/notification/answer"
+# Booking asks a model for the payee and category.
+_WALLET_TIMEOUT_SECONDS = 300
+_WALLET_PAGE = "entities/accounts/wallet-notifications.md"
 _DEFAULT_URL = "http://expense-tracker:8080/learning/answer"
 _LOAN_DEFAULT_URL = "http://portfolio-tracker:8081/loan/answer"
 _SHEET_DEFAULT_URL = "http://portfolio-tracker:8081/sheet/answer"
@@ -92,9 +101,18 @@ def _call_tracker(action: str, offer_id: str, token: str) -> tuple[int, dict]:
         url = os.environ.get("LEARNING_ANSWER_URL") or _DEFAULT_URL
         signature_header = "X-Learning-Signature"
         signature = sign(action, offer_id, token)
+    return _post(url, {"id": offer_id.upper(), "action": action}, signature_header, signature, timeout)
+
+
+def _call_wallet(card_id: str, choice: int, token: str) -> tuple[int, dict]:
+    return _post(os.environ.get("NOTIFICATION_ANSWER_URL") or _WALLET_DEFAULT_URL, {"id": card_id, "choice": choice},
+                 "X-Learning-Signature", sign(f"wallet-{choice}", card_id, token), _WALLET_TIMEOUT_SECONDS)
+
+
+def _post(url: str, body: dict, signature_header: str, signature: str, timeout: int) -> tuple[int, dict]:
     request = urllib.request.Request(
         url,
-        data=json.dumps({"id": offer_id.upper(), "action": action}).encode(),
+        data=json.dumps(body).encode(),
         headers={
             "Content-Type": "application/json",
             signature_header: signature,
@@ -175,6 +193,68 @@ def _write_wiki_mapping(descriptor, payee, category=None) -> str:
     return outcome
 
 
+def _write_wallet_row(learn: dict) -> str:
+    """Add or replace the row for one kind of notification; returns what happened. Never raises."""
+    cells = [str(learn.get(k) or "").strip() for k in ("notification", "app", "action", "account", "other_account")]
+    if not all(_safe_cell(c) for c in cells[:3]) or not all(_safe_cell(c) for c in cells[3:] if c):
+        return "rejected"
+    today = datetime.date.today().isoformat()
+    root = Path(os.environ.get("WIKI_PATH") or "/opt/data/home/wiki")
+    page = root / _WALLET_PAGE
+    key = f"| `{cells[0]}` | {cells[1]} |"
+    row = f"{key} {' | '.join(cells[2:])} | confirmed | owner-tap {today} |"
+    try:
+        with _WIKI_LOCK:
+            if not page.is_file():
+                return "missing"
+            lines = page.read_text(encoding="utf-8").split("\n")
+            header = next((i for i, line in enumerate(lines) if line.startswith("| Notification |")), None)
+            if header is None:
+                return "missing"
+            end = header
+            while end < len(lines) and lines[end].startswith("|"):
+                end += 1
+            same = next((i for i in range(header, end) if lines[i].startswith(key)), None)
+            if same is None:
+                lines.insert(end, row)
+            else:
+                lines[same] = row
+            text = re.sub(r"^updated: .*$", f"updated: {today}", "\n".join(lines), count=1, flags=re.M)
+            tmp = page.with_name(page.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, page)
+    except Exception as error:  # noqa: BLE001 - the tap still gets an answer
+        logger.warning("wiki wallet write failed: %s", type(error).__name__)
+        return "error"
+    outcome = "added" if same is None else "replaced"
+    try:
+        with open(root / "log.md", "a", encoding="utf-8") as handle:
+            handle.write(f"\n## [{today}] wallet notification | {cells[0]} -> {cells[2]} ({outcome})\n"
+                         "- Written by the learning-commands plugin from the owner's tap.\n")
+    except OSError as error:  # the row is saved; only its log line is missing
+        logger.warning("wiki wallet log failed: %s", type(error).__name__)
+    return outcome
+
+
+def _wallet_replies(command: str, status: int, body: dict, wiki: str) -> list[str]:
+    result = body.get("status")
+    if body.get("reason") == "expired":
+        return [_EXPIRED]
+    if body.get("replay"):
+        return ["This card was already answered."]
+    if body.get("reason") == "needs_reconciliation":
+        return ["This payment was interrupted while being booked. Check Actual for it: it will not be tried again."]
+    if status != 200 or result in (None, "failed", "invalid"):
+        return [*(body.get("messages") or []), f"Nothing was booked. Send {command} to try again."]
+    replies = list(body.get("messages") or [])
+    if not replies:
+        replies = ["Already booked, nothing added." if result == "duplicate" else "Nothing booked."]
+    if body.get("learn"):
+        replies.append("Learned: I will know this kind of notification next time." if wiki in _SAVED else
+                       f"This kind could not be saved to the wiki ({wiki}), so I will ask again next time.")
+    return replies
+
+
 def _reply_text(status: int, body: dict, wiki: str = "") -> str:
     if status == 404 and body.get("reason") == "expired":
         return _EXPIRED
@@ -219,6 +299,24 @@ def _is_home_chat(source) -> bool:
     return str(getattr(source, "user_id", "")) in allowed
 
 
+async def _answer_wallet(match, source, gateway, token: str) -> None:
+    card_id, choice = match.group(1), int(match.group(2))
+    command = f"/wallet_{card_id}_{choice}"
+    try:
+        status, body = await asyncio.to_thread(_call_wallet, card_id, choice, token)
+        wiki = ""
+        if status == 200 and isinstance(body.get("learn"), dict) and not body.get("replay"):
+            wiki = await asyncio.to_thread(_write_wallet_row, body["learn"])
+        replies = _wallet_replies(command, status, body, wiki)
+    except Exception as error:  # noqa: BLE001 - the user still gets an answer
+        logger.warning("wallet answer failed: %s", type(error).__name__)
+        replies = [f"No answer from the expense tracker. Send {command} to try again."]
+    adapter = gateway._delivery_adapter_for(source)
+    if adapter:
+        for reply in replies:
+            await adapter.send(source.chat_id, reply)
+
+
 async def _on_pre_gateway_dispatch(event=None, gateway=None, **_kwargs):
     """Skip and answer a learning command; let every other message through. Never raises."""
     try:
@@ -227,9 +325,13 @@ async def _on_pre_gateway_dispatch(event=None, gateway=None, **_kwargs):
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
         if not token or not isinstance(text, str) or not _is_home_chat(source):
             return None
+        wallet = _WALLET_RE.match(text)
         match = _COMMAND_RE.match(text)
-        if not match:
+        if not match and not wallet:
             return None
+        if wallet:
+            await _answer_wallet(wallet, source, gateway, token)
+            return {"action": "skip", "reason": "learning-command"}
         action, offer_id = match.group(1), match.group(2)
         try:
             status, body = await asyncio.to_thread(_call_tracker, action, offer_id, token)

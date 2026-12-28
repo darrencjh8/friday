@@ -1132,6 +1132,16 @@ export class AgentOrchestrator {
         return { action: "notified", details };
     }
 
+    async _shopeeDuplicate(shopee) {
+        await this._tools.executeTool("mark_email_read", {});
+        await this._tools.executeTool("log_decision", {
+            action: "duplicate",
+            reasoning: `Shopee order ${shopee.order_ids.join(", ")} already booked`,
+            timestamp: new Date().toISOString(),
+        });
+        return { action: "duplicate", details: `Shopee order ${shopee.order_ids.join(", ")}` };
+    }
+
     /**
      * A Shopee "payment has been confirmed" email. The wiki says what its
      * payment method does: book to a named account, or skip (another alert
@@ -1176,13 +1186,7 @@ export class AgentOrchestrator {
             );
         }
         if (await this._tools.executeTool("check_order_ref", { refs: shopee.order_ids })) {
-            await this._tools.executeTool("mark_email_read", {});
-            await this._tools.executeTool("log_decision", {
-                action: "duplicate",
-                reasoning: `Shopee order ${shopee.order_ids.join(", ")} already booked`,
-                timestamp: new Date().toISOString(),
-            });
-            return { action: "duplicate", details: `Shopee order ${shopee.order_ids.join(", ")}` };
+            return this._shopeeDuplicate(shopee);
         }
 
         const budgetId = shopee.currency === this._config.primaryCurrency
@@ -1196,6 +1200,17 @@ export class AgentOrchestrator {
                 `Shopee payment by ${method}: the wiki books it to "${route.account}" but no usable ${shopee.currency} account matched (${resolved.reason}).`,
                 "Shopee account not resolved",
             );
+        }
+        // The app's own notification may have booked this purchase already.
+        const told = await this._tools.executeTool("claim_notification_row", {
+            budget_id: budgetId,
+            account_id: resolved.id,
+            amount_cents: -Math.abs(shopee.amount_cents),
+            date: shopee.date,
+        });
+        if (told?.transaction_id) {
+            await this._tools.executeTool("record_order_ref", { refs: shopee.order_ids });
+            return this._shopeeDuplicate(shopee);
         }
         const sellers = shopee.sellers.length ? ` from ${shopee.sellers.join(", ")}` : "";
         return this._executePhase3(
@@ -4206,7 +4221,9 @@ export class AgentOrchestrator {
                     // The row exists now. A failure here must not turn a booked
                     // order into a retryable error, which would book it twice.
                     try {
-                        await this._tools.executeTool("record_order_ref", { refs: llmOutput._order_refs });
+                        // A notification's own row is marked, so other sources can tell it apart.
+                        const own = llmOutput._own_row && inserted?.id ? [`notification-row:${inserted.id}`] : [];
+                        await this._tools.executeTool("record_order_ref", { refs: [...llmOutput._order_refs, ...own] });
                     } catch (error) {
                         logger.error({ event: "record_order_ref_failed", error: error.message });
                     }
