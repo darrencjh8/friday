@@ -1012,6 +1012,7 @@ const DRY_RUN_STUBS = {
   propose_learning: () => ({ offered: false, reason: "dry_run" }),
   learn_fact: () => ({ added: false, skipped: true, reason: "dry_run" }),
   notify_user: () => true,
+  claim_notification_row: () => null,
 };
 
 // ── ToolRegistry ─────────────────────────────────────────────────
@@ -2285,6 +2286,48 @@ export class ToolRegistry {
   async _handle_record_order_ref({ refs }) {
     this._dedup.recordOrderRefs(refs);
     return { recorded: (refs || []).length };
+  }
+
+  /** Wallet notifications: the owner's learned kinds, from the wiki. */
+  async _handle_list_notification_kinds() {
+    return this._memory.notificationKinds?.() ?? { auto: false, kinds: [] };
+  }
+
+  /**
+   * Rows of exactly this amount on this account, within a day. Throws when they
+   * cannot be read: a missed row here is a payment booked twice.
+   */
+  async _sameAmountRows({ budget_id, account_id, amount_cents, date }) {
+    const rows = await this._get("/transactions", budget_id, {
+      since_date: shiftIsoDay(date, -1),
+      until_date: shiftIsoDay(date, 1),
+      account_id,
+    });
+    if (!Array.isArray(rows)) throw new Error("transactions unavailable");
+    return rows.filter((r) => r.id && r.amount === amount_cents);
+  }
+
+  /** A row a notification may be about: not booked by one, nor already matched to one. */
+  async _handle_find_unclaimed_row(args) {
+    const rows = await this._sameAmountRows(args);
+    const row = rows.find((r) => !this._dedup.hasOrderRef([`notification-row:${r.id}`, `claimed-row:${r.id}`]));
+    return row ? { id: row.id, date: row.date } : null;
+  }
+
+  async _handle_claim_row({ id }) {
+    this._dedup.recordOrderRefs([`claimed-row:${id}`]);
+    return { claimed: true };
+  }
+
+  /** The row a notification booked for this same payment, claimed so it matches one email only. */
+  async _handle_claim_notification_row(args) {
+    const rows = await this._sameAmountRows(args);
+    const row = rows.find(
+      (r) => this._dedup.hasOrderRef([`notification-row:${r.id}`]) && !this._dedup.hasOrderRef([`claimed-row:${r.id}`]),
+    );
+    if (!row) return null;
+    this._dedup.recordOrderRefs([`claimed-row:${row.id}`]);
+    return { transaction_id: row.id };
   }
 
   async _handle_check_statement_duplicate({

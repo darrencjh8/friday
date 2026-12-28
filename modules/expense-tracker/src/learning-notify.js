@@ -57,6 +57,13 @@ export function webhookSignatureHeaders(secret, body, now = Date.now()) {
     };
 }
 
+/** The offer as Dots turns into a Remember/Forget card. */
+export function offerMessage(offer) {
+    const runnerUp = offer.runnerUp ? ` (runner-up: ${offer.runnerUp})` : "";
+    const id = offer.id.toLowerCase();
+    return `Remember ${offerSubject(offer)}?${runnerUp} Tap /remember_${id} or /forget_${id}. Nothing is saved until you choose.`;
+}
+
 export class LearningNotifier {
     /** `url` is the learning-offer webhook; `secret` signs the body like notify_user does. */
     constructor({ url, secret, fetchFn = fetch }) {
@@ -66,11 +73,7 @@ export class LearningNotifier {
     }
 
     async sendOffer({ offer }) {
-        const runnerUp = offer.runnerUp ? ` (runner-up: ${offer.runnerUp})` : "";
-        const id = offer.id.toLowerCase();
-        const body = JSON.stringify({
-            message: `Remember ${offerSubject(offer)}?${runnerUp} Tap /remember_${id} or /forget_${id}. Nothing is saved until you choose.`,
-        });
+        const body = JSON.stringify({ message: offerMessage(offer) });
         const response = await this._fetch(this._url, {
             method: "POST",
             headers: { "Content-Type": "application/json", ...webhookSignatureHeaders(this._secret, body) },
@@ -112,5 +115,25 @@ export function createAnswerHandler({ registry, token, chatId }) {
             logger.warn({ event: "learning_answer_failed", error: error.message });
             return res.status(500).json({ ok: false, reason: "error" });
         }
+    };
+}
+
+/**
+ * Express handler for POST /notification/answer: the owner's tap on a wallet
+ * notification card, signed by the learning-commands plugin like the answers
+ * above, over the card id and the choice.
+ */
+export function createNotificationAnswerHandler({ service, token }) {
+    return async (req, res) => {
+        const { id, choice } = req.body || {};
+        if (
+            !/^[a-z0-9]{8}$/.test(String(id)) ||
+            !Number.isInteger(choice) ||
+            !verifyAnswer(req.get?.("X-Learning-Signature"), `wallet-${choice}`, id, token)
+        ) {
+            logger.warn({ event: "notification_answer_rejected" });
+            return res.status(403).json({ status: "invalid", reason: "forbidden" });
+        }
+        return res.json(await service.answerNotification(id, choice));
     };
 }

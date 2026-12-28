@@ -257,6 +257,32 @@ _REVIEW_RE = re.compile(r" ?Book it with /replay_([0-9a-f]{10})_tx .*?or ignore 
 _REVIEW_CARD = "replay_"
 _REVIEW_CHOICES = {"Transaction": "tx", "Statement": "stmt", "Portfolio": "pf", "Ignore": None}
 
+# Friday patch: a wallet notification the expense tracker cannot place yet ("... Answer
+# /wallet_<id>: <choice> | <choice>") is a choice card too. A choice sends /wallet_<id>_<n> as the
+# owner, once, for the learning-commands plugin to sign and answer.
+_WALLET_RE = re.compile(r"^Answer /wallet_([a-z0-9]{8}): (.+)\Z", re.MULTILINE)
+_WALLET_CARD = "wallet_"
+NOTIFICATION_URL = "http://expense-tracker:8080/process/notification"
+_NOTIFICATION_ID_RE = re.compile(r"[A-Za-z0-9._:-]{8,128}")
+
+
+def _process_notification(note_id: str, note: dict[str, str]) -> dict[str, Any]:
+    """Hands one phone notification to the expense tracker, signed as email-intake signs an email.
+
+    Blocking (urllib); run it in a thread. Raises when the tracker cannot be reached."""
+    secret = os.environ.get("HERMES_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        raise RuntimeError("HERMES_WEBHOOK_SECRET is not set")
+    evidence = base64.b64encode(json.dumps(note, ensure_ascii=False).encode()).decode()
+    signed = f"notification:{note_id}:{hashlib.sha256(evidence.encode()).hexdigest()}"
+    request = urllib.request.Request(
+        os.environ.get("NOTIFICATION_PROCESS_URL") or NOTIFICATION_URL,
+        data=json.dumps({"request_id": note_id, "evidence": {"notification_b64": evidence}}).encode(),
+        headers={"Content-Type": "application/json",
+                 "X-Process-Signature": hmac.new(secret.encode(), signed.encode(), hashlib.sha256).hexdigest()})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.load(response)
+
 
 def _offer_kind(card_id: str) -> Optional[str]:
     return next((verb for prefix, verb in _OFFER_KIND.items() if card_id.startswith(prefix)), None)
@@ -1457,6 +1483,11 @@ class DotsAdapter(BasePlatformAdapter):
             await self._on_user_reaction(frame)
         elif kind == "approval":
             await self._on_approval(frame)
+        elif kind == "notification":
+            # The tracker asks a model, which takes seconds: don't hold up this socket.
+            asyncio.ensure_future(self._on_notification(frame, ws))
+        elif kind == "clarify" and str(frame.get("clarify_id", "")).startswith(_WALLET_CARD):
+            await self._on_wallet(str(frame["clarify_id"]), str(frame.get("response", "")))
         elif kind == "clarify" and str(frame.get("clarify_id", "")).startswith(_REVIEW_CARD):
             await self._on_review(str(frame["clarify_id"]), str(frame.get("response", "")))
         elif kind == "clarify":
@@ -2518,10 +2549,61 @@ class DotsAdapter(BasePlatformAdapter):
             return
         self._history.update(card_id, answered=response)
         choice = _REVIEW_CHOICES[response]
-        if choice is None:
+        if choice is not None:
+            await self._send_card_command(card, f"/{card_id}_{choice}")
+
+    async def _on_wallet(self, card_id: str, response: str) -> None:
+        """Friday patch: answer a wallet notification card once."""
+        card = self._history.get(card_id)
+        if card is None or card.get("type") != "clarify" or card.get("answered") or response not in card["choices"]:
             return
+        self._history.update(card_id, answered=response)
+        await self._send_card_command(card, f"/{card_id}_{card['choices'].index(response)}")
+
+    _failed_notes: set[str] = set()  # notifications whose failure the owner has been told
+
+    async def _on_notification(self, frame: dict[str, Any], ws: "web.WebSocketResponse") -> None:
+        """Friday patch: a payment notification the phone passes on (apps its owner ticked).
+
+        Only the phone may send one, never a paired browser. ``ok`` tells the phone to forget it;
+        without it the phone sends the same id again, which the tracker answers from its journal.
+        The text is never logged."""
+        note_id = str(frame.get("id") or "")
+        reply = {"type": "notification", "id": note_id}
+        if self._clients[ws].get("web") is not None or not _NOTIFICATION_ID_RE.fullmatch(note_id):
+            await self._push({**reply, "ok": False, "error": "forbidden"}, ws)
+            return
+        note = {key: str(frame.get(key) or "")[:1000] for key in ("app", "label", "title", "text", "posted_at")}
+        try:
+            result = await asyncio.to_thread(_process_notification, note_id, note)
+        except Exception as exc:  # noqa: BLE001 - the phone sends it again
+            logger.warning("[%s] notification not processed (%s)", self.name, type(exc).__name__)
+            await self._push({**reply, "ok": False}, ws)
+            return
+        status, reason = result.get("status"), result.get("reason")
+        logger.info("[%s] notification %s (%s)", self.name, status, reason or result.get("action"))
+        messages = result.get("messages") or []
+        if status == "failed" and reason != "needs_reconciliation":
+            if note_id not in self._failed_notes:  # it is tried for days: say why once
+                self._failed_notes.add(note_id)
+                for message in messages:
+                    await self.send(OWNER, message)
+            await self._push({**reply, "ok": False}, ws)
+            return
+        if reason == "needs_reconciliation":
+            messages = ["A payment notification was interrupted while being booked. Please look for it in Actual: "
+                        "it will not be tried again."]
+        for message in messages:
+            wallet = _WALLET_RE.search(message.rstrip())
+            # An answer sent twice (lost ack): only a card that never got here is still news.
+            if result.get("replay") and not (wallet and self._history.get(_WALLET_CARD + wallet.group(1)) is None):
+                continue
+            await self.send(OWNER, message)
+        await self._push({**reply, "ok": True}, ws)
+
+    async def _send_card_command(self, card: dict[str, Any], text: str) -> None:
         event = MessageEvent(
-            text=f"/{card_id}_{choice}", message_type=MessageType.TEXT,
+            text=text, message_type=MessageType.TEXT,
             source=self._source(card.get("chat") or OWNER), message_id=uuid.uuid4().hex,
             timestamp=datetime.now(tz=UTC))
         # As for offer cards: a tap mid-turn skips pre_gateway_dispatch, so run the hook here.
@@ -2568,6 +2650,10 @@ class DotsAdapter(BasePlatformAdapter):
             await self._push(event)
             self._notify("clarify", card, event["question"], chat)
             return SendResult(success=True, message_id=card)
+        wallet = _WALLET_RE.search(content.rstrip())
+        if wallet:  # Friday patch: wallet notification cards
+            return await self.send_clarify(chat, content[:wallet.start()].strip(), wallet.group(2).split(" | "),
+                                           _WALLET_CARD + wallet.group(1), "")
         if await self._attach_transcript(chat, content):
             return SendResult(success=True, message_id=self._turns.get(chat))
         event = self._history.add({
