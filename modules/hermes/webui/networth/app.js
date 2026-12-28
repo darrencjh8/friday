@@ -428,7 +428,7 @@ function groupMark(g) {
   return `<span class="folder">${files.slice(0, 4).map(artImg).join("")}</span>`;
 }
 function isStale(r) {
-  return !!r.action?.due || ["stale", "never"].includes((r.fresh || {}).level);
+  return !!r.action?.due && !snoozed(r.key);
 }
 
 /** Chip colours for a card whose main colour is r, g, b (0-255): near-black
@@ -537,19 +537,21 @@ function freshText(r) {
   return f.days == null ? "No updates recorded" : "Updated " + daysAgo(f.days);
 }
 const AGING = '<i class="dot aging"></i>';
-/** The as-of stamp: green tick when current, amber dot when out of date. */
+const isOld = (r) => ["stale", "never"].includes((r.fresh || {}).level);
+/** The as-of stamp: a tick when current, an amber dot when it needs an update,
+ *  and only the date when it is old but too small to matter or put off. */
 function stamp(r) {
   const f = r.fresh || {};
-  const stale = isStale(r);
-  if (r.price_date) return `<span class="asof">${stale ? AGING : icon("tick")}prices ${esc(fmtDate(r.price_date))}</span>`;
-  if (f.days == null) return `<span class="asof">${AGING}${esc(freshText(r))}</span>`;
+  const mark = isStale(r) ? AGING : isOld(r) ? "" : icon("tick");
+  if (r.price_date) return `<span class="asof">${mark}prices ${esc(fmtDate(r.price_date))}</span>`;
+  if (f.days == null) return `<span class="asof">${mark}${esc(freshText(r))}</span>`;
   // The as-of date is the data date minus the age in days.
   const base = store.networth?.as_of ? parseDate(store.networth.as_of) : new Date();
   base.setDate(base.getDate() - f.days);
   const ds = base.getFullYear() + "-" + String(base.getMonth() + 1).padStart(2, "0") + "-" + String(base.getDate()).padStart(2, "0");
-  return `<span class="asof">${stale ? AGING : icon("tick")}as of ${esc(fmtDate(ds))}</span>`;
+  return `<span class="asof">${mark}as of ${esc(fmtDate(ds))}</span>`;
 }
-/** How many counted accounts in a group are out of date; each account's own
+/** How many counted accounts in a group need an update; each account's own
  *  row says why. Not-counted mirror copies never count here: they can sit
  *  stale for years while the counted money is fresh. */
 function groupStamp(rows) {
@@ -683,7 +685,7 @@ const SIDE_EXTRA = [
   ["/categories", "Categories", "spending"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
-function dueCount() { return (store.networth?.rows || []).filter((r) => r.action?.due && !snoozed(r.key)).length; }
+function dueCount() { return (store.networth?.rows || []).filter(isStale).length; }
 function renderNav(active) {
   const badge = dueCount();
   const tab = ([p, label, ic]) => {
@@ -1013,7 +1015,7 @@ async function viewAccounts(view) {
 
   const draw = () => {
     const rows = n.rows.filter((r) => (showOff || r.counted) &&
-      (filter !== "due" || r.action?.due) &&
+      (filter !== "due" || isStale(r)) &&
       (!q || r.name.toLowerCase().includes(q)) &&
       (!only || r.group === only));
     const groups = groupOrder().concat(Object.keys(n.groups).filter((g) => !groupOrder().includes(g)));
@@ -1094,7 +1096,7 @@ function accountItem(r) {
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
     ${mark(r)}
     <span class="body"><span class="title">${esc(r.name)}${r.counted ? "" : ' <span class="pill" style="padding:0 6px">not counted</span>'}</span>
-    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false && !expectedOf(r.mirror) ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false && !expectedOf(r.mirror) ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${expectedOf(r.mirror) ? ` · <span class="muted">${expectedLabel(expectedOf(r.mirror))}</span>` : r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : isStale(r) ? stamp(r) : ""}</span></span>
+    <span class="sub${!r.counted && r.mirror && r.mirror.ok === false && !expectedOf(r.mirror) ? " crit-text" : ""}">${!r.counted && mirrorText(r) ? `${icon(r.mirror.ok === false && !expectedOf(r.mirror) ? "alert" : "link")}<span class="ell">${esc(mirrorText(r))}${expectedOf(r.mirror) ? ` · <span class="muted">${expectedLabel(expectedOf(r.mirror))}</span>` : r.mirror.ok === false ? " · " + esc(mirrorDiffText(r.mirror)) : ""}</span>` : isStale(r) || isOld(r) ? stamp(r) : ""}</span></span>
     <span class="trail">${amt(r.sgd)}${native}</span></a>`;
 }
 
@@ -1451,7 +1453,6 @@ async function viewPlan(view) {
   setTitle("Calendar");
   const n = store.networth, s = store.summary;
   const plan = s.plan || n.plan || {};
-  const covered = plan.covered;
   const retire = n.rows.filter((r) => r.group === "Retirement" && r.counted).sort((a, b) => b.sgd - a.sgd);
   const retireTotal = retire.reduce((a, r) => a + r.sgd, 0);
 
@@ -1459,9 +1460,11 @@ async function viewPlan(view) {
     <section class="card">
       <div class="hero-label">Due before ${esc(plan.horizon_label === "pay day" ? "pay day" : plan.horizon_label || "next pay day")} (${esc(fmtDate(plan.next_pay_day))})</div>
       <div class="hero-value md">${mhtml(plan.due_total)}</div>
-      <div class="row wrap"><span class="pill ${covered ? "good" : "crit"}">${covered ? "Covered" : "Not covered"} by ${esc(plan.pay_from_name || "cash")}</span>
-      <span class="small muted">${amt(plan.pay_from_balance)} available</span></div>
-      ${plan.pay_from_balance ? `<div class="progress ${covered ? "" : "over"}"><span style="width:${Math.min(100, 100 * (plan.due_total || 0) / Math.max(1, plan.pay_from_balance))}%"></span></div>` : ""}
+      ${(plan.pots || []).map((p) => `<div class="pot"><div class="row between"><b>${esc(p.name)} in ${esc(curSymbol(p.currency).trim())}</b>
+        <span class="pill ${!p.covered ? "crit" : p.unknown.length ? "" : "good"}">${!p.covered ? "Not enough" : p.unknown.length ? "Enough so far" : "Enough"}</span></div>
+        <div class="small muted">${amt(p.due)} due, ${amt(p.have)} available</div>
+        ${p.unknown.length ? `<div class="small muted">Amount not known yet: ${esc(p.unknown.join(", "))}</div>` : ""}</div>`).join("")}
+      <p class="foot">Bills charged to a card are left out here. They are paid with that card's bill.</p>
     </section>
     <h3 class="section-title">Coming up</h3>
     <section class="card flush" id="combinedCal"><div class="skeleton" style="margin:14px 20px"></div></section>

@@ -368,6 +368,8 @@ button.item { width: 100%; border: 0; background: transparent; text-align: left;
 .split .money { font-size: 15px; }
 .chart-head { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 8px; }
 .chart-head .t { font-size: 13px; color: var(--ink-2); }
+.pot { padding: 12px 0; border-top: 1px solid var(--rule); }
+.pot:first-of-type { margin-top: 10px; }
 .foot { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
 .asof { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; line-height: 16px; color: var(--ink-3); }
 .group-head .asof { margin-left: 6px; }

@@ -919,6 +919,34 @@ def parse_card_fees(text, today, rates=None):
     return fees
 
 
+def _charged_to_card(bill, rows):
+    """Whether a bill is charged to a credit card, going by its payer.
+
+    Its money then leaves with the card's own bill. The payer is free text
+    ("demo miles elite"): the first word must be the card's bank and the
+    rest must start like the card's name. Anything unclear counts as cash.
+    """
+    payer = _slug(bill.get("payer") or "").split("-")
+    if "giro" in payer:
+        return False
+    if "card" in payer:
+        return True
+    text = "-".join(payer) + "-"
+    if any(r["group"] == "Cash" and text.startswith(_slug(r["name"]) + "-")
+           for r in rows):
+        return False
+    rest = "".join(payer[1:])
+    for r in rows:
+        if r["group"] != "Credit cards":
+            continue
+        bank, *words = _slug(r["name"]).split("-")
+        name = "".join(w for w in words if w not in ("card", "visa"))
+        if rest and name and bank == payer[0] and difflib.SequenceMatcher(
+                a=name, b=rest[:len(name)]).ratio() >= .8:
+            return True
+    return False
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                   confirmed_separate=(), ledger=None, card_fees=()):
     """Bills due before the next pay day, and whether they are covered.
@@ -1010,30 +1038,45 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
         else:
             horizon = today + dt.timedelta(days=30)
             horizon_label = "next 30 days"
-    due_total = round(sum(b["amount"] or 0 for b in bills
-                          if b["due"] <= horizon.isoformat()
-                          and not b.get("paid_by_cpf")
-                          and not b.get("overdue")), 2)
-    pay_from_key = config.get("pay_from")
-    pay_from_row = next((r for r in rows if r["key"] == pay_from_key),
-                        None) if pay_from_key else None
-    if pay_from_row is not None:
-        pay_from_name = pay_from_row["name"]
-        pay_from_balance = round(pay_from_row["sgd"], 2)
-    else:
-        labels = config.get("group_labels") or {}
-        pay_from_name = labels.get("Cash", "Cash")
-        pay_from_balance = round(sum(r["sgd"] for r in rows
-                                     if r["group"] == "Cash"
-                                     and r["counted"]), 2)
+    # What has to leave the bank by then, per currency: ringgit bills need
+    # ringgit cash. A currency with no cash account is paid from SGD.
+    by_key = {r["key"]: r for r in rows}
+    cash = {}
+    for r in rows:
+        if r["group"] == "Cash" and r["counted"]:
+            cur = r.get("currency") or "SGD"
+            cash[cur] = cash.get(cur, 0.0) + r["sgd"]
+    labels = config.get("group_labels") or {}
+    pay_from = by_key.get(config.get("pay_from"))
+    pots = {}
+    for b in bills:
+        if (b["due"] > horizon.isoformat() or b.get("paid_by_cpf")
+                or b.get("overdue") or b.get("handling") == "not-mine"
+                or _charged_to_card(b, rows)):
+            continue
+        cur = (by_key.get(b.get("key")) or b).get("currency") or "SGD"
+        if cur not in cash:
+            cur = "SGD"
+        pot = pots.setdefault(cur, {"currency": cur, "due": 0.0,
+                                    "unknown": []})
+        if b["amount"] is None:
+            pot["unknown"].append(b["name"])
+        else:
+            pot["due"] = round(pot["due"] + b["amount"], 2)
+    for cur, pot in pots.items():
+        own = pay_from and (pay_from.get("currency") or "SGD") == cur
+        pot["name"] = pay_from["name"] if own else labels.get("Cash") or "Cash"
+        pot["have"] = round(pay_from["sgd"] if own else cash.get(cur, 0.0), 2)
+        pot["covered"] = pot["have"] >= pot["due"]
+    pots = sorted(pots.values(), key=lambda p: (p["currency"] != "SGD",
+                                                p["currency"]))
     return {"bills": bills, "card_fees": list(card_fees),
             "duplicates": possible_duplicate_bills(bills, confirmed_separate),
             "next_pay_day": horizon.isoformat(),
             "horizon_label": horizon_label,
-            "due_total": due_total,
-            "covered": pay_from_balance >= due_total,
-            "pay_from_name": pay_from_name,
-            "pay_from_balance": pay_from_balance}
+            "due_total": round(sum(p["due"] for p in pots), 2),
+            "covered": all(p["covered"] for p in pots),
+            "pots": pots}
 
 
 def insight_notes(model, details, history, benchmark=None):
@@ -1049,40 +1092,33 @@ def insight_notes(model, details, history, benchmark=None):
     except (KeyError, ValueError):
         return notes
     this_month = today.strftime("%Y-%m")
-    if today.month == 1:
-        last_month = "%d-12" % (today.year - 1)
-        next_month = "%d-02" % today.year
-    elif today.month == 12:
-        last_month = "%d-11" % today.year
-        next_month = "%d-01" % (today.year + 1)
-    else:
-        last_month = "%d-%02d" % (today.year, today.month - 1)
-        next_month = "%d-%02d" % (today.year, today.month + 1)
-    # Real spending by category, this month vs last month (SGD).
+    next_month = _shift_month(this_month, 1)
+    # Variable spending so far, against the same days of last month (SGD).
     spending = (details or {}).get("__spending__") or _cache.get("spending")
     if spending:
-        cfg = load_config()
-        opts = spending_options(cfg)
-        this_p = spending_projection(spending["ledger"], spending["budgets"],
-                                     spending["rates"], this_month, today,
-                                     **opts)
-        last_p = spending_projection(spending["ledger"], spending["budgets"],
-                                     spending["rates"], last_month, today,
-                                     **opts)
-        total_this, total_last = this_p["spent"], last_p["spent"]
-        if total_this > 0 and total_last > 0:
-            direction = "up" if total_this > total_last else "down"
-            last_by = {c["name"]: c["spent"] for c in last_p["categories"]}
-            driver = max(this_p["categories"],
-                         key=lambda c: c["spent"] - last_by.get(c["name"], 0),
-                         default=None)
-            text = ("Spending is %s so far this month: S$%s against S$%s "
-                    "last month." % (direction, format(round(total_this), ","),
-                                     format(round(total_last), ",")))
-            if driver and driver["spent"] > last_by.get(driver["name"], 0):
-                text = text[:-1] + ", mostly %s (S$%s vs S$%s)." % (
-                    driver["name"], format(round(driver["spent"]), ","),
-                    format(round(last_by.get(driver["name"], 0)), ","))
+        p = spending_projection(spending["ledger"], spending["budgets"],
+                                spending["rates"], this_month, today,
+                                **spending_options(load_config()))
+        now, before = p["spent"], p["prev_spent_to_date"]
+        if now > 0 and before > 0:
+            def sgd(v):
+                return "S$" + format(round(v), ",")
+            by_now = {c["name"]: c["spent"] for c in p["categories"]
+                      if c["kind"] == "variable"}
+            by_then = p["prev_to_date_by_category"]
+            if abs(now - before) < 1:
+                text = ("Spending is level with last month so far: %s."
+                        % sgd(now))
+            else:
+                # The category that moved furthest the same way as the total.
+                sign = 1 if now > before else -1
+                driver = max(sorted(set(by_now) | set(by_then)), key=lambda c:
+                             sign * (by_now.get(c, 0) - by_then.get(c, 0)))
+                text = ("Spending is %s so far this month: %s against %s by "
+                        "this day last month, mostly %s (%s vs %s)."
+                        % ("up" if sign > 0 else "down", sgd(now), sgd(before),
+                           driver, sgd(by_now.get(driver, 0)),
+                           sgd(by_then.get(driver, 0))))
             notes.append({"text": text, "route": "/spending"})
     # The account that moved net worth most (Actual month-end history).
     best, best_change = None, 0.0
@@ -1494,7 +1530,7 @@ def spending_projection(ledger, budgets, rates, month, today,
     invested = 0.0
     invested_by_cat = {}
     excluded_by_cat = {}
-    prev_to_date = 0.0
+    prev_to_date = {}  # by category
     # The same day of the previous month (clamped), for a fair comparison
     # while the month is still running.
     cut_day = today.day if month == this_month else 31
@@ -1536,7 +1572,8 @@ def spending_projection(ledger, budgets, rates, month, today,
                     prev_spent.get(line["category"], 0) - v)
                 if int(line["date"][8:10]) <= cut_day and kind_of(
                         line["category"]) == "variable":
-                    prev_to_date -= v
+                    prev_to_date[line["category"]] = (
+                        prev_to_date.get(line["category"], 0.0) - v)
         elif line["kind"] == "to_budget" and line["category"] and m == prev:
             key = (line["currency"], line["category"])
             sent_prev[key] = sent_prev.get(key, 0.0) - line["amount"]
@@ -1627,7 +1664,9 @@ def spending_projection(ledger, budgets, rates, month, today,
                    if isinstance(k, str) and isinstance(v, str)},
         "prev_spent": by_kind(prev_spent, "variable"),
         "prev_commitments": by_kind(prev_spent, "commitment"),
-        "prev_spent_to_date": round(prev_to_date, 2),
+        "prev_spent_to_date": round(sum(prev_to_date.values()), 2),
+        "prev_to_date_by_category": {k: round(v, 2)
+                                     for k, v in prev_to_date.items()},
         "month_running": month == this_month,
         "budgeted": by_kind(budgeted, "variable"),
         "budgeted_commitments": by_kind(budgeted, "commitment"),

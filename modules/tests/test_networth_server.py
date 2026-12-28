@@ -772,7 +772,68 @@ class ProjectionTests(unittest.TestCase):
         # Due before pay day: the card bill only; the annual one is later.
         self.assertAlmostEqual(plan["due_total"], 30.0)
         self.assertTrue(plan["covered"])
-        self.assertEqual(plan["pay_from_name"], "Bank")
+        self.assertEqual([p["name"] for p in plan["pots"]], ["Bank"])
+
+    def cash_check(self, wiki, config=None):
+        def row(name, group, sgd, currency="SGD"):
+            return {"key": "actual:%s:%s" % (currency, name), "name": name,
+                    "source": "Actual", "group": group, "counted": True,
+                    "sgd": sgd, "currency": currency}
+        rows = [row("demo one", "Cash", 900.0),
+                row("demo wallet", "Cash", 50.0, "MYR"),
+                row("demo privimiles", "Credit cards", -300.0, "MYR"),
+                row("sample rewards", "Credit cards", -100.0)]
+        cfg = {"pay_day": 25, "statement_day": {
+            "actual:SGD:sample rewards": 20}, **(config or {})}
+        bills = [{"name": n, "amount_native": a, "currency": c,
+                  "due": "2026-03-18", "cadence": "monthly",
+                  "approx_date": False, "paid_by_cpf": False,
+                  "payer": payer, "handling": handling}
+                 for n, a, c, payer, handling in wiki]
+        return self.m.compute_bills(rows, cfg, TODAY, wiki_bills=bills,
+                                    rates={"MYR": 0.3})
+
+    def test_bills_are_checked_against_cash_in_their_own_currency(self):
+        plan = self.cash_check([
+            ("Fibre", 200.0, "MYR", "manual", "manual-pay"),
+            ("Tax", 400.0, "SGD", "GIRO demo one", "auto-charge-no-action")])
+        # Plenty of cash in total, but not in ringgit: 200 x 0.3 > 50.
+        self.assertEqual(
+            [(p["currency"], p["due"], p["have"], p["covered"])
+             for p in plan["pots"]],
+            [("SGD", 500.0, 900.0, True), ("MYR", 60.0, 50.0, False)])
+        self.assertFalse(plan["covered"])
+        self.assertAlmostEqual(plan["due_total"], 560.0)
+
+    def test_a_bill_charged_to_a_card_needs_no_cash_of_its_own(self):
+        plan = self.cash_check([
+            ("Gym", 90.0, "SGD", "sample rewards card", "auto-charge-watch"),
+            ("Cover", 90.0, "MYR", "demo prvi miles elite (my)",
+             "auto-charge-watch"),
+            ("Phone", 10.0, "SGD", "Card", "auto-charge-watch"),
+            ("Power", 40.0, "SGD", "GIRO demo one", "auto-charge-no-action"),
+            ("Other", 5.0, "SGD", "demo one", "auto-charge-watch")])
+        # The card's own bill (100) is in; what will be charged to it is not.
+        self.assertEqual([(p["currency"], p["due"]) for p in plan["pots"]],
+                         [("SGD", 145.0)])
+
+    def test_bills_without_an_amount_are_named(self):
+        plan = self.cash_check([
+            ("water", None, "MYR", "manual", "manual-pay"),
+            ("Someone else's", None, "MYR", "not owner's", "not-mine"),
+            ("Tram pass", 9.0, "EUR", "manual", "manual-pay")])
+        pots = {p["currency"]: p for p in plan["pots"]}
+        self.assertEqual(pots["MYR"]["unknown"], ["water"])
+        self.assertTrue(pots["MYR"]["covered"])
+        # No euro account and no euro rate: the SGD cash has to pay it.
+        self.assertEqual(pots["SGD"]["unknown"], ["Tram pass"])
+
+    def test_pay_from_account_answers_for_its_own_currency(self):
+        plan = self.cash_check(
+            [("Fibre", 100.0, "MYR", "manual", "manual-pay")],
+            {"pay_from": "actual:SGD:demo one"})
+        self.assertEqual([(p["name"], p["have"]) for p in plan["pots"]],
+                         [("demo one", 900.0), ("Cash", 50.0)])
 
     def test_rent_bill_takes_share_from_actual_ledger(self):
         # Wiki lists rent without an amount; the share is the median
@@ -851,6 +912,39 @@ class ProjectionTests(unittest.TestCase):
         details = {key: {"history": {"values_sgd": [0, -12345.0]}}}
         notes = self.m.insight_notes(self.model, details, [])
         self.assertTrue(any("-S$12,345 " in n["text"] for n in notes), notes)
+
+    def spending_note(self, *lines):
+        ledger = [{"date": d, "budget": "Main", "currency": "SGD",
+                   "category": c, "group": g, "payee": "", "notes": "",
+                   "kind": "expense", "amount": -a} for d, c, a, g in lines]
+        details = {"__spending__": {"ledger": ledger, "budgets": [],
+                                    "rates": {}}}
+        self.m.load_config = lambda: {}
+        return [n["text"] for n in self.m.insight_notes(
+            self.model, details, []) if n["route"] == "/spending"][0]
+
+    def test_spending_note_names_what_caused_the_change(self):
+        # Down overall because of travel; food went up and is not the reason.
+        # Spending after this day last month (900) is not compared.
+        text = self.spending_note(
+            ("2026-03-02", "Food", 80.0, "Lifestyle"),
+            ("2026-02-02", "Food", 50.0, "Lifestyle"),
+            ("2026-02-10", "Travel", 400.0, "Lifestyle"),
+            ("2026-02-27", "Travel", 900.0, "Lifestyle"))
+        self.assertEqual(text, (
+            "Spending is down so far this month: S$80 against S$450 by this "
+            "day last month, mostly Travel (S$0 vs S$400)."))
+
+    def test_spending_note_when_up_or_level(self):
+        self.assertIn("up so far this month: S$90 against S$50 by this day "
+                      "last month, mostly Food (S$90 vs S$50).",
+                      self.spending_note(
+                          ("2026-03-02", "Food", 90.0, "Lifestyle"),
+                          ("2026-02-02", "Food", 50.0, "Lifestyle")))
+        self.assertEqual(
+            self.spending_note(("2026-03-02", "Food", 50.2, "Lifestyle"),
+                               ("2026-02-02", "Food", 50.0, "Lifestyle")),
+            "Spending is level with last month so far: S$50.")
 
     def test_insight_notes_have_routes_and_no_recommendations(self):
         notes = self.m.insight_notes(self.model, self.details, [])

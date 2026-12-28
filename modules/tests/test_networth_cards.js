@@ -13,7 +13,7 @@ function identity() {
     MOUNT: '/networth', enc: encodeURIComponent, icon: () => '',
     esc: (x) => String(x).replace(/</g, '&lt;'), curNow: () => ({cur: 'SGD', rate: 1}),
     mhtml: (v, o = {}) => (o.cur || 'SGD') + ' ' + v, fmtDate: (x) => x,
-    freshText: () => 'All reconciled', mirrorText: () => 'Mirror of X',
+    snoozed: () => false, freshText: () => 'All reconciled', mirrorText: () => 'Mirror of X',
   };
   vm.runInNewContext(part('/* ---------- identity', '/* ---------- groups') +
     '\nthis.api = {chipTone, cardStack, layStack, mark, isStale};', context);
@@ -62,7 +62,7 @@ test('zero, foreign, overpaid, stale and uncounted cards say so', () => {
   assert.match(cardStack([card({sgd: 0})]), /Nothing owed/);
   assert.match(cardStack([card({currency: 'MYR', balance: -2000})]), /In MYR<\/dt><dd>MYR 2000/);
   assert.match(cardStack([card({sgd: 20, balance: 20})]), /In credit<\/dt><dd>SGD/);
-  assert.match(cardStack([card({fresh: {level: 'stale'}})]), /needs an update/);
+  assert.match(cardStack([card({action: {due: true}})]), /needs an update/);
   assert.doesNotMatch(cardStack([card()]), /needs an update/);
   assert.match(cardStack([card({counted: false})]), /Not counted/);
 });
@@ -101,14 +101,33 @@ test('the chart range includes the comparison line', () => {
   for (const [, , yy] of dashed.matchAll(/([\d.-]+),([\d.-]+)/g)) assert.ok(+yy >= 0 && +yy <= 190 - 24, yy);
 });
 
-test('a group counts its out-of-date accounts and never borrows one account\'s status', () => {
-  const context = {};
+test('every to-update count uses the same rule as Home', () => {
+  const context = {snoozed: (k) => k === 'later', store: {}};
+  const rows = [['due', true], ['old', false], ['later', true]].map(([key, due]) =>
+    ({key, name: key, counted: true, action: {due}, fresh: {level: 'stale', days: 50}}));
+  context.store.networth = {rows};
   vm.runInNewContext(`${part('function isStale(', '\n}')}\n}\n${part('function groupStamp(', '/* ---------- charts')}
-    this.groupStamp = groupStamp;`, context);
-  const row = (name, level, days, counted = true) => ({name, counted, fresh: {level, days}});
-  assert.equal(context.groupStamp([row('a', 'fresh', 3)]), '');
-  assert.match(context.groupStamp([row('a', 'fresh', 3), row('b', 'never', null), row('m', 'never', null, false)]), />1 to update</);
-  assert.match(context.groupStamp([row('a', 'stale', 50), row('b', 'never', null)]), />2 to update</);
+    ${part('function dueCount(', '\n')}
+    this.api = {isStale, groupStamp, dueCount};`, context);
+  const {isStale, groupStamp, dueCount} = context.api;
+  // Old but not worth an update, or put off for a week: no warning.
+  assert.deepEqual(rows.map((r) => isStale(r)), [true, false, false]);
+  assert.match(groupStamp(rows), />1 to update</);
+  assert.equal(dueCount(), 1);
+  assert.equal(groupStamp(rows.slice(1)), '');
+});
+
+test('an old balance that needs nothing shows its date without a warning', () => {
+  const context = {snoozed: () => false, icon: (n) => `[${n}]`, esc: String, fmtDate: String,
+    parseDate: (s) => new Date(s), freshText: () => 'Not reconciled yet', store: {networth: {as_of: '2026-12-29'}}};
+  vm.runInNewContext(`${part('function isStale(', '\n}')}\n}\n${part('const AGING = ', 'function groupStamp(')}
+    this.stamp = stamp;`, context);
+  const old = {action: {due: false}, fresh: {level: 'stale', days: 50}};
+  assert.doesNotMatch(context.stamp(old), /dot aging|tick/);
+  assert.match(context.stamp(old), /as of/);
+  assert.doesNotMatch(context.stamp({action: {}, fresh: {level: 'never', days: null}}), /dot aging/);
+  assert.match(context.stamp({...old, action: {due: true}}), /dot aging/);
+  assert.match(context.stamp({action: {}, fresh: {level: 'fresh', days: 1}}), /tick/);
 });
 
 const web = (name) => fs.readFileSync(path.join(__dirname, '../hermes/webui/networth', name), 'utf8');
