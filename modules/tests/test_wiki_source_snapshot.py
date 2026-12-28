@@ -187,6 +187,28 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertEqual((found["portfolio-tracker"]["status"], found["codex-router-status"]["status"]), ("unchanged", "error"))
         self.assertTrue(os.path.exists(found["portfolio-tracker"]["file"]))
         self.assertEqual(len([f for f in os.listdir(snap.RAW) if f.startswith("actual-sgd")]), 2)
+        self.assertTrue(os.path.exists(found["actual-sgd"]["changes"]))
+        self.assertEqual(os.stat(found["actual-sgd"]["changes"]).st_mode & 0o077, 0)
+
+    def test_weekly_run_compares_each_changed_source_itself(self) -> None:
+        # The job used to stop before comparing the captures (friday-os#582).
+        from unittest import mock
+        path = SCRIPT.with_name("wiki-finance-sources.py")
+        spec = importlib.util.spec_from_file_location("wiki_finance_sources", path)
+        weekly = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(weekly)
+        with mock.patch.object(weekly.snapshot, "RAW", self.mod.RAW), mock.patch.object(weekly.snapshot, "WIKI", "/none"):
+            first = weekly.record("actual-sgd", self.fetch, self.now)
+            same = weekly.record("actual-sgd", self.fetch, self.now)
+            self.data = {**self.data, "balance": 1}
+            second = weekly.record("actual-sgd", self.fetch, self.now + datetime.timedelta(days=7))
+
+        self.assertNotIn("changes", first)
+        self.assertNotIn("changes", same)
+        lines = Path(second["changes"]).read_text().splitlines()
+        self.assertIn('- "balance": 12345,', lines)
+        self.assertIn('+ "balance": 1,', lines)
+        self.assertFalse([line for line in lines if line[:1] in "+-" and "ratio" in line])
 
     def test_actual_meta_marks_the_transaction_window_complete(self) -> None:
         # actual-api /transactions returns every row in the window (no paging, no cap),
