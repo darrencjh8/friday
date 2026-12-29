@@ -388,10 +388,10 @@ public class PpClientImportIbkrTest {
         PpClient ppc = new PpClient(tmpPortfolio.toFile());
         String tax = (String) ofType(ppc.dumpTransactions(), "TAXES").get(0).get("uuid");
         String buy = (String) ofType(ppc.dumpTransactions(), "BUY").get(0).get("uuid");
-        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(tax, "2026-06-16", 0.03));
-        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(tax, "2026-06-17", 0.04));
-        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(buy, "2026-06-17", 1500.36));
-        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem("no-such-id", "2026-06-17", 0.03));
+        assertEquals("refused", ppc.deleteCashItem(tax, "2026-06-16", 0.03).get("status"));
+        assertEquals("refused", ppc.deleteCashItem(tax, "2026-06-17", 0.04).get("status"));
+        assertEquals("refused", ppc.deleteCashItem(buy, "2026-06-17", 1500.36).get("status"));
+        assertEquals("refused", ppc.deleteCashItem("no-such-id", "2026-06-17", 0.03).get("status"));
         assertEquals(2, ofType(new PpClient(tmpPortfolio.toFile()).dumpTransactions(), "TAXES").size());
 
         assertEquals("deleted", ppc.deleteCashItem(tax, "2026-06-17", 0.03).get("status"));

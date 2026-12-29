@@ -904,7 +904,8 @@ public class PpClient {
     /**
      * Remove one cash item (dividend, tax, fee or interest) that was booked by
      * mistake. The date and amount must match the entry, so a wrong ID removes
-     * nothing. Trades and transfers have a second leg and are refused.
+     * nothing. Trades and transfers have a second leg and are refused. A
+     * "refused" status means the file was not written.
      */
     public Map<String, Object> deleteCashItem(String transactionId, String expectedDate,
             double expectedAmount) throws IOException {
@@ -913,11 +914,11 @@ public class PpClient {
             for (AccountTransaction t : account.getTransactions()) {
                 if (!t.getUUID().equals(transactionId)) continue;
                 if (!BOOKED_CASH_TYPES.contains(t.getType()) || t.getCrossEntry() != null)
-                    throw new IOException("Only a dividend, tax, fee or interest entry can be deleted, not " + t.getType());
+                    return refused("only a dividend, tax, fee or interest entry can be deleted, not " + t.getType());
                 if (!t.getDateTime().toLocalDate().equals(LocalDate.parse(expectedDate)))
-                    throw new IOException("Date mismatch: the entry is dated " + t.getDateTime().toLocalDate());
+                    return refused("the entry is dated " + t.getDateTime().toLocalDate());
                 if (t.getAmount() != Values.Amount.factorize(expectedAmount))
-                    throw new IOException("Amount mismatch: the entry is " + t.getAmount() / Values.Amount.divider());
+                    return refused("the entry amount is " + t.getAmount() / Values.Amount.divider());
                 account.deleteTransaction(t, client);
                 save(client);
                 Map<String, Object> response = new HashMap<>();
@@ -929,7 +930,14 @@ public class PpClient {
                 return response;
             }
         }
-        throw new IOException("no such entry: " + transactionId);
+        return refused("no such entry: " + transactionId);
+    }
+
+    private static Map<String, Object> refused(String reason) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("status", "refused");
+        response.put("reason", reason);
+        return response;
     }
 
     public Map<String, Object> updateBalance(String accountId, double amount,

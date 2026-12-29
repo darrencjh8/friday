@@ -28,6 +28,7 @@ export function saveCashChecks(path, checks) {
     if (!path || !checks?.length) return;
     const saved = loadCashChecks(path);
     for (const { account_id, currency, date, broker, recorded } of checks) {
+        if (date < saved[account_id]?.date) continue; // an older statement imported again
         const matches = cashMatches({ broker, recorded });
         saved[account_id] = {
             currency, date, broker, recorded, matches,

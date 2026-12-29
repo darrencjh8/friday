@@ -561,13 +561,14 @@ export function createTools(server, registry) {
             if (result.delete?.status !== "deleted") {
                 return tx({ error: "Delete failed", detail: result.delete, pull: result.pull });
             }
-            // The same entry may be recorded again later, correctly.
-            registry._dedup?.removeByCorrelationId(args.transaction_id);
             try {
                 result.push = await pushPP();
             } catch (e) {
                 result.push = { status: "error", detail: e.message };
             }
+            // Once the deletion is uploaded, the same entry may be recorded again.
+            if (result.push?.status === "ok")
+                registry._dedup?.removeByCorrelationId(args.transaction_id);
             return tx(result);
         },
     );

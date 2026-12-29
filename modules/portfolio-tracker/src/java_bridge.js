@@ -29,6 +29,7 @@ const MUTATING_COMMANDS = new Set([
     "import",
     "update-prices",
     "create-account",
+    "delete-cash",
 ]);
 
 function acquireWriteLock() {
@@ -400,8 +401,9 @@ export class PpJavaBridge {
     /** Remove one cash item booked by mistake; date and amount must match it. */
     async deleteCashItem({ transactionId, expectedDate, expectedAmount }) {
         const release = await acquireWriteLock();
+        const wasDirty = ppDirty;
         try {
-            return await this._runCommand(
+            const result = await this._runCommand(
                 "delete-cash",
                 "--file",
                 this._xmlPath,
@@ -412,6 +414,9 @@ export class PpJavaBridge {
                 "--expected-amount",
                 String(expectedAmount),
             );
+            // Refused means the file was not written: do not block the next pull.
+            if (result.status === "refused") ppDirty = wasDirty;
+            return result;
         } finally {
             release();
         }
