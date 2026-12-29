@@ -810,12 +810,13 @@ class ProjectionTests(unittest.TestCase):
             ("Gym", 90.0, "SGD", "sample rewards card", "auto-charge-watch"),
             ("Cover", 90.0, "MYR", "demo prvi miles elite (my)",
              "auto-charge-watch"),
+            ("Toll", 7.0, "SGD", "Debit card", "auto-charge-watch"),
             ("Phone", 10.0, "SGD", "Card", "auto-charge-watch"),
             ("Power", 40.0, "SGD", "GIRO demo one", "auto-charge-no-action"),
             ("Other", 5.0, "SGD", "demo one", "auto-charge-watch")])
         # The card's own bill (100) is in; what will be charged to it is not.
         self.assertEqual([(p["currency"], p["due"]) for p in plan["pots"]],
-                         [("SGD", 145.0)])
+                         [("SGD", 152.0)])
 
     def test_bills_without_an_amount_are_named(self):
         plan = self.cash_check([
@@ -1292,6 +1293,12 @@ class NewRoutesTests(unittest.TestCase):
         self.assertIn("application/manifest+json", ctype)
         man = json.loads(body)
         self.assertEqual(man["name"], "Nett")
+        # Android paints the start-up screen and the strip behind the system
+        # buttons in this colour, so a dark page asks for the dark one.
+        dark = json.loads(self.get("/manifest.json?theme=dark")[2])
+        self.assertEqual(man["background_color"], "#f3f3f1")
+        self.assertEqual(dark["background_color"], "#0b0b0c")
+        self.assertEqual(dark["start_url"], man["start_url"])
         self.assertEqual(man["display"], "standalone")
         self.assertTrue(man["start_url"])
         self.assertTrue(any(i["sizes"] == "192x192"
@@ -1352,6 +1359,13 @@ class NewRoutesTests(unittest.TestCase):
         logos = [r["art"].get("logo", "").split("?")[0] for r in rows]
         self.assertEqual(logos, ["logos/provident-fund.png", "", "", "",
                                  "logos/demobank.png"])
+
+    def test_art_can_differ_by_currency(self):
+        self.use_art("cards/demo-pay.png", "cards/demo-pay-myr.png")
+        rows = [{"name": "Demo pay", "currency": c} for c in ("SGD", "MYR")]
+        self.m.attach_art(rows)
+        self.assertEqual([r["art"]["card"].split("?")[0] for r in rows],
+                         ["cards/demo-pay.png", "cards/demo-pay-myr.png"])
 
     def test_art_folder_is_optional(self):
         self.m.ART_DIR = "/nonexistent"

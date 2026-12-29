@@ -8,6 +8,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Nett</title>
+<style>
+  /* Before app.css arrives: the page's own colour, never a white flash. */
+  html { background: #f3f3f1; }
+  @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #0b0b0c; } }
+  html[data-theme="dark"] { background: #0b0b0c; }
+</style>
 <script>
   // Served under .../networth (directly, or via the reminders proxy at
   // /reminders/networth), at / when run alone. Derive the mount from the
@@ -24,11 +30,16 @@
       for (var k in attrs) el.setAttribute(k, attrs[k]);
       document.head.appendChild(el);
     };
-    add("link", {rel: "stylesheet", href: MOUNT + "/app.css"});
+    // Hold the first paint for the styles, so it is the placeholder below.
+    add("link", {rel: "stylesheet", blocking: "render", href: MOUNT + "/app.css"});
+    // Android paints the start-up screen and the strip behind the system
+    // buttons in the manifest's one background colour, whatever the page
+    // does. So ask for the manifest that matches the theme in use.
+    var dark = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
     // crossorigin use-credentials: behind Cloudflare Access the browser
     // fetches the manifest without cookies by default, gets the login
     // redirect instead of JSON, and the app stops being installable.
-    add("link", {rel: "manifest", crossorigin: "use-credentials", href: MOUNT + "/manifest.json"});
+    add("link", {rel: "manifest", crossorigin: "use-credentials", href: MOUNT + "/manifest.json" + (dark ? "?theme=dark" : "")});
     add("link", {rel: "icon", href: MOUNT + "/icons/icon-192.png"});
     add("link", {rel: "apple-touch-icon", href: MOUNT + "/icons/icon-192.png"});
   })();
@@ -72,7 +83,12 @@
       <div class="crumbs" id="crumbs" hidden></div>
       <h1 id="title">Nett</h1>
     </div>
-    <div id="view" aria-live="polite"><p style="margin:32px 4px;color:var(--ink-3)">Loading your numbers…</p></div>
+    <div id="view" aria-live="polite"><div role="status" aria-label="Loading your numbers">
+      <div class="skeleton" style="height:46px;border-radius:14px;margin:0"></div>
+      <section class="card"><div class="skeleton" style="width:36%"></div><div class="skeleton" style="height:38px;width:64%"></div><div class="skeleton" style="width:44%"></div><div class="skeleton" style="height:150px;margin-top:24px"></div></section>
+      <section class="card" style="margin-top:12px">
+        <div class="skeleton row-sk"></div><div class="skeleton row-sk"></div><div class="skeleton row-sk"></div><div class="skeleton row-sk"></div>
+      </section></div></div>
   </main>
   <nav class="tabbar" id="tabbar" aria-label="Main"></nav>
 </div>

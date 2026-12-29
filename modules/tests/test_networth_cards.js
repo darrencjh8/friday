@@ -16,7 +16,7 @@ function identity() {
     snoozed: () => false, freshText: () => 'All reconciled', mirrorText: () => 'Mirror of X',
   };
   vm.runInNewContext(part('/* ---------- identity', '/* ---------- groups') +
-    '\nthis.api = {chipTone, cardStack, layStack, mark, isStale};', context);
+    '\nthis.api = {chipTone, cardStack, layStack, mark, isStale, acctName, store};', context);
   return context.api;
 }
 const card = (over) => ({key: 'c1', name: 'Demo card', sgd: -765, balance: -765,
@@ -180,4 +180,68 @@ test('only a listed currency can be chosen', () => {
   const context = {dispCur: '', curChoices: () => ['SGD', 'MYR'], pref: {set: (k, v) => saved.push(v)}, applyCur() {}, route() {}};
   vm.runInNewContext(part('function setCur(', '\n}') + '\n}\nsetCur("MYR"); setCur("<img>");', context);
   assert.deepEqual(saved, ['MYR', 'SGD']);
+});
+
+test('accounts that share a name show their currency', () => {
+  const {acctName, store} = identity();
+  const sgd = card({key: 'a', name: 'Demo pay'}), myr = card({key: 'b', name: 'Demo pay', currency: 'MYR'});
+  store.networth.rows = [sgd, myr, card({key: 'c'})];
+  assert.equal(acctName(sgd), 'Demo pay SGD');
+  assert.equal(acctName(myr), 'Demo pay MYR');
+  assert.equal(acctName(card({key: 'c'})), 'Demo card');
+});
+
+test('cash and cards come before what is put away or borrowed', () => {
+  const context = {store: {networth: {asset_groups: ['Cash', 'invested'], liability_groups: ['Credit cards', 'loans']}}};
+  vm.runInNewContext(part('function groupOrder(', '/* ---------- freshness') + '\nthis.out = groupOrder().join();', context);
+  assert.equal(context.out, ['Cash', 'Credit cards', 'invested', 'loans'].join());
+});
+
+test('a tab strip opens one section, drops empty ones and remembers the choice', () => {
+  const context = {document: {addEventListener: () => {}}, esc: (x) => x};
+  vm.runInNewContext(part('const openTab =', 'document.addEventListener("click", (e) => {\n  const b = e.target.closest?.("[data-tab]")') +
+    '\nthis.tabs = tabs; this.openTab = openTab;', context);
+  const panes = [['a', 'First', 'one'], ['b', 'Second', ''], ['c', 'Third', 'three']];
+  let html = context.tabs('demo', panes, {shared: '<i>shared</i>'});
+  assert.ok(html.startsWith('<div class="tabs"'), 'the strip comes first');
+  assert.doesNotMatch(html, /Second/);
+  assert.match(html, /<\/div><i>shared<\/i>/);
+  assert.match(html, /class="pane pane-a on"/);
+  context.openTab.demo = 'c';
+  html = context.tabs('demo', panes);
+  assert.match(html, /data-tab="c" aria-selected="true"/);
+  assert.equal((html.match(/ on"/g) || []).length, 1);
+});
+
+test('every page starts with the tab strip', () => {
+  for (const [view, next] of [['Home', 'const noteItems'], ['Accounts', 'function acctLabel'], ['Plan', 'async function viewCategories'], ['Insights', 'async function viewMore']]) {
+    const body = part(`async function view${view}(`, next);
+    assert.match(body, /view\.innerHTML = `\$\{banners\(\)\}\s*(\$\{tabs\(|<div class="tabs)/, view);
+  }
+  assert.match(part('async function viewSpending(', 'async function viewPlan('), /#spendBody"\)\.innerHTML = `\s*\$\{tabs\(/);
+});
+
+function worker() {
+  const py = fs.readFileSync(path.join(__dirname, '../hermes/scripts/networth-server.py'), 'utf8');
+  const at = py.indexOf('SW_TEMPLATE = r"""') + 18;
+  const on = {}, saved = {'./': 'page', app: 'app'}, asked = [];
+  const cache = {match: async (r) => saved[r.url ? 'app' : r], put: async () => {}};
+  vm.runInNewContext(py.slice(at, py.indexOf('"""', at)), {
+    self: {addEventListener: (n, f) => { on[n] = f; }}, URL, Response, setTimeout: () => 0,
+    caches: {open: async () => cache}, fetch: async (r) => { asked.push(r.url); return {ok: false}; },
+  });
+  return {asked, get: async (url, mode = 'cors') => {
+    let answer = 'left to the browser';
+    on.fetch({request: {method: 'GET', url, mode}, respondWith: (p) => { answer = p; }});
+    return answer;
+  }};
+}
+test('the app opens from the cache, data and sign-in come from the network', async () => {
+  const {get, asked} = worker(), at = 'https://demo.example/networth';
+  assert.equal(await get(at + '/accounts', 'navigate'), 'page');
+  assert.equal(await get(at + '/app.js'), 'app');
+  assert.deepEqual(asked, []);
+  await get(at + '/api/networth');
+  assert.deepEqual(asked, [at + '/api/networth']);
+  assert.equal(await get(at + '/?signin=1', 'navigate'), 'left to the browser');
 });

@@ -144,7 +144,10 @@ reconciled date for Actual, oldest price or last transaction for Portfolio
 Performance. Screens: Home, Accounts (and each account), Spending, Plan,
 More, To update, Investments, Data & checks, Settings; the front end lives
 in `modules/hermes/webui/networth/` (bottom tabs on a phone, a sidebar on
-wider screens). Home's chart is month-end net worth: Actual balances plus
+wider screens). On a phone each screen shows one section at a time, picked
+from a tab strip that is always first under the title. The app opens from
+the service worker's cache and only data is read from the network; a page
+address with `?signin=1` skips that cache so an expired sign-in can answer. Home's chart is month-end net worth: Actual balances plus
 Portfolio Performance month-end values (`pp-status` `history_months`), at
 today's exchange rates. Spending counts real spending only: categorised
 lines on on-budget accounts, split lines one by one, in SGD; transfers
@@ -219,7 +222,8 @@ repo: `/opt/data/networth/art/cards/` and `/opt/data/networth/art/logos/`
 file name is the only mapping: it is the start of the account name in lower
 case with hyphens, and the best match wins, so `demo-bank.png` covers
 every `demo bank ...` account and `demo-bank-gold.webp` only `demo bank
-gold ...`. "+" in an account name is written `plus`. Words of five
+gold ...`. "+" in an account name is written `plus`. For accounts that share
+a name, add the currency: `demo-pay-myr.png` covers only the ringgit one. Words of five
 letters or more may differ by a typo or a plural; an abbreviation needs its
 own copy of the file. Without a file, a card is
 drawn plainly and a bank shows its initials, so the folder is optional. New

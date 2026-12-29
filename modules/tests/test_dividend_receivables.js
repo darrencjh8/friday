@@ -10,6 +10,7 @@ const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annu
 
 async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
   const elements = {combinedCal: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
+  const arrows = [{}, {}];
   const context = {
     fetchDividends: async () => data, document: {getElementById: id => elements[id]},
     store: {summary: {plan}},
@@ -17,9 +18,18 @@ async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
     fmtDate: x => x || '', fmtMonth: x => x, amt: x => String(x),
     daysUntil: x => x ? (Date.parse(x) - Date.parse('2026-12-01')) / 86400000 : NaN,
     inDays: x => x, parseDate: x => new Date(x), MONTHS: Array(12).fill('Jan'),
-    dividendTaxNote: () => '',
+    dividendTaxNote: () => '', $$: () => arrows,
   };
   await vm.runInNewContext(fn + '\nfillCombinedCalendar()', context);
+  // The calendar shows one month at a time: page through it and keep each one.
+  const cal = elements.combinedCal;
+  const pages = [cal.innerHTML];
+  while (/<button class="icon-btn"  aria-label="Next month">/.test(cal.innerHTML)) {
+    arrows[1].onclick();
+    pages.push(cal.innerHTML);
+  }
+  cal.innerHTML = pages.join('');
+  elements.pages = pages;
   return elements;
 }
 
@@ -30,7 +40,6 @@ test('unavailable and empty forecasts clear the comparison but bills still list'
     const result = await render(data, plan);
     assert.equal(result.divVsBills.hidden, true);
     assert.match(result.combinedCal.innerHTML, /Phone/);
-    assert.match(result.combinedCal.innerHTML, /cat-bill/);
   }
 });
 
@@ -159,7 +168,7 @@ test('breakdown rows always span two lines: name plus amount, then detail', asyn
   assert.equal((html.match(/<dt class="bd-detail">/g) || []).length, 2, 'every bill row has a detail line');
 });
 
-test('combined calendar is chronological after today, colour-coded by category', async () => {
+test('combined calendar is chronological after today, one month at a time', async () => {
   const result = await render({available: true, expected_12m_sgd: 30,
     holdings: [{ticker: 'TEST', name: 'Test Co', currency: 'SGD', payments: [
       {date: '2026-12-05', amount_native: 10, amount_sgd: 10},
@@ -185,17 +194,16 @@ test('combined calendar is chronological after today, colour-coded by category',
     'later dividend ex-date after January bill');
   assert.doesNotMatch(html, /Past bill/, 'past non-overdue bills excluded');
   assert.doesNotMatch(html, /2027-12-20/, 'occurrences beyond 12 months excluded');
-  assert.match(html, /cal cat-other[^>]*><div class="m">Jan<\/div><div class="d">1<\/div>/, 'pay day is Other');
-  assert.match(html, /class="cal cat-exdiv"/);
-  assert.match(html, /class="cal cat-bill"/);
-  assert.match(html, /class="cal cat-other"/);
-  assert.match(html, /LegendLegend|cal-legend/);
+  assert.equal(result.pages.length, 4, 'overdue and three months');
+  assert.match(result.pages[1], /<button class="icon-btn"  aria-label="Previous month">/);
+  assert.match(result.pages[2], /<div class="d">1<\/div><\/div>|Pay day/);
+  assert.doesNotMatch(result.pages[1], /Phone/, 'a January bill is not on the December page');
   assert.match(html, /Dividend ex-date/);
-  assert.match(html, /Test Card annual fee<\/span><span class="sub">Bill · Annual fee · statement out 28th/,
+  assert.match(html, /Test Card annual fee<\/span><span class="sub wrapok">Annual fee · statement out 28th/,
     'card fee listed as a bill on its statement-out date');
 });
 
-test('calendar hides not-mine bills; gray ex-date, green announced pay date', async () => {
+test('calendar hides not-mine bills and says which dividend date is which', async () => {
   const result = await render({available: true, expected_12m_sgd: 10,
     holdings: [{ticker: 'TEST', name: 'Test Co', currency: 'SGD', payments: [
       {date: '2027-01-10', pay_date: '2027-01-31', amount_native: 10, amount_sgd: 10, announced: true},
@@ -207,12 +215,9 @@ test('calendar hides not-mine bills; gray ex-date, green announced pay date', as
   const html = result.combinedCal.innerHTML;
   assert.doesNotMatch(html, /Utility bill/, 'not-mine bill hidden from calendar');
   assert.match(html, /Phone/);
-  assert.match(html, /class="cal cat-exdiv"/, 'ex-date is gray');
-  assert.match(html, /class="cal cat-div"/, 'announced payment date is green');
-  assert.match(html, /Dividend payment/, 'green row labelled as payment');
+  assert.match(html, /· Dividend ex-date/);
   assert.equal((html.match(/· Dividend payment/g) || []).length, 1,
     'only the announced cycle gets a payment row');
-  assert.match(html, /lg-exdiv/, 'legend has the gray ex-date swatch');
 });
 
 test('tab switch during refresh renders from cache without waiting for the refresh', async () => {
@@ -251,15 +256,16 @@ async function data(driver, ctx = {}) {
 const answer = (body) => ({ok: true, type: 'basic', json: async () => body});
 
 test('an expired sign-in reloads the page once, not in a loop', async () => {
-  let reloads = 0;
+  const opened = [];
   const messages = await data(`
     const out = [];
     for (let i = 0; i < 3; i++) await loadCore(false).catch((e) => out.push(e.message));
     return out.join();`, {
     fetch: async (url, opts) => { assert.equal(opts.redirect, 'manual'); return {ok: false, type: 'opaqueredirect'}; },
-    location: {reload: () => { reloads++; }},
+    URL, location: {href: 'https://demo.example/networth/plan', replace: (u) => { opened.push(String(u)); }},
   });
-  assert.equal(reloads, 1);
+  // The mark makes the worker fetch the page, so the sign-in can answer.
+  assert.deepEqual(opened, ['https://demo.example/networth/plan?signin=1']);
   assert.match(messages, /sign-in expired/);
 });
 
