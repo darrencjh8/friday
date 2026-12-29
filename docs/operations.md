@@ -142,8 +142,8 @@ Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
 Performance. Screens: Home, Accounts (and each account), Spending, Plan,
-Insights, and under More the investments, dividends, cost basis, checks and
-settings pages; the front end lives
+Investments (with dividends and cost basis as its tabs), and under More the
+insights, checks and settings pages; the front end lives
 in `modules/hermes/webui/networth/` (bottom tabs on a phone, a sidebar on
 wider screens). On a phone each screen shows one section at a time, picked
 from a tab strip that is always first under the title. The app opens from

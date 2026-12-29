@@ -215,11 +215,27 @@ test('a tab strip opens one section, drops empty ones and remembers the choice',
 });
 
 test('links to removed pages open the page that took over', () => {
-  const at = [], context = {MOUNT: '/networth', location: {pathname: '/networth/refresh'}};
-  context.history = {replaceState: (a, b, to) => { at.push(to); context.location.pathname = to.split('?')[0]; }};
-  const code = part('const LEGACY =', 'let renderSeq') + part('  let p = currentPath();', '  const seq =');
-  vm.runInNewContext(code + '\nthis.p = p;', context);
-  assert.deepEqual([at[0], context.p], ['/networth/accounts?filter=due', '/accounts']);
+  const open = (from) => {
+    const at = [], context = {MOUNT: '/networth', location: {pathname: '/networth' + from}};
+    context.history = {replaceState: (a, b, to) => { at.push(to); context.location.pathname = to.split('?')[0]; }};
+    const code = part('const LEGACY =', 'let renderSeq') + part('  let p = currentPath();', '  const seq =');
+    vm.runInNewContext(code + '\nthis.p = p;', context);
+    return [at[0], context.p];
+  };
+  assert.deepEqual(open('/refresh'), ['/networth/accounts?filter=due', '/accounts']);
+  assert.deepEqual(open('/dividends'), ['/networth/investments?tab=div', '/investments']);
+  assert.deepEqual(open('/cost-basis'), ['/networth/investments?tab=cost', '/investments']);
+});
+
+test('a page that is a tab of another page has no menu entry of its own', () => {
+  const menu = part('const TABS =', 'function dueCount');
+  const paths = vm.runInNewContext(menu + ';[...TABS, ...SIDE_EXTRA].map((x) => x[0])');
+  const more = [...part('async function viewMore(', '/* ---------- Dividends').matchAll(/item\("([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(paths).size, paths.length);
+  assert.deepEqual(more, ['/insights', '/checks', '/settings']);
+  assert.ok(paths.includes('/investments') && !paths.includes('/dividends') && !paths.includes('/cost-basis'));
+  const inv = part('async function viewInvestments(', '/* ---------- Data');
+  for (const k of ['div', 'cost']) assert.match(inv, new RegExp(`\\["${k}", `));
 });
 
 test('every page starts with the tab strip', () => {

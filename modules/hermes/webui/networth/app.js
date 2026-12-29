@@ -783,12 +783,10 @@ function barChart(el, items, opts = {}) {
 const TABS = [
   ["/", "Home", "home"], ["/accounts", "Accounts", "accounts"],
   ["/spending", "Spending", "spending"], ["/plan", "Calendar", "plan"],
-  ["/insights", "Insights", "bulb"],
+  ["/investments", "Invest", "trend"],
 ];
 const SIDE_EXTRA = [
-  ["/investments", "Investments", "trend"],
-  ["/dividends", "Dividends", "bank"],
-  ["/cost-basis", "Cost basis", "trend"],
+  ["/insights", "Insights", "bulb"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
 function dueCount() { return (store.networth?.rows || []).filter(isStale).length; }
@@ -858,15 +856,14 @@ const ROUTES = [
   [/^\/spending$/, viewSpending, "/spending"],
   [/^\/plan$/, viewPlan, "/plan"],
   [/^\/more$/, viewMore, "/more"],
-  [/^\/insights$/, viewInsights, "/insights"],
-  [/^\/investments$/, viewInvestments, "/more"],
-  [/^\/dividends$/, viewDividends, "/more"],
-  [/^\/cost-basis$/, viewCostBasis, "/more"],
+  [/^\/insights$/, viewInsights, "/more"],
+  [/^\/investments$/, viewInvestments, "/investments"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
 ];
 const LEGACY = {"/activity": "/spending", "/forecast": "/insights",
   "/categories": "/spending", "/refresh": "/accounts?filter=due",
+  "/dividends": "/investments?tab=div", "/cost-basis": "/investments?tab=cost",
   "/retirement": "/accounts", "/portfolio": "/investments", "/allocation": "/investments"};
 
 function currentPath() {
@@ -940,6 +937,8 @@ document.addEventListener("click", (e) => {
   if (!b) return;
   const id = b.parentElement.dataset.tabs;
   openTab[id] = b.dataset.tab;
+  // The tab named by a link no longer holds once another is picked.
+  if (/[?&]tab=/.test(location.search)) history.replaceState(history.state, "", location.pathname);
   $$("[data-tab]", b.parentElement).forEach((x) => {
     x.setAttribute("aria-selected", x === b);
     document.getElementById(`pane-${id}-${x.dataset.tab}`).classList.toggle("on", x === b);
@@ -1650,7 +1649,7 @@ async function viewPlan(view) {
 /* ---------- Insights ---------- */
 
 async function viewInsights(view) {
-  setTitle("Insights");
+  setTitle("Insights", "/more");
   const s = store.summary, n = store.networth;
   const ins = s.insights || {};
   const aff = s.affordability || {};
@@ -1715,7 +1714,7 @@ async function viewInsights(view) {
       <dl class="kv"><dt>Down payment</dt><dd>${mhtml(aff.downpayment)}</dd><dt>Stamp duty and fees</dt><dd>${mhtml(aff.costs)}</dd><dt>Loan</dt><dd>${mhtml(aff.loan)}</dd><dt>Debt to assets now</dt><dd>${pct(ratio)}</dd></dl>
     </div>` : `<p class="small muted">${esc(aff.reason || "Not available yet.")}</p>`}
   </section>`],
-    ["div", "Dividends", `<section class="card" id="divVsBills"><div class="skeleton"></div></section>`],
+    ["div", "Bills", `<section class="card" id="divVsBills"><div class="skeleton"></div></section>`],
     ["news", "Changes", (s.notes || []).length ? `<section class="card flush"><div class="card-head wide-only"><h2>What changed</h2></div>${noteItems(s.notes)}</section>` : ""],
   ], {cls: "two"})}
   <p class="tiny muted" style="margin:14px 6px">Facts from your own figures, not advice.</p>`;
@@ -1749,9 +1748,7 @@ async function viewMore(view) {
   const item = (p, ic, title, sub) => `<a class="item" href="${MOUNT}${p}" data-link><span class="tile">${icon(ic)}</span>
     <span class="body"><span class="title">${title}</span><span class="sub wrapok">${sub}</span></span>${icon("chev", "chev")}</a>`;
   view.innerHTML = `<section class="card flush">
-    ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
-    ${item("/dividends", "bank", "Dividends", "Expected payouts, ex-dates and forecast")}
-    ${item("/cost-basis", "trend", "Cost basis", "What each holding really cost you, and its profit")}
+    ${item("/insights", "bulb", "Insights", "Safety net, home budget, forecast and what changed")}
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
   </section>
@@ -1780,7 +1777,7 @@ async function fillDividendNotice() {
   if (!(days >= 0) || days > 14) return;
   const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
   if ($(".empty-state", el)) el.innerHTML = "";
-  el.insertAdjacentHTML("beforeend", `<a class="item" href="${MOUNT}/dividends" data-link><span class="tile">${icon("trend")}</span>
+  el.insertAdjacentHTML("beforeend", `<a class="item" href="${MOUNT}/investments?tab=div" data-link><span class="tile">${icon("trend")}</span>
     <span class="body"><span class="title">${esc(next.ticker)} goes ex-dividend ${when}</span>
     <span class="sub">Expected ${esc(money(next.next_amount_native, {cur: next.currency}))}${esc(dividendTaxNote(next.payments[0]))}</span></span>${icon("chev", "chev")}</a>`);
 }
@@ -1789,7 +1786,7 @@ function dividendTaxNote(p) {
   return p && p.withholding_pct ? ` after ${p.withholding_pct}% US tax` : "";
 }
 
-async function fillDividendCard(expanded) {
+async function fillDividendCard() {
   const d = await fetchDividends();
   const el = document.getElementById("divBody");
   if (!el) return;
@@ -1814,15 +1811,13 @@ async function fillDividendCard(expanded) {
   const bars = axis.map((m, i) =>
     `<div class="div-bar${m.amount_sgd && i > 0 ? " dim" : ""}" title="${esc(m.month)} · ${esc(money(m.amount_sgd))}${m.partial ? " · incomplete (missing exchange rate)" : ""}"><span class="amt">${esc(money(m.amount_sgd))}</span><div class="col" style="height:${Math.max(3, Math.round(100 * m.amount_sgd / max))}%;${m.amount_sgd ? "" : "opacity:0"}"></div><span class="lbl">${MONTHS[+m.month.slice(5, 7) - 1]}</span></div>`).join("");
   const rows = d.holdings.map((h) => {
-    const first = h.payments[0];
-    const pays = expanded ? `<div class="div-pays">${h.payments.map((p) =>
-      `<span class="pill" title="${esc(fmtDate(p.date, true))} · ${esc(money(p.gross_native, {cur: h.currency}))} gross${dividendTaxNote(p)}${p.announced ? " · announced" : " · expected"}">${esc(fmtDate(p.date))} · ${esc(money(p.amount_native, {cur: h.currency}))}${p.withholding_pct ? " net" : ""}</span>`).join("")}</div>` : "";
-    const ports = expanded && h.portfolios && h.portfolios.length
+    const pays = `<div class="div-pays">${h.payments.map((p) =>
+      `<span class="pill" title="${esc(fmtDate(p.date, true))} · ${esc(money(p.gross_native, {cur: h.currency}))} gross${dividendTaxNote(p)}${p.announced ? " · announced" : " · expected"}">${esc(fmtDate(p.date))} · ${esc(money(p.amount_native, {cur: h.currency}))}${p.withholding_pct ? " net" : ""}</span>`).join("")}</div>`;
+    const ports = h.portfolios && h.portfolios.length
       ? `<span class="sub wrapok">${esc(h.portfolios.join(", "))}</span>` : "";
     return `<div class="item">
     <span class="tile">${esc((h.ticker || "?").slice(0, 4))}</span>
-    <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>
-    ${expanded ? "" : `<span class="sub wrapok">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>`}${ports}${pays}</span>
+    <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>${ports}${pays}</span>
     <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">${h.payments.length} payments · 12 mo</span></span></div>`;
   }).join("");
   el.innerHTML = `
@@ -1832,7 +1827,7 @@ async function fillDividendCard(expanded) {
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
-    <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amount on the left is the next single payout. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
+    <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amounts beside the dates are single payouts. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
   // Tapping a bar reveals its amount; the title attribute only helps on hover.
   $$(".div-bar", el).forEach((b) => b.addEventListener("click", () => {
     const was = b.classList.contains("on");
@@ -1989,12 +1984,6 @@ async function fillCombinedCalendar() {
   show(0);
 }
 
-async function viewDividends(view) {
-  setTitle("Dividends", "/more");
-  view.innerHTML = `<section class="card"><div id="divBody"><div class="skeleton"></div></div></section>`;
-  fillDividendCard(true);
-}
-
 /* ---------- Cost basis ---------- */
 
 /** "Held since Mar 2022 · 3 yrs" from a yyyy-mm-dd first-buy date. */
@@ -2006,13 +1995,11 @@ function sinceLabel(s) {
   return `Held since ${MONTHS[d.getMonth()]} ${d.getFullYear()} · ${span}`;
 }
 
-async function viewCostBasis(view) {
-  setTitle("Cost basis", "/more");
-  view.innerHTML = `<section class="card"><div class="skeleton"></div><div class="skeleton"></div></section>`;
+async function fillCostBasis(el) {
   let cb;
   try { cb = await getJSON("/cost-basis"); }
-  catch (e) { view.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load cost basis: ${esc(e.message)}</div></div>`; return; }
-  if (!cb.available) { view.innerHTML = `<section class="card empty-state">${esc(cb.reason || "No cost data yet.")}</section>`; return; }
+  catch (e) { el.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load cost basis: ${esc(e.message)}</div></div>`; return; }
+  if (!cb.available) { el.innerHTML = `<section class="card empty-state">${esc(cb.reason || "No cost data yet.")}</section>`; return; }
   const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
   const stat = (label, v, cur, sub) => `<div class="stat"><div class="label">${label}</div><div class="value big ${cls(v)}">${mhtml(v, {cur, sign: true})}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div>`;
   const cell = (k, v, vcls = "") => `<span class="cb-cell"><span class="cb-k">${k}</span><span class="cb-v ${vcls}">${v}</span></span>`;
@@ -2037,7 +2024,7 @@ async function viewCostBasis(view) {
   const rates = Object.entries(cb.rates || {}).filter(([c]) => c !== "SGD").map(([c, r]) => `${c} ${(+r).toFixed(4)}`).join(" · ");
   const missing = (cb.sgd.missing || []).length
     ? `<p class="cb-warn tiny">Not counted (no rate): ${esc(cb.sgd.missing.join(", "))}</p>` : "";
-  view.innerHTML = `
+  el.innerHTML = `
     <section class="card">
       <div class="card-head"><h2>All currencies in SGD</h2><span class="small muted">today's rates</span></div>
       <div class="stats tiles cb-sgd-stats">
@@ -2063,7 +2050,9 @@ async function viewCostBasis(view) {
 }
 
 async function viewInvestments(view) {
-  setTitle("Investments", "/more");
+  setTitle("Investments");
+  // A link can name the tab.
+  openTab.inv = new URLSearchParams(location.search).get("tab") || openTab.inv;
   const n = store.networth;
   const ports = n.rows.filter((r) => r.source !== "Actual" && r.counted && (r.group === "Investments" || r.group === "Retirement")).sort((a, b) => b.sgd - a.sgd);
   const total = ports.reduce((a, r) => a + r.sgd, 0);
@@ -2094,8 +2083,9 @@ async function viewInvestments(view) {
       <div class="legend"><span><i style="background:var(--h1)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>`],
     ["ports", "Accounts", `<section class="card flush"><div class="card-head"><h2>Portfolios and accounts</h2></div>${ports.map(accountItem).join("")}</section>`],
-    ["div", "Dividends", `<section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>`],
-  ], {cls: "side"});
+    ["div", "Dividends", `<section class="card"><div class="card-head"><h2>Dividend forecast</h2></div><div id="divBody"><div class="skeleton"></div></div></section>`],
+    ["cost", "Cost basis", `<div id="costBody"><section class="card"><div class="skeleton"></div><div class="skeleton"></div></section></div>`],
+  ], {cls: "paged", wide: true});
   const drawB = async (p) => {
     try {
       const b = await getJSON("/benchmark?period=" + p);
@@ -2113,6 +2103,7 @@ async function viewInvestments(view) {
     if (el && b.available) el.innerHTML = `<span class="${b.portfolio_return >= 0 ? "pos" : "neg"}">${b.portfolio_return >= 0 ? "+" : ""}${(b.portfolio_return * 100).toFixed(1)}%</span>`;
   }).catch(() => {});
   fillDividendCard();
+  fillCostBasis($("#costBody"));
   $$("#bSeg button").forEach((x) => x.onclick = () => { $$("#bSeg button").forEach((y) => y.classList.toggle("on", y === x)); drawB(x.dataset.p); });
 }
 
