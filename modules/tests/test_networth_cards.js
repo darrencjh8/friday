@@ -92,6 +92,26 @@ test('opening a card pushes the ones below it down, and only one is open', () =>
   assert.equal(root.children[1].pick.attrs['aria-expanded'], 'true');
 });
 
+test('the Home chart opens on this year, from last year\'s closing value', () => {
+  const start = vm.runInNewContext(part('function rangeStart(', '/** What net worth gained') + ';rangeStart');
+  assert.equal(start('YTD', '2026-12-29'), '2025-12-31');
+  assert.equal(start('YTD', '2027-01-01'), '2026-12-31');
+  assert.equal(start('1Y', '2026-12-29'), '2025-12-28');
+  assert.equal(start('2Y', '2026-12-29'), '');
+  const home = part('async function viewHome(', 'const noteItems');
+  assert.match(home, /range = "YTD"/);
+  assert.match(home, /\["YTD", "6M", "1Y", "2Y"\] : \["YTD", /);
+});
+
+test('the change under the net worth is counted from the first point on the chart', () => {
+  const line = vm.runInNewContext(part('function changeLine(', 'async function viewHome(') + ';changeLine',
+    {esc: (x) => x, money: (v) => String(v), fmtDate: (d, year) => d + (year ? ' with year' : '')});
+  assert.equal(line(150, {date: '2025-12-31', y: 100}, '2026-12-29'), '<b class="pos">50</b> vs 2025-12-31 with year');
+  assert.equal(line(80, {date: '2026-06-30', y: 100}, '2026-12-29'), '<b class="neg">-20</b> vs 2026-06-30');
+  assert.match(line(80, {date: '2026-12-29', y: 80}, '2026-12-29'), /^Daily history starts/);
+  assert.match(line(80, undefined, '2026-12-29'), /^Daily history starts/);
+});
+
 test('the chart range includes the comparison line', () => {
   const context = {esc: String, money: String, $: () => ({addEventListener() {}, setAttribute() {}})};
   vm.runInNewContext(part('function lineChart(', '/** Vertical bars') + '\nthis.lineChart = lineChart;', context);

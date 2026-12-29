@@ -975,6 +975,21 @@ function snooze(key, days) {
 
 /* ---------- Home ---------- */
 
+/** First day a chart range covers. This year starts from last year's closing
+ *  value, so the line shows what the year added. */
+function rangeStart(range, today) {
+  if (range === "YTD") return +today.slice(0, 4) - 1 + "-12-31";
+  const days = {"1M": 31, "3M": 92, "6M": 183, "1Y": 366}[range];
+  return days ? new Date(Date.parse(today) - days * 864e5).toISOString().slice(0, 10) : "";
+}
+
+/** What net worth gained since the first point the chart shows. */
+function changeLine(total, first, today) {
+  if (!first || first.date >= today) return `Daily history starts ${esc(fmtDate(today))}`;
+  const change = total - first.y;
+  return `<b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(first.date, first.date.slice(0, 4) !== today.slice(0, 4)))}`;
+}
+
 async function viewHome(view) {
   setTitle("Home");
   const n = store.networth, s = store.summary;
@@ -989,9 +1004,6 @@ async function viewHome(view) {
   const soon = (plan.bills || []).filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 14 && !b.paid_by_cpf
     && b.kind !== "card" && b.handling !== "not-mine");  // a closing statement is not due yet
   const soonTotal = soon.reduce((a, b) => a + (b.amount || 0), 0);
-  const tnv = s.trend_networth?.values || [];
-  const change = tnv.length >= 2 ? s.total - tnv[tnv.length - 2] : s.change_month;
-  const changeSince = tnv.length >= 2 ? s.trend_networth.labels[tnv.length - 2] : s.change_month_since;
   const groups = groupOrder().filter((g) => Math.abs(n.groups[g] || 0) >= 1);
   const assets = groups.filter((g) => (n.groups[g] || 0) > 0);
   const assetTotal = assets.reduce((a, g) => a + n.groups[g], 0);
@@ -1010,10 +1022,10 @@ async function viewHome(view) {
       ["main", "Overview", `<section class="card hero">
         <div class="hero-label">Net worth</div>
         <div class="hero-value total">${mhtml(s.total)}</div>
-        ${change != null && changeSince && changeSince < n.as_of ? `<div class="change"><b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(changeSince))}</div>` : `<div class="change">Daily history starts ${esc(fmtDate((s.trend_daily[0] || {}).date || n.as_of))}</div>`}
+        <div class="change" id="nwChange"></div>
         <div class="chart" id="nwChart"></div>
         <div class="segmented" id="rangeSeg" aria-label="Chart range">
-            ${(monthly ? ["6M", "1Y", "2Y"] : ["1M", "3M", "All"]).map((r, i, a) => `<button data-r="${r}" class="${i === a.length - 1 ? "on" : ""}">${r}</button>`).join("")}</div>
+            ${(monthly ? ["YTD", "6M", "1Y", "2Y"] : ["YTD", "1M", "3M", "All"]).map((r, i) => `<button data-r="${r}" class="${i ? "" : "on"}">${r}</button>`).join("")}</div>
         <div class="split">
           <div><span>You have</span>${mhtml(s.have)}</div>
           <div><span>You owe</span>${mhtml(s.owe)}</div>
@@ -1035,11 +1047,10 @@ async function viewHome(view) {
       ["news", "Changes", (s.notes || []).length ? `<section class="card flush"><div class="card-head wide-only"><h2>What changed</h2></div>${noteItems(s.notes)}</section>` : ""],
     ], {cls: "home"})}`;
 
-  let nwChartH = 190, range = monthly ? "2Y" : "All";
+  let nwChartH = 190, range = "YTD";
   const drawNw = () => {
-    const days = {"1M": 31, "3M": 92, "6M": 183, "1Y": 366}[range];
-    let pts = series;
-    if (days) { const cut = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); pts = series.filter((p) => p.date >= cut); }
+    const pts = series.filter((p) => p.date >= rangeStart(range, n.as_of));
+    $("#nwChange").innerHTML = changeLine(s.total, pts[0], n.as_of);
     lineChart($("#nwChart"), pts, {label: "Net worth", bare: true, height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   // The chart takes the room that is left: on a phone what the first screen
@@ -1065,7 +1076,7 @@ async function viewHome(view) {
     const sp = await getJSON("/spending");
     if (!$("#homeSpend")) return;
     const pct = sp.budgeted ? Math.min(100, 100 * sp.spent / sp.budgeted) : 0;
-    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Day-to-day in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
+    $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending in ${esc(fmtMonth(sp.month, true).split(" ")[0])}</h2><a class="link" href="${MOUNT}/spending" data-link>Details${icon("chev")}</a></div>
       <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(sp.spent)}</div>
       ${sp.budgeted ? `<div class="small muted">of ${amt(sp.budgeted)} budgeted</div>` : ""}</div>
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
@@ -1404,7 +1415,7 @@ function bindSettings(r) {
 /** One period's spending. A search or a chosen category looks through every
     kind of payment; otherwise the list keeps to one kind, so it adds up to
     that kind's total. */
-const KIND_LABELS = {variable: "Day-to-day", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
+const KIND_LABELS = {variable: "Spending", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
 const spendQuery = ({month = "", category = "", q = "", page = 1, show = "variable"} = {}) =>
   "/spending?" + new URLSearchParams({month, category, q, page, show: category || q ? "" : show});
 
@@ -1469,7 +1480,7 @@ async function viewSpending(view) {
       + (sp.avg_budget_month ? `, against a budget of ${amt(sp.avg_budget_month)} a month` : "")
       + (sp.month_running ? `. At this pace the year comes to ${amt(sp.avg_month * 12)}` : "") + ". Tap a month to open it.";
     const notCounted = (sp.excluded_categories || []).reduce((a, c) => a + c.amount, 0);
-    const kinds = [["variable", "Day-to-day", 1], ["commitment", "Commitments", sp.commitments], ["investment", "Investments", sp.invested],
+    const kinds = [["variable", "Spending", 1], ["commitment", "Commitments", sp.commitments], ["investment", "Investments", sp.invested],
       ["excluded", "Not counted", notCounted], ["income", "Income", sp.income], ["", "Everything", 1]].filter((k) => k[2] || k[0] === state.show);
     const cPct = sp.budgeted_commitments ? 100 * sp.commitments / sp.budgeted_commitments : 0;
     const byDate = {};
@@ -1486,7 +1497,7 @@ async function viewSpending(view) {
           <div class="segmented" id="perSeg" role="group" aria-label="Period">${["month", "year"].map((p) =>
             `<button data-per="${p}" class="${p === per ? "on" : ""}" aria-pressed="${p === per}">${p === "month" ? "Month" : "Year"}</button>`).join("")}</div>
         </div>
-        <div class="hero-label">Day-to-day spending</div>
+        <div class="hero-label">Spending</div>
         <div class="row between" style="align-items:flex-end">
           <div class="hero-value" style="margin-bottom:0">${mhtml(sp.spent)}</div>
           ${sp.budgeted ? `<div class="small muted" style="text-align:right;padding-bottom:6px">of ${amt(sp.budgeted)} budgeted${gaps ? `<br>(${sp.budget_months} of ${sp.trend.length} months)` : ""}</div>` : ""}
@@ -1500,7 +1511,7 @@ async function viewSpending(view) {
         <div class="stats">${stats.map(([l, v, tone = ""]) => `<div class="stat"><div class="label">${esc(l)}</div><div class="value ${tone}">${v}</div></div>`).join("")}</div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
         ${year ? `<p class="tiny muted" style="margin:8px 0 0">${avgNote}</p>` : ""}
-        <details class="explain"><summary>About these totals</summary><p class="tiny muted">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running && !year ? " The month so far is compared with the same days last month." : ""}</p></details>
+        <details class="explain"><summary>About these totals</summary><p class="tiny muted">Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running && !year ? " The month so far is compared with the same days last month." : ""}</p></details>
       </section>`],
         ["cats", "Categories", `<section class="card flush"><div class="card-head"><h2>By category</h2><span class="small muted">spent / budget</span></div>
           ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 20px">No spending ${esc(thisPer)}.</p>`}
@@ -1566,7 +1577,7 @@ async function viewSpending(view) {
         </section>`],
       ], {cls: "two paged", shared: month, wide: true})}`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
-      {label: "Day-to-day spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
+      {label: "Spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
     const setCatKind = async (kind) => {
       try {
         await postJSON("/settings", {action: "category_kind", name: state.category, kind});
