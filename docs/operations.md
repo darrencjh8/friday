@@ -142,8 +142,9 @@ Net worth app (`/networth`, shown to the user as **Nett**): stdlib web app that 
 Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
-Performance. Screens: Home, Accounts (and each account), Spending, Plan,
-Investments (with dividends and cost basis as its tabs), and under More the
+Performance. Screens (tab labels): "Home"; "Accounts" (and each account);
+"Spending"; "Calendar"; "Investments" (with dividends and cost basis as
+its tabs); and under "More" the
 insights, checks and settings pages; the front end lives
 in `modules/hermes/webui/networth/` (bottom tabs on a phone, a sidebar on
 wider screens). On a phone each screen shows one section at a time, picked
@@ -159,7 +160,7 @@ today's exchange rates. Spending counts real spending only: categorised
 lines on on-budget accounts, split lines one by one, in SGD; transfers
 between accounts and money sent to the other budget (payee
 "<account> (<budget>)") are left out, and that money is taken off the
-sending budget's category budget so it is budgeted once. Plan reads dated
+sending budget's category budget so it is budgeted once. Calendar reads dated
 bills from the wiki's `recurring-payments.md` `## Bills` table (one
 structured row per bill: id, amount, explicit currency, cadence, ISO due
 date, payer; rows with "collect" or a `bill_skip` text are left out) next
@@ -179,13 +180,13 @@ so the app opens fast; `?refresh=1` still forces a blocking rebuild.
 Retirement is CPF + EPF + SRS, mapped in config (`retirement`), shown as
 separate rows only where the source carries the split. Home shows liquid
 cash (Cash group) and the housing budget (CPF Ordinary + CPF Investment +
-liquid cash, with unmapped parts named, never estimated). Plan has a condo
-affordability calculator: max price = housing budget / (0.25 + 0.06) —
+liquid cash, with unmapped parts named, never estimated). Calendar's
+Plans tab has a condo affordability calculator: max price = housing budget / (0.25 + 0.06) —
 25% downpayment (module constant `DOWNPAYMENT_PCT`) + 6% stamp duty/legal
 (`COSTS_PCT`), loan at 75% LTV — plus the debt/asset ratio; facts only,
-never advice. The forecast (`/api/forecast`, on Plan) projects the net
+never advice. The forecast (`/api/forecast`, on Calendar's Plans tab) projects the net
 worth total 5/10/20 years out from its assumptions, labelled a projection,
-not advice. The assumptions are set in the forecast card on Plan: a
+not advice. The assumptions are set in the forecast card on Calendar's Plans tab: a
 savings rate (S$/year) and an expected return (%/year), saved with the
 edit token (see below) via `POST /api/forecast` into `forecast` in the
 config file. Defaulting is config value, else the recent net-worth pace
