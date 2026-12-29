@@ -195,6 +195,7 @@ const TOOL_SCHEMAS = [
                             "Fee",
                             "Tax",
                             "Interest",
+                            "InterestCharge",
                             "DeliveryInbound",
                         ],
                     },
@@ -749,7 +750,7 @@ export class ToolRegistry {
                             + Math.round((args.fees || 0) * 100)
                             + Math.round((args.taxes || 0) * 100);
                         break;
-                    default: // Dividend, Deposit, Withdrawal, Interest
+                    default: // cash types that carry the amount in price
                         amountCents = Math.round((args.price || 0) * 100);
                 }
                 // Normalized shares component: the factorized integer PP stores,
