@@ -136,7 +136,7 @@ test('transactions sit below commitments and investments on Spending', () => {
 });
 
 test('dividends vs bills lives on Insights, big bills-a-year hero gone from Calendar', () => {
-  const plan = src.slice(src.indexOf('async function viewPlan('), src.indexOf('/* ---------- Categories'));
+  const plan = src.slice(src.indexOf('async function viewPlan('), src.indexOf('/* ---------- Insights'));
   const insights = src.slice(src.indexOf('async function viewInsights('), src.indexOf('/* ---------- More'));
   assert.match(insights, /id="divVsBills"/);
   assert.doesNotMatch(plan, /id="divVsBills"/);
@@ -324,8 +324,8 @@ test('only fresh main figures clear the offline notice', async () => {
   const hidden = await data(`
     const out = [], look = () => out.push($('#offline').hidden);
     await loadCore(false); look();
-    set('fresh page'); await getJSON('/categories'); look();
-    set('error'); await getJSON('/categories').catch(() => {}); look();
+    set('fresh page'); await getJSON('/dividends'); look();
+    set('error'); await getJSON('/dividends').catch(() => {}); look();
     const before = armed(); await reconnect(); look(); out.push(armed() > before);
     set('fresh'); await reconnect(); look();
     return out;`, {

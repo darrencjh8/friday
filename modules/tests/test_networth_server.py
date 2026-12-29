@@ -3514,41 +3514,7 @@ class FundingTransferTests(unittest.TestCase):
                     {}, dict(bad, action="funding_account"))
 
 
-class CategoriesPageTests(unittest.TestCase):
-    """The Categories page lists every category with how it counts."""
-
-    def test_categories_projection(self):
-        m = load_module()
-        line = lambda c, a, cur="SGD", d="2026-03-05": {
-            "date": d, "amount": a, "kind": "expense", "category": c,
-            "group": "Essential", "budget": "B", "currency": cur,
-            "payee": "", "notes": "", "account": "x"}
-        ledger = [line("Food", -300), line("Utilities", -50),
-                  line("SG Utilities", -100, "MYR"),
-                  line("Food", -999, d="2025-01-05")]      # too old
-        budgets = [("SGD", {}, {"Food": "Essential", "Utilities": "Essential",
-                                "Insurance": "Insurance"}),
-                   ("MYR", {}, {"SG Utilities": "Essential"})]
-        cfg = {"category_kinds": {"Food": "commitment"},
-               "category_merge": {"SG Utilities": "Utilities"},
-               "shared_categories": ["Utilities"]}
-        p = m.categories_projection(ledger, budgets, {"MYR": 0.3},
-                                    dt.date(2026, 3, 20), cfg)
-        by = {c["name"]: c for c in p["categories"]}
-        self.assertEqual(set(by), {"Food", "Utilities", "SG Utilities",
-                                   "Insurance"})
-        self.assertEqual((by["Food"]["kind"], by["Food"]["kind_set"]),
-                         ("commitment", True))
-        self.assertAlmostEqual(by["Food"]["spent_12m"], 300.0)
-        self.assertEqual(by["Insurance"]["kind"], "commitment")
-        self.assertFalse(by["Insurance"]["kind_set"])
-        self.assertEqual(by["SG Utilities"]["merged_into"], "Utilities")
-        self.assertEqual(by["SG Utilities"]["currencies"], ["MYR"])
-        self.assertAlmostEqual(by["SG Utilities"]["spent_12m"], 30.0)
-        self.assertEqual(by["Utilities"]["merged_from"], ["SG Utilities"])
-        self.assertTrue(by["Utilities"]["shared"])
-        self.assertEqual([g["name"] for g in p["groups"]],
-                         ["Essential", "Insurance"])
+class CategorySettingsTests(unittest.TestCase):
 
     def test_mirror_setting(self):
         m = load_module()
