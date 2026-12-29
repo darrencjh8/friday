@@ -88,7 +88,7 @@ test('bills-a-year breakdown is folded, sorted, and excludes CPF bills', async (
     ]});
   const html = result.divVsBills.innerHTML;
   assert.match(html, /Bills a year<\/div><div class="value big">1620/);
-  assert.match(html, /<details class="explain"><summary>What makes up 1620 a year\?<\/summary>/);
+  assert.match(html, /<details class="explain"><summary><span>What makes up 1620 a year\?<\/span><\/summary>/);
   assert.doesNotMatch(html, /<details class="explain" open/);
   assert.doesNotMatch(html, /CPF bill/);
   assert.doesNotMatch(html, /Card bill/);
@@ -249,11 +249,12 @@ async function data(driver, ctx = {}) {
   const saved = {};
   return vm.runInNewContext(src2 + ';(async () => {' + driver + '})()', {
     API: '/api', setReloading: () => {}, clearTimeout: () => {}, setTimeout: () => 0, window: {scrollY: 0, scrollTo: () => {}},
-    document: {hidden: false, activeElement: null}, $: () => ({hidden: true}), Date,
+    document: {hidden: false, activeElement: null}, $: () => ({hidden: true, dataset: {}}), Date, navigator: {onLine: true},
+    esc: (x) => x, fmtStamp: (x) => 'at ' + x,
     pref: {get: (k, d) => saved[k] ?? d, set: (k, v) => { saved[k] = v; }}, ...ctx,
   });
 }
-const answer = (body) => ({ok: true, type: 'basic', json: async () => body});
+const answer = (body, headers = {}) => ({ok: true, status: 200, type: 'basic', headers: new Headers(headers), json: async () => body});
 
 test('an expired sign-in reloads the page once, not in a loop', async () => {
   const opened = [];
@@ -297,6 +298,43 @@ test('coming back to old data reads it again and redraws', async () => {
   const kept = await data(`store.networth = {generated_at: "${at(50)}"}; store.summary = {a: 1};
     await freshen(); return store.summary.a;`, {fetch: async () => { throw new Error('offline'); }});
   assert.equal(kept, 1, 'offline keeps the page that is there');
+});
+
+test('saved answers are shown with a notice until the server is back', async () => {
+  const strip = {hidden: true, dataset: {}};
+  let down = true, drawn = 0;
+  const told = await data(`
+    const out = [];
+    await loadCore(false); out.push($('#offline').hidden, $('#offline').innerHTML);
+    await reconnect(); out.push($('#offline').hidden);
+    up(); await reconnect(); out.push($('#offline').hidden);
+    return out;`, {
+    $: (q) => q === '#offline' ? strip : {hidden: true}, up: () => { down = false; }, route: async () => { drawn++; },
+    fetch: async () => answer({generated_at: 'noon'}, down ? {'X-Saved-At': '1'} : {}),
+  });
+  assert.equal(told[0], false);
+  assert.match(told[1], /Server is offline.*Showing data from at noon/);
+  assert.deepEqual([told[2], told[3]], [false, true]);
+  assert.equal(drawn, 1, 'redrawn once, when the server answered');
+});
+
+test('only fresh main figures clear the offline notice', async () => {
+  const strip = {hidden: true, dataset: {}};
+  let mode = 'saved', timers = 0;
+  const hidden = await data(`
+    const out = [], look = () => out.push($('#offline').hidden);
+    await loadCore(false); look();
+    set('fresh page'); await getJSON('/categories'); look();
+    set('error'); await getJSON('/categories').catch(() => {}); look();
+    const before = armed(); await reconnect(); look(); out.push(armed() > before);
+    set('fresh'); await reconnect(); look();
+    return out;`, {
+    $: (q) => q === '#offline' ? strip : {hidden: true}, route: async () => {},
+    set: (m) => { mode = m; }, armed: () => timers, setTimeout: () => ++timers,
+    fetch: async () => mode === 'error' ? {ok: false, status: 500, headers: new Map()}
+      : answer({generated_at: 'noon'}, mode === 'saved' ? {'X-Saved-At': '1'} : {}),
+  });
+  assert.deepEqual([...hidden], [false, false, false, false, true, true]);
 });
 
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
