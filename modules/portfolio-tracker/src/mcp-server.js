@@ -360,7 +360,7 @@ export function createTools(server, registry) {
     );
     server.tool(
         "portfolio_insert_transaction",
-        "Pull from OneDrive → insert transaction via Java CLI → push back to OneDrive. Fully self-contained.",
+        "Pull from OneDrive → insert transaction via Java CLI → push back to OneDrive. Fully self-contained. Interest is interest received; InterestCharge is interest paid (debit interest). Both take the positive amount in price.",
         {
             account_id: z.string().min(1),
             security_id: z.string().optional().default(""),
@@ -373,6 +373,7 @@ export function createTools(server, registry) {
                 "Fee",
                 "Tax",
                 "Interest",
+                "InterestCharge",
                 "DeliveryInbound",
             ]),
             date: z.string().min(1),

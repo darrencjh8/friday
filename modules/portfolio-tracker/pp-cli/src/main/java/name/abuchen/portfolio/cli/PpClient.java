@@ -663,9 +663,10 @@ public class PpClient {
             account.addTransaction(at);
             transactionId = at.getUUID();
 
-        } else if ("Interest".equals(type)) {
+        } else if ("Interest".equals(type) || "InterestCharge".equals(type)) {
             AccountTransaction at = new AccountTransaction();
-            at.setType(AccountTransaction.Type.INTEREST);
+            at.setType("Interest".equals(type)
+                    ? AccountTransaction.Type.INTEREST : AccountTransaction.Type.INTEREST_CHARGE);
             at.setDateTime(dateTime);
             at.setMonetaryAmount(Money.of(currencyCode, Math.round(price * 100)));
             at.setCurrencyCode(currencyCode);
@@ -2031,6 +2032,17 @@ public class PpClient {
             AccountTransaction.Type.INTEREST, AccountTransaction.Type.INTEREST_CHARGE);
 
     /**
+     * GST on a buy or sell, which IBKR lists under SalesTaxes although the
+     * trade's netCash, the amount booked for the trade, already holds it.
+     * GST on a currency conversion is a separate charge and stays booked.
+     */
+    private static boolean isTaxInsideTrade(AccountTransaction item) {
+        return (item.getType() == AccountTransaction.Type.TAXES
+                    || item.getType() == AccountTransaction.Type.TAX_REFUND)
+                && item.getNote() != null && item.getNote().matches("(?s).*Tax \\((Buy|Sell) .*");
+    }
+
+    /**
      * Add a cash item unless the account already holds it. The daily sync
      * re-reads several days, and one day can hold two identical tax lines, so
      * each recorded transaction accounts for only one item. Compares gross
@@ -2217,7 +2229,7 @@ public class PpClient {
                         String currency = at.getCurrencyCode();
                         Account account = "SGD".equals(currency) ? sgdAccount : "USD".equals(currency) ? usdAccount : null;
                         if (account == null) throw new IOException("no account configured for " + currency);
-                        if (!bookOnce(at, account, matchedCash)) itemsSkipped++;
+                        if (isTaxInsideTrade(at) || !bookOnce(at, account, matchedCash)) itemsSkipped++;
                         else if (at.getType() == AccountTransaction.Type.DIVIDENDS) dividendsImported++;
                         else otherImported++;
                     } else if (ti.getAccountPrimary() != null) {

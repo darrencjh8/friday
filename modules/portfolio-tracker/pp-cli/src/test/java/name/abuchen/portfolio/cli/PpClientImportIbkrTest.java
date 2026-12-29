@@ -337,6 +337,25 @@ public class PpClientImportIbkrTest {
         assertEquals(0, ofType(txs, "DEPOSIT").size());
     }
 
+    // IBKR lists the GST on a trade a second time under SalesTaxes, but the
+    // trade's netCash already holds it. GST on a currency trade is not in there.
+    @Test
+    public void testGstAlreadyInTradeCashIsNotBookedAgain() throws Exception {
+        Path xml = flexWithCash("USD");
+        Files.writeString(xml, Files.readString(xml)
+                .replaceFirst("Services Tax\"", "Services Tax (Buy 10 AAPL)\"")
+                .replaceFirst("Services Tax\"", "Services Tax (Forex Trade USD.SGD)\""));
+        Map<String, Object> r = new PpClient(tmpPortfolio.toFile())
+                .importIbkr(xml.toFile(), "", usdAccountId, portfolioId);
+        assertEquals(List.of(), r.get("errors"));
+        List<Map<String, Object>> txs = new PpClient(tmpPortfolio.toFile()).dumpTransactions();
+        List<Map<String, Object>> taxes = ofType(txs, "TAXES");
+        assertEquals(1, taxes.size());
+        assertTrue(((String) taxes.get(0).get("notes")).contains("Forex Trade"));
+        assertEquals(150036, ofType(txs, "BUY").get(0).get("amount_cents")); // netCash, GST included
+        assertEquals(2, r.get("items_skipped")); // the deposit and the trade's GST
+    }
+
     @Test
     public void testDividendWithoutConfiguredAccountIsReported() throws Exception {
         Map<String, Object> r = new PpClient(tmpPortfolio.toFile())

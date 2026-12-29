@@ -2610,6 +2610,30 @@ public class PpClientTest {
         assertEquals(599700 * f, acct.getTransactions().get(1).getAmount());
     }
 
+    @Test
+    public void testInterestChargeIsBookedAsMoneyOut() throws Exception {
+        Client client = new Client();
+        Account acct = new Account();
+        acct.setName("cash");
+        acct.setCurrencyCode("USD");
+        client.addAccount(acct);
+        PpClient pp = new PpClient(File.createTempFile("pp-interest-", ".xml")) {
+            @Override public Client load() { return client; }
+            @Override public void save(Client c) { }
+        };
+
+        pp.insertTransaction(acct.getUUID(), "", "InterestCharge", "2026-12-03",
+                0, 1.23, "USD", 0, 0, "debit interest", null, null);
+        pp.insertTransaction(acct.getUUID(), "", "Interest", "2026-12-04",
+                0, 2.00, "USD", 0, 0, "", null, null);
+
+        AccountTransaction charge = acct.getTransactions().get(0);
+        assertEquals(AccountTransaction.Type.INTEREST_CHARGE, charge.getType());
+        assertTrue(charge.getType().isDebit());
+        assertEquals(123 * Values.Amount.factor() / 100, charge.getAmount());
+        assertEquals(AccountTransaction.Type.INTEREST, acct.getTransactions().get(1).getType());
+    }
+
     // ---- createAccount: deposit + linked securities account, idempotent ----
 
     @Test
