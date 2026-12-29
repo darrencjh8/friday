@@ -248,7 +248,8 @@ body:has(.tabs) .topbar::before { inset: 0 0 -72px; background: linear-gradient(
 .tabs button { padding: 0 14px; border: 0; border-radius: 999px; background: transparent; cursor: pointer; font: 500 13px var(--font); color: var(--ink-3); white-space: nowrap; }
 .tabs button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--pick); color: var(--ink); }
 .tabs + .search { margin-top: 12px; }
-@media (max-width: 379px) { .tabs { gap: 0; } .tabs button { padding: 0 12px; } }
+@media (max-width: 399px) { .tabs { gap: 0; } }
+@media (max-width: 379px) { .tabs button { padding: 0 10px; } }
 @media (max-width: 959px) {
   .wide-only { display: none !important; }
   .pane:not(.on) { visibility: hidden; height: 0; overflow: hidden; }

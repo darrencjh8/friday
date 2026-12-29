@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const src = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.js'), 'utf8');
 const breakdownAt = src.indexOf('function annualBillsBreakdown(');
-const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('async function viewDividends('));
+const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('/* ---------- Cost basis'));
 
 async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
   const elements = {combinedCal: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
