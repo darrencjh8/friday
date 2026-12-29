@@ -3002,7 +3002,7 @@ class SpendingKindTests(unittest.TestCase):
         self.assertAlmostEqual(moved["spent"], 1000.0)
         self.assertAlmostEqual(moved["commitments"], 0.0)
 
-    def test_spending_ytd_sums_months_of_this_year(self):
+    def test_spending_year_sums_its_months(self):
         line = lambda d, c, g, a: {"date": d, "amount": a, "kind": "expense",
                                    "category": c, "group": g, "budget": "B",
                                    "currency": "SGD", "payee": "",
@@ -3017,18 +3017,30 @@ class SpendingKindTests(unittest.TestCase):
                             "2026-03": {"Food": 250, "Life cover": 700}},
                     {"Food": "Essential", "Fun": "Wants",
                      "Life cover": "Insurance"})]
-        y = self.m.spending_ytd(ledger, budgets, {}, dt.date(2026, 3, 20))
-        self.assertEqual((y["year"], y["from"], y["to"]),
-                         ("2026", "2026-01", "2026-03"))
+        year = lambda y, **kw: self.m.spending_projection(
+            ledger, budgets, {}, y, dt.date(2026, 3, 20), **kw)
+        y = year("2026")
+        self.assertEqual((y["month"], y["months"]), ("2026", ["2026", "2025"]))
+        self.assertAlmostEqual(y["commitments"], 700.0)
+        # The payments of a kind add up to that kind's total.
+        for show, key in (("variable", "spent"), ("commitment", "commitments")):
+            self.assertAlmostEqual(year("2026", show=show)["listed_total"],
+                                   -y[key])
+        self.assertEqual(y["total_count"], 5)
+        self.assertEqual(year("2026", query="food")["total_count"], 3)
+        last = year("2025")
+        self.assertAlmostEqual(last["spent"], 999.0)
+        self.assertFalse(last["month_running"])
+        self.assertEqual(last["avg_months"], 1)  # only December has records
+        self.assertEqual(year("1999")["month"], "2026")
         self.assertAlmostEqual(y["spent"], 380.0)  # commitments left out
         self.assertAlmostEqual(y["budgeted"], 600.0)
         self.assertEqual(y["budget_months"], 2)
-        self.assertEqual([mo["spent"] for mo in y["months"]],
+        self.assertEqual([mo["spent"] for mo in y["trend"]],
                          [100.0, 250.0, 30.0])
         cats = {c["name"]: (c["spent"], c["budgeted"])
-                for c in y["categories"]}
+                for c in y["categories"] if c["kind"] == "variable"}
         self.assertEqual(cats, {"Food": (330.0, 500.0), "Fun": (50.0, 100.0)})
-        self.assertEqual(y["categories"][0]["name"], "Food")
         # Averages leave out the running month (March): Jan + Feb only.
         self.assertEqual(y["avg_basis"], "completed")
         self.assertEqual((y["avg_months"], y["avg_from"], y["avg_to"]),
@@ -3036,14 +3048,43 @@ class SpendingKindTests(unittest.TestCase):
         self.assertAlmostEqual(y["avg_month"], 175.0)
         self.assertAlmostEqual(y["avg_budget_month"], 350.0)  # Feb only
         avgs = {c["name"]: c["avg"] for c in y["categories"]}
-        self.assertEqual(avgs, {"Food": 150.0, "Fun": 25.0})
+        self.assertEqual(avgs, {"Food": 150.0, "Fun": 25.0, "Life cover": 0.0})
 
-    def test_spending_ytd_average_in_january_uses_month_so_far(self):
+    def test_payments_are_listed_in_the_month_they_count_in(self):
+        line = lambda d, k, c, a: {"date": d, "amount": a, "kind": k,
+                                   "category": c, "group": "", "budget": "B",
+                                   "currency": "SGD", "payee": c, "notes": "",
+                                   "account": "x"}
+        ledger = [line("2024-06-10", "expense", "Food", -10),
+                  line("2026-02-20", "expense", "Rent", -1000),
+                  line("2026-03-01", "expense", "Rent", 400),
+                  line("2026-03-05", "invest", "", -300),
+                  line("2026-03-06", "expense", "Food", -50)]
+        proj = lambda m, **kw: self.m.spending_projection(
+            ledger, [], {}, m, dt.date(2026, 3, 20), shared=["Rent"], **kw)
+        feb, mar = proj("2026-02", show="variable"), proj("2026-03",
+                                                          show="variable")
+        self.assertAlmostEqual(feb["spent"], 600.0)
+        self.assertAlmostEqual(feb["listed_total"], -600.0)
+        self.assertEqual([t["date"] for t in feb["transactions"]],
+                         ["2026-03-01", "2026-02-20"])
+        self.assertAlmostEqual(mar["listed_total"], -mar["spent"])
+        self.assertAlmostEqual(
+            proj("2026-03", show="investment")["listed_total"],
+            -mar["invested"])
+        # An older month opens, with its own year in the chart.
+        old = proj("2024-06")
+        self.assertEqual((old["month"], old["spent"]), ("2024-06", 10.0))
+        self.assertEqual(old["trend"][0]["month"], "2024-01")
+        self.assertEqual(old["months"][-1], "2024-06")
+
+    def test_spending_year_average_in_january_uses_month_so_far(self):
         ledger = [{"date": "2026-01-05", "amount": -120, "kind": "expense",
                    "category": "Food", "group": "Essential", "budget": "B",
                    "currency": "SGD", "payee": "", "notes": "",
                    "account": "x"}]
-        y = self.m.spending_ytd(ledger, [], {}, dt.date(2026, 1, 10))
+        y = self.m.spending_projection(ledger, [], {}, "2026",
+                                       dt.date(2026, 1, 10))
         self.assertEqual(y["avg_basis"], "running")
         self.assertEqual(y["avg_months"], 1)
         self.assertAlmostEqual(y["avg_month"], 120.0)

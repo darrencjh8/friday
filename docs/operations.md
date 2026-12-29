@@ -166,8 +166,10 @@ its payment: same name, amount within 5%, made in the week before it is due.
 A card's row is the day its statement closes and what is on it so far, not a
 bill to pay that day.
 Each screen loads only what it needs: `/api/summary` for Home,
-`/api/spending` for a month of spending by category with paged
-transactions, `/api/benchmark` for the portfolio vs the S&P 500 (Yahoo daily
+`/api/spending` for a month (`month=2026-03`) or a year (`month=2026`) of
+spending by category with paged transactions (`show` keeps one kind, so the
+list adds up to that kind's total; a payment is listed in the month it counts
+in), `/api/benchmark` for the portfolio vs the S&P 500 (Yahoo daily
 closes first, Stooq as the fallback, cached in `/opt/data/networth/spx.json` for 24 h, price return in
 SGD, both series rebased to 100). The server cache is stale-while-
 revalidate: a stale model is served at once and rebuilt in the background,

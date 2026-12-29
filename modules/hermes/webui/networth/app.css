@@ -552,6 +552,10 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .month-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -8px 8px; }
 .card.flush > .month-switch { margin: 14px 12px 6px; }
 .month-switch .label { font: 500 17px var(--font); }
+/* Spending: the period on the left, Month or Year on the right. */
+.period { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.period .month-switch { margin: 0 0 0 -10px; gap: 0; }
+.period .label { min-width: 84px; text-align: center; white-space: nowrap; }
 .upkeep-head { padding: 14px 20px 10px; }
 .upkeep-head h2 { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .upkeep-head h2 svg { width: 18px; height: 18px; color: var(--good); }
@@ -574,6 +578,8 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--ink); color: var(--bg); padding: 7px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.chips.wrap { flex-wrap: wrap; margin-top: 10px; }
+.chip-btn[aria-pressed="false"] { background: var(--surface-2); color: var(--ink); }
 .cal { flex: none; width: 40px; text-align: center; line-height: 1.2; }
 .cal .m { font-size: 12px; color: var(--ink-3); }
 .cal .d { font-size: 20px; font-weight: 500; }

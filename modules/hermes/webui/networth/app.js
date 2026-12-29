@@ -201,7 +201,8 @@ async function reconnect() {
 /** Keep every page and picture on this device, so all of them open offline. */
 async function saveForOffline() {
   if (!navigator.serviceWorker?.controller) return;
-  for (const p of ["/spending?" + new URLSearchParams({month: "", category: "", q: "", page: 1}), "/spending", "/spending-ytd",
+  const now = store.networth?.as_of || "";
+  for (const p of [...["", now.slice(0, 7), now.slice(0, 4)].map((month) => spendQuery({month})), "/spending",
     "/dividends", "/cost-basis", "/forecast", "/categories", "/benchmark?period=1Y", "/benchmark?period=YTD"]) {
     if (offline) return;
     await getJSON(p).catch(() => {});
@@ -1066,37 +1067,13 @@ async function viewHome(view) {
       ${sp.budgeted ? `<div class="progress ${sp.spent > sp.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
       ${topCats("mon", sp.categories.filter((c) => (c.spent > 0 || c.budgeted > 0.5) && (c.kind || "variable") === "variable").slice(0, 8), "Nothing spent yet this month.",
         [{label: "Budget", get: (c) => c.budgeted, muted: true, blankZero: true}, {label: "Spent", get: (c) => c.spent}])}`;
+    wireTopCats("mon");
   } catch (e) {
     if ($("#homeSpend")) $("#homeSpend").innerHTML = `<div class="card-head"><h2>Spending</h2></div><p class="muted small">Could not load spending (${esc(e.message)}).</p>`;
   }
 }
 const noteItems = (notes) => notes.map((nt) => `<a class="item note" href="${MOUNT}${esc(nt.route || "/")}" data-link>
   <span class="body">${esc(fxText(nt.text)).replace(/[-+]?(?:S\$|US\$|RM|£|€)[\d,.]*\d/g, '<span class="nowrap">$&</span>')}</span>${icon("chev", "chev")}</a>`).join("");
-
-/** This year's day-to-day spending, on the Spending page. */
-async function fillYear() {
-  try {
-    const y = await getJSON("/spending-ytd");
-    const pct = y.budgeted ? Math.min(100, 100 * y.spent / y.budgeted) : 0;
-    const partial = y.budget_months < y.months.length;
-    const ytdRows = y.categories.filter((c) => c.spent > 0 || c.budgeted > 0.5);
-    $("#yearCard").innerHTML = `<div class="card-head"><h2>${esc(y.year)} so far</h2></div>
-      <div class="row between"><div class="hero-value md" style="margin:0">${mhtml(y.spent)}</div>
-      ${y.budgeted ? `<div class="small muted" style="text-align:right">of ${amt(y.budgeted)}<br>budgeted${partial ? ` (${y.budget_months} of ${y.months.length} months)` : ""}</div>` : ""}</div>
-      ${y.budgeted ? `<div class="progress ${y.spent > y.budgeted ? "over" : ""}"><span style="width:${pct}%"></span></div>` : ""}
-      ${y.avg_month != null ? `<div class="stats wrap-labels">
-        <div class="stat"><div class="label">Average a month</div><div class="value">${mhtml(y.avg_month)}</div></div>
-        ${y.avg_budget_month ? `<div class="stat"><div class="label">Budget a month</div><div class="value">${mhtml(y.avg_budget_month)}</div></div>` : ""}
-        <div class="stat"><div class="label">Year at this pace</div><div class="value">${mhtml(y.avg_month * 12)}</div></div>
-      </div>` : ""}
-      ${y.avg_month != null ? `<div class="tiny muted" style="margin-top:8px">${y.avg_basis === "completed" ? `Averages over ${y.avg_months} full month${y.avg_months > 1 ? "s" : ""} (${esc(fmtMonth(y.avg_from).split(" ")[0])}${y.avg_months > 1 ? `–${esc(fmtMonth(y.avg_to).split(" ")[0])}` : ""}); ${esc(fmtMonth(y.to, true).split(" ")[0])} is still running.` : `Averages use ${esc(fmtMonth(y.to, true).split(" ")[0])} so far.`}</div>` : ""}
-      ${topCats("ytd", ytdRows, "Nothing spent yet this year.",
-        [{label: "A month", get: (c) => c.avg, muted: true}, {label: "So far", get: (c) => c.spent}])}`;
-    wireTopCats("ytd");
-  } catch (e) {
-    $("#yearCard").innerHTML = `<div class="card-head"><h2>Spending this year</h2></div><p class="muted small">Could not load this year's spending (${esc(e.message)}).</p>`;
-  }
-}
 
 /** Home spending cards: an aligned category table (name + two amount
    columns), the top 4 rows first and the rest behind "Show all". */
@@ -1398,31 +1375,46 @@ function bindSettings(r) {
 
 /* ---------- Spending ---------- */
 
+/** One period's spending. A search or a chosen category looks through every
+    kind of payment; otherwise the list keeps to one kind, so it adds up to
+    that kind's total. */
+const spendQuery = ({month = "", category = "", q = "", page = 1, show = "variable"} = {}) =>
+  "/spending?" + new URLSearchParams({month, category, q, page, show: category || q ? "" : show});
+
 async function viewSpending(view) {
   setTitle("Spending");
   const params = new URLSearchParams(location.search);
-  const state = {month: params.get("month") || "", category: params.get("category") || "", q: "", page: 1};
+  // month: "2026-12" for a month, "2026" for a year, "" for this month.
+  const state = {month: params.get("month") || "", category: params.get("category") || "", q: "", page: 1, show: "variable"};
+  let lastMonth = "", shown = null;
   if (state.category) openTab.spend = "tx";
   view.innerHTML = `<div id="spendBody"><section class="card"><div class="skeleton"></div><div class="skeleton" style="height:38px"></div></section></div>`;
   let searchTimer = null;
 
   const load = async () => {
-    const qs = new URLSearchParams({month: state.month, category: state.category, q: state.q, page: state.page});
     let sp;
-    try { sp = await getJSON("/spending?" + qs); } catch (e) {
+    try { sp = await getJSON(spendQuery(state)); } catch (e) {
+      if (shown) { Object.assign(state, shown); toast(e.message); return; }
       $("#spendBody").innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load spending: ${esc(e.message)}</div></div>`;
       return;
     }
     state.month = sp.month;
+    shown = {...state};
+    if (sp.month.length > 4) lastMonth = sp.month;
     const url = MOUNT + "/spending?month=" + sp.month + (state.category ? "&category=" + enc(state.category) : "");
     history.replaceState(null, "", url);
     render(sp);
   };
 
   const render = (sp) => {
+    const year = sp.month.length === 4, per = year ? "year" : "month";
+    const label = year ? sp.month : fmtMonth(sp.month);
+    const thisPer = sp.month_running ? "this " + per : "in " + (year ? sp.month : fmtMonth(sp.month, true));
+    const short = (m) => fmtMonth(m).split(" ")[0];
     const idx = sp.months.indexOf(sp.month);
     const older = sp.months[idx + 1], newer = sp.months[idx - 1];
     const pct = sp.budgeted ? 100 * sp.spent / sp.budgeted : 0;
+    const gaps = year && sp.budget_months < sp.trend.length;  // a budget for some months only
     const base = sp.month_running ? sp.prev_spent_to_date : sp.prev_spent;
     const diff = sp.spent - base;
     const variable = sp.categories.filter((c) => (c.kind || "variable") === "variable");
@@ -1436,40 +1428,55 @@ async function viewSpending(view) {
         <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px">shared</span>' : ""}</span>
         <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
         <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
-        <div class="sub" style="margin-top:4px">${c.count} transaction${c.count === 1 ? "" : "s"}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
+        <div class="sub" style="margin-top:4px">${year ? `${amt(c.avg)} a month` : `${c.count} transaction${c.count === 1 ? "" : "s"}`}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
     };
+    const left = sp.budgeted && !gaps ? [[sp.spent <= sp.budgeted ? "Left to spend" : "Over budget", mhtml(Math.abs(sp.budgeted - sp.spent))]] : [];
+    const stats = year ? [...left,
+      ["Per month", mhtml(sp.avg_month)],
+      ["Income", mhtml(sp.income)],
+    ] : [...left,
+      ...(older ? [["vs " + short(older), money(diff, {sign: true}), diff > 0 ? "neg" : "pos"]] : []),
+      ["Income", mhtml(sp.income)]];
+    const avgNote = !year ? "" : (sp.avg_basis === "completed"
+      ? `Average of ${short(sp.avg_from)}${sp.avg_months > 1 ? "–" + short(sp.avg_to) : ""}` : "Average uses the month so far")
+      + (sp.avg_budget_month ? `, against a budget of ${amt(sp.avg_budget_month)} a month` : "")
+      + (sp.month_running ? `. At this pace the year comes to ${amt(sp.avg_month * 12)}` : "") + ". Tap a month to open it.";
+    const notCounted = (sp.excluded_categories || []).reduce((a, c) => a + c.amount, 0);
+    const kinds = [["variable", "Day-to-day", 1], ["commitment", "Commitments", sp.commitments], ["investment", "Investments", sp.invested],
+      ["excluded", "Not counted", notCounted], ["income", "Income", sp.income], ["", "Everything", 1]].filter((k) => k[2] || k[0] === state.show);
     const cPct = sp.budgeted_commitments ? 100 * sp.commitments / sp.budgeted_commitments : 0;
     const byDate = {};
     sp.transactions.forEach((t) => (byDate[t.date] = byDate[t.date] || []).push(t));
+    const listName = state.category || state.q ? "Transactions" : (kinds.find((k) => k[0] === state.show) || ["", "Transactions"])[1];
     const catLabel = state.category === "__uncategorised__" ? "Not categorised" : state.category;
     const month = `<section class="card">
-        <div class="month-switch">
-          <button class="icon-btn" id="mPrev" ${older ? "" : "disabled"} aria-label="Previous month">${icon("left")}</button>
-          <div class="label">${esc(fmtMonth(sp.month, true))}</div>
-          <button class="icon-btn" id="mNext" ${newer ? "" : "disabled"} aria-label="Next month">${icon("right")}</button>
+        <div class="period">
+          <div class="month-switch">
+            <button class="icon-btn" id="mPrev" ${older ? "" : "disabled"} aria-label="Previous ${per}">${icon("left")}</button>
+            <div class="label" aria-live="polite">${esc(label)}</div>
+            <button class="icon-btn" id="mNext" ${newer ? "" : "disabled"} aria-label="Next ${per}">${icon("right")}</button>
+          </div>
+          <div class="segmented" id="perSeg" role="group" aria-label="Period">${["month", "year"].map((p) =>
+            `<button data-per="${p}" class="${p === per ? "on" : ""}" aria-pressed="${p === per}">${p === "month" ? "Month" : "Year"}</button>`).join("")}</div>
         </div>
         <div class="hero-label">Day-to-day spending</div>
         <div class="row between" style="align-items:flex-end">
           <div class="hero-value" style="margin-bottom:0">${mhtml(sp.spent)}</div>
-          ${sp.budgeted ? `<div class="small muted" style="text-align:right;padding-bottom:6px">of ${amt(sp.budgeted)} budgeted</div>` : ""}
+          ${sp.budgeted ? `<div class="small muted" style="text-align:right;padding-bottom:6px">of ${amt(sp.budgeted)} budgeted${gaps ? `<br>(${sp.budget_months} of ${sp.trend.length} months)` : ""}</div>` : ""}
         </div>
-        ${sp.budgeted ? `<div class="progress ${pct > 100 ? "over" : ""}"><span style="width:${Math.min(100, pct)}%"></span></div>` : ""}
+        ${sp.budgeted && !gaps ? `<div class="progress ${pct > 100 ? "over" : ""}"><span style="width:${Math.min(100, pct)}%"></span></div>` : ""}
       </section>
       ${sp.uncategorised.count ? `<button class="notice warn" id="uncat">${icon("alert")}<div><b>${sp.uncategorised.count} transaction${sp.uncategorised.count > 1 ? "s" : ""} not categorised</b> (${amt(sp.uncategorised.total)}), so not in the totals</div></button>` : ""}`;
     $("#spendBody").innerHTML = `
       ${tabs("spend", [
         ["month", "Overview", `<section class="card">
-        <div class="stats">
-          <div class="stat"><div class="label">${sp.budgeted && sp.spent <= sp.budgeted ? "Left to spend" : "Over budget"}</div><div class="value">${mhtml(Math.abs(sp.budgeted - sp.spent))}</div></div>
-          <div class="stat"><div class="label">vs ${esc(fmtMonth(sp.months[idx + 1] || sp.month).split(" ")[0])}</div><div class="value ${diff > 0 ? "neg" : "pos"}">${money(diff, {sign: true})}</div></div>
-          <div class="stat"><div class="label">Income</div><div class="value">${mhtml(sp.income)}</div></div>
-        </div>
+        <div class="stats">${stats.map(([l, v, tone = ""]) => `<div class="stat"><div class="label">${esc(l)}</div><div class="value ${tone}">${v}</div></div>`).join("")}</div>
         <div class="chart" id="spendBars" style="margin-top:14px"></div>
-        <details class="explain"><summary>About these totals</summary><p class="tiny muted">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running ? " The month so far is compared with the same days last month." : ""}</p></details>
-      </section>
-          <section class="card" id="yearCard"><div class="skeleton"></div><div class="skeleton" style="height:38px"></div></section>`],
+        ${year ? `<p class="tiny muted" style="margin:8px 0 0">${avgNote}</p>` : ""}
+        <details class="explain"><summary>About these totals</summary><p class="tiny muted">Day-to-day spending only. Commitments are counted separately below; money put into investments, categories marked "Not spending", transfers between your accounts and money sent to your other budget are left out. Ringgit amounts are converted to SGD.${sp.month_running && !year ? " The month so far is compared with the same days last month." : ""}</p></details>
+      </section>`],
         ["cats", "Categories", `<section class="card flush"><div class="card-head"><h2>By category</h2><span class="small muted">spent / budget</span></div>
-          ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 20px">No spending this month.</p>`}
+          ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 20px">No spending ${esc(thisPer)}.</p>`}
           ${idle.length ? `<div class="group-head"><span>Budgeted, nothing spent yet</span>${amt(idle.reduce((a, c) => a + c.budgeted, 0))}</div>
             <div class="chips" style="padding:0 20px 14px;flex-wrap:wrap">${idle.map((c) => `<span class="pill">${esc(c.name)} · ${amt(c.budgeted)}</span>`).join("")}</div>` : ""}
         </section>`],
@@ -1478,12 +1485,12 @@ async function viewSpending(view) {
           <div class="row between" style="align-items:flex-end"><div class="hero-value md" style="margin:0">${mhtml(sp.commitments)}</div>
             ${sp.budgeted_commitments ? `<div class="small muted" style="text-align:right;padding-bottom:4px">of ${amt(sp.budgeted_commitments)} expected</div>` : ""}</div>
           ${sp.budgeted_commitments ? `<div class="progress"><span style="width:${Math.min(100, cPct)}%;background:var(--ink-3)"></span></div>` : ""}
-          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments this month.</p>`}</div>
+          <div class="list" style="margin-top:10px">${commitments.filter((c) => c.spent || c.budgeted).map(catRow).join("") || `<p class="muted small" style="padding:0 20px">No commitments ${esc(thisPer)}.</p>`}</div>
         </section>
 <section class="card">
           <div class="card-head"><h2>Put into investments</h2><span class="small muted">not spending</span></div>
           <div class="hero-value md" style="margin:0">${mhtml(sp.invested)}</div>
-          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out this month: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
+          <p class="small muted" style="margin:8px 0 0">Money moved into investment accounts, plus categories that count as investments. Total going out ${esc(thisPer)}: ${amt(sp.total_spent)} spent plus ${amt(sp.invested)} invested.</p>
           ${(sp.investment_categories || []).length ? `<div class="list" style="margin-top:8px">${sp.investment_categories.map((c) => `<button class="item plain" data-cat="${esc(c.name)}" style="min-height:44px;padding-top:8px;padding-bottom:8px">
             <span class="body"><span class="title">${esc(c.name)}</span></span><span class="trail">${amt(c.amount)}</span></button>`).join("")}</div>` : ""}
           ${(sp.excluded_categories || []).length ? `<div class="divider"></div>
@@ -1500,9 +1507,11 @@ async function viewSpending(view) {
             <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
         </section>`],
         ["tx", "Payments", `<section class="card flush">
-          <div class="card-head"><h2>Transactions</h2><span class="small muted">${sp.total_count}</span></div>
+          <div class="card-head"><h2>${esc(listName)}</h2><span class="small muted">${sp.total_count} · ${money(sp.listed_total)}</span></div>
           <div style="padding:0 20px 8px">
             <div class="search">${icon("search")}<input id="spQ" type="search" placeholder="Search payee or note" value="${esc(state.q)}" aria-label="Search transactions"></div>
+            ${!state.category && !state.q ? `<div class="chips wrap" role="group" aria-label="Kind of payment">${kinds.map(([k, l]) =>
+              `<button class="chip-btn" data-show="${k}" aria-pressed="${k === state.show}">${l}</button>`).join("")}</div>` : ""}
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
             ${state.category && state.category !== "__uncategorised__" ? (() => {
               const c = sp.categories.find((x) => x.name === state.category) ||
@@ -1521,15 +1530,14 @@ async function viewSpending(view) {
           </div>
           ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
             <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
-            <span class="sub">${t.kind === "uncategorised" ? '<span class="pill warn" style="padding:0 6px">No category</span>' : esc(t.category)} · ${esc(t.account)}</span></span>
+            <span class="sub">${t.kind === "uncategorised" ? '<span class="pill warn" style="padding:0 6px">No category</span>' : esc(t.category || "Investment")} · ${esc(t.account)}${t.month && t.month !== t.date.slice(0, 7) ? ` · counted in ${short(t.month)}` : ""}</span></span>
             <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.sgd, {dp: 2, sign: t.amount > 0})}</span>
             ${t.currency !== "SGD" ? `<span class="sub">${money(t.amount, {dp: 2, cur: t.currency})}</span>` : ""}</span></div>`).join("")).join("") || `<p class="muted small" style="padding:0 20px 12px">No transactions match.</p>`}
           ${sp.pages > 1 ? `<div class="pager"><button class="btn" id="pgPrev" ${sp.page <= 1 ? "disabled" : ""}>Newer</button><span class="small muted">Page ${sp.page} of ${sp.pages}</span><button class="btn" id="pgNext" ${sp.page >= sp.pages ? "disabled" : ""}>Older</button></div>` : ""}
         </section>`],
       ], {cls: "two", shared: month})}`;
-    fillYear();
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
-      {label: "Variable spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
+      {label: "Day-to-day spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
     const setCatKind = async (kind) => {
       try {
         await postJSON("/settings", {action: "category_kind", name: state.category, kind});
@@ -1557,6 +1565,12 @@ async function viewSpending(view) {
         load();
       } catch (e) { toast(e.message); }
     });
+    $$("#perSeg button").forEach((b) => b.onclick = () => {
+      if (b.dataset.per === per) return;
+      state.month = b.dataset.per === "year" ? sp.month.slice(0, 4) : lastMonth.startsWith(sp.month) || !lastMonth ? lastMonth : sp.trend[sp.trend.length - 1].month;
+      state.page = 1; load();
+    });
+    $$("[data-show]").forEach((b) => b.onclick = () => { state.show = b.dataset.show; state.page = 1; load(); });
     $("#mPrev").onclick = () => { state.month = older; state.page = 1; load(); };
     $("#mNext").onclick = () => { state.month = newer; state.page = 1; load(); };
     $$("[data-cat]").forEach((b) => b.onclick = () => { state.category = state.category === b.dataset.cat ? "" : b.dataset.cat; if (state.category) openTab.spend = "tx"; state.page = 1; load(); });
