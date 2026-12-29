@@ -242,6 +242,77 @@ class ReminderScriptTests(unittest.TestCase):
         self.assertIn("bank-b [active]: Reapply (merged) 2026-03-20", out)
         self.assertNotIn("bank-c", out)
 
+    def card(self, name, claim, status="Active"):
+        return {"id": f"id-{name}", "Name": name, "Status": status, "Claim Rewards": claim and {"start": claim, "end": None}}
+
+    def run_cards(self, rows, today=TODAY, planned=()):
+        """The real job, with only the Notion HTTP answers and Google Tasks replaced."""
+        concepts = self.root / "concepts"
+        concepts.mkdir(exist_ok=True)
+        ids = {label: f"{n:08d}-0000-0000-0000-000000000000" for n, label in enumerate(("Accounts", "Insurance Plans", "cards"))}
+        (concepts / "wiki-maintenance.md").write_text("".join(f"**{k}** data source (`{v}`)\n" for k, v in ids.items()))
+
+        def prop(name, value):
+            kind = {"Name": "title", "Status": "status", "Claim Rewards": "date"}[name]
+            return {"type": kind, kind: [{"plain_text": value}] if kind == "title" else {"name": value} if kind == "status" else value}
+
+        def http(url, body=None, headers=None, timeout=60):
+            if url.endswith(ids["Accounts"]):
+                return {"properties": {"Card Fee": {"type": "rollup"}, "x Credit Cards": {
+                    "type": "relation", "relation": {"data_source_id": ids["cards"]}}}}, {}
+            if url.endswith(ids["cards"] + "/query"):
+                if isinstance(rows, Exception):
+                    raise rows
+                return {"results": [{"id": r["id"], "properties": {k: prop(k, v) for k, v in r.items() if k != "id"}}
+                                    for r in rows]}, {}
+            return {"results": []}, {}
+
+        self.added, out = [], io.StringIO()
+        with self.google(planned), mock.patch.object(self.job.sources, "http_json", http), \
+                mock.patch.dict(os.environ, {"NOTION_API_KEY": "test"}), contextlib.redirect_stdout(out):
+            self.assertEqual(self.job.main(today), 0)
+        return out.getvalue()
+
+    def card_items(self):
+        return {i["title"]: i for i in json.loads(self.snapshot.read_text())["items"] if i["key"].startswith("card-claim-")}
+
+    def test_card_claim_date_becomes_a_task_at_the_claim_lead_time(self):
+        rows = [self.card("Example Miles", "2027-05-01")]
+        task = ("Claim rewards: Example Miles", "2027-05-01")
+        out = self.run_cards(rows, datetime.date(2027, 3, 1))  # 61 days ahead
+        self.assertNotIn(task, self.added)
+        self.assertEqual(self.card_items()[task[0]]["status"], "pending")
+        self.assertIn("card-claim-id-Example Miles: Claim rewards: Example Miles, 2027-05-01", out)
+        self.run_cards(rows, datetime.date(2027, 3, 2))  # 60 days ahead
+        self.assertIn(task, self.added)
+        item = self.card_items()[task[0]]
+        self.assertEqual((item["type"], item["lead_days"]), ("claim_collect", 60))
+        self.assertIn("not the date the points expire", item["note"])
+
+    def test_card_claim_runs_again_without_a_second_task(self):
+        rows = [self.card("card-a", "2026-04-01")]
+        self.run_cards(rows)
+        self.assertIn(("Claim rewards: card-a", "2026-04-01"), self.added)
+        done = {"id": "1", "scheduledDate": "2026-04-01", "description": "x\nwiki-reminder-marker:card-claim-id-card-a:2026-04-01"}
+        for planned in ({**done, "completed": False}, {**done, "completed": True}):
+            renamed = [{**rows[0], "Name": "card-a new name"}]
+            for again in (rows, renamed):
+                self.run_cards(again, planned=[planned])
+                self.assertFalse([title for title, _ in self.added if title.startswith("Claim")])
+
+    def test_only_active_cards_with_a_claim_date_count(self):
+        rows = [self.card(s, "2026-04-01", s) for s in ("Cancelled", "Cancelling", "Reapply")]
+        out = self.run_cards([*rows, self.card("no-date", None), self.card("claimed-long-ago", "2026-01-01")])
+        self.assertEqual(self.card_items(), {})
+        self.assertNotIn("PROBLEM: Notion credit cards", out)
+
+    def test_an_unreadable_card_list_is_reported_and_costs_nothing_else(self):
+        renamed = [{k: v for k, v in self.card("card-a", "2026-04-01").items() if k != "Claim Rewards"}]
+        for rows in (OSError("down"), [], renamed, [self.card("card-a", "2026-04-01", "In use")]):
+            out = self.run_cards(rows)
+            self.assertIn("PROBLEM: Notion credit cards could not be read", out)
+            self.assertEqual(len(self.added), 5)
+
     def test_an_unreadable_source_never_costs_the_reminders(self):
         out = self.run_job()  # no budgets or Notion page in this fixture
         self.assertIn("PROBLEM: automatic charges could not be read", out)
