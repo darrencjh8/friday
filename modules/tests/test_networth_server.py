@@ -1371,7 +1371,7 @@ class NewRoutesTests(unittest.TestCase):
         # buttons in this colour, so a dark page asks for the dark one.
         dark = json.loads(self.get("/manifest.json?theme=dark")[2])
         self.assertEqual(man["background_color"], "#f3f3f1")
-        self.assertEqual(dark["background_color"], "#0b0b0c")
+        self.assertEqual(dark["background_color"], "#111113")
         self.assertEqual(dark["start_url"], man["start_url"])
         self.assertEqual(man["display"], "standalone")
         self.assertTrue(man["start_url"])

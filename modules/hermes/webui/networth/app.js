@@ -383,7 +383,7 @@ function mismatches(only) {
 function mismatchItem() {
   const c = mismatches().count;
   if (!c) return "";
-  return `<a class="item" href="${MOUNT}/checks" data-link><span class="tile">${icon("alert")}</span>
+  return `<a class="item" href="${MOUNT}/checks" data-link><span class="tile hue" style="--hue:var(--h4)">${icon("alert")}</span>
     <span class="body"><span class="title">${c} cop${c > 1 ? "ies don't" : "y doesn't"} match</span>
     <span class="sub">See what differs</span></span>${icon("chev", "chev")}</a>`;
 }
@@ -514,10 +514,17 @@ function groupMark(g) {
   const kind = g === "Credit cards" ? "card" : "logo";
   const files = [...new Set(store.networth.rows.filter((r) => r.group === g && r.counted && r.art?.[kind])
     .sort((a, b) => Math.abs(b.sgd) - Math.abs(a.sgd)).map((r) => r.art[kind]))];
-  if (!files.length) return `<span class="tile">${icon(GROUP_META[g]?.icon || "box")}</span>`;
+  if (!files.length) return `<span class="tile hue" style="--hue:${groupHue(g)}">${icon(GROUP_META[g]?.icon || "box")}</span>`;
   if (kind === "card") return `<span class="fan">${files.slice(0, 3).map((f) => `<span class="face">${artImg(f)}</span>`).join("")}</span>`;
   if (files.length === 1) return `<span class="logo">${artImg(files[0])}</span>`;
   return `<span class="folder">${files.slice(0, 4).map((f) => artImg(f)).join("")}</span>`;
+}
+function groupHue(g) { return `var(--h${GROUP_META[g]?.hue || 6})`; }
+/** The same category always gets the same colour, whatever its rank. */
+function catHue(name) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return `var(--h${h % 6 + 1})`;
 }
 function isStale(r) {
   return !!r.action?.due && !snoozed(r.key);
@@ -603,12 +610,12 @@ function bindStacks(view) {
 let openGroup = null;
 
 const GROUP_META = {
-  "Cash": {icon: "bank"},
-  "Investments": {icon: "trend"},
-  "Retirement": {icon: "clock"},
-  "Other assets": {icon: "box"},
-  "Credit cards": {icon: "card"},
-  "Loans": {icon: "loan"},
+  "Cash": {icon: "bank", hue: 1},
+  "Investments": {icon: "trend", hue: 2},
+  "Retirement": {icon: "clock", hue: 3},
+  "Other assets": {icon: "box", hue: 6},
+  "Credit cards": {icon: "card", hue: 4},
+  "Loans": {icon: "loan", hue: 5},
 };
 function groupName(g) { return (store.networth?.group_display || {})[g] || g; }
 function groupOrder() {
@@ -666,7 +673,7 @@ function lineChart(el, points, opts = {}) {
     el.innerHTML = `<div class="empty">${esc(opts.empty || "Not enough history yet.")}</div>`;
     return;
   }
-  const W = Math.max(280, Math.round(el.clientWidth || 640)), H = opts.height || 190, L = opts.left ?? 54, R = 12, T = 10, B = 24;
+  const W = Math.max(280, Math.round(el.clientWidth || 640)), H = opts.height || 190, L = opts.bare ? 0 : opts.left ?? 54, R = opts.bare ? 16 : 12, T = 10, B = 24;
   const ys = points.map((p) => p.y);
   const all = ys.concat((opts.compare || []).filter(Number.isFinite));
   let lo = Math.min(...all), hi = Math.max(...all);
@@ -676,9 +683,9 @@ function lineChart(el, points, opts = {}) {
   const X = (i) => L + (W - L - R) * i / (points.length - 1);
   const Y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
   const fy = opts.fmtY || ((v) => money(v, {compact: true}));
-  const color = opts.color || "var(--accent)";
+  const color = opts.color || "var(--h1)";
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || "chart")}">`;
-  for (let k = 0; k <= 3; k++) {
+  for (let k = 0; k <= 3 && !opts.bare; k++) {
     const v = lo + (hi - lo) * k / 3, y = Y(v);
     s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--rule)"/>
       <text x="${L - 8}" y="${y + 4}" text-anchor="end">${esc(fy(v))}</text>`;
@@ -686,14 +693,15 @@ function lineChart(el, points, opts = {}) {
   if (lo < 0 && hi > 0) s += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--ink-3)" stroke-dasharray="2 3"/>`;
   const step = Math.max(1, Math.ceil(points.length / Math.max(3, Math.floor(W / 90))));
   points.forEach((p, i) => {
-    if (i === points.length - 1 || (i % step === 0 && points.length - 1 - i >= step * .8)) {
-      s += `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${esc(p.xLabel)}</text>`;
+    if (i === points.length - 1 || (opts.bare ? !i : i % step === 0 && points.length - 1 - i >= step * .8)) {
+      s += `<text x="${i || !opts.bare || innerWidth >= 960 ? X(i) : 16}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${esc(p.xLabel)}</text>`;
     }
   });
   const path = smoothPath(points.map((p, i) => [X(i), Y(p.y)]));
   const base = Y(Math.max(lo, Math.min(0, hi)));
   if (opts.area !== false) {
-    s += `<path fill="var(--accent-soft)" d="${path} L${X(points.length - 1)},${base} L${X(0)},${base} Z"/>`;
+    s += `<defs><linearGradient id="${el.id}Fade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".22"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+      <path fill="url(#${el.id}Fade)" d="${path} L${X(points.length - 1)},${base} L${X(0)},${base} Z"/>`;
   }
   if (opts.compare) {
     s += `<path fill="none" stroke="var(--ink-3)" stroke-width="1.75" stroke-dasharray="4 4" d="${smoothPath(opts.compare.map((v, i) => [X(i), Y(v)]))}"/>`;
@@ -761,7 +769,7 @@ function barChart(el, items, opts = {}) {
     s += `<g class="bar" data-i="${i}" style="cursor:pointer">
       <rect x="${cx - W / items.length / 2}" y="0" width="${W / items.length}" height="${H}" fill="transparent"/>
       <rect x="${cx - bw / 2}" y="${y}" width="${bw}" height="${h}" rx="5"
-        fill="${it.on ? "var(--accent)" : "var(--bar)"}"/>
+        fill="${it.on ? "var(--h1)" : "var(--bar)"}"/>
       <text x="${cx}" y="${H - 6}" text-anchor="middle" style="${it.on ? "fill:var(--ink);font-weight:500" : ""}">${esc(it.label)}</text>
       ${it.on ? `<text x="${cx}" y="${y - 5}" text-anchor="middle" style="fill:var(--ink);font-weight:500">${esc(money(it.value, {compact: true}))}</text>` : ""}
     </g>`;
@@ -812,6 +820,13 @@ function fmtStamp(s) {
   const d = new Date(s);
   return fmtDate(s) + ", " + d.toLocaleTimeString("en-SG", {hour: "numeric", minute: "2-digit"});
 }
+/** How fresh the figures are: the time when read today, else the day. */
+function freshness() {
+  if (!store.networth) return "";
+  const s = store.networth.generated_at, d = new Date(s);
+  return "Updated " + (d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString("en-SG", {hour: "numeric", minute: "2-digit"}) : fmtDate(s));
+}
 function openSheet() {
   $("#sheetWrap").hidden = false;
   $("#moreBtn").setAttribute("aria-expanded", "true");
@@ -821,22 +836,17 @@ function closeSheet() {
   if (w) w.hidden = true;
   $("#moreBtn")?.setAttribute("aria-expanded", "false");
 }
-/* Breadcrumbs only where the parent is a place, not the tools overflow. */
-const PARENT = {"/": "Home", "/accounts": "Accounts"};
 function setTitle(t, back) {
   $("#title").textContent = t;
   drawOffline();
   document.title = t === "Home" ? APP : t + " · " + APP;
   $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
-  document.body.classList.toggle("no-back", !back);
-  document.body.classList.toggle("sub", !!back && !PARENT[back]);
-  const crumbs = $("#crumbs");
-  const parent = back && PARENT[back];
-  crumbs.hidden = !parent;
-  crumbs.innerHTML = parent ? `<a href="${MOUNT}${back}" data-link>${esc(parent)}</a>` : "";
+  // An account's name can need both lines; every other page says how fresh it is.
+  $("#subtitle").textContent = back === "/accounts" ? "" : freshness();
 }
 function setReloading(on) {
-  const b = $("#reloadBtn");
+  const b = $("#reloadBtn"), sub = $("#subtitle");
+  if (sub.textContent) sub.textContent = on ? "Updating…" : freshness();
   b.classList.toggle("spin", on);
   b.disabled = on;
 }
@@ -986,40 +996,36 @@ async function viewHome(view) {
   const groups = groupOrder().filter((g) => Math.abs(n.groups[g] || 0) >= 1);
   const assets = groups.filter((g) => (n.groups[g] || 0) > 0);
   const assetTotal = assets.reduce((a, g) => a + n.groups[g], 0);
-  // Composition: neutral steps by share, the biggest share gets the accent.
-  const byShare = [...assets].sort((a, b) => n.groups[b] - n.groups[a]);
-  const steps = ["var(--accent)", "var(--ink-2)", "var(--ink-3)", "var(--rule-2)"];
-  const stepColor = (g) => steps[Math.min(byShare.indexOf(g), 3)];
 
   const todo = [
     due ? `<a class="item" href="${MOUNT}/accounts?filter=due" data-link><span class="tile warn">${icon("upload")}</span>
       <span class="body"><span class="title">${due} account${due > 1 ? "s" : ""} to update</span>
       <span class="sub">Send statements to Friday</span></span>${icon("chev", "chev")}</a>` : "",
     mism,
-    soon.length ? `<a class="item" href="${MOUNT}/plan" data-link><span class="tile">${icon("plan")}</span>
+    soon.length ? `<a class="item" href="${MOUNT}/plan" data-link><span class="tile hue" style="--hue:var(--h2)">${icon("plan")}</span>
       <span class="body"><span class="title">${soon.length} bill${soon.length > 1 ? "s" : ""} due in 2 weeks</span>
       <span class="sub"><span class="ell">${esc(soon.slice(0, 3).map((b) => b.name).join(", "))}</span></span></span>
       <span class="trail">${amt(soonTotal)}</span>${icon("chev", "chev")}</a>` : ""].filter(Boolean);
   view.innerHTML = `${banners()}
     ${tabs("home", [
       ["main", "Overview", `<section class="card hero">
-        <div class="hero-label">Net worth <span class="stamp">as of ${esc(fmtStamp(n.generated_at))}</span></div>
+        <div class="hero-label">Net worth</div>
         <div class="hero-value total">${mhtml(s.total)}</div>
         ${change != null && changeSince && changeSince < n.as_of ? `<div class="change"><b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(changeSince))}</div>` : `<div class="change">Daily history starts ${esc(fmtDate((s.trend_daily[0] || {}).date || n.as_of))}</div>`}
+        <div class="chart" id="nwChart"></div>
+        <div class="segmented" id="rangeSeg" aria-label="Chart range">
+            ${(monthly ? ["6M", "1Y", "2Y"] : ["1M", "3M", "All"]).map((r, i, a) => `<button data-r="${r}" class="${i === a.length - 1 ? "on" : ""}">${r}</button>`).join("")}</div>
         <div class="split">
           <div><span>You have</span>${mhtml(s.have)}</div>
           <div><span>You owe</span>${mhtml(s.owe)}</div>
-          <div class="segmented" id="rangeSeg" aria-label="Chart range">
-            ${(monthly ? ["6M", "1Y", "2Y"] : ["1M", "3M", "All"]).map((r, i, a) => `<button data-r="${r}" class="${i === a.length - 1 ? "on" : ""}">${r}</button>`).join("")}</div>
         </div>
-        <div class="chart" id="nwChart"></div>
         ${monthly ? `<p class="foot wide-only">Month-end values; foreign currencies at today's rates.</p>` : daily.length < 8 ? `<p class="foot">The monthly history appears once Portfolio Performance sends it. Until then one point is added each day.</p>` : ""}
       </section>
       <section class="card flush todo"><div class="card-head wide-only"><h2>To do</h2></div>
         <div id="todoList">${todo.join("") || `<div class="empty-state"><div class="ok">${icon("tick")}</div><b>All up to date</b><span class="small">No accounts need updating and no bills are due in the next two weeks.</span></div>`}</div></section>`],
       ["own", "You own", `<section class="card">
         <div class="card-head wide-only"><h2>What you own</h2><a class="link" href="${MOUNT}/accounts" data-link>Accounts${icon("chev")}</a></div>
-        <div class="composition">${assets.map((g) => `<span style="width:${100 * n.groups[g] / assetTotal}%;background:${stepColor(g)}" title="${esc(groupName(g))}"></span>`).join("")}</div>
+        <div class="composition">${assets.map((g) => `<span style="width:${100 * n.groups[g] / assetTotal}%;background:${groupHue(g)}" title="${esc(groupName(g))}"></span>`).join("")}</div>
         <div class="list" style="margin-top:6px">${groups.map((g) => `<a class="item" href="${MOUNT}/accounts?group=${enc(g)}" data-link>
           ${groupMark(g)}
           <span class="body"><span class="title">${esc(groupName(g))}</span>
@@ -1035,7 +1041,7 @@ async function viewHome(view) {
     const days = {"1M": 31, "3M": 92, "6M": 183, "1Y": 366}[range];
     let pts = series;
     if (days) { const cut = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10); pts = series.filter((p) => p.date >= cut); }
-    lineChart($("#nwChart"), pts, {label: "Net worth", height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
+    lineChart($("#nwChart"), pts, {label: "Net worth", bare: true, height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   // The chart takes the room that is left: on a phone what the first screen
   // has above the tab bar, on a wide screen the height of the right column.
@@ -1449,7 +1455,7 @@ async function viewSpending(view) {
       return `<button class="item plain" data-cat="${esc(c.name)}" style="display:block;${state.category === c.name ? "background:var(--accent-soft)" : ""}">
         <div class="row between"><span class="title">${esc(c.name)}${(sp.shared || []).includes(c.name) ? ' <span class="pill accent" style="padding:1px 7px">shared</span>' : ""}</span>
         <span class="amount strong">${money(c.spent)}<span class="muted" style="font-weight:500">${c.budgeted ? " / " + money(c.budgeted) : ""}</span></span></div>
-        <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${c.budgeted ? "" : "background:var(--ink-3)"}"></span></div>
+        <div class="progress ${over ? "over" : ""}"><span style="width:${Math.min(100, p)}%;${over ? "" : `background:${catHue(c.name)}`}"></span></div>
         <div class="sub" style="margin-top:4px">${year ? `${amt(c.avg)} a month` : `${c.count} transaction${c.count === 1 ? "" : "s"}`}${over ? ` · <span class="neg">${money(c.spent - c.budgeted)} over</span>` : c.budgeted ? ` · ${money(c.budgeted - c.spent)} left` : " · no budget"}</div></button>`;
     };
     const left = sp.budgeted && !gaps ? [[sp.spent <= sp.budgeted ? "Left to spend" : "Over budget", mhtml(Math.abs(sp.budgeted - sp.spent))]] : [];
@@ -2067,9 +2073,7 @@ async function viewInvestments(view) {
     if (rate) byCur[c] = (byCur[c] || 0) + v * rate;
   }));
   const curs = Object.entries(byCur).sort((a, b) => b[1] - a[1]);
-  // Currency composition: neutral steps by share, the biggest share gets the accent.
-  const steps = ["var(--accent)", "var(--ink-2)", "var(--ink-3)", "var(--rule-2)"];
-  const stepColor = (i) => steps[Math.min(i, 3)];
+  const stepColor = (i) => `var(--h${[2, 1, 3, 5, 4, 6][i % 6]})`;
   const securities = ports.filter((r) => r.kind === "portfolio").reduce((a, r) => a + r.sgd, 0);
   const ppCash = total - securities;
   const divYtdNative = Object.entries(n.dividends_ytd || {})
@@ -2087,7 +2091,7 @@ async function viewInvestments(view) {
     </section>
     <section class="card"><div class="card-head"><h2>Against the S&amp;P 500</h2>
       <div class="segmented" id="bSeg"><button data-p="YTD">YTD</button><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
-      <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
+      <div class="legend"><span><i style="background:var(--h1)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
       <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>`],
     ["ports", "Accounts", `<section class="card flush"><div class="card-head"><h2>Portfolios and accounts</h2></div>${ports.map(accountItem).join("")}</section>`],
     ["div", "Dividends", `<section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>`],
@@ -2304,10 +2308,66 @@ $("#hideBtn").onclick = () => { hidden = !hidden; pref.set("hide", hidden ? "1" 
 $("#curBtn").onchange = (e) => setCur(e.target.value);
 addEventListener("resize", () => bindStacks(document));
 $("#reloadBtn").innerHTML = icon("refresh");
-$("#reloadBtn").onclick = async () => {
-  try { await loadCore(true); toast(offline ? "Server is offline. This is saved data" : "Data read just now"); route(); }
-  catch (e) { toast("Could not read the data: " + e.message); }
-};
+/** Read the sources now. True when the figures are fresh from the server. */
+async function reload() {
+  try { await loadCore(true); } catch (e) { toast("Could not read the data: " + e.message); return false; }
+  if (offline) toast("Server is offline. This is saved data");
+  route();
+  return !offline;
+}
+$("#reloadBtn").onclick = async () => { if (await reload()) toast("Data read just now"); };
+/* Pull down from the top of a page to read the latest data. The browser's own
+   pull is off (overscroll-behavior): it only reloads the page with the figures
+   the server already had. Nothing listens to moves unless a touch starts at the
+   very top, so ordinary scrolling is untouched. */
+const PULL = 72;
+$("#pull").innerHTML = `<svg viewBox="0 0 28 28"><circle class="track" cx="14" cy="14" r="11"/><circle class="arc" cx="14" cy="14" r="11" pathLength="100"/><path class="mark" d="M9.5 14.5l3 3 6-6.5"/></svg>`;
+addEventListener("touchstart", (e) => {
+  if (scrollY > 0 || e.touches.length > 1 || store.loading || $("#pull").className !== "pull" || !store.networth ||
+    e.target.closest(".sheet-wrap, dialog, .tabbar, input, select, textarea")) return;
+  const el = $("#pull"), arc = $("#pull .arc"), x0 = e.touches[0].clientX, y0 = e.touches[0].clientY;
+  let d = 0, pulling = false;
+  const place = (px) => {
+    el.style.transform = `translate(-50%, ${px}px)`;
+    el.style.opacity = Math.min(1, px / 40);
+    $("#view").style.transform = `translateY(${px}px)`;
+  };
+  const move = (m) => {
+    const dx = m.touches[0].clientX - x0, dy = m.touches[0].clientY - y0;
+    if (!pulling) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (m.touches.length > 1 || dy <= Math.abs(dx) || scrollY > 0) return stop();
+      pulling = true;
+      el.classList.add("on");
+    }
+    if (m.cancelable) m.preventDefault();
+    d = Math.min(96, Math.max(0, dy) * .5);
+    arc.style.strokeDashoffset = 100 - Math.min(1, d / PULL) * 100;
+    place(d);
+  };
+  const stop = () => {
+    removeEventListener("touchmove", move);
+    removeEventListener("touchend", end);
+    removeEventListener("touchcancel", cancel);
+  };
+  const settle = () => { el.className = "pull"; el.style.transform = el.style.opacity = $("#view").style.transform = ""; };
+  const cancel = () => { stop(); settle(); };
+  const end = async () => {
+    stop();
+    if (d < PULL) return settle();
+    arc.style.strokeDashoffset = "";
+    el.className = "pull spin";
+    place(PULL);
+    if (await reload()) {
+      el.className = "pull done";
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    settle();
+  };
+  addEventListener("touchmove", move, {passive: false});
+  addEventListener("touchend", end);
+  addEventListener("touchcancel", cancel);
+}, {passive: true});
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => route());
 document.addEventListener("visibilitychange", () => offline ? reconnect() : freshen());
 addEventListener("online", reconnect);

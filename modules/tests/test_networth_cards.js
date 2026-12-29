@@ -306,9 +306,35 @@ test('an update that cannot be read in full is not installed', async () => {
   await assert.rejects(worker({server: {down: true}}).run('install'));
 });
 
+test('pulling down from the top reads the latest data, other touches do not', async () => {
+  const run = async (moves, {scrollY = 0, loading = null, inMenu = false} = {}) => {
+    const on = {}, els = {}, el = () => ({style: {}, className: 'pull', classList: {add() {}}});
+    let reads = 0;
+    const context = {Math, scrollY, icon: () => '', $: (q) => els[q] || (els[q] = el()),
+      store: {networth: {}, loading}, reload: async () => { reads++; return true; }, setTimeout: (f) => f(), Promise,
+      addEventListener: (n, f) => { on[n] = f; }, removeEventListener: (n) => { delete on[n]; }};
+    vm.runInNewContext(part('const PULL =', '\nmatchMedia('), context);
+    const at = ([x, y]) => ({touches: [{clientX: x, clientY: y}], target: {closest: () => inMenu}, preventDefault() {}});
+    on.touchstart(at([100, 100]));
+    for (const m of moves) on.touchmove?.(at(m));
+    await on.touchend?.();
+    assert.equal(els['#view']?.style.transform || '', '');
+    assert.equal(on.touchmove, undefined);
+    return reads;
+  };
+  assert.equal(await run([[100, 150], [100, 260]]), 1);
+  assert.equal(await run([[100, 150]]), 0);
+  assert.equal(await run([[160, 130], [160, 300]]), 0);
+  assert.equal(await run([[100, 40], [100, 300]]), 0);
+  assert.equal(await run([[100, 260]], {scrollY: 40}), 0);
+  assert.equal(await run([[100, 260]], {loading: {}}), 0);
+  assert.equal(await run([[100, 260]], {inMenu: true}), 0);
+  assert.match(web('app.css'), /overscroll-behavior-y: contain/);
+});
+
 test('every function the app calls exists', () => {
-  const browser = ['PasswordCredential', 'getComputedStyle', 'matchMedia', 'addEventListener', 'IntersectionObserver'];
-  const css = ['var', 'translateY'], method = ['get', 'set', 'onPick', '$', '$$'];
+  const browser = ['PasswordCredential', 'getComputedStyle', 'matchMedia', 'addEventListener', 'removeEventListener', 'IntersectionObserver'];
+  const css = ['var', 'translate', 'translateY', 'rotate'], method = ['get', 'set', 'onPick', '$', '$$'];
   const names = new Set([...src.matchAll(/(?<![.\w$#-])([A-Za-z_][\w$]*)\(/g)].map((m) => m[1]));
   const known = (n) => n in globalThis || [...browser, ...css, ...method].includes(n) ||
     new RegExp(`(?:function|const|let|var)\\s+${n}\\b|[[({,]\\s*${n}\\s*(?:[,)}\\]=]|=>)`).test(src);

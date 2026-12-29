@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f3f3f1" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0b0c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Nett</title>
 <style>
   /* Before app.css arrives: the page's own colour, never a white flash. */
   html { background: #f3f3f1; }
-  @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #0b0b0c; } }
-  html[data-theme="dark"] { background: #0b0b0c; }
+  @media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { background: #111113; } }
+  html[data-theme="dark"] { background: #111113; }
 </style>
 <script>
   // Served under .../networth (directly, or via the reminders proxy at
@@ -65,24 +65,22 @@
   }, 25000);
 </script>
 </head>
-<body class="no-back">
+<body>
 <div class="app" id="app">
   <nav class="sidebar" id="sidebar" aria-label="Main"></nav>
   <main class="main">
     <div id="topSentinel" aria-hidden="true"></div>
     <header class="topbar" id="topbar">
       <span id="back"></span>
+      <div class="tb-title"><h1 id="title">Nett</h1><div id="subtitle"></div></div>
       <span class="tb-actions">
         <label class="icon-btn cur-btn" title="Show amounts in another currency" hidden><span id="curSym" aria-hidden="true">S$</span><select id="curBtn" aria-label="Show amounts in another currency"></select></label>
         <button class="icon-btn" id="hideBtn" aria-label="Hide amounts" title="Hide amounts"></button>
         <button class="icon-btn" id="reloadBtn" aria-label="Read the latest data" title="Read the latest data"></button>
-        <button class="icon-btn more-btn" id="moreBtn" aria-label="More tools: to update, investments, dividends, checks, settings" aria-haspopup="dialog" aria-expanded="false"></button>
+        <button class="icon-btn more-btn" id="moreBtn" aria-label="More tools: investments, dividends, checks, settings" aria-haspopup="dialog" aria-expanded="false"></button>
       </span>
     </header>
-    <div class="pagehead">
-      <div class="crumbs" id="crumbs" hidden></div>
-      <h1 id="title">Nett</h1>
-    </div>
+    <div class="pull" id="pull" aria-hidden="true"></div>
     <div class="offline" id="offline" role="status" hidden></div>
     <div id="view" aria-live="polite"><div role="status" aria-label="Loading your numbers">
       <div class="skeleton" style="height:46px;border-radius:14px;margin:0"></div>

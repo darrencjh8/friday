@@ -209,7 +209,9 @@ all open while the server is down (each deploy restarts it) or the phone has
 no connection. A strip under the title then says "Server is offline" with the
 time of the figures, the app asks again every 20 seconds, and the strip goes
 when the server answers. Changes are not queued: they say to try again later. Data older than ten minutes
-is read again when the app is opened or comes back to the front, and an expired
+is read again when the app is opened or comes back to the front; pulling down
+from the top of a page (the refresh button on a wide screen) reads the sources
+now. An expired
 sign-in opens the login page. No database: one user,
 a few dozen accounts, one snapshot a day — JSON files (`config.json`,
 `history.json`, `spx.json`, `last-fetch.json`) plus an in-memory cache are enough. Personal
