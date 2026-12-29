@@ -2,7 +2,7 @@
 
 ## What We're Building
 
-Add MCP server to portfolio-tracker module. Phase 1 exposes **14 MCP tools** in 3 groups.
+Add MCP server to portfolio-tracker module. Phase 1 exposes **15 MCP tools** in 3 groups.
 IBKR flex import is folded into `portfolio_sync` — pulled from IBKR Flex Web Service, not a standalone MCP tool.
 
 ## Files Already Changed
@@ -54,7 +54,7 @@ java -jar target/pp-cli.jar import \
   --ibkr-xml /path/to/ibkr-flex.xml
 ```
 
-## 14 MCP tools
+## 15 MCP tools
 
 | Group | Tool | Implementation |
 |---|---|---|

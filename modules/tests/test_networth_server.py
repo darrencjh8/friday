@@ -324,6 +324,25 @@ class ModelTests(unittest.TestCase):
         # Not-counted mirrors never ask for a refresh.
         self.assertFalse(rows["pp:Cash mirror"]["action"]["due"])
 
+    def test_broker_cash_check_keeps_a_quiet_account_fresh(self):
+        def row(check, config=CONFIG):
+            status = {"accounts": [{"name": "Broker cash", "currency": "SGD", "balance": 200.0,
+                                    "last_transaction_date": "2025-01-01", "cash_check": check}]}
+            model, _ = self.m.build_model(config, actual_data(), status, TODAY)
+            return {r["key"]: r for r in model["rows"]}["pp:Broker cash"]
+        day = TODAY.isoformat()
+        good = {"currency": "SGD", "date": day, "broker": 200.0, "recorded": 200.0,
+                "matches": True, "matched_on": day}
+        self.assertTrue(row(None)["action"]["due"])
+        self.assertFalse(row(good)["action"]["due"])
+        self.assertEqual(row(good)["fresh"]["level"], "fresh")
+        bad = dict(good, broker=1234.5, matches=False)
+        self.assertTrue(row(bad)["action"]["due"])
+        self.assertEqual(row(bad)["action"]["reason"],
+                         "The broker has SGD 1,234.50, Portfolio Performance has 200.00.")
+        # The owner said the balance is right on or after that day.
+        self.assertFalse(row(bad, dict(CONFIG, checked={"pp:Broker cash": day}))["action"]["due"])
+
     def test_small_accounts_never_due(self):
         cfg = dict(CONFIG, min_refresh_sgd=5000)
         model, _ = self.m.build_model(cfg, actual_data(), PP_STATUS, TODAY)

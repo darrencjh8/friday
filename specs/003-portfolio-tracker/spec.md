@@ -292,6 +292,7 @@ no LLM involvement. The orchestrator is preserved for:
 | `portfolio_query_security` | `search: string` | Security by ticker/ISIN/name incl. shares, price, market value, cost basis |
 | `portfolio_taxonomy` | `names?: string[]` (default `["Regions (Liquid)"]`) | Taxonomy breakdown with per-cell children (liquid/illiquid split) |
 | `portfolio_correct_delivery` | `action, transaction_id, expected_security_id, expected_shares?, shares?, price?, fees?, taxes?, notes?, confirm?` | Pull → correct a provisional delivery via Java CLI → push. `{pull, correct, push}` |
+| `portfolio_delete_cash_transaction` | `transaction_id, expected_date, expected_amount` | Pull → delete one dividend, tax, fee or interest entry via Java CLI → push. Refused when the date or amount differs from the entry. |
 | `portfolio_create_account` | `type: deposit\|securities, name, currency_code?, reference_account_id?` | Pull → create a deposit account (currency) or a securities account linked to a deposit reference account → push. Idempotent by name; an existing securities account given a different reference account is re-linked (`relinked`). `{pull, create, push}` |
 
 ### Memory (added for encrypted PDF pipeline — see `specs/004-statement-reconciliation/delta-portfolio-pdf-decryption.md`)
@@ -301,7 +302,7 @@ no LLM involvement. The orchestrator is preserved for:
 | `portfolio_search_memory` | `query: string` | Search learned security/account notes (e.g. broker mappings); a keyword filter drops facts mentioning password/passcode/passwd, PIN, NRIC or date of birth before results are returned — keyword-based only, not a guarantee that every credential is caught |
 | `portfolio_learn_fact` | `fact: string` | Queue a fact as a wiki proposal for the owner's review — proposal-only, not saved or replaced directly (no last-write-wins); facts matching the same keyword filter are refused (same keyword-only limitation), and an identical pending proposal is queued only once |
 
-> **Total: 14 MCP tools** registered in `mcp-server.js` (`portfolio_sync`, 3 OneDrive auth, 2 OneDrive IO, 6 portfolio data, 2 memory).
+> **Total: 15 MCP tools** registered in `mcp-server.js` (`portfolio_sync`, 3 OneDrive auth, 2 OneDrive IO, 7 portfolio data, 2 memory).
 
 ---
 

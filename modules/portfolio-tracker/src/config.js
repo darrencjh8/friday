@@ -88,6 +88,7 @@ export class Config {
         this.telegramBotToken = env.TELEGRAM_BOT_TOKEN || "";
         this.loanDecisionsPath = "data/loan-decisions.json";
         this.sheetApprovalPath = "data/sheet-approval.json";
+        this.cashChecksPath = "data/cash-checks.json";
 
         // Data paths
         this.dedupDbPath = env.DEDUP_DB_PATH || "data/dedup.db";

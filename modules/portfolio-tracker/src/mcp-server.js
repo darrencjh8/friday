@@ -12,6 +12,7 @@ import { existsSync } from "fs";
 import { pullFromOneDrive, pushToOneDrive } from "./onedrive.js";
 import { getAuthUrl, exchangeCodeForToken } from "./onedrive_oauth.js";
 import { NOT_CONFIGURED_ERROR } from "./ibkr_flex.js";
+import { cashMatches } from "./cash-checks.js";
 
 export function formatSyncResult(raw) {
     const lines = [];
@@ -78,6 +79,14 @@ export function formatSyncResult(raw) {
         legErrs.push(`⚠️ IBKR flex: ${flexPull.error || "failed"}`);
     }
     const flexImport = raw.flex_import;
+    for (const c of flexImport?.cash_checks || []) {
+        if (!cashMatches(c)) {
+            legErrs.push(
+                `⚠️ ${c.currency} cash on ${c.date}: IBKR has ${c.broker.toFixed(2)}, ` +
+                    `Portfolio Performance has ${c.recorded.toFixed(2)}`,
+            );
+        }
+    }
     // PpClient.importIbkr sets status:"ok" unconditionally (PpClient.java) and
     // reports per-item failures in a separate errors[] list, so status is never
     // "error" in practice. Keying only on status made this branch dead code and
@@ -517,6 +526,49 @@ export function createTools(server, registry) {
                 result.push = { status: "error", detail: e.message };
             }
 
+            return tx(result);
+        },
+    );
+    server.tool(
+        "portfolio_delete_cash_transaction",
+        "Pull from OneDrive → delete one dividend, tax, fee or interest entry that was booked by mistake → push back. Only for an entry the owner has agreed to remove. expected_date and expected_amount must match the entry, or nothing is deleted. Trades, transfers, deposits and withdrawals are refused.",
+        {
+            transaction_id: z.string().min(1),
+            expected_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            expected_amount: z.number().nonnegative(),
+        },
+        async (args) => {
+            if (!registry._ppBridge)
+                return tx({ error: "PP bridge not configured" });
+            const result = {};
+            try {
+                result.pull = await pullPP();
+            } catch (e) {
+                return tx({ error: "OneDrive pull failed", detail: e.message });
+            }
+            if (result.pull?.status === "error") {
+                return tx({ error: "OneDrive pull failed", detail: result.pull });
+            }
+            try {
+                result.delete = await registry._ppBridge.deleteCashItem({
+                    transactionId: args.transaction_id,
+                    expectedDate: args.expected_date,
+                    expectedAmount: args.expected_amount,
+                });
+            } catch (e) {
+                return tx({ error: "Delete failed", detail: e.message, pull: result.pull });
+            }
+            if (result.delete?.status !== "deleted") {
+                return tx({ error: "Delete failed", detail: result.delete, pull: result.pull });
+            }
+            try {
+                result.push = await pushPP();
+            } catch (e) {
+                result.push = { status: "error", detail: e.message };
+            }
+            // Once the deletion is uploaded, the same entry may be recorded again.
+            if (result.push?.status === "ok")
+                registry._dedup?.removeByCorrelationId(args.transaction_id);
             return tx(result);
         },
     );

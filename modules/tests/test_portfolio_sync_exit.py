@@ -41,6 +41,15 @@ class PortfolioSyncExitTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(f"  flex_pull: skipped ({error})", out.splitlines())
 
+    def test_cash_check_is_printed_and_a_gap_does_not_fail_the_run(self) -> None:
+        check = {"currency": "USD", "date": "2026-06-17", "broker": 100.0, "recorded": 101.0}
+        body = {**HEALTHY, "flex_import": {"status": "ok", "trades_imported": 1, "cash_checks": [
+            check, {**check, "currency": "SGD", "recorded": 100.03}]}}
+        code, out = run_sync(body)
+        self.assertEqual(code, 0)
+        self.assertIn("  USD cash on 2026-06-17: 101.00, IBKR has 100.00 (gap +1.00)", out.splitlines())
+        self.assertIn("  SGD cash on 2026-06-17: 100.03, matches IBKR", out.splitlines())
+
     def test_not_configured_flex_pull_stays_silent(self) -> None:
         body = {**HEALTHY, "flex_pull": {"success": False, "skipped": True, "error": "Not configured"}}
         code, out = run_sync(body)

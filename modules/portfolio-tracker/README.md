@@ -114,6 +114,8 @@ These commands are delivered by Hermes Agent, which calls this module's MCP tool
 
 PDF trade confirmations arrive by IMAP or Telegram upload. IBKR flex data is auto-pulled from the Flex Web Service during sync (`src/ibkr_flex.js`); a manual upload is a fallback only (`src/prompts.js`).
 
+When the Flex query includes the `CashReport` section, each sync also compares IBKR's cash per currency with the recorded balance (`src/cash-checks.js`). A match counts as a checked balance in the net worth app; a gap is shown there and in the sync output. Without that section nothing is compared.
+
 <!-- TODO(verify): confirm the live Hermes command set; module code exposes MCP tools and REST endpoints, not Telegram handlers. -->
 
 ## How It Works

@@ -409,6 +409,20 @@ describe("PpJavaBridge", () => {
             expect(mockPullFromOneDrive).not.toHaveBeenCalled();
         });
 
+        it("a cash deletion blocks the pull, a refused one does not", async () => {
+            const args = { transactionId: "t1", expectedDate: "2026-06-17", expectedAmount: 0.03 };
+            const bridge = new PpJavaBridge(jarPath, xmlPath);
+            mockPullFromOneDrive.mockResolvedValue({ success: true });
+            mockPushToOneDrive.mockResolvedValue({ success: true });
+            await bridge.push(); // clears what an earlier test left unpushed
+            mockSpawn.mockReturnValue(createMockProcess({ stdoutData: { status: "refused" } }));
+            await bridge.deleteCashItem(args);
+            expect((await bridge.pull()).status).toBe("ok");
+            mockSpawn.mockReturnValue(createMockProcess({ stdoutData: { status: "deleted" } }));
+            await bridge.deleteCashItem(args);
+            expect((await bridge.pull()).status).toBe("skipped");
+        });
+
         it("in-flight mutation blocks pull until write completes", async () => {
             const proc = pendingProc();
             mockSpawn.mockReturnValue(proc);
