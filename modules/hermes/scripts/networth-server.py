@@ -4622,7 +4622,7 @@ def manifest_json(dark=False):
     A manifest holds one background colour, and Android uses it for the
     start-up screen and for the strip behind the system buttons.
     """
-    colour = {"theme_color": "#0b0b0c", "background_color": "#0b0b0c"}
+    colour = {"theme_color": "#111113", "background_color": "#111113"}
     return json.dumps(dict(MANIFEST, **colour) if dark else MANIFEST)
 
 
