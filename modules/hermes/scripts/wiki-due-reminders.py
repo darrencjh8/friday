@@ -2,8 +2,9 @@
 """Pre-run script for the wiki-due-reminders cron job: create the reminder tasks.
 
 Every reminder the wiki states as a table row (habits, `## Bills`, `## Reminders`) is
-turned into a task here, before the agent starts. The agent then only adds what needs
-judgement, so a slow or failed agent run can no longer cost the owner that day's reminders.
+turned into a task here, before the agent starts, and so is the reward claim date
+of every active credit card in Notion. The agent then only adds what needs judgement,
+so a slow or failed agent run can no longer cost the owner that day's reminders.
 
 It then prints what the agent used to look up one call at a time: the Notion rows with a
 date coming up, and which automatic charges have already posted in Actual. Only the
@@ -30,6 +31,7 @@ WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 MISSED_DAYS = 7  # a one-off that never got a task is reported this long, then dropped
 CHARGE_LOOKBACK_DAYS = 27  # under a month, so a monthly bill has one charge date in it
 EARLY_DAYS, POSTING_DAYS = 5, 5  # a charge posts up to this long before or after its date
+CLAIM_COLUMN = "Claim Rewards"  # name of a date column in a Notion database
 CHARGE_STATE = "/opt/data/reminders/charge-checks.json"
 
 
@@ -119,6 +121,30 @@ def dated_candidates(text, today):
             pass  # passed through as is: the helper reports the bad date
         out.append({"key": row.get("id", ""), "type": row.get("type", ""), "title": row.get("title", ""),
                     "action_date": date, "note": row.get("notes", "")})
+    return out
+
+
+def card_candidates(today):
+    """The reward claim date of each active credit card in Notion.
+
+    The page ID is the key, so a renamed card keeps its task, and no card name can match
+    a `paid_account:` line meant for a loan.
+    """
+    cards = sources.notion(sources.notion_related(sources.notion_sources()["notion-accounts"], "Credit Cards"))[0]
+    # a renamed column or status is reported, not read as "nothing to claim"
+    active = [card for card in cards if card["Status"] == "Active"]
+    if not active:
+        raise ValueError("the card list has no active card")
+    out = []
+    for card in active:
+        if not card[CLAIM_COLUMN]:
+            continue
+        date = card[CLAIM_COLUMN]["start"][:10]
+        if (today - datetime.date.fromisoformat(date)).days <= MISSED_DAYS:
+            out.append({"key": f"card-claim-{card['id']}", "type": "claim_collect",
+                        "title": f"Claim rewards: {card['Name']}", "action_date": date,
+                        "note": f"{CLAIM_COLUMN} date in Notion: when to claim, not the date the points expire. "
+                                "Check the expiry with the bank."})
     return out
 
 
@@ -293,6 +319,12 @@ def main(today=None):
         found, errors = result if isinstance(result, tuple) else (result, [])
         candidates += found
         problems += errors
+    cards = []
+    try:
+        cards = card_candidates(today)
+    except Exception as error:  # noqa: BLE001 - reported below
+        problems.append(f"Notion credit cards could not be read: {type(error).__name__}: {error}")
+    candidates += cards
     print(f"Today: {today.isoformat()}. Reminder tasks already handled from the wiki tables:")
     try:
         code = tasks.main(today_override=today, snapshot_path=SNAPSHOT, candidates=candidates)
@@ -304,6 +336,10 @@ def main(today=None):
     else:
         if code == 2:
             problems.append("tasks were not created: see the line above")
+    if cards:
+        print("Card claim dates from Notion, already in the result above; do not send them to the helper again:")
+        for card in cards:
+            print(f"- {card['key']}: {card['title']}, {card['action_date']}")
     for problem in problems:
         print(f"PROBLEM: {problem}")
     report(today)

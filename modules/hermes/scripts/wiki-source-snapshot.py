@@ -139,6 +139,16 @@ def notion_value(prop):
     return value
 
 
+def notion_related(ds_id, label):
+    """ID of the data source that a relation column of ds_id links to."""
+    schema, _ = http_json(f"https://api.notion.com/v1/data_sources/{ds_id}",
+                          headers={"Authorization": f"Bearer {notion_key()}", "Notion-Version": "2025-09-03"})
+    for name, prop in schema["properties"].items():
+        if prop.get("type") == "relation" and label in name:
+            return prop["relation"]["data_source_id"]
+    raise RuntimeError(f"no {label} relation on Notion data source {ds_id}")
+
+
 def notion(ds_id):
     headers = {"Authorization": f"Bearer {notion_key()}", "Notion-Version": "2025-09-03"}
     rows, cursor, pages = [], None, 0

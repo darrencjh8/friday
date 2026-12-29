@@ -372,7 +372,7 @@ graph TB
 | memory-compact | `30 7 * * *` (daily 07:30) | Daily merge of duplicate MEMORY.md / USER.md entries under their caps |
 | wiki-finance-refresh | `0 4 * * 1` (Mondays 04:00) | Wiki finance refresh |
 | wiki-repo-docs | `30 3 * * *` (daily 03:30) | Wiki repo docs refresh |
-| wiki-due-reminders | `15 8 * * *` (daily 08:15) | Wiki due-date reminders; `wiki-due-reminders.py` creates the table-driven tasks before the agent starts |
+| wiki-due-reminders | `15 8 * * *` (daily 08:15) | Wiki due-date reminders; `wiki-due-reminders.py` creates the tasks from the wiki tables and from the reward claim dates of active Notion credit cards before the agent starts |
 | skills-merge-proposals | `15 4 * * 0` (every sunday 4:15am) | Skill merge proposals (no_agent) |
 | gtasks-clear-completed | `0 7 1 * *` (1st of the month 07:00) | Delete completed tasks one by one (no_agent) |
 | sgd-myr-monthly | `0 20 25-31 * *` gated to the last weekday of the month, 20:00 | Propose the SGD to MYR transfer allocation and forex revaluation (sgd-myr-monthly skill; writes only after approval) |
