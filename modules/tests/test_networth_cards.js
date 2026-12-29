@@ -9,6 +9,7 @@ const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.inde
 
 function identity() {
   const context = {
+    document: {addEventListener: () => {}},
     store: {networth: {plan: {bills: [{key: 'c1', kind: 'card', due: '2027-01-18'}]}}},
     MOUNT: '/networth', enc: encodeURIComponent, icon: () => '',
     esc: (x) => String(x).replace(/</g, '&lt;'), curNow: () => ({cur: 'SGD', rate: 1}),
@@ -221,27 +222,87 @@ test('every page starts with the tab strip', () => {
   assert.match(part('async function viewSpending(', 'async function viewPlan('), /#spendBody"\)\.innerHTML = `\s*\$\{tabs\(/);
 });
 
-function worker() {
+function worker({stores = {}, server = {}, now = 1000} = {}) {
   const py = fs.readFileSync(path.join(__dirname, '../hermes/scripts/networth-server.py'), 'utf8');
-  const at = py.indexOf('SW_TEMPLATE = r"""') + 18;
-  const on = {}, saved = {'./': 'page', app: 'app'}, asked = [];
-  const cache = {match: async (r) => saved[r.url ? 'app' : r], put: async () => {}};
-  vm.runInNewContext(py.slice(at, py.indexOf('"""', at)), {
-    self: {addEventListener: (n, f) => { on[n] = f; }}, URL, Response, setTimeout: () => 0,
-    caches: {open: async () => cache}, fetch: async (r) => { asked.push(r.url); return {ok: false}; },
+  const at = py.indexOf('SW_TEMPLATE = r"' + '""') + 18;
+  const on = {}, asked = [], clock = {now};
+  const strip = (u) => u.split('?')[0], key = (r) => r.url || r;
+  const open = async (name) => {
+    const m = stores[name] = stores[name] || new Map();
+    return {match: async (r, o = {}) => (m.get(key(r)) || (o.ignoreSearch && [...m].find(([k]) => strip(k) === strip(key(r)))?.[1]))?.clone(),
+      put: async (r, res) => { m.delete(key(r)); m.set(key(r), res); },
+      keys: async () => [...m.keys()].map((url) => ({url})), delete: async (r) => m.delete(key(r)),
+      addAll: async (list) => { if (server.down) throw new Error('down'); list.forEach((x) => m.set(x, new Response(x))); }};
+  };
+  vm.runInNewContext(py.slice(at, py.indexOf('"' + '""', at)), {
+    self: {addEventListener: (n, f) => { on[n] = f; }, clients: {claim: () => {}}}, URL, Response, setTimeout: () => 0,
+    Date: {now: () => clock.now},
+    caches: {open, keys: async () => Object.keys(stores), delete: async (n) => delete stores[n]},
+    fetch: async (r) => {
+      asked.push(r.url);
+      if (server.down) return new Response('bad gateway', {status: 502, headers: {'Content-Type': 'text/html'}});
+      const art = r.url.includes('/art/');
+      return new Response(art ? 'picture' : '{"n":1}', {headers: {'Content-Type': art ? 'image/webp' : 'application/json'}});
+    },
   });
-  return {asked, get: async (url, mode = 'cors') => {
-    let answer = 'left to the browser';
-    on.fetch({request: {method: 'GET', url, mode}, respondWith: (p) => { answer = p; }});
-    return answer;
-  }};
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  return {asked, stores, server, clock, settle,
+    run: async (name) => { let p; on[name]({waitUntil: (x) => { p = x; }}); await p; },
+    get: async (url, mode = 'cors') => {
+      let answer = 'left to the browser';
+      on.fetch({request: {method: 'GET', url, mode}, respondWith: (p) => { answer = p; }, waitUntil: () => {}});
+      const res = await answer;
+      await settle();
+      return typeof res === 'string' ? res : {status: res.status, saved: res.headers.has('X-Saved-At'), text: await res.text()};
+    }};
 }
+const SITE = 'https://demo.example/networth';
 test('the app opens from the cache, data and sign-in come from the network', async () => {
-  const {get, asked} = worker(), at = 'https://demo.example/networth';
-  assert.equal(await get(at + '/accounts', 'navigate'), 'page');
-  assert.equal(await get(at + '/app.js'), 'app');
-  assert.deepEqual(asked, []);
-  await get(at + '/api/networth');
-  assert.deepEqual(asked, [at + '/api/networth']);
-  assert.equal(await get(at + '/?signin=1', 'navigate'), 'left to the browser');
+  const w = worker();
+  await w.run('install');
+  assert.equal((await w.get(SITE + '/accounts', 'navigate')).text, './');
+  assert.deepEqual(w.asked, []);
+  assert.equal((await w.get(SITE + '/api/networth')).saved, false);
+  assert.deepEqual(w.asked, [SITE + '/api/networth']);
+  assert.equal(await w.get(SITE + '/?signin=1', 'navigate'), 'left to the browser');
+});
+
+test('with the server down, the last data is given and marked as saved', async () => {
+  const w = worker();
+  await w.get(SITE + '/api/networth?refresh=1');
+  w.server.down = true;
+  assert.deepEqual(await w.get(SITE + '/api/networth'), {status: 200, saved: true, text: '{"n":1}'});
+  assert.equal((await w.get(SITE + '/api/dividends')).status, 503, 'never read before: nothing to show');
+  w.server.down = false;
+  assert.equal((await w.get(SITE + '/api/networth')).saved, false);
+});
+
+test('artwork stays on the device: app updates keep it, a month later it is read again', async () => {
+  const w = worker({stores: {'networth-old': new Map()}}), pic = SITE + '/art/cards/demo.webp?v=1';
+  await w.get(pic);
+  await w.run('activate');
+  assert.deepEqual(Object.keys(w.stores), ['networth-art']);
+  await w.get(pic);
+  assert.equal(w.asked.length, 1, 'second look comes from the device');
+  w.clock.now += 31 * 24 * 3600 * 1000;
+  assert.equal((await w.get(pic)).text, 'picture');
+  assert.equal(w.asked.length, 2, 'old copy shown, and refreshed behind it');
+  w.server.down = true;
+  assert.equal((await w.get(SITE + '/art/cards/demo.webp?v=2')).text, 'picture', 'the older picture beats none');
+  w.server.down = false;
+  await w.get(SITE + '/art/cards/demo.webp?v=3');
+  assert.deepEqual([...w.stores['networth-art'].keys()], [SITE + '/art/cards/demo.webp?v=3']);
+});
+
+test('an update that cannot be read in full is not installed', async () => {
+  await assert.rejects(worker({server: {down: true}}).run('install'));
+});
+
+test('every function the app calls exists', () => {
+  const browser = ['PasswordCredential', 'getComputedStyle', 'matchMedia', 'addEventListener', 'IntersectionObserver'];
+  const css = ['var', 'translateY'], method = ['get', 'set', 'onPick', '$', '$$'];
+  const names = new Set([...src.matchAll(/(?<![.\w$#-])([A-Za-z_][\w$]*)\(/g)].map((m) => m[1]));
+  const known = (n) => n in globalThis || [...browser, ...css, ...method].includes(n) ||
+    new RegExp(`(?:function|const|let|var)\\s+${n}\\b|[[({,]\\s*${n}\\s*(?:[,)}\\]=]|=>)`).test(src);
+  assert.deepEqual([...names].filter((n) => !known(n)), []);
 });

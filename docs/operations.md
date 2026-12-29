@@ -147,7 +147,11 @@ in `modules/hermes/webui/networth/` (bottom tabs on a phone, a sidebar on
 wider screens). On a phone each screen shows one section at a time, picked
 from a tab strip that is always first under the title. The app opens from
 the service worker's cache and only data is read from the network; a page
-address with `?signin=1` skips that cache so an expired sign-in can answer. Home's chart is month-end net worth: Actual balances plus
+address with `?signin=1` skips that cache so an expired sign-in can answer.
+Artwork is kept on the device in its own cache that app updates leave alone:
+it is shown at once, read again behind the scenes after 30 days, and replaced
+when the file on the server changes. A picture that cannot be read shows the
+drawn card or the initials and is tried again. Home's chart is month-end net worth: Actual balances plus
 Portfolio Performance month-end values (`pp-status` `history_months`), at
 today's exchange rates. Spending counts real spending only: categorised
 lines on on-budget accounts, split lines one by one, in SGD; transfers
@@ -196,8 +200,12 @@ that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web
 route, or a ready-written message to share when neither is set), the secondary action opens the related bank/broker app — never
 Telegram. Installable PWA: manifest, service worker, and icons served at
-`/manifest.json`, `/sw.js`, `/icons/*`; offline it shows the last-loaded
-figures with their "updated" time, never as live. Data older than ten minutes
+`/manifest.json`, `/sw.js`, `/icons/*`. Every answer the app reads is also
+kept on the device, and the main pages are read once after opening, so they
+all open while the server is down (each deploy restarts it) or the phone has
+no connection. A strip under the title then says "Server is offline" with the
+time of the figures, the app asks again every 20 seconds, and the strip goes
+when the server answers. Changes are not queued: they say to try again later. Data older than ten minutes
 is read again when the app is opened or comes back to the front, and an expired
 sign-in opens the login page. No database: one user,
 a few dozen accounts, one snapshot a day — JSON files (`config.json`,
