@@ -418,7 +418,7 @@ A Node.js agent that manages investment portfolio data. It syncs IBKR trades via
 
 ### 5B.3 Architecture
 
-Portfolio-tracker exposes 14 MCP tools to Hermes: `portfolio_sync` (full pipeline), three OneDrive auth tools (`portfolio_onedrive_auth_url`, `portfolio_onedrive_auth_complete`, `portfolio_onedrive_status`), two OneDrive IO tools (`portfolio_onedrive_pull`, `portfolio_onedrive_push`), six portfolio data tools (`portfolio_insert_transaction`, `portfolio_get_all`, `portfolio_query_security`, `portfolio_taxonomy`, `portfolio_correct_delivery`, `portfolio_create_account`), and two memory tools (`portfolio_search_memory`, `portfolio_learn_fact` — for encrypted PDF passwords and broker mappings). The sync pipeline is deterministic — no LLM:
+Portfolio-tracker exposes 15 MCP tools to Hermes: `portfolio_sync` (full pipeline), three OneDrive auth tools (`portfolio_onedrive_auth_url`, `portfolio_onedrive_auth_complete`, `portfolio_onedrive_status`), two OneDrive IO tools (`portfolio_onedrive_pull`, `portfolio_onedrive_push`), seven portfolio data tools (`portfolio_insert_transaction`, `portfolio_get_all`, `portfolio_query_security`, `portfolio_taxonomy`, `portfolio_correct_delivery`, `portfolio_delete_cash_transaction`, `portfolio_create_account`), and two memory tools (`portfolio_search_memory`, `portfolio_learn_fact` — for encrypted PDF passwords and broker mappings). The sync pipeline is deterministic — no LLM:
 
 1. OneDrive pull → 2. IBKR flex fetch + Java CLI import → 3. AB balance sync (AB→PP) → 4. OneDrive push → 5. Taxonomy export → 6. SGD-converted portfolio status
 
@@ -435,7 +435,7 @@ IMAP IDLE monitors the "Trades" folder for PDF confirmations only. The LLM orche
 
 ### 5B.5 Implementation Status
 
-- ✅ MCP server (`src/mcp-server.js`) — 14 tools registered
+- ✅ MCP server (`src/mcp-server.js`) — 15 tools registered
 - ✅ IBKR Flex Web Service (`src/ibkr_flex.js`) — two-step protocol
 - ✅ `_computeSyncAll()` pipeline — deterministic, non-fatal on flex failure
 - ✅ Hermes config — `mcp_servers` lists portfolio-tracker

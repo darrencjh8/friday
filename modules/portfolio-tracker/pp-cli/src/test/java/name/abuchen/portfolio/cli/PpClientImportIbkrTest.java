@@ -357,6 +357,50 @@ public class PpClientImportIbkrTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void testCashReportIsComparedWithTheRecordedBalance() throws Exception {
+        Path xml = flexWithCash("USD");
+        // The fixture has no cash report section: nothing to compare.
+        assertEquals(List.of(), new PpClient(tmpPortfolio.toFile())
+                .importIbkr(xml.toFile(), sgdAccountId, usdAccountId, portfolioId).get("cash_checks"));
+
+        Files.writeString(xml, Files.readString(xml).replace("</Trades>", """
+                </Trades>
+                <CashReport>
+                <CashReportCurrency accountId="U1234567" currency="BASE_SUMMARY" endingCash="1" />
+                <CashReportCurrency accountId="U1234567" currency="USD" endingCash="-1498.671234" />
+                </CashReport>
+                """));
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) new PpClient(tmpPortfolio.toFile())
+                .importIbkr(xml.toFile(), sgdAccountId, usdAccountId, portfolioId).get("cash_checks");
+        assertEquals(1, checks.size());
+        assertEquals(usdAccountId, checks.get(0).get("account_id"));
+        assertEquals("2026-06-17", checks.get(0).get("date"));
+        assertEquals(-1498.67, (Double) checks.get(0).get("broker"), 0.0001);
+        // -1500.36 trade, +1.75 dividend, two GST lines of 0.03
+        assertEquals(-1498.67, (Double) checks.get(0).get("recorded"), 0.0001);
+    }
+
+    @Test
+    public void testDeleteCashItemNeedsTheMatchingDateAndAmount() throws Exception {
+        new PpClient(tmpPortfolio.toFile())
+                .importIbkr(flexWithCash("USD").toFile(), "", usdAccountId, portfolioId);
+        PpClient ppc = new PpClient(tmpPortfolio.toFile());
+        String tax = (String) ofType(ppc.dumpTransactions(), "TAXES").get(0).get("uuid");
+        String buy = (String) ofType(ppc.dumpTransactions(), "BUY").get(0).get("uuid");
+        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(tax, "2026-06-16", 0.03));
+        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(tax, "2026-06-17", 0.04));
+        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem(buy, "2026-06-17", 1500.36));
+        assertThrows(java.io.IOException.class, () -> ppc.deleteCashItem("no-such-id", "2026-06-17", 0.03));
+        assertEquals(2, ofType(new PpClient(tmpPortfolio.toFile()).dumpTransactions(), "TAXES").size());
+
+        assertEquals("deleted", ppc.deleteCashItem(tax, "2026-06-17", 0.03).get("status"));
+        List<Map<String, Object>> left = new PpClient(tmpPortfolio.toFile()).dumpTransactions();
+        assertEquals(1, ofType(left, "TAXES").size());
+        assertEquals(1, ofType(left, "DIVIDENDS").size());
+    }
+
+    @Test
     public void testDividendWithoutConfiguredAccountIsReported() throws Exception {
         Map<String, Object> r = new PpClient(tmpPortfolio.toFile())
                 .importIbkr(flexWithCash("USD").toFile(), sgdAccountId, "", portfolioId);

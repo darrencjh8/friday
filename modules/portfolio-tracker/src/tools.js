@@ -16,6 +16,7 @@ import { pullFromOneDrive, pushToOneDrive } from "./onedrive.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname } from "path";
 import { PpJavaBridge } from "./java_bridge.js";
+import { loadCashChecks, saveCashChecks } from "./cash-checks.js";
 import { loadSyncTargets } from "./sync-targets.js";
 import { LoanAccountStore, classifyLoanAccount, sendLoanOffer } from "./loan-accounts.js";
 
@@ -989,6 +990,10 @@ export class ToolRegistry {
                         Math.max(0, Math.floor(Number(args?.history_months) || 0)),
                     );
                     const raw = await this._ppBridge.getStatus(months);
+                    const checks = loadCashChecks(this._config.cashChecksPath);
+                    for (const a of raw?.accounts || []) {
+                        if (checks[a.account_id]) a.cash_check = checks[a.account_id];
+                    }
                     return this._computeStatusSgd(raw);
                 }
 
@@ -1158,6 +1163,7 @@ export class ToolRegistry {
                             result: flexImportResult,
                         }),
                     );
+                    saveCashChecks(this._config.cashChecksPath, flexImportResult?.cash_checks);
                 }
             } catch (e) {
                 console.warn(

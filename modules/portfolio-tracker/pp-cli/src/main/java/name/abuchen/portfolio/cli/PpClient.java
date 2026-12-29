@@ -901,6 +901,37 @@ public class PpClient {
         return response;
     }
 
+    /**
+     * Remove one cash item (dividend, tax, fee or interest) that was booked by
+     * mistake. The date and amount must match the entry, so a wrong ID removes
+     * nothing. Trades and transfers have a second leg and are refused.
+     */
+    public Map<String, Object> deleteCashItem(String transactionId, String expectedDate,
+            double expectedAmount) throws IOException {
+        Client client = load();
+        for (Account account : client.getAccounts()) {
+            for (AccountTransaction t : account.getTransactions()) {
+                if (!t.getUUID().equals(transactionId)) continue;
+                if (!BOOKED_CASH_TYPES.contains(t.getType()) || t.getCrossEntry() != null)
+                    throw new IOException("Only a dividend, tax, fee or interest entry can be deleted, not " + t.getType());
+                if (!t.getDateTime().toLocalDate().equals(LocalDate.parse(expectedDate)))
+                    throw new IOException("Date mismatch: the entry is dated " + t.getDateTime().toLocalDate());
+                if (t.getAmount() != Values.Amount.factorize(expectedAmount))
+                    throw new IOException("Amount mismatch: the entry is " + t.getAmount() / Values.Amount.divider());
+                account.deleteTransaction(t, client);
+                save(client);
+                Map<String, Object> response = new HashMap<>();
+                response.put("status", "deleted");
+                response.put("transaction_id", transactionId);
+                response.put("account_id", account.getUUID());
+                response.put("type", t.getType().name());
+                response.put("notes", t.getNote() != null ? t.getNote() : "");
+                return response;
+            }
+        }
+        throw new IOException("no such entry: " + transactionId);
+    }
+
     public Map<String, Object> updateBalance(String accountId, double amount,
             String currencyCode, String dateStr, String notes) throws IOException {
 
@@ -2064,6 +2095,43 @@ public class PpClient {
     }
 
     /**
+     * The cash IBKR reports per currency beside the cash recorded here, both at
+     * the end of the statement's last day. Empty when the Flex query does not
+     * include the cash report section.
+     */
+    private static List<Map<String, Object>> cashChecks(File xmlFile, Account sgdAccount, Account usdAccount)
+            throws IOException {
+        List<Map<String, Object>> checks = new ArrayList<>();
+        try {
+            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            NodeList statements = dbf.newDocumentBuilder().parse(xmlFile).getElementsByTagName("FlexStatement");
+            for (int i = 0; i < statements.getLength(); i++) {
+                Element statement = (Element) statements.item(i);
+                NodeList reports = statement.getElementsByTagName("CashReportCurrency");
+                for (int j = 0; j < reports.getLength(); j++) {
+                    Element report = (Element) reports.item(j);
+                    String currency = report.getAttribute("currency");
+                    Account account = "SGD".equals(currency) ? sgdAccount : "USD".equals(currency) ? usdAccount : null;
+                    if (account == null || report.getAttribute("endingCash").isEmpty()) continue;
+                    LocalDate day = LocalDate.parse(statement.getAttribute("toDate"),
+                            java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+                    Map<String, Object> check = new HashMap<>();
+                    check.put("account_id", account.getUUID());
+                    check.put("currency", currency);
+                    check.put("date", day.toString());
+                    check.put("broker", Math.round(Double.parseDouble(report.getAttribute("endingCash")) * 100) / 100.0);
+                    check.put("recorded", account.getCurrentAmount(day.atTime(23, 59, 59)) / Values.Amount.divider());
+                    checks.add(check);
+                }
+            }
+            return checks;
+        } catch (ParserConfigurationException | SAXException e) {
+            throw new IOException("Cannot read IBKR XML: " + e.getMessage(), e);
+        }
+    }
+
+    /**
      * Copy of the Flex XML without its option (assetCategory OPT) trades, which
      * are collected into {@code optionTrades}. Returns the original file when it
      * holds no option trades.
@@ -2270,8 +2338,16 @@ public class PpClient {
 
         save(client);
 
+        List<Map<String, Object>> cashChecks = List.of();
+        try {
+            cashChecks = cashChecks(xmlFile, sgdAccount, usdAccount);
+        } catch (IOException | RuntimeException e) {
+            errors.add(new IOException("cannot compare the cash: " + e.getMessage(), e));
+        }
+
         Map<String, Object> result = new HashMap<>();
         result.put("status", "ok");
+        result.put("cash_checks", cashChecks);
         result.put("trades_imported", tradesImported);
         result.put("dividends_imported", dividendsImported);
         result.put("other_imported", otherImported);

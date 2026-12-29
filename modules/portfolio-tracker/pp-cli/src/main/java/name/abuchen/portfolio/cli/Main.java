@@ -84,6 +84,13 @@ public class Main {
                             params.get("notes")
                     );
                     break;
+                case "delete-cash":
+                    result = ppc.deleteCashItem(
+                            require(params, "transaction-id"),
+                            require(params, "expected-date"),
+                            parseFiniteNonNegative(require(params, "expected-amount"), "expected-amount")
+                    );
+                    break;
                 case "balance":
                     result = ppc.updateBalance(
                             require(params, "account-id"),

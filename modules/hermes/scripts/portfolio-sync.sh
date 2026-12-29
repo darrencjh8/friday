@@ -78,6 +78,12 @@ try:
     for leg in ('pull', 'push', 'flex_pull', 'flex_import', 'taxonomy_export',
                 'portfolio_status', 'deposit_matches', 'price_update'):
         r = data.get(leg)
+        if leg == 'flex_import' and isinstance(r, dict):
+            # Same allowance as cashMatches in the tracker's cash-checks.js.
+            for c in r.get('cash_checks') or []:
+                gap = c['recorded'] - c['broker']
+                verdict = 'matches IBKR' if abs(gap) < 0.051 else f'IBKR has {c["broker"]:.2f} (gap {gap:+.2f})'
+                print(f'  {c["currency"]} cash on {c["date"]}: {c["recorded"]:.2f}, {verdict}')
         if leg == 'deposit_matches':
             # A list, one entry per flex deposit handed to the expense tracker;
             # empty on a run with no deposit, which is not worth a line.

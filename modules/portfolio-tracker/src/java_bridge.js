@@ -397,6 +397,26 @@ export class PpJavaBridge {
         }
     }
 
+    /** Remove one cash item booked by mistake; date and amount must match it. */
+    async deleteCashItem({ transactionId, expectedDate, expectedAmount }) {
+        const release = await acquireWriteLock();
+        try {
+            return await this._runCommand(
+                "delete-cash",
+                "--file",
+                this._xmlPath,
+                "--transaction-id",
+                transactionId,
+                "--expected-date",
+                expectedDate,
+                "--expected-amount",
+                String(expectedAmount),
+            );
+        } finally {
+            release();
+        }
+    }
+
     /**
      * Update an account balance to a specific amount.
      */

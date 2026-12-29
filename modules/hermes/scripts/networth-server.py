@@ -462,7 +462,7 @@ def pp_rows(status):
             "key": "pp:%s" % a["name"], "source": "Portfolio Performance",
             "name": a["name"], "kind": "account",
             "values": {a.get("currency") or "SGD": a["balance"]},
-            "price_date": None,
+            "price_date": None, "cash_check": a.get("cash_check"),
             "last_activity": a.get("last_transaction_date")})
     return rows, details
 
@@ -672,6 +672,13 @@ def refresh_action(row, config, today):
             reason = ("No transactions recorded." if row["last_activity"]
                       is None else "Last updated %d days ago."
                       % row["fresh"]["days"])
+        cash = row.get("cash_check") or {}
+        checked = _valid_date((config.get("checked") or {}).get(key))
+        if cash.get("matches") is False and (checked or "") < cash["date"]:
+            due = True
+            reason = ("The broker has %s %s, Portfolio Performance has %s."
+                      % (cash["currency"], format(cash["broker"], ",.2f"),
+                         format(cash["recorded"], ",.2f")))
     custom = (config.get("refresh") or {}).get(key)
     if custom:
         steps = [custom]
@@ -2138,9 +2145,10 @@ def build_model(config, actual_data, pp_status, today, errors=(),
         else:
             basis = r["price_date"] or r["last_activity"]
             checked = _valid_date((config.get("checked") or {}).get(r["key"]))
-            if checked and r.get("kind") != "portfolio" and (
-                    not basis or checked > basis):
-                basis = checked
+            # The daily sync compares broker cash; a match is a check too.
+            synced = _valid_date((r.get("cash_check") or {}).get("matched_on"))
+            if r.get("kind") != "portfolio":
+                basis = max((d for d in (basis, checked, synced) if d), default=None)
             r["fresh"] = freshness(basis, today, *(
                 (fresh_days, stale_days) if r.get("kind") == "portfolio" else account_days))
         r["action"] = refresh_action(r, config, today)
