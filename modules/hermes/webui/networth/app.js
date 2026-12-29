@@ -894,7 +894,8 @@ async function viewHome(view) {
   const due = dueCount();
   const mism = mismatchItem();
   const plan = s.plan || {};
-  const soon = (plan.bills || []).filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 14 && !b.paid_by_cpf);
+  const soon = (plan.bills || []).filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 14 && !b.paid_by_cpf
+    && b.kind !== "card" && b.handling !== "not-mine");  // a closing statement is not due yet
   const soonTotal = soon.reduce((a, b) => a + (b.amount || 0), 0);
   const tnv = s.trend_networth?.values || [];
   const change = tnv.length >= 2 ? s.total - tnv[tnv.length - 2] : s.change_month;
@@ -1894,13 +1895,13 @@ async function fillCombinedCalendar() {
   for (const b of (plan.bills || [])) {
     if (b.handling === "not-mine") continue;
     const kindText = b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff")
-      : b.kind === "card" ? "Card statement"
+      : b.kind === "card" ? "Statement closes"
       : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly";
     const dates = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
-      .filter((dt) => inWindow(dt, b.overdue));
+      .filter((dt) => dt !== b.paid_due && inWindow(dt, b.overdue));
     for (const dt of dates) events.push({date: dt, title: esc(b.name || "Bill"),
-      sub: `${kindText}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""}${soonText(dt)}`,
-      trail: `${b.amount != null ? amt(b.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}`});
+      sub: b.kind === "card" ? `${kindText}${soonText(dt).replace(" · ", " ")}` : `${kindText}${b.payer ? ` · paid by ${esc(b.payer)}` : ""}${b.paid_by_cpf ? " · paid from CPF" : ""}${b.approx_date ? " · date approximate" : ""}${soonText(dt)}`,
+      trail: `${b.amount != null ? amt(b.amount, {dp: 2}) : '<span class="muted small">varies</span>'}${b.kind === "card" ? '<span class="sub">so far</span>' : ""}${b.currency === "MYR" && b.amount_native != null ? `<span class="sub">${money(b.amount_native, {cur: "MYR", dp: 2})}</span>` : ""}`});
   }
   const ord = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? "st"
     : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th");

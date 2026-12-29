@@ -836,6 +836,61 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual([(p["name"], p["have"]) for p in plan["pots"]],
                          [("demo one", 900.0), ("Cash", 50.0)])
 
+    def paid_check(self, lines, next_due="2026-04-18", **bill):
+        ledger = [{"date": d, "payee": p, "amount": a, "currency": c,
+                   "kind": k, "category": "Fun"} for d, p, a, c, k in lines]
+        wiki = [{"name": "demo radio premium", "amount_native": 20.0,
+                 "currency": "MYR", "due": "2026-03-18", "payer": "manual",
+                 "next_due": next_due, "cadence": "monthly",
+                 "approx_date": False, "paid_by_cpf": False, **bill}]
+        return self.m.compute_bills([], {"pay_day": 25},
+                                    dt.date(2026, 3, 18), wiki,
+                                    rates={"MYR": 0.3}, ledger=ledger)
+
+    def test_a_paid_bill_moves_on_to_its_next_date(self):
+        plan = self.paid_check([("2026-03-18", "demo radio", -20.4, "MYR",
+                                 "expense")])
+        self.assertEqual([(b["due"], b["paid_due"]) for b in plan["bills"]],
+                         [("2026-04-18", "2026-03-18")])
+        self.assertEqual(plan["due_total"], 0)
+        # Paid from an account in another currency.
+        plan = self.paid_check([("2026-03-12", "demo radio", -6.0, "SGD",
+                                 "uncategorised")])
+        self.assertEqual(plan["bills"][0]["due"], "2026-04-18")
+        # The last payment of a bill that ends.
+        plan = self.paid_check([("2026-03-18", "demo radio", -20.0, "MYR",
+                                 "expense")], next_due=None)
+        self.assertEqual(plan["bills"], [])
+
+    def test_a_bill_stays_until_its_own_payment_is_seen(self):
+        for line in (("2026-02-18", "demo radio", -20.0, "MYR", "expense"),
+                     ("2026-03-17", "demo radio", -35.0, "MYR", "expense"),
+                     ("2026-03-17", "demo radio", 20.0, "MYR", "expense"),
+                     ("2026-03-17", "other shop", -20.0, "MYR", "expense"),
+                     ("2026-03-17", "demo radio", -20.0, "MYR", "to_budget"),
+                     ("2026-03-17", "demo radio", -20.0, "EUR", "expense")):
+            plan = self.paid_check([line])
+            self.assertEqual(plan["bills"][0]["due"], "2026-03-18", line)
+            self.assertAlmostEqual(plan["due_total"], 6.0)
+        # An amount that varies cannot be confirmed.
+        plan = self.paid_check([("2026-03-17", "demo radio", -20.0, "MYR",
+                                 "expense")], amount_native=None)
+        self.assertEqual(plan["bills"][0]["due"], "2026-03-18")
+
+    def test_one_payment_settles_one_bill(self):
+        def bill(name):
+            return {"name": name, "amount_native": 20.0, "currency": "SGD",
+                    "due": "2026-03-18", "next_due": "2026-04-18",
+                    "cadence": "monthly", "approx_date": False,
+                    "paid_by_cpf": False, "payer": "manual"}
+        plan = self.m.compute_bills(
+            [], {"pay_day": 25}, dt.date(2026, 3, 18),
+            [bill("demo cover one"), bill("demo cover two")],
+            ledger=[{"date": "2026-03-17", "payee": "demo cover",
+                     "amount": -20.0, "currency": "SGD", "kind": "expense"}])
+        self.assertEqual(sorted(b["due"] for b in plan["bills"]),
+                         ["2026-03-18", "2026-04-18"])
+
     def test_rent_bill_takes_share_from_actual_ledger(self):
         # Wiki lists rent without an amount; the share is the median
         # monthly net in the (shared) Rent category of the AB ledger:

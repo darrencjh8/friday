@@ -350,3 +350,16 @@ test('dividend forecast bars reveal their amount on tap (mobile has no hover)', 
   assert.match(css, /\.div-bar \.amt \{[^}]*display: none/, 'amount hidden until tapped');
   assert.match(css, /\.div-bar\.on \.amt \{[^}]*display: block/, 'amount visible on tapped bar');
 });
+
+test('a paid date leaves the calendar and a closing statement is not worded as a bill', async () => {
+  const {combinedCal} = await render({available: false}, {next_pay_day: '2027-01-01', bills: [
+    {kind: 'monthly', cadence: 'monthly', amount: 10, name: 'Radio', due: '2027-01-02', paid_due: '2026-12-02'},
+    {kind: 'annual', cadence: 'annual', amount: 90, name: 'Cover', due: '2027-12-03',
+      occurrences: ['2026-12-03'], paid_due: '2026-12-03'},
+    {kind: 'card', cadence: 'monthly', amount: 55, name: 'Demo card', due: '2026-12-04'}]});
+  const html = combinedCal.innerHTML;
+  assert.match(html, /Radio/);
+  assert.doesNotMatch(html, /Cover/);
+  assert.match(html, /Statement closes 2026-12-04/);
+  assert.match(html, /55<span class="sub">so far<\/span>/);
+});
