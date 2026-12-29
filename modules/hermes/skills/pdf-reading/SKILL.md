@@ -1,7 +1,7 @@
 ---
 name: pdf-reading
 description: Use whenever you read a PDF, including files the owner uploads in the app, bank and card statements, and email attachments. Scanned pages come back blank from other readers.
-version: 1.0.0
+version: 1.1.0
 author: Hermes Agent
 license: MIT-0
 metadata:
@@ -39,3 +39,16 @@ the page is a scanned image that could not be read. Do not ask for "a clearer PD
 One unreadable page does not block the rest. When reconciling a statement, match and
 book every line you can read, then name the unreadable page and anything it may hold.
 Do not stop with "nothing changed" because one page is missing.
+
+## What to do with a financial document
+
+After reading a statement, advice or other financial document the owner sent, read the
+wiki page `entities/accounts/document-notes.md`. It has one short section per document type.
+
+- A section matches: follow it. Finish its steps or offer the next one; do not stop at a summary.
+- No section matches: ask the owner what to do with this type of document, then offer to
+  save the answer as a new short section on that page.
+- The page cannot be read: say so, and ask the owner before booking anything.
+
+A section describes what to do. It does not replace the owner's approval for a booking or
+a wiki write. Never copy a section into this skill.
