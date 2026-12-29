@@ -21,6 +21,10 @@ let writeLock = Promise.resolve();
 // between a write and its push resets the guard; workflows push seconds
 // after writing, and sync-all previously pulled blindly on the same window.
 let ppDirty = false;
+// Transactions inserted since the last pull or push, and those dropped when a
+// push was refused because the OneDrive file had changed.
+let unpushedInserts = [];
+let droppedInserts = [];
 const MUTATING_COMMANDS = new Set([
     "insert",
     "balance",
@@ -295,7 +299,9 @@ export class PpJavaBridge {
             if (provisional) {
                 args.push("--provisional");
             }
-            return await this._runCommand(...args);
+            const result = await this._runCommand(...args);
+            if (result.transaction_id) unpushedInserts.push(result.transaction_id);
+            return result;
         } finally {
             release();
         }
@@ -618,6 +624,11 @@ export class PpJavaBridge {
         }
     }
 
+    /** Ids of inserts lost to a refused push; each is returned once. */
+    takeDroppedInserts() {
+        return droppedInserts.splice(0);
+    }
+
     /**
      * Upload PP file to OneDrive to persist changes.
      * Call after making changes.
@@ -627,10 +638,17 @@ export class PpJavaBridge {
         try {
             const { pushToOneDrive } = await import("./onedrive.js");
             const result = await pushToOneDrive(this._xmlPath);
-            if (result.success) ppDirty = false;
+            // After a conflict the local version is kept as a copy, so the next
+            // pull may replace it; staying dirty would block every later sync.
+            if (result.conflict) droppedInserts.push(...unpushedInserts);
+            if (result.success || result.conflict) {
+                ppDirty = false;
+                unpushedInserts = [];
+            }
             return {
                 status: result.success ? "ok" : "error",
                 detail: result.success ? "uploaded" : result.error,
+                ...(result.conflict ? { conflict: true } : {}),
             };
         } catch (e) {
             return { status: "error", detail: e.message };

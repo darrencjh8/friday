@@ -1,6 +1,7 @@
 /**
  * OneDrive download/upload client tests.
  */
+import { createHash } from "node:crypto";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const { mockExistsSync, mockReadFileSync, mockWriteFileSync, mockMkdirSync, mockRenameSync } =
@@ -40,8 +41,13 @@ describe("onedrive", () => {
 
         // Default: existsSync returns true for everything
         mockExistsSync.mockReturnValue(true);
-        // readFileSync returns a plain string that supports .trim()
-        mockReadFileSync.mockReturnValue("fake-refresh-token");
+        // readFileSync returns a plain string that supports .trim(); the .base
+        // file holds the hash of what mockDownload() serves by default.
+        mockReadFileSync.mockImplementation((p) =>
+            p.endsWith(".base")
+                ? createHash("sha256").update("xml-content").digest("hex")
+                : "fake-refresh-token",
+        );
 
         process.env.ONEDRIVE_REFRESH_TOKEN_PATH = REFRESH_TOKEN_PATH;
         process.env.ONEDRIVE_CLIENT_ID = "test-client-id";
@@ -261,6 +267,7 @@ describe("onedrive", () => {
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/pp"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: true,
                     json: async () => ({ name: "Portfolio.portfolio" }),
@@ -275,6 +282,8 @@ describe("onedrive", () => {
             global.fetch
                 .mockResolvedValueOnce(mockTokenResponse())
                 .mockResolvedValueOnce(mockGraphItem(null))
+                .mockResolvedValueOnce(mockChildren("https://dl.example.com/pp"))
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: true,
                     json: async () => ({ name: "Portfolio.portfolio" }),
@@ -301,6 +310,7 @@ describe("onedrive", () => {
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/pp"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: false,
                     status: 413,
@@ -309,7 +319,7 @@ describe("onedrive", () => {
 
             const result = await pushToOneDrive("/data/portfolio.xml");
             expect(result.success).toBe(false);
-            expect(result.error).toContain("HTTP 413");
+            expect(result.error).toContain("Upload failed: HTTP 413");
         });
 
         it("returns error when token refresh fails after retries", async () => {
@@ -347,6 +357,7 @@ describe("onedrive", () => {
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/pp"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: true,
                     json: async () => ({ name: "Portfolio.portfolio" }),

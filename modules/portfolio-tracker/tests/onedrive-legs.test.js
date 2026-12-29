@@ -21,11 +21,13 @@
  * ignore the very signal M1 exists to make visible.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatSyncResult } from "../src/mcp-server.js";
 import { ToolRegistry } from "../src/tools.js";
+import { pullFromOneDrive, pushToOneDrive } from "../src/onedrive.js";
+import { PpJavaBridge } from "../src/java_bridge.js";
 
 describe("M1 — IBKR flex legs are surfaced", () => {
     it("reports a failed flex_pull even when the OneDrive round trip is healthy", () => {
@@ -463,4 +465,158 @@ describe("M2 — the real _computeSyncAll early return carries the legs", () => 
             globalThis.fetch = originalFetch;
         }
     }, 20000);
+});
+
+// The push must never replace a Portfolio file that changed in OneDrive after
+// this tracker downloaded it (for example, saved in Portfolio Performance
+// while a sync was running). Real files in a temp folder, a fake Graph server.
+const fast = { retryDelays: [1, 1] };
+
+describe("pushToOneDrive when the OneDrive file may have changed", () => {
+    let dir, file, remote, version, beforePut, uploads;
+
+    const json = (body) => ({ ok: true, status: 200, json: async () => body });
+    const save = (content) => {
+        remote = content;
+        version++;
+    };
+    const copies = () => readdirSync(dir).filter((n) => n.includes(".conflict-"));
+
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "pp-conflict-"));
+        file = join(dir, "Portfolio.portfolio");
+        writeFileSync(join(dir, "token"), "refresh");
+        vi.stubEnv("ONEDRIVE_REFRESH_TOKEN_PATH", join(dir, "token"));
+        vi.stubEnv("ONEDRIVE_CLIENT_ID", "client");
+        vi.stubEnv("PP_XML_PATH", file);
+        remote = "v1";
+        version = 1;
+        uploads = 0;
+        beforePut = () => {};
+        vi.stubGlobal("fetch", async (url, init = {}) => {
+            if (url.includes("/oauth2/")) return json({ access_token: "t" });
+            if (url.endsWith("root:/Portfolio")) {
+                return json({ remoteItem: { id: "f", parentReference: { driveId: "d" } } });
+            }
+            if (url.includes("/children")) {
+                return json({
+                    value: [{
+                        name: "Portfolio.portfolio",
+                        eTag: `"${version}"`,
+                        "@microsoft.graph.downloadUrl": "https://dl.example.com/pp",
+                    }],
+                });
+            }
+            if (url === "https://dl.example.com/pp") {
+                return { ok: true, arrayBuffer: async () => new TextEncoder().encode(remote).buffer };
+            }
+            if (init.method === "PUT") {
+                uploads++;
+                const after = beforePut();
+                if (init.headers["If-Match"] !== `"${version}"`) {
+                    return { ok: false, status: 412, text: async () => "changed" };
+                }
+                save(init.body.toString());
+                after?.();
+                return json({ name: "Portfolio.portfolio" });
+            }
+            throw new Error(`unexpected ${url}`);
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("uploads when nothing changed, and again after its own upload", async () => {
+        await pullFromOneDrive();
+        writeFileSync(file, "v1+tracker");
+        expect((await pushToOneDrive(file, fast)).success).toBe(true);
+        writeFileSync(file, "v1+tracker+more");
+        expect((await pushToOneDrive(file, fast)).success).toBe(true);
+        expect(remote).toBe("v1+tracker+more");
+        expect(copies()).toEqual([]);
+    });
+
+    it("leaves a newer OneDrive file alone and keeps the tracker's version", async () => {
+        await pullFromOneDrive();
+        writeFileSync(file, "v1+tracker");
+        save("v1+user");
+        const res = await pushToOneDrive(file, fast);
+        expect(res).toMatchObject({ success: false, conflict: true });
+        expect(res.error).toContain("changed in OneDrive");
+        expect(remote).toBe("v1+user");
+        expect(uploads).toBe(0);
+        expect(copies()).toHaveLength(1);
+        expect(readFileSync(join(dir, copies()[0]), "utf8")).toBe("v1+tracker");
+    });
+
+    it("refuses when it does not know which version the local file came from", async () => {
+        writeFileSync(file, "old local");
+        expect((await pushToOneDrive(file, fast)).conflict).toBe(true);
+        expect(remote).toBe("v1");
+    });
+
+    it("catches a save that lands between the check and the upload", async () => {
+        await pullFromOneDrive();
+        writeFileSync(file, "v1+tracker");
+        beforePut = () => {
+            beforePut = () => {};
+            save("v1+user");
+        };
+        expect((await pushToOneDrive(file, fast)).conflict).toBe(true);
+        expect(remote).toBe("v1+user");
+    });
+
+    it("still uploads when only the file's metadata changed", async () => {
+        await pullFromOneDrive();
+        writeFileSync(file, "v1+tracker");
+        beforePut = () => {
+            beforePut = () => {};
+            version++;
+        };
+        expect((await pushToOneDrive(file, fast)).success).toBe(true);
+        expect(remote).toBe("v1+tracker");
+    });
+
+    it("does not mistake its own upload for a conflict when the reply was lost", async () => {
+        await pullFromOneDrive();
+        writeFileSync(file, "v1+tracker");
+        beforePut = () => () => {
+            throw new TypeError("fetch failed");
+        };
+        expect((await pushToOneDrive(file, fast)).success).toBe(true);
+        expect(uploads).toBe(1);
+        expect(copies()).toEqual([]);
+    });
+
+    it("after a conflict the next pull works and a dropped trade can be entered again", async () => {
+        const bridge = new PpJavaBridge("/nonexistent.jar", file);
+        let n = 0;
+        bridge._runCommand = async () => {
+            writeFileSync(file, `v1+trade${++n}`);
+            return { status: "inserted", transaction_id: `tx-${n}` };
+        };
+        const rows = new Map();
+        const dedup = {
+            check: (...a) => rows.has(a.join("|")),
+            record: (d, c, acc, id, ...rest) => rows.set([d, c, acc, ...rest].join("|"), id),
+            removeByCorrelationId: (id) => rows.forEach((v, k) => v === id && rows.delete(k)),
+        };
+        const registry = new ToolRegistry({ ppXmlPath: file }, dedup, null, bridge);
+        const trade = { type: "Buy", date: "2026-01-02", account_id: "a", security_id: "s", shares: 1, price: 10 };
+
+        await bridge.pull();
+        await registry.executeTool("insert_pp_transaction", { ...trade });
+        save("v1+user");
+        expect(await bridge.push()).toMatchObject({ status: "error", conflict: true });
+        expect((await bridge.pull()).status).toBe("ok");
+        expect(readFileSync(file, "utf8")).toBe("v1+user");
+
+        expect((await registry.executeTool("insert_pp_transaction", { ...trade })).status).toBe("inserted");
+        expect((await bridge.push()).status).toBe("ok");
+        expect((await registry.executeTool("insert_pp_transaction", { ...trade })).status).toBe("duplicate");
+    });
 });
