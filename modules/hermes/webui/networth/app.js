@@ -157,15 +157,20 @@ function signInAgain() {
   }
   throw new Error("sign-in expired");
 }
+const savedCopies = new WeakSet();  // answers that came from this device
 async function getJSON(path) {
   let res;
   try { res = await fetch(API + path, {cache: "no-store", redirect: "manual"}); }
   catch (e) { setOffline(true); throw new Error(offlineText); }
   if (res.type === "opaqueredirect") signInAgain();
   // The worker answers with its saved copy, marked, when the server cannot.
-  setOffline(res.headers.has("X-Saved-At") || isDown(res.status));
+  // Only loadCore clears the notice, once the main figures are fresh.
+  const saved = res.headers.has("X-Saved-At");
+  if (saved || isDown(res.status)) setOffline(true);
   if (!res.ok) throw new Error(isDown(res.status) ? offlineText : "HTTP " + res.status);
-  return res.json();
+  const body = await res.json();
+  if (saved) savedCopies.add(body);
+  return body;
 }
 
 /* ---------- offline ---------- */
@@ -190,7 +195,7 @@ function drawOffline() {
 /** Ask again; the page is redrawn as soon as the server answers. */
 async function reconnect() {
   if (!offline || document.hidden) return;
-  try { await loadCore("soft"); } catch (e) { return; }
+  try { await loadCore("soft"); } catch (e) { setOffline(true); return; }
   if (!offline) await redraw();
 }
 /** Keep every page and picture on this device, so all of them open offline. */
@@ -220,7 +225,7 @@ async function loadCore(force) {
       const [n, s] = await Promise.all([main, getJSON("/summary")]);
       store.networth = n;
       store.summary = s;
-      drawOffline();
+      setOffline(savedCopies.has(n) || savedCopies.has(s));
     } finally {
       setReloading(false);
       store.loading = null;

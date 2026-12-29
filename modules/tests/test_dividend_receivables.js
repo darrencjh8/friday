@@ -318,6 +318,25 @@ test('saved answers are shown with a notice until the server is back', async () 
   assert.equal(drawn, 1, 'redrawn once, when the server answered');
 });
 
+test('only fresh main figures clear the offline notice', async () => {
+  const strip = {hidden: true, dataset: {}};
+  let mode = 'saved', timers = 0;
+  const hidden = await data(`
+    const out = [], look = () => out.push($('#offline').hidden);
+    await loadCore(false); look();
+    set('fresh page'); await getJSON('/categories'); look();
+    set('error'); await getJSON('/categories').catch(() => {}); look();
+    const before = armed(); await reconnect(); look(); out.push(armed() > before);
+    set('fresh'); await reconnect(); look();
+    return out;`, {
+    $: (q) => q === '#offline' ? strip : {hidden: true}, route: async () => {},
+    set: (m) => { mode = m; }, armed: () => timers, setTimeout: () => ++timers,
+    fetch: async () => mode === 'error' ? {ok: false, status: 500, headers: new Map()}
+      : answer({generated_at: 'noon'}, mode === 'saved' ? {'X-Saved-At': '1'} : {}),
+  });
+  assert.deepEqual([...hidden], [false, false, false, false, true, true]);
+});
+
 test('payday comparison describes ex-dates, not cash arrivals', async () => {
   const result = await render({available: true, fx_incomplete: false, expected_12m_sgd: 100,
     holdings: [{ticker: 'TEST', currency: 'SGD', payments: [{date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]});
