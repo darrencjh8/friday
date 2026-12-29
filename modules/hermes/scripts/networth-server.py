@@ -31,8 +31,8 @@ GET /icons/icon-192.png    PWA icon
 GET /icons/icon-512.png    PWA icon
 GET /api/networth          overview model (cached CACHE_SECONDS; ?refresh=1)
 GET /api/summary           Home projection (small, from one model)
-GET /api/spending          month of real spending: ?month=&category=&q=&page=
-GET /api/spending-ytd      variable spending and budget, January to this month
+GET /api/spending          real spending of a month or a year:
+                           ?month=YYYY-MM or YYYY &show=&category=&q=&page=
 GET /api/benchmark         portfolio vs S&P 500, rebased to 100
 GET /api/dividends         expected dividends, next 12 months, per holding
 GET /api/cost-basis        cost basis and lifetime P&L per holding (pp-status)
@@ -182,7 +182,7 @@ TREND_MONTHS = 24
 RECENT_TXNS = 60
 HISTORY_MAX = 3660
 ACTIVITY_PAGE = 20
-SPEND_MONTHS = 12          # months of budgets read for the Spending screen
+SPEND_MONTHS = 12          # budget months read again on every refresh
 WIKI_BILLS = os.environ.get(
     "NETWORTH_WIKI_BILLS",
     "/opt/data/home/wiki/entities/accounts/recurring-payments.md")
@@ -1531,8 +1531,12 @@ def spending_options(config):
 def spending_projection(ledger, budgets, rates, month, today,
                         category="", query="", page=1, months_back=12,
                         shared=(), kinds=None, category_kinds=None,
-                        merge=None):
+                        merge=None, show=""):
     """One month of spending in SGD: variable, commitments, investments.
+
+    `month` may also be a year ("2026"): see spending_year. `show` keeps the
+    transactions of one kind (a SPEND_KINDS name, "income" or
+    "uncategorised"), so the list adds up to that kind's total.
 
     budgets: [(currency, {month: {category: budgeted}}, {category: group})].
     Each category's group decides its kind (group_kind). Investment lines
@@ -1542,6 +1546,11 @@ def spending_projection(ledger, budgets, rates, month, today,
     are counted under the category they are merged into; "excluded"
     categories are left out and only listed.
     """
+    if re.fullmatch(r"\d{4}", month or ""):
+        return spending_year(
+            ledger, budgets, rates, month, today, category, query, page,
+            shared=shared, kinds=kinds, category_kinds=category_kinds,
+            merge=merge, show=show)
     ledger, budgets = merge_categories(ledger, budgets, merge)
     cat_group = {}
     for entry in budgets:
@@ -1563,9 +1572,16 @@ def spending_projection(ledger, budgets, rates, month, today,
             return "commitment"
         return group_kind(cat_group.get(name, ""), kinds)
     this_month = today.strftime("%Y-%m")
-    months = [_shift_month(this_month, -i) for i in range(months_back)]
+    recent = [_shift_month(this_month, -i) for i in range(months_back)]
+    first = min([_month_key(line["date"]) for line in ledger] + recent[-1:])
+    months = list(recent)
+    while months[-1] > first:
+        months.append(_shift_month(months[-1], -1))
     if month not in months:
         month = this_month
+    # The chart: the latest months, or the whole year of an older month.
+    charted = recent if month in recent else [
+        "%s-%02d" % (month[:4], i) for i in range(12, 0, -1)]
     prev = _shift_month(month, -1)
 
     def sgd(line):
@@ -1585,7 +1601,7 @@ def spending_projection(ledger, budgets, rates, month, today,
     moved = attribute_shared(ledger, set(shared or ()))
     income = uncat_total = 0.0
     uncat_count = 0
-    trend = {m: {"variable": 0.0, "commitment": 0.0} for m in months}
+    trend = {m: {"variable": 0.0, "commitment": 0.0} for m in charted}
     for line in ledger:
         v = sgd(line)
         if v is None:
@@ -1667,8 +1683,21 @@ def spending_projection(ledger, budgets, rates, month, today,
     def by_kind(d, kind):
         return round(sum(v for n, v in d.items() if kind_of(n) == kind), 2)
     cats.sort(key=lambda c: (-c["spent"], -c["budgeted"], c["name"]))
-    lines = [line for line in ledger if _month_key(line["date"]) == month
-             and line["kind"] in ("expense", "income", "uncategorised")]
+    # A line is listed in the month it is counted in, under what it counts as.
+    lines = []
+    for line in ledger:
+        if line["kind"] not in ("expense", "income", "uncategorised",
+                                "invest"):
+            continue
+        if (moved.get(id(line)) or _month_key(line["date"])) != month:
+            continue
+        counts_as = {"expense": kind_of(line["category"]),
+                     "invest": "investment"}.get(line["kind"], line["kind"])
+        if show and counts_as != show:
+            continue
+        v = sgd(line)
+        lines.append(dict(line, counts_as=counts_as, month=month,
+                          sgd=None if v is None else round(v, 2)))
     if category:
         lines = [line for line in lines if line["category"] == category
                  or (category == "__uncategorised__"
@@ -1678,15 +1707,6 @@ def spending_projection(ledger, budgets, rates, month, today,
         lines = [line for line in lines if q in line["payee"].lower()
                  or q in line["notes"].lower()
                  or q in line["category"].lower()]
-    lines.sort(key=lambda line: (line["date"], line["payee"]), reverse=True)
-    total = len(lines)
-    pages = max(1, (total + ACTIVITY_PAGE - 1) // ACTIVITY_PAGE)
-    page = max(1, min(page, pages))
-    shown = []
-    for line in lines[(page - 1) * ACTIVITY_PAGE:page * ACTIVITY_PAGE]:
-        item = dict(line)
-        item["sgd"] = None if sgd(line) is None else round(sgd(line), 2)
-        shown.append(item)
     groups_seen = sorted({g for n, g in cat_group.items() if g})
     return {
         "month": month, "months": months,
@@ -1725,22 +1745,36 @@ def spending_projection(ledger, budgets, rates, month, today,
         "categories": cats,
         "trend": [{"month": m, "spent": round(trend[m]["variable"], 2),
                    "commitments": round(trend[m]["commitment"], 2)}
-                  for m in reversed(months)],
-        "transactions": shown, "total_count": total,
-        "page": page, "pages": pages,
-        "category": category, "query": query,
+                  for m in reversed(charted)],
+        **_paged_lines(lines, page),
+        "category": category, "query": query, "show": show,
         "shared": sorted(shared or ()),
     }
 
 
-def spending_ytd(ledger, budgets, rates, today, **options):
-    """Variable spending and budget from January to this month, in SGD.
+def _paged_lines(lines, page):
+    """Newest first, one page of them; page None returns every line."""
+    lines = sorted(lines, key=lambda line: (line["date"], line["payee"]),
+                   reverse=True)
+    total = len(lines)
+    pages = max(1, (total + ACTIVITY_PAGE - 1) // ACTIVITY_PAGE)
+    at = max(1, min(page or 1, pages))
+    return {"transactions": lines if page is None else
+            lines[(at - 1) * ACTIVITY_PAGE:at * ACTIVITY_PAGE],
+            "total_count": total,
+            "listed_total": round(sum(line["sgd"] or 0.0
+                                      for line in lines), 2),
+            "page": at, "pages": pages}
+
+
+def spending_year(ledger, budgets, rates, year, today, category="", query="",
+                  page=1, **options):
+    """A calendar year of spending, in the shape of spending_projection.
 
     Sums spending_projection month by month, so the year uses exactly the
     monthly rules (merges, kinds, shared costs, money sent to another
-    budget). The running month counts its full budget. Months before the
-    budgets read (SPEND_MONTHS) have spending but no budget, flagged in
-    `budget_months`.
+    budget). The running month counts its full budget. Months without a
+    budget have spending only; `budget_months` says how many had one.
 
     Averages per month (`avg_month`, `avg_budget_month`, each category's
     `avg`) use only the completed months, since the running month is
@@ -1748,58 +1782,71 @@ def spending_ytd(ledger, budgets, rates, today, **options):
     `avg_basis` names which.
     """
     this_month = today.strftime("%Y-%m")
-    year = today.strftime("%Y")
-    months = ["%s-%02d" % (year, m) for m in range(1, today.month + 1)]
-    spent, budgeted, done_spent = {}, {}, {}
-    total_spent = total_budgeted = 0.0
-    budget_months = 0
-    per_month = []
-    for m in months:
-        sp = spending_projection(ledger, budgets, rates, m, today,
-                                 months_back=max(12, today.month),
-                                 **options)
-        if sp["month"] != m:
-            continue  # outside the window spending_projection accepts
-        total_spent += sp["spent"]
-        total_budgeted += sp["budgeted"]
-        if sp["budgeted"] > 0:
-            budget_months += 1
-        per_month.append({"month": m, "spent": sp["spent"],
-                          "budgeted": sp["budgeted"]})
-        for c in sp["categories"]:
-            if c["kind"] != "variable":
-                continue
-            spent[c["name"]] = spent.get(c["name"], 0.0) + c["spent"]
-            if m != this_month:
-                done_spent[c["name"]] = (done_spent.get(c["name"], 0.0)
-                                         + c["spent"])
-            budgeted[c["name"]] = (budgeted.get(c["name"], 0.0)
-                                   + c["budgeted"])
-    done = [pm for pm in per_month if pm["month"] != this_month]
-    if done:
-        basis, avg_src, by_cat = "completed", done, done_spent
-    else:
-        basis, avg_src, by_cat = "running", per_month, spent
-    n_avg = len(avg_src)
-    budgeted_src = [pm["budgeted"] for pm in avg_src if pm["budgeted"] > 0]
+    first = min([_month_key(line["date"]) for line in ledger] + [this_month])
+    years = [str(y) for y in range(today.year, int(first[:4]) - 1, -1)]
+    if year not in years:
+        year = years[0]
+    months = [m for m in ("%s-%02d" % (year, i) for i in range(1, 13))
+              if first <= m <= this_month]
+    parts = [spending_projection(ledger, budgets, rates, m, today, category,
+                                 query, None, **options) for m in months]
+    done = [p for p in parts if not p["month_running"]]
+    basis = done or parts
+    with_budget = [p["budgeted"] for p in basis if p["budgeted"] > 0]
 
-    def avg(total, count):
-        return round(total / count, 2) if count else None
-    cats = [{"name": n, "spent": round(spent.get(n, 0.0), 2),
-             "budgeted": round(budgeted.get(n, 0.0), 2),
-             "avg": avg(by_cat.get(n, 0.0), n_avg)}
-            for n in set(spent) | set(budgeted)]
+    def total(key, src=parts):
+        return round(sum(p[key] for p in src), 2)
+
+    def merged(key, amounts):
+        """The categories of every month under `key`, amounts summed."""
+        out = {}
+        for p in parts:
+            for c in p[key]:
+                into = out.setdefault(c["name"], dict(
+                    c, **{a: 0 for a in amounts}))
+                for a in amounts:
+                    into[a] = round(into[a] + c[a], 2)
+        return sorted(out.values(),
+                      key=lambda c: (-abs(c[amounts[0]]), c["name"]))
+    cats = merged("categories", ("spent", "budgeted", "count"))
+    in_basis = {}
+    for p in basis:
+        for c in p["categories"]:
+            in_basis[c["name"]] = in_basis.get(c["name"], 0.0) + c["spent"]
+    for c in cats:
+        c.pop("prev_spent", None)
+        c["avg"] = round(in_basis.get(c["name"], 0.0) / len(basis), 2)
     cats.sort(key=lambda c: (-c["spent"], -c["budgeted"], c["name"]))
-    return {"year": year, "from": months[0], "to": this_month,
-            "spent": round(total_spent, 2),
-            "budgeted": round(total_budgeted, 2),
-            "budget_months": budget_months, "months": per_month,
-            "avg_month": avg(sum(pm["spent"] for pm in avg_src), n_avg),
-            "avg_budget_month": avg(sum(budgeted_src), len(budgeted_src)),
-            "avg_months": n_avg, "avg_basis": basis,
-            "avg_from": avg_src[0]["month"] if avg_src else None,
-            "avg_to": avg_src[-1]["month"] if avg_src else None,
-            "categories": cats}
+    lines = [line for p in parts for line in p["transactions"]]
+    by_month = {p["month"]: p for p in parts}
+    out = {k: total(k) for k in (
+        "spent", "commitments", "total_spent", "invested", "loan_repayments",
+        "budgeted", "budgeted_commitments", "income")}
+    out.update({k: parts[-1][k] for k in (
+        "merged", "groups", "shared", "category", "query", "show")})
+    out.update(_paged_lines(lines, page))
+    out.update({
+        "month": year, "months": years,
+        "month_running": year == this_month[:4],
+        "uncategorised": {
+            "count": sum(p["uncategorised"]["count"] for p in parts),
+            "total": round(sum(p["uncategorised"]["total"]
+                               for p in parts), 2)},
+        "categories": cats,
+        "investment_categories": merged("investment_categories",
+                                        ("amount",)),
+        "excluded_categories": merged("excluded_categories", ("amount",)),
+        "trend": [{"month": m, "spent": p["spent"],
+                   "commitments": p["commitments"],
+                   "budgeted": p["budgeted"]} for m, p in by_month.items()],
+        "budget_months": sum(1 for p in parts if p["budgeted"] > 0),
+        "avg_month": round(total("spent", basis) / len(basis), 2),
+        "avg_budget_month": round(sum(with_budget) / len(with_budget), 2)
+        if with_budget else None,
+        "avg_months": len(basis),
+        "avg_basis": "completed" if done else "running",
+        "avg_from": basis[0]["month"], "avg_to": basis[-1]["month"]})
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -2867,6 +2914,11 @@ def pp_pull_fresh():
             % str(detail)[:120])
 
 
+# ponytail: budgets of months over a year old are read once per process; a
+# change to one of them shows after the next restart.
+_old_budget_months = {}
+
+
 def fetch_sources(config):
     errors = []
     actual_data = []
@@ -2890,15 +2942,22 @@ def fetch_sources(config):
             except Exception:  # noqa: BLE001 - categories are optional
                 categories = {}
             budget_months = {}
-            month = today_local().strftime("%Y-%m")
-            for i in range(SPEND_MONTHS):
-                m = _shift_month(month, -i)
+            today = today_local()
+            # Back to January of last year, for the yearly view.
+            for i in range(today.month + 12):
+                m = _shift_month(today.strftime("%Y-%m"), -i)
+                saved = _old_budget_months.get((b["id"], m))
+                if i >= SPEND_MONTHS and saved:
+                    budget_months[m] = saved
+                    continue
                 try:
                     budget_months[m] = _get_json(
                         "%s/budget-month?budget_id=%s&month=%s"
                         % (ACTUAL_URL, q, m))
                 except Exception:  # noqa: BLE001 - budgets are optional
                     break
+                if i >= SPEND_MONTHS:
+                    _old_budget_months[(b["id"], m)] = budget_months[m]
             actual_data.append((b["id"], b.get("currency", "SGD"),
                                 accounts, txns, payees, categories,
                                 budget_months))
@@ -4896,14 +4955,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     q.get("month", [""])[0],
                     dt.date.fromisoformat(model["as_of"]),
                     q.get("category", [""])[0], q.get("q", [""])[0], page,
-                    **spending_options(load_config())))
-            elif path == "/api/spending-ytd":
-                model = _current_model_dict(self._refresh_flag(q))
-                sp = _cache.get("spending") or {"ledger": [], "budgets": [],
-                                                 "rates": {}}
-                self._json(spending_ytd(
-                    sp["ledger"], sp["budgets"], sp["rates"],
-                    dt.date.fromisoformat(model["as_of"]),
+                    show=q.get("show", [""])[0],
                     **spending_options(load_config())))
             elif path == "/api/categories":
                 model = _current_model_dict(self._refresh_flag(q))

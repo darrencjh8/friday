@@ -128,7 +128,7 @@ test('stat labels wrap instead of clipping, spending note folded, no duplicate b
 });
 
 test('transactions sit below commitments and investments on Spending', () => {
-  const tx = src.indexOf('<h2>Transactions</h2>');
+  const tx = src.indexOf('<h2>${esc(listName)}</h2>');
   assert.ok(tx > src.indexOf('<h2>Commitments</h2>'), 'transactions below commitments');
   assert.ok(tx > src.indexOf('<h2>Put into investments</h2>'), 'transactions below investments');
   assert.match(src, /id="pgPrev"/);
