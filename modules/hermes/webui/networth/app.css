@@ -619,7 +619,6 @@ input.search { color: var(--ink); font: inherit; }
 .keydlg .keyfield { height: 46px; }
 .vh { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-/* Categories page */
 .item .sub .ell { overflow: hidden; text-overflow: ellipsis; }
 .crit-text { color: var(--crit); }
 textarea.search { font: inherit; resize: vertical; }

@@ -1500,7 +1500,7 @@ async function viewSpending(view) {
         ["cats", "Categories", `<section class="card flush"><div class="card-head"><h2>By category</h2><span class="small muted">spent / budget</span></div>
           ${cats.length ? cats.map(catRow).join("") : `<p class="muted small" style="padding:0 20px">No spending ${esc(thisPer)}.</p>`}
           ${idle.length ? `<div class="group-head"><span>Budgeted, nothing spent yet</span>${amt(idle.reduce((a, c) => a + c.budgeted, 0))}</div>
-            <div class="chips" style="padding:0 20px 14px;flex-wrap:wrap">${idle.map((c) => `<span class="pill">${esc(c.name)} · ${amt(c.budgeted)}</span>`).join("")}</div>` : ""}
+            <div class="chips" style="padding:0 20px 14px;flex-wrap:wrap">${idle.map((c) => `<button class="chip-btn" aria-pressed="false" data-cat="${esc(c.name)}">${esc(c.name)} · ${amt(c.budgeted)}</button>`).join("")}</div>` : ""}
         </section>`],
         ["other", "Other", `<section class="card">
           <div class="card-head"><h2>Commitments</h2><span class="small muted">insurance, fixed costs, debt</span></div>
@@ -1751,8 +1751,6 @@ async function viewMore(view) {
   </section>
   <p class="tiny muted" style="margin:14px 4px">Data read ${esc(fmtStamp(store.networth.generated_at))}. Read-only: this app never changes Actual or Portfolio Performance.</p>`;
 }
-
-/* ---------- To update ---------- */
 
 /* ---------- Investments ---------- */
 
