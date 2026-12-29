@@ -158,10 +158,54 @@ function signInAgain() {
   throw new Error("sign-in expired");
 }
 async function getJSON(path) {
-  const res = await fetch(API + path, {cache: "no-store", redirect: "manual"});
+  let res;
+  try { res = await fetch(API + path, {cache: "no-store", redirect: "manual"}); }
+  catch (e) { setOffline(true); throw new Error(OFFLINE); }
   if (res.type === "opaqueredirect") signInAgain();
-  if (!res.ok) throw new Error("HTTP " + res.status);
+  // The worker answers with its saved copy, marked, when the server cannot.
+  setOffline(res.headers.has("X-Saved-At") || isDown(res.status));
+  if (!res.ok) throw new Error(isDown(res.status) ? OFFLINE : "HTTP " + res.status);
   return res.json();
+}
+
+/* ---------- offline ---------- */
+
+const OFFLINE = "the server is offline", RETRY_MS = 20 * 1000;
+const isDown = (s) => (s >= 502 && s <= 504) || (s >= 520 && s <= 530);
+let offline = false, retryTimer = null;
+function setOffline(on) {
+  offline = on;
+  clearTimeout(retryTimer);
+  if (on) retryTimer = setTimeout(reconnect, RETRY_MS);
+  drawOffline();
+}
+/** The strip under the title: what is wrong and how old the figures are. */
+function drawOffline() {
+  const el = $("#offline"), n = store.networth;
+  const text = !offline ? "" : `<b>${navigator.onLine === false ? "You are offline" : "Server is offline"}.</b> ${n
+    ? "Showing data from " + esc(fmtStamp(n.generated_at)) : "Trying again by itself"}.`;
+  el.hidden = !offline;
+  if (el.dataset.text !== text) { el.dataset.text = text; el.innerHTML = text; }
+}
+/** Ask again; the page is redrawn as soon as the server answers. */
+async function reconnect() {
+  if (!offline || document.hidden) return;
+  try { await loadCore("soft"); } catch (e) { return; }
+  if (!offline) await redraw();
+}
+/** Keep every page and picture on this device, so all of them open offline. */
+async function saveForOffline() {
+  if (!navigator.serviceWorker?.controller) return;
+  for (const p of ["/spending?" + new URLSearchParams({month: "", category: "", q: "", page: 1}), "/spending", "/spending-ytd",
+    "/dividends", "/cost-basis", "/forecast", "/categories", "/benchmark?period=1Y", "/benchmark?period=YTD"]) {
+    if (offline) return;
+    await getJSON(p).catch(() => {});
+  }
+  const files = new Set((store.networth?.rows || []).flatMap((r) => [r.art?.card, r.art?.logo]).filter(Boolean));
+  for (const f of files) {
+    if (offline) return;
+    await fetch(MOUNT + "/art/" + f).catch(() => {});
+  }
 }
 // force: true reads the sources now (slow); "soft" asks the server again.
 async function loadCore(force) {
@@ -176,6 +220,7 @@ async function loadCore(force) {
       const [n, s] = await Promise.all([main, getJSON("/summary")]);
       store.networth = n;
       store.summary = s;
+      drawOffline();
     } finally {
       setReloading(false);
       store.loading = null;
@@ -266,7 +311,11 @@ async function postJSON(path, body) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(API + path, {method: "POST", headers: {
       "Content-Type": "application/json", "Authorization": "Bearer " + token},
-      body: JSON.stringify(body)});
+      body: JSON.stringify(body)}).catch(() => null);
+    if (!res || isDown(res.status)) {
+      setOffline(true);
+      throw new Error("Server is offline. Try this change again later");
+    }
     const data = await res.json().catch(() => ({}));
     if (res.status === 403 && data.error === "editing disabled")
       throw new Error("Editing is turned off on the server");
@@ -413,11 +462,37 @@ const APP = "Nett";
 const LOGO = `<svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="22" fill="var(--ink)"/>
   <g fill="none" stroke="var(--surface)"><path stroke-width="10" d="M33 56V22M33 39c0-9 6-14 15-14s15 5 15 14v17"/><path stroke-width="4.5" d="M24 67h48M24 77h48"/></g></svg>`;
 
-const artImg = (file) => `<img src="${MOUNT}/art/${esc(file)}" alt="" decoding="async">`;
+const artImg = (file, name = "") => `<img src="${MOUNT}/art/${esc(file)}" data-art="${esc(name)}" alt="" decoding="async">`;
+const initials = (name) => esc(name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase());
+const drawnCard = (name) => `<span class="drawn"><span>${esc(name)}</span><span class="chip"></span></span>`;
+/** A picture that cannot be read shows its plain version instead of a broken
+ *  image, and is tried again with longer and longer waits. */
+function artFailed(img) {
+  const plain = document.createElement("span");
+  plain.className = "art-plain";
+  plain.innerHTML = img.closest(".face") ? drawnCard(img.dataset.art) : initials(img.dataset.art);
+  img.replaceWith(plain);
+  const again = (wait) => setTimeout(() => {
+    if (!plain.isConnected) return;
+    const next = img.cloneNode();
+    next.onload = () => {
+      next.onload = null;
+      const pick = plain.closest(".pick");
+      plain.replaceWith(next);
+      if (pick) toneChip(pick);
+    };
+    next.onerror = () => { if (wait < 3e5) again(wait * 2); };
+    next.src = img.src;
+  }, wait);
+  again(5000);
+}
+document.addEventListener("error", (e) => {
+  if (e.target.tagName === "IMG" && "art" in e.target.dataset) artFailed(e.target);
+}, true);
 /** A card's face: its artwork when the server has it, else a plain drawn card. */
 function face(r) {
-  return r.art?.card ? `<span class="face">${artImg(r.art.card)}</span>`
-    : `<span class="face"><span class="drawn"><span>${esc(acctName(r))}</span><span class="chip"></span></span></span>`;
+  return r.art?.card ? `<span class="face">${artImg(r.art.card, acctName(r))}</span>`
+    : `<span class="face">${drawnCard(acctName(r))}</span>`;
 }
 /** An account's name, with its currency when another account shares the name. */
 function acctName(r) {
@@ -426,8 +501,7 @@ function acctName(r) {
 }
 /** The bank or broker behind an account: its logo, else its initials. */
 function mark(r) {
-  return `<span class="logo">${r.art?.logo ? artImg(r.art.logo)
-    : esc(r.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase())}</span>`;
+  return `<span class="logo">${r.art?.logo ? artImg(r.art.logo, r.name) : initials(r.name)}</span>`;
 }
 /** A group on Home: its three biggest cards fanned, or up to four logos. */
 function groupMark(g) {
@@ -437,7 +511,7 @@ function groupMark(g) {
   if (!files.length) return `<span class="tile">${icon(GROUP_META[g]?.icon || "box")}</span>`;
   if (kind === "card") return `<span class="fan">${files.slice(0, 3).map((f) => `<span class="face">${artImg(f)}</span>`).join("")}</span>`;
   if (files.length === 1) return `<span class="logo">${artImg(files[0])}</span>`;
-  return `<span class="folder">${files.slice(0, 4).map(artImg).join("")}</span>`;
+  return `<span class="folder">${files.slice(0, 4).map((f) => artImg(f)).join("")}</span>`;
 }
 function isStale(r) {
   return !!r.action?.due && !snoozed(r.key);
@@ -746,9 +820,11 @@ function closeSheet() {
 const PARENT = {"/": "Home", "/accounts": "Accounts"};
 function setTitle(t, back) {
   $("#title").textContent = t;
+  drawOffline();
   document.title = t === "Home" ? APP : t + " · " + APP;
   $("#back").innerHTML = back ? `<a class="icon-btn back" href="${MOUNT}${back}" data-link data-back aria-label="Back">${icon("back")}</a>` : "";
   document.body.classList.toggle("no-back", !back);
+  document.body.classList.toggle("sub", !!back && !PARENT[back]);
   const crumbs = $("#crumbs");
   const parent = back && PARENT[back];
   crumbs.hidden = !parent;
@@ -807,7 +883,9 @@ async function route() {
     await loadCore(false);
   } catch (e) {
     try { fetch(MOUNT + "/api/client-log?m=" + enc("data load: " + e.message)); } catch (x) {}
-    view.innerHTML = `<div class="notice crit">${icon("alert")}<div><b>Could not load your data.</b><br>${esc(e.message)}. Try reloading.</div></div>`;
+    view.innerHTML = offline
+      ? `<div class="card empty-state"><b>Nothing saved on this device yet</b>Your figures appear here as soon as the server answers.</div>`
+      : `<div class="notice crit">${icon("alert")}<div><b>Could not load your data.</b><br>${esc(e.message)}. Try reloading.</div></div>`;
     return;
   }
   if (seq !== renderSeq) return;
@@ -988,7 +1066,7 @@ async function viewHome(view) {
   }
 }
 const noteItems = (notes) => notes.map((nt) => `<a class="item note" href="${MOUNT}${esc(nt.route || "/")}" data-link>
-  <span class="body">${esc(fxText(nt.text))}</span>${icon("chev", "chev")}</a>`).join("");
+  <span class="body">${esc(fxText(nt.text)).replace(/[-+]?(?:S\$|US\$|RM|£|€)[\d,.]*\d/g, '<span class="nowrap">$&</span>')}</span>${icon("chev", "chev")}</a>`).join("");
 
 /** This year's day-to-day spending, on the Spending page. */
 async function fillYear() {
@@ -1157,7 +1235,7 @@ async function viewAccount(view, key) {
   bindRefreshButtons(view);
   let d;
   try { d = await getJSON("/account?key=" + enc(key)); } catch (e) {
-    $("#acctDetail").innerHTML = settingsCard(r);
+    $("#acctDetail").innerHTML = `<p class="small muted" style="margin:16px 4px">Could not load the history and transactions: ${esc(e.message)}.</p>` + settingsCard(r);
     bindSettings(r);
     return;
   }
@@ -1169,12 +1247,14 @@ async function viewAccount(view, key) {
   if (d.transactions) {
     const byDate = {};
     d.transactions.forEach((t) => (byDate[t.date] = byDate[t.date] || []).push(t));
-    html += `<section class="card flush"><div class="card-head"><h2>Recent transactions</h2><span class="small muted">${d.transactions.length} of ${d.transaction_count}</span></div>
-      ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
+    let shown = 0;
+    html += `<section class="card flush" id="acctTx"><div class="card-head"><h2>Recent transactions</h2><span class="small muted">${d.transactions.length} of ${d.transaction_count}</span></div>
+      ${Object.entries(byDate).map(([date, ts]) => `<div class="day"${(shown += ts.length) > ts.length + 7 ? " hidden" : ""}><div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
         <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
         <span class="sub">${t.reconciled ? `<span class="pos" title="Reconciled">${icon("tick")}</span> Reconciled` : t.cleared ? "Cleared" : "Pending"}${t.category ? " · " + esc(t.category) : ""}</span></span>
         <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.amount, {dp: 2, sign: true, cur: r.currency})}</span>
-        <span class="sub">${money(t.balance, {dp: 2, cur: r.currency})}</span></span></div>`).join("")).join("")}</section>`;
+        <span class="sub">${money(t.balance, {dp: 2, cur: r.currency})}</span></span></div>`).join("") + "</div>").join("")}
+      ${shown > 8 ? `<button class="cat-more" id="acctTxAll">Show all ${shown}</button>` : ""}</section>`;
   }
   if (d.holdings) {
     const total = d.holdings.reduce((a, h) => a + (h.value_sgd || 0), 0);
@@ -1188,6 +1268,7 @@ async function viewAccount(view, key) {
       }).join("")}</section>`;
   }
   $("#acctDetail").innerHTML = html + settingsCard(r);
+  if ($("#acctTxAll")) $("#acctTxAll").onclick = (e) => { $$("#acctTx .day").forEach((x) => { x.hidden = false; }); e.target.remove(); };
   bindSettings(r);
   if (d.history) {
     const vals = d.history.values_sgd || d.history.values;
@@ -1511,7 +1592,7 @@ async function viewPlan(view) {
     </section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
       <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. Ask Friday to check the wiki's recurring payments page.</div>
-      <ul class="small" style="margin:10px 0 0 18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}`],
+      <ul class="small" style="margin:10px 0 0;padding-left:18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}`],
     ], {cls: "side"})}`;
   fillCombinedCalendar();
 }
@@ -1521,7 +1602,7 @@ async function viewPlan(view) {
 const KIND_LABELS = {variable: "Variable", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
 async function viewCategories(view) {
   setTitle("Categories", "/more");
-  view.innerHTML = skeleton();
+  view.innerHTML = SKELETON;
   let data;
   try { data = await getJSON("/categories"); } catch (e) {
     view.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load categories (${esc(e.message)}).</div></div>`;
@@ -1642,9 +1723,9 @@ async function viewInsights(view) {
     ["plan", "Plans", `<section class="card" id="fcCard"><div class="skeleton"></div></section>
   <section class="card">
     <div class="card-head"><h2>Home affordability</h2></div>
-    ${aff.max_price ? `<div class="grid-2" style="margin-top:0">
+    ${aff.max_price ? `<div class="grid-2" style="margin-top:0;gap:16px">
       <div><div class="hero-label">Highest price you could buy at</div><div class="hero-value md">${mhtml(aff.max_price)}</div>
-        <details class="explain"><summary>How the housing budget is worked out</summary><p class="small muted" style="margin:0">Housing budget ${mhtml(s.housing_budget)}: CPF OA ${mhtml(s.housing_parts?.oa)} + CPF IA ${mhtml(s.housing_parts?.ia)} + cash ${mhtml(s.housing_parts?.liquid_cash)}. ${Math.round(aff.downpayment_pct * 100)}% down payment and ${Math.round(aff.costs_pct * 100)}% stamp duty and fees; the rest is a loan at 75% of the price.</p></details></div>
+        <details class="explain" style="margin-bottom:14px"><summary>How the housing budget is worked out</summary><p class="small muted" style="margin:0">Housing budget ${mhtml(s.housing_budget)}: CPF OA ${mhtml(s.housing_parts?.oa)} + CPF IA ${mhtml(s.housing_parts?.ia)} + cash ${mhtml(s.housing_parts?.liquid_cash)}. ${Math.round(aff.downpayment_pct * 100)}% down payment and ${Math.round(aff.costs_pct * 100)}% stamp duty and fees; the rest is a loan at 75% of the price.</p></details></div>
       <dl class="kv"><dt>Down payment</dt><dd>${mhtml(aff.downpayment)}</dd><dt>Stamp duty and fees</dt><dd>${mhtml(aff.costs)}</dd><dt>Loan</dt><dd>${mhtml(aff.loan)}</dd><dt>Debt to assets now</dt><dd>${pct(ratio)}</dd></dl>
     </div>` : `<p class="small muted">${esc(aff.reason || "Not available yet.")}</p>`}
   </section>`],
@@ -1659,9 +1740,9 @@ async function viewInsights(view) {
     const a = f.assumptions || {};
     $("#fcCard").innerHTML = `<div class="card-head"><h2>Forecast</h2><span class="small muted">a projection, not a promise</span></div>
       <div class="stats">${(f.horizons || []).map((h) => `<div class="stat"><div class="label">In ${h.years} years</div><div class="value">${mhtml(h.total, {compact: true})}</div></div>`).join("")}</div>
-      <div class="row wrap" style="margin-top:14px;gap:10px">
-        <label class="small muted">Added a year (S$)<br><input class="search" style="height:40px;width:150px" id="fcContrib" type="number" min="0" step="1000" value="${esc(a.annual_contribution ?? "")}"></label>
-        <label class="small muted">Growth a year (%)<br><input class="search" style="height:40px;width:110px" id="fcReturn" type="number" step="0.5" value="${esc(a.expected_return != null ? (a.expected_return * 100).toFixed(1) : "")}"></label>
+      <div class="row fc-form">
+        <label class="small muted">Added, S$/year<br><input class="search" id="fcContrib" type="number" min="0" step="1" value="${a.annual_contribution != null ? Math.round(a.annual_contribution) : ""}"></label>
+        <label class="small muted">Growth, %/year<br><input class="search" id="fcReturn" type="number" step="0.5" value="${esc(a.expected_return != null ? (a.expected_return * 100).toFixed(1) : "")}"></label>
         <button class="btn" id="fcSave" style="align-self:flex-end">Save</button>
       </div>`;
     $("#fcSave").onclick = async () => {
@@ -1788,7 +1869,7 @@ async function fillDividendCard(expanded) {
     return `<div class="item">
     <span class="tile">${esc((h.ticker || "?").slice(0, 4))}</span>
     <span class="body"><span class="title">${esc(h.name || h.ticker)}</span>
-    <span class="sub wrapok">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>${ports}${pays}</span>
+    ${expanded ? "" : `<span class="sub wrapok">Next ex ${esc(fmtDate(h.next_date, true))} · ${esc(money(h.next_amount_native, {cur: h.currency}))}${first.withholding_pct ? " net" : ""}</span>`}${ports}${pays}</span>
     <span class="trail">${mhtml(h.expected_12m_sgd)}<span class="sub">${h.payments.length} payments · 12 mo</span></span></div>`;
   }).join("");
   el.innerHTML = `
@@ -1855,7 +1936,7 @@ function annualBillsDetails(plan) {
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
     .map((g) => `<div class="bill-group"><div class="group-head" style="padding:12px 0 4px"><span>${esc(g.name)}</span><span class="money">${amt(g.total, {dp: 2})}</span></div><dl class="kv">${g.rows.map((r) => `<dt>${esc(r.name)}</dt><dd>${amt(r.annual, {dp: 2})}</dd><dt class="bd-detail">${r.detail}</dt><dd></dd>`).join("")}</dl></div>`)
     .join("");
-  return `<details class="explain"><summary>What makes up ${mhtml(annualBillsTotal(plan))} a year?</summary>${cards}<p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
+  return `<details class="explain"><summary><span>What makes up ${mhtml(annualBillsTotal(plan))} a year?</span></summary>${cards}<p class="tiny muted">Known amounts only — bills paid from CPF and amounts that vary are left out.</p></details>`;
 }
 
 /* Fills whichever of the two dividend/bill blocks the current page has:
@@ -2119,6 +2200,7 @@ async function viewChecks(view) {
       <span class="body"><span class="title">${esc(c.label)}</span><span class="sub">${amt(c.a)} vs ${amt(c.b)}${c.missing.length ? " · missing " + esc(c.missing.join(", ")) : ""}${exp ? " · " + expectedLabel(exp) : ""}</span></span>
       <span class="trail"><span class="amount ${c.ok || exp ? "" : "neg"}">${money(c.diff, {sign: true})}</span></span></div>`;
   };
+  const rates = (list) => `<dl class="kv">${list.filter((c) => c !== "SGD").map((c) => `<dt>1 ${esc(c)}</dt><dd>S$${(+n.fx[c]).toFixed(4)}</dd>`).join("")}</dl>`;
   view.innerHTML = `${banners()}
     <section class="card flush"><div class="card-head"><h2>Sources</h2><span class="small muted">read ${esc(fmtStamp(n.generated_at))}</span></div>
       ${src("Actual Budget", rows.filter((r) => r.source === "Actual"))}
@@ -2130,7 +2212,8 @@ async function viewChecks(view) {
     ${mismatches().count ? `<div style="margin:4px 4px 12px"><button class="btn primary" id="fixAll">${icon("send")}Ask Friday to fix these mismatches</button>
       <div class="tiny muted" style="margin-top:6px">Copies a message with every mismatch and its figures. Friday proposes the fixes and waits for your OK.</div></div>` : ""}` : ""}
     <h3 class="section-title">Exchange rates</h3>
-    <section class="card"><dl class="kv">${Object.entries(n.fx || {}).filter(([c]) => c !== "SGD").map(([c, v]) => `<dt>1 ${esc(c)}</dt><dd>S$${(+v).toFixed(4)}</dd>`).join("")}</dl><p class="tiny muted" style="margin:8px 4px 0">${n.fx_as_of ? `ECB rates as of ${esc(fmtDate(n.fx_as_of, true))}` : "Fallback rates (ECB unavailable)"}</p></section>`;
+    <section class="card">${rates(curChoices().filter((c) => CUR_ORDER.includes(c)))}
+      <details class="explain" style="margin-top:10px"><summary>Other currencies</summary>${rates(curChoices().filter((c) => !CUR_ORDER.includes(c)))}</details><p class="tiny muted" style="margin:8px 0 0">${n.fx_as_of ? `ECB rates as of ${esc(fmtDate(n.fx_as_of, true))}` : "Fallback rates (ECB unavailable)"}</p></section>`;
   if ($("#fixAll")) $("#fixAll").onclick = () => shareToFriday(mismatchPrompt());
 }
 
@@ -2290,11 +2373,12 @@ $("#curBtn").onchange = (e) => setCur(e.target.value);
 addEventListener("resize", () => bindStacks(document));
 $("#reloadBtn").innerHTML = icon("refresh");
 $("#reloadBtn").onclick = async () => {
-  try { await loadCore(true); toast("Data read just now"); route(); }
+  try { await loadCore(true); toast(offline ? "Server is offline. This is saved data" : "Data read just now"); route(); }
   catch (e) { toast("Could not read the data: " + e.message); }
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => route());
-document.addEventListener("visibilitychange", () => freshen());
+document.addEventListener("visibilitychange", () => offline ? reconnect() : freshen());
+addEventListener("online", reconnect);
 applyHidden();
 setupUpdates();
-route().then(() => freshen());
+route().then(() => { freshen(); setTimeout(saveForOffline, 3000); });
