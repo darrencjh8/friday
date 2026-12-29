@@ -983,6 +983,13 @@ function rangeStart(range, today) {
   return days ? new Date(Date.parse(today) - days * 864e5).toISOString().slice(0, 10) : "";
 }
 
+/** What net worth gained since the first point the chart shows. */
+function changeLine(total, first, today) {
+  if (!first || first.date >= today) return `Daily history starts ${esc(fmtDate(today))}`;
+  const change = total - first.y;
+  return `<b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(first.date, first.date.slice(0, 4) !== today.slice(0, 4)))}`;
+}
+
 async function viewHome(view) {
   setTitle("Home");
   const n = store.networth, s = store.summary;
@@ -997,9 +1004,6 @@ async function viewHome(view) {
   const soon = (plan.bills || []).filter((b) => daysUntil(b.due) >= 0 && daysUntil(b.due) <= 14 && !b.paid_by_cpf
     && b.kind !== "card" && b.handling !== "not-mine");  // a closing statement is not due yet
   const soonTotal = soon.reduce((a, b) => a + (b.amount || 0), 0);
-  const tnv = s.trend_networth?.values || [];
-  const change = tnv.length >= 2 ? s.total - tnv[tnv.length - 2] : s.change_month;
-  const changeSince = tnv.length >= 2 ? s.trend_networth.labels[tnv.length - 2] : s.change_month_since;
   const groups = groupOrder().filter((g) => Math.abs(n.groups[g] || 0) >= 1);
   const assets = groups.filter((g) => (n.groups[g] || 0) > 0);
   const assetTotal = assets.reduce((a, g) => a + n.groups[g], 0);
@@ -1018,7 +1022,7 @@ async function viewHome(view) {
       ["main", "Overview", `<section class="card hero">
         <div class="hero-label">Net worth</div>
         <div class="hero-value total">${mhtml(s.total)}</div>
-        ${change != null && changeSince && changeSince < n.as_of ? `<div class="change"><b class="${change >= 0 ? "pos" : "neg"}">${money(change, {sign: true})}</b> vs ${esc(fmtDate(changeSince))}</div>` : `<div class="change">Daily history starts ${esc(fmtDate((s.trend_daily[0] || {}).date || n.as_of))}</div>`}
+        <div class="change" id="nwChange"></div>
         <div class="chart" id="nwChart"></div>
         <div class="segmented" id="rangeSeg" aria-label="Chart range">
             ${(monthly ? ["YTD", "6M", "1Y", "2Y"] : ["YTD", "1M", "3M", "All"]).map((r, i) => `<button data-r="${r}" class="${i ? "" : "on"}">${r}</button>`).join("")}</div>
@@ -1045,7 +1049,9 @@ async function viewHome(view) {
 
   let nwChartH = 190, range = "YTD";
   const drawNw = () => {
-    lineChart($("#nwChart"), series.filter((p) => p.date >= rangeStart(range, n.as_of)), {label: "Net worth", bare: true, height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
+    const pts = series.filter((p) => p.date >= rangeStart(range, n.as_of));
+    $("#nwChange").innerHTML = changeLine(s.total, pts[0], n.as_of);
+    lineChart($("#nwChart"), pts, {label: "Net worth", bare: true, height: nwChartH, empty: "The trend starts today. Come back tomorrow to see a line."});
   };
   // The chart takes the room that is left: on a phone what the first screen
   // has above the tab bar, on a wide screen the height of the right column.
