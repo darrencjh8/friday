@@ -1,4 +1,4 @@
-FROM nousresearch/hermes-agent:stable@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0
+FROM nousresearch/hermes-agent:stable@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312
 # gh and ntn live in the persisted /opt/data volume, installed by the
 # "Ensure Hermes container tooling" step in .github/workflows/deploy.yml, so
 # rebuilding this image does not reinstall them.
