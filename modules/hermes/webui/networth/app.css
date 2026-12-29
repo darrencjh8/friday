@@ -133,13 +133,20 @@ button { font: inherit; color: inherit; }
 .crumbs[hidden] { display: none; }
 /* No back button: the title takes the top row's left end, where the
    back button would sit, instead of leaving an empty band. */
-body.no-back .pagehead {
+body:is(.no-back, .sub) .pagehead {
   margin-top: calc(-1 * (var(--top-h) + env(safe-area-inset-top)));
   height: calc(var(--top-h) + env(safe-area-inset-top));
   padding-top: calc(13px + env(safe-area-inset-top)); padding-right: 148px;
   /* The title stays with the buttons and the tabs below it. */
   position: sticky; top: 0; z-index: 21; pointer-events: none;
 }
+
+/* A tool page keeps the same line: back button, title, actions. */
+body.sub .pagehead { padding-left: 34px; }
+
+/* Shown while the figures come from this device, not the server. */
+.offline { margin: 4px 0 12px; padding: 9px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--ink); font-size: 13px; line-height: 1.4; }
+.offline[hidden] { display: none; }
 
 /* Tools bottom sheet (mobile): the overflow actions expand into a
    floating panel of big circular buttons. */
@@ -338,6 +345,10 @@ b { font-weight: 500; }
   border: 0; background: transparent; cursor: pointer; height: 28px; padding: 0 12px; border-radius: 7px;
   font: 500 13px var(--font); color: var(--ink-3);
 }
+/* Small controls keep a finger-sized target without looking bigger. */
+.segmented button, .month-switch .icon-btn { position: relative; }
+.segmented button::after, .month-switch .icon-btn::after { content: ""; position: absolute; inset: -8px 0; }
+.month-switch .icon-btn::after { inset: -6px; }
 .segmented button.on { background: var(--surface); color: var(--ink); }
 
 .search {
@@ -539,7 +550,7 @@ details.card[open] > summary.card-head::after { transform: rotate(90deg); }
 /* ---------- misc ---------- */
 
 .month-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -8px 8px; }
-.card.flush > .month-switch { margin: 2px 12px 0; }
+.card.flush > .month-switch { margin: 14px 12px 6px; }
 .month-switch .label { font: 500 17px var(--font); }
 .upkeep-head { padding: 14px 20px 10px; }
 .upkeep-head h2 { margin: 0; font-size: 17px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
@@ -620,6 +631,9 @@ textarea.search { font: inherit; resize: vertical; }
 .logo img { width: 100%; height: 100%; object-fit: cover; }
 .folder { flex: none; width: 40px; height: 40px; border-radius: var(--radius-sm); background: var(--surface-2); display: grid; grid-template-columns: 16px 16px; gap: 3px; place-content: center; }
 .folder img { width: 16px; height: 16px; border-radius: 4px; background: #fff; }
+.art-plain { display: contents; }
+.fan .face .drawn { display: none; }
+.folder .art-plain { display: block; width: 16px; height: 16px; border-radius: 4px; background: var(--rule-2); }
 .fan { flex: none; width: 40px; height: 40px; position: relative; }
 .fan .face { position: absolute; left: 0; width: 40px; border-radius: 3px; box-shadow: 0 0 0 1.5px var(--surface); }
 .fan .face:nth-child(2) { top: 7px; }
@@ -659,3 +673,13 @@ textarea.search { font: inherit; resize: vertical; }
   .slot { width: 400px; }
   .slot .info { position: absolute; left: 432px; top: 0; width: min(360px, calc(100cqw - 472px)); padding: 0; }
 }
+
+.nowrap, .btn, .asof { white-space: nowrap; }
+input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.fc-form { margin-top: 14px; gap: 10px; align-items: flex-end; }
+.fc-form label { flex: 1; min-width: 0; }
+.fc-form .search { width: 100%; height: 44px; margin-top: 4px; font-size: 15px; }
+/* The first thing under a title starts at one height on every page. */
+#view > :is(.card, .notice):first-child { margin-top: 0; }
+.notice + .tabs { margin-top: 12px; }
+.grid-2 > div > .explain { margin-bottom: 14px; }

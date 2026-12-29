@@ -65,7 +65,7 @@
   }, 25000);
 </script>
 </head>
-<body>
+<body class="no-back">
 <div class="app" id="app">
   <nav class="sidebar" id="sidebar" aria-label="Main"></nav>
   <main class="main">
@@ -83,6 +83,7 @@
       <div class="crumbs" id="crumbs" hidden></div>
       <h1 id="title">Nett</h1>
     </div>
+    <div class="offline" id="offline" role="status" hidden></div>
     <div id="view" aria-live="polite"><div role="status" aria-label="Loading your numbers">
       <div class="skeleton" style="height:46px;border-radius:14px;margin:0"></div>
       <section class="card"><div class="skeleton" style="width:36%"></div><div class="skeleton" style="height:38px;width:64%"></div><div class="skeleton" style="width:44%"></div><div class="skeleton" style="height:150px;margin-top:24px"></div></section>

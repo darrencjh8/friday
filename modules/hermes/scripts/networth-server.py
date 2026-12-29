@@ -1204,7 +1204,7 @@ def insight_notes(model, details, history, benchmark=None):
                 "text": ("A bill that only comes once a year is due next "
                          "month: %s (S$%s, due %s).")
                         % (b["name"], format(round(b["amount"]), ","),
-                           b["due"]),
+                           _human_date(b["due"])),
                 "route": "/plan"})
             break
     return notes
@@ -2849,18 +2849,21 @@ def pp_pull_fresh():
     try:
         resp = _get_json(PP_PULL_URL, b"{}")
     except Exception as exc:  # noqa: BLE001 - pull is best-effort on refresh
-        return ("Portfolio Performance pull failed (%s); showing local copy"
+        return ("Portfolio Performance could not be updated (%s). "
+                "Showing the last copy"
                 % type(exc).__name__)
     if not isinstance(resp, dict):
-        return ("Portfolio Performance pull failed (bad response); "
-                "showing local copy")
+        return ("Portfolio Performance could not be updated (bad response). "
+                "Showing the last copy")
     if resp.get("error"):
-        return ("Portfolio Performance pull failed (%s); showing local copy"
+        return ("Portfolio Performance could not be updated (%s). "
+                "Showing the last copy"
                 % str(resp.get("error"))[:120])
     if resp.get("status") in ("ok", "skipped"):
         return None
     detail = resp.get("detail") or resp.get("status") or "unknown status"
-    return ("Portfolio Performance pull failed (%s); showing local copy"
+    return ("Portfolio Performance could not be updated (%s). "
+                "Showing the last copy"
             % str(detail)[:120])
 
 
@@ -4618,20 +4621,27 @@ def manifest_json(dark=False):
 SW_TEMPLATE = r"""// Front-end version __VERSION__: any change to the app's files changes
 // this file, so the browser sees a new worker and the app can offer it.
 const CACHE = "networth-__VERSION__";
+// Saved answers belong to this version, whose code knows how to read them.
+const DATA = "networth-data-__VERSION__", DATA_MAX = 120;
+// Artwork outlives app updates. A picture is shown from the device at once and
+// asked for again in the background once its copy is older than this.
+const ART = "networth-art", ART_MAX = 200, ART_TTL = 30 * 24 * 3600 * 1000;
 const ASSETS = ["./", "./app.css", "./app.js", "./inter.woff2", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", (e) => {
   // Cache the new version, then wait: the page decides when to switch
   // (at once when it has just opened, otherwise on the user's tap or when
-  // it goes to the background). A failed precache does not block it.
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  // it goes to the background). If a file cannot be read (the server is
+  // restarting) the install fails, the working version stays, and the browser
+  // tries again at the next update check.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
 });
 self.addEventListener("message", (e) => {
   if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter(
-    (k) => k !== CACHE).map((k) => caches.delete(k)))).then(
+    (k) => ![CACHE, DATA, ART].includes(k)).map((k) => caches.delete(k)))).then(
     () => self.clients.claim()));
 });
 function withTimeout(p, ms) {
@@ -4644,21 +4654,66 @@ const save = (req, res) => {
   }
   return res;
 };
+const isType = (res, type) => (res.headers.get("Content-Type") || "").startsWith(type);
+// Keep a copy with the time it was saved; the oldest copies go beyond max.
+async function keep(name, key, res, max) {
+  const body = await res.clone().blob();
+  const c = await caches.open(name);
+  await c.put(key, new Response(body, {headers: {
+    "content-type": res.headers.get("content-type"), "x-saved-at": `${Date.now()}`}}));
+  const keys = await c.keys();
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - max)).map((k) => c.delete(k)));
+}
+async function art(e, url) {
+  const c = await caches.open(ART), hit = await c.match(url.href);
+  const read = () => withTimeout(fetch(e.request, {cache: "no-store"}), 10000).then((res) => {
+    if (res.ok && isType(res, "image/")) {
+      // ?v= is the file's own version: a new one replaces the old.
+      keep(ART, url.href, res, ART_MAX).then(() => c.keys()).then((keys) => Promise.all(keys.filter((k) => {
+        const u = new URL(k.url);
+        return u.pathname === url.pathname && u.search !== url.search;
+      }).map((k) => c.delete(k)))).catch(() => {});
+    }
+    return res;
+  });
+  if (hit) {
+    if (Date.now() - hit.headers.get("X-Saved-At") > ART_TTL) e.waitUntil(read().catch(() => {}));
+    return hit;
+  }
+  const res = await read().catch(() => null);
+  return res && res.ok ? res : (await c.match(url.href, {ignoreSearch: true})) || res || Response.error();
+}
+// The proxy or tunnel in front answers these when the server itself is down.
+const isDown = (s) => (s >= 502 && s <= 504) || (s >= 520 && s <= 530);
+async function data(e, url) {
+  const key = new URL(url), forced = key.searchParams.has("refresh");
+  key.searchParams.delete("refresh");
+  const saved = await caches.open(DATA).then((c) => c.match(key.href)).catch(() => null);
+  try {
+    return await withTimeout(fetch(e.request, {cache: "no-store"}).then((res) => {
+      if (isDown(res.status)) throw new Error("server down");
+      if (res.ok && isType(res, "application/json") && !key.searchParams.get("q"))
+        keep(DATA, key.href, res, DATA_MAX).catch(() => {});
+      return res;
+    }), saved && !forced ? 20000 : 60000);
+  } catch (err) {
+    return saved || new Response(JSON.stringify({error: "offline"}), {status: 503,
+      headers: {"Content-Type": "application/json"}});
+  }
+}
 // The app itself comes from this version's cache, so it opens at once; a new
 // version arrives as a new worker. A page marked ?signin=1 goes to the network
-// so the sign-in in front of the app can answer. Data is always read from the
-// network, with a time limit so a hung connection cannot stick the screen.
+// so the sign-in in front of the app can answer. Data is read from the
+// network, with a time limit so a hung connection cannot stick the screen;
+// when the server cannot answer, the last saved answer is given instead, and
+// its X-Saved-At header tells the app to say so.
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
   const page = e.request.mode === "navigate";
   if (page && url.searchParams.has("signin")) return;
-  if (url.pathname.includes("/api/")) {
-    e.respondWith(withTimeout(fetch(e.request, {cache: "no-store"}), 60000).catch(() =>
-      new Response(JSON.stringify({error: "offline"}), {status: 503,
-        headers: {"Content-Type": "application/json"}})));
-    return;
-  }
+  if (url.pathname.includes("/api/")) { e.respondWith(data(e, url)); return; }
+  if (url.pathname.includes("/art/")) { e.respondWith(art(e, url)); return; }
   e.respondWith(caches.open(CACHE).then((c) => c.match(page ? "./" : e.request)).then((hit) =>
     hit || withTimeout(fetch(e.request, {cache: "no-store"}), 10000).then((res) =>
       save(page ? "./" : e.request, res))));
