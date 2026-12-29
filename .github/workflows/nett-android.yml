@@ -1,0 +1,132 @@
+# Builds the Android app of Nett from friday-os (private) and signs it, as hermes-dots-release.yml does for Dots.
+# The APK and latest.json go to updates.fridayos.fyi/android/nett/, where the app updates itself.
+# As with Dots, the APK is an artifact of this public repo for a day on its way there.
+#
+# Stored values (environment darren-prod):
+#   NETT_SIGNING_KEYSTORE_BASE64  signing key (PKCS12, alias "nett"), base64-encoded
+#   NETT_SIGNING_PASSWORD         its password
+# Without them the app is only built. Nett's key is its own, never the Dots key.
+#
+# The version code is this workflow's run number, so each build installs over the last one.
+# Nett will move to its own repository; what moves is listed in friday-os,
+# playbooks/networth-product/PLAN.md, "Moving to its own repository".
+name: Nett app for Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nett-android
+  cancel-in-progress: false
+
+jobs:
+  build:
+    environment: darren-prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Mint a friday-os read token
+        id: read_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: friday-os
+          permission-contents: read
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: darrencjh8/friday-os
+          token: ${{ steps.read_token.outputs.token }}
+          persist-credentials: false
+
+      # The demo inside the app is built from the current app, which lives in this repo.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: friday
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+          bash playbooks/networth-product/android-trial/build.sh aarch64
+
+      - name: Sign
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.NETT_SIGNING_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.NETT_SIGNING_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::notice::NETT_SIGNING_KEYSTORE_BASE64 is not set: built only, nothing released."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/nett.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key"
+          apk="$RUNNER_TEMP/nett-$VERSION_CODE.apk"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias nett --ks-pass env:KEY_PASSWORD \
+            --out "$apk" scratch/android/unsigned.apk
+          # The printed fingerprint is public: it is registered with Google.
+          "$signer" verify --print-certs "$apk"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Write the update manifest
+        if: steps.sign.outputs.apk
+        env:
+          APK: ${{ steps.sign.outputs.apk }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          mkdir dist
+          mv "$APK" dist/
+          name="$(basename "$APK")"
+          jq -n --argjson versionCode "$VERSION_CODE" --arg apk "$name" \
+            --arg sha256 "$(sha256sum "dist/$name" | cut -d' ' -f1)" \
+            '{versionCode: $versionCode, apk: $apk, sha256: $sha256}' > dist/latest.json
+
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.apk
+        with:
+          name: nett-android-update
+          path: dist
+          retention-days: 1
+
+  # Copies the signed APK and its manifest to the server's updates folder. The APK goes first and
+  # latest.json last, so a phone never sees a manifest whose APK is missing.
+  publish-updates:
+    needs: build
+    runs-on: ${{ vars.DEPLOY_RUNNER_LABEL || 'self-hosted' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        id: download
+        continue-on-error: true  # an unsigned build uploads nothing
+        with:
+          name: nett-android-update
+          path: dist
+      - name: Copy to updates.fridayos.fyi/android/nett/
+        id: publish
+        if: steps.download.outcome == 'success'
+        env:
+          DEST: /home/runner/data/updates/android/nett
+        run: |
+          apk=$(jq -r .apk dist/latest.json)
+          mkdir -p "$DEST"
+          cp "dist/$apk" "$DEST/$apk.tmp" && mv "$DEST/$apk.tmp" "$DEST/$apk"
+          cp dist/latest.json "$DEST/latest.json.tmp" && mv "$DEST/latest.json.tmp" "$DEST/latest.json"
+          # Keep only the APK latest.json names.
+          find "$DEST" -maxdepth 1 -name 'nett-*.apk' ! -name "$apk" -delete

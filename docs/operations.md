@@ -126,7 +126,8 @@ guarded by lan-guard when hermes runs on the laptop) for the PC's code.
 
 `updates` serves `/home/runner/data/updates` on the server at `https://updates.fridayos.fyi`
 through the same tunnel: `/android/dots/` (the Dots app's signed APK and `latest.json`, read by
-its silent self-update), `/android/battery/` (the spare phone's battery app, behind the Access
+its silent self-update), `/android/nett/` (the same for the Nett trial app, with a certificate the
+phone gets from the link page), `/android/battery/` (the spare phone's battery app, behind the Access
 login) and `/desktop/` (Friday desktop's installer and `latest.json`, behind a Cloudflare Access
 service token, `DOTS_UPDATE_CLIENT_ID` / `DOTS_UPDATE_CLIENT_SECRET`, that dots-link hands with
 each PC's code). The release workflows copy the files there.
