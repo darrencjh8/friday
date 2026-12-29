@@ -92,6 +92,17 @@ test('opening a card pushes the ones below it down, and only one is open', () =>
   assert.equal(root.children[1].pick.attrs['aria-expanded'], 'true');
 });
 
+test('the Home chart opens on this year, from last year\'s closing value', () => {
+  const start = vm.runInNewContext(part('function rangeStart(', 'async function viewHome(') + ';rangeStart');
+  assert.equal(start('YTD', '2026-12-29'), '2025-12-31');
+  assert.equal(start('YTD', '2027-01-01'), '2026-12-31');
+  assert.equal(start('1Y', '2026-12-29'), '2025-12-28');
+  assert.equal(start('2Y', '2026-12-29'), '');
+  const home = part('async function viewHome(', 'const noteItems');
+  assert.match(home, /range = "YTD"/);
+  assert.match(home, /\["YTD", "6M", "1Y", "2Y"\] : \["YTD", /);
+});
+
 test('the chart range includes the comparison line', () => {
   const context = {esc: String, money: String, $: () => ({addEventListener() {}, setAttribute() {}})};
   vm.runInNewContext(part('function lineChart(', '/** Vertical bars') + '\nthis.lineChart = lineChart;', context);
