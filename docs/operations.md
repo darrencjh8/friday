@@ -157,7 +157,10 @@ sending budget's category budget so it is budgeted once. Plan reads dated
 bills from the wiki's `recurring-payments.md` `## Bills` table (one
 structured row per bill: id, amount, explicit currency, cadence, ISO due
 date, payer; rows with "collect" or a `bill_skip` text are left out) next
-to card statement days.
+to card statement days. A bill moves on to its next date once Actual has
+its payment: same name, amount within 5%, made in the week before it is due.
+A card's row is the day its statement closes and what is on it so far, not a
+bill to pay that day.
 Each screen loads only what it needs: `/api/summary` for Home,
 `/api/spending` for a month of spending by category with paged
 transactions, `/api/benchmark` for the portfolio vs the S&P 500 (Yahoo daily

@@ -947,12 +947,51 @@ def _charged_to_card(bill, rows):
     return False
 
 
+PAID_EARLY_DAYS = 7
+
+
+def _bill_paid_on(bill, ledger, rates, today, used):
+    """Date of the payment that settles a bill's coming due date, or None.
+
+    A payment counts when its payee shares the bill's name, its amount is
+    within 5% and it was made in the week before the due date. Each payment
+    settles one bill (`used`). A bill without a known amount never matches:
+    better to keep showing it than to hide one that is still owed.
+    """
+    amounts = [a for a in (bill.get("amount_native"),
+                           bill.get("amount_gross_native")) if a]
+    words = _bill_tokens(bill["name"])
+    cur = bill.get("currency") or "SGD"
+    first = (dt.date.fromisoformat(bill["due"])
+             - dt.timedelta(days=PAID_EARLY_DAYS)).isoformat()
+    for i, line in enumerate(ledger or ()):
+        if (i in used or not first <= line["date"] <= today.isoformat()
+                or line.get("kind") in ("income", "to_budget")):
+            continue
+        payee = _bill_tokens(line.get("payee") or "")
+        if (not words or not payee
+                or len(words & payee) < .6 * min(len(words), len(payee))):
+            continue
+        paid, line_cur = -line["amount"], line.get("currency") or "SGD"
+        if line_cur != cur:
+            fx = {"SGD": 1.0, **(rates or {})}
+            if not fx.get(cur) or not fx.get(line_cur):
+                continue
+            paid *= fx[line_cur] / fx[cur]
+        if any(_close(paid, a, .05) for a in amounts):
+            used.add(i)
+            return line["date"]
+    return None
+
+
 def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                   confirmed_separate=(), ledger=None, card_fees=()):
     """Bills due before the next pay day, and whether they are covered.
 
     Card bills come from card accounts + statement_day config; annual bills
-    come from config["bills"]. Returns a dict for the model["plan"].
+    come from config["bills"]. A wiki bill already paid in Actual moves on to
+    its next date and keeps the settled one as "paid_due". Returns a dict
+    for the model["plan"].
     """
     bills = []
     statement_day = config.get("statement_day") or {}
@@ -983,7 +1022,14 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                       "kind": "loan", "cadence": "once", "key": r["key"],
                       "overdue": ends < today.isoformat()})
     rates = rates or {}
+    settled = set()
     for b in wiki_bills:
+        paid_on = _bill_paid_on(b, ledger, rates, today, settled)
+        paid_due = b["due"] if paid_on else None
+        if paid_on:
+            if not b.get("next_due"):
+                continue  # that was the last one
+            b = {**b, "due": b["next_due"]}
         rate = (1.0 if b["currency"] in (None, "SGD")
                 else rates.get(b["currency"]))
         amount = (round(b["amount_native"] * rate, 2)
@@ -1012,7 +1058,8 @@ def compute_bills(rows, config, today, wiki_bills=(), rates=None,
                       "group": b.get("group") or "Other",
                       "shared_repaid": bool(b.get("shared_repaid")),
                       "own_share": bool(b.get("own_share")),
-                      "occurrences": b.get("occurrences"), "key": None})
+                      "occurrences": b.get("occurrences"),
+                      "paid_due": paid_due, "key": None})
     for b in config.get("bills") or []:
         try:
             due = dt.date.fromisoformat(str(b.get("due"))[:10])
@@ -1915,6 +1962,7 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
         if due.isoformat() > ends:
             seen.add(bid)
             continue
+        following = _add_months(due, step, anchor.day).isoformat()
         occurrences = None
         if cadence != "monthly":
             occurrences = []
@@ -1940,6 +1988,7 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
         bill = {
             "id": bid, "name": name, "cadence": cadence,
             "due": due.isoformat(), "approx_date": False,
+            "next_due": following if following <= ends else None,
             "amount_native": amount, "currency": currency,
             "paid_by_cpf": "medisave" in payer.lower()
             or "cpf" in payer.lower(),
