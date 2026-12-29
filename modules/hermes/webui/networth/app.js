@@ -330,7 +330,7 @@ function mismatchItem() {
   if (!c) return "";
   return `<a class="item" href="${MOUNT}/checks" data-link><span class="tile">${icon("alert")}</span>
     <span class="body"><span class="title">${c} cop${c > 1 ? "ies don't" : "y doesn't"} match</span>
-    <span class="sub">Ask Friday to fix them</span></span>${icon("chev", "chev")}</a>`;
+    <span class="sub">See what differs</span></span>${icon("chev", "chev")}</a>`;
 }
 function mismatchPrompt(only) {
   const n = store.networth;
@@ -535,7 +535,10 @@ function groupOrder() {
   const n = store.networth;
   const all = [...(n?.asset_groups || []), ...(n?.liability_groups || [])];
   // Everyday money first: cash and cards, then what is put away or borrowed.
-  const daily = ["Cash", "Credit cards"].filter((g) => all.includes(g));
+  const daily = [
+    "Cash",
+    "Credit cards",
+  ].filter((g) => all.includes(g));
   return [...daily, ...all.filter((g) => !daily.includes(g))];
 }
 
@@ -922,7 +925,8 @@ async function viewHome(view) {
         <div class="split">
           <div><span>You have</span>${mhtml(s.have)}</div>
           <div><span>You owe</span>${mhtml(s.owe)}</div>
-          <div class="segmented" id="rangeSeg" aria-label="Chart range">${(monthly ? ["6M", "1Y", "2Y"] : ["1M", "3M", "All"]).map((r, i, a) => `<button data-r="${r}" class="${i === a.length - 1 ? "on" : ""}">${r}</button>`).join("")}</div>
+          <div class="segmented" id="rangeSeg" aria-label="Chart range">
+            ${(monthly ? ["6M", "1Y", "2Y"] : ["1M", "3M", "All"]).map((r, i, a) => `<button data-r="${r}" class="${i === a.length - 1 ? "on" : ""}">${r}</button>`).join("")}</div>
         </div>
         <div class="chart" id="nwChart"></div>
         ${monthly ? `<p class="foot wide-only">Month-end values; foreign currencies at today's rates.</p>` : daily.length < 8 ? `<p class="foot">The monthly history appears once Portfolio Performance sends it. Until then one point is added each day.</p>` : ""}

@@ -192,9 +192,9 @@ test('accounts that share a name show their currency', () => {
 });
 
 test('cash and cards come before what is put away or borrowed', () => {
-  const context = {store: {networth: {asset_groups: ['Cash', 'Investments', 'Retirement'], liability_groups: ['Credit cards', 'Loans']}}};
+  const context = {store: {networth: {asset_groups: ['Cash', 'invested'], liability_groups: ['Credit cards', 'loans']}}};
   vm.runInNewContext(part('function groupOrder(', '/* ---------- freshness') + '\nthis.out = groupOrder().join();', context);
-  assert.equal(context.out, 'Cash,Credit cards,Investments,Retirement,Loans');
+  assert.equal(context.out, ['Cash', 'Credit cards', 'invested', 'loans'].join());
 });
 
 test('a tab strip opens one section, drops empty ones and remembers the choice', () => {

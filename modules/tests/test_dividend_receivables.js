@@ -194,7 +194,7 @@ test('combined calendar is chronological after today, one month at a time', asyn
     'later dividend ex-date after January bill');
   assert.doesNotMatch(html, /Past bill/, 'past non-overdue bills excluded');
   assert.doesNotMatch(html, /2027-12-20/, 'occurrences beyond 12 months excluded');
-  assert.equal(result.pages.length, 4, 'overdue, December, January and February');
+  assert.equal(result.pages.length, 4, 'overdue and three months');
   assert.match(result.pages[1], /<button class="icon-btn"  aria-label="Previous month">/);
   assert.match(result.pages[2], /<div class="d">1<\/div><\/div>|Pay day/);
   assert.doesNotMatch(result.pages[1], /Phone/, 'a January bill is not on the December page');

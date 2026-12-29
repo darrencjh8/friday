@@ -810,12 +810,13 @@ class ProjectionTests(unittest.TestCase):
             ("Gym", 90.0, "SGD", "sample rewards card", "auto-charge-watch"),
             ("Cover", 90.0, "MYR", "demo prvi miles elite (my)",
              "auto-charge-watch"),
+            ("Toll", 7.0, "SGD", "Debit card", "auto-charge-watch"),
             ("Phone", 10.0, "SGD", "Card", "auto-charge-watch"),
             ("Power", 40.0, "SGD", "GIRO demo one", "auto-charge-no-action"),
             ("Other", 5.0, "SGD", "demo one", "auto-charge-watch")])
         # The card's own bill (100) is in; what will be charged to it is not.
         self.assertEqual([(p["currency"], p["due"]) for p in plan["pots"]],
-                         [("SGD", 145.0)])
+                         [("SGD", 152.0)])
 
     def test_bills_without_an_amount_are_named(self):
         plan = self.cash_check([

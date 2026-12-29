@@ -927,7 +927,7 @@ def _charged_to_card(bill, rows):
     rest must start like the card's name. Anything unclear counts as cash.
     """
     payer = _slug(bill.get("payer") or "").split("-")
-    if "giro" in payer:
+    if "giro" in payer or "debit" in payer:
         return False
     if "card" in payer:
         return True
@@ -1835,7 +1835,7 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
     reminders job asks for them with include_collect. A row whose notes say
     `ends YYYY-MM-DD` stops after that date instead of rolling on forever.
     `skip` matches name, id or notes (case-insensitive substring);
-    not-mine rows stay in the Plan totals, as before — handling only
+    not-mine rows are left out of the cash check — handling only
     steers the reminders job, which reads the wiki directly.
     """
     bills, errors, seen = [], [], set()
