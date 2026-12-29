@@ -203,7 +203,7 @@ async function saveForOffline() {
   if (!navigator.serviceWorker?.controller) return;
   const now = store.networth?.as_of || "";
   for (const p of [...["", now.slice(0, 7), now.slice(0, 4)].map((month) => spendQuery({month})), "/spending",
-    "/dividends", "/cost-basis", "/forecast", "/categories", "/benchmark?period=1Y", "/benchmark?period=YTD"]) {
+    "/dividends", "/cost-basis", "/forecast", "/benchmark?period=1Y", "/benchmark?period=YTD"]) {
     if (offline) return;
     await getJSON(p).catch(() => {});
   }
@@ -778,10 +778,9 @@ const TABS = [
   ["/insights", "Insights", "bulb"],
 ];
 const SIDE_EXTRA = [
-  ["/refresh", "To update", "upload"], ["/investments", "Investments", "trend"],
+  ["/investments", "Investments", "trend"],
   ["/dividends", "Dividends", "bank"],
   ["/cost-basis", "Cost basis", "trend"],
-  ["/categories", "Categories", "spending"],
   ["/checks", "Data & checks", "shield"], ["/settings", "Settings", "sliders"],
 ];
 function dueCount() { return (store.networth?.rows || []).filter(isStale).length; }
@@ -789,18 +788,18 @@ function renderNav(active) {
   const badge = dueCount();
   const tab = ([p, label, ic]) => {
     const on = p === active || (p !== "/" && active.startsWith(p));
-    const b = "";
+    const b = p === "/accounts" && badge ? `<span class="badge" aria-label="${badge} to update">${badge}</span>` : "";
     return `<a class="tab ${on ? "active" : ""}" href="${MOUNT}${p}" data-link ${on ? 'aria-current="page"' : ""}>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
   $("#tabbar").innerHTML = TABS.map(tab).join("");
   const mb = $("#moreBtn");
-  if (mb) mb.innerHTML = icon("more") + (badge ? `<span class="badge">${badge}</span>` : "");
+  if (mb) mb.innerHTML = icon("more");
   const here = currentPath();
   $("#sheetGrid").innerHTML = SIDE_EXTRA.map(([p, label, ic]) =>
-    `<a class="sheet-item ${p === here ? "on" : ""}" href="${MOUNT}${p}" data-link><span class="tile sheet-ic">${icon(ic)}</span><span>${esc(label)}</span>${p === "/refresh" && badge ? `<span class="badge">${badge}</span>` : ""}</a>`).join("");
+    `<a class="sheet-item ${p === here ? "on" : ""}" href="${MOUNT}${p}" data-link><span class="tile sheet-ic">${icon(ic)}</span><span>${esc(label)}</span></a>`).join("");
   const side = ([p, label, ic]) => {
     const on = p === active || (p !== "/" && active.startsWith(p));
-    const b = p === "/refresh" && badge ? `<span class="count">${badge}</span>` : "";
+    const b = p === "/accounts" && badge ? `<span class="count" aria-label="${badge} to update">${badge}</span>` : "";
     return `<a class="nav-item ${on ? "active" : ""}" href="${MOUNT}${p}" data-link>${icon(ic)}<span>${label}</span>${b}</a>`;
   };
   $("#sidebar").innerHTML = `<div class="brand">${LOGO}${APP}</div>` +
@@ -850,15 +849,14 @@ const ROUTES = [
   [/^\/plan$/, viewPlan, "/plan"],
   [/^\/more$/, viewMore, "/more"],
   [/^\/insights$/, viewInsights, "/insights"],
-  [/^\/refresh$/, viewRefresh, "/more"],
   [/^\/investments$/, viewInvestments, "/more"],
   [/^\/dividends$/, viewDividends, "/more"],
   [/^\/cost-basis$/, viewCostBasis, "/more"],
   [/^\/checks$/, viewChecks, "/more"],
   [/^\/settings$/, viewSettings, "/more"],
-  [/^\/categories$/, viewCategories, "/more"],
 ];
 const LEGACY = {"/activity": "/spending", "/forecast": "/insights",
+  "/categories": "/spending", "/refresh": "/accounts?filter=due",
   "/retirement": "/accounts", "/portfolio": "/investments", "/allocation": "/investments"};
 
 function currentPath() {
@@ -871,7 +869,7 @@ let renderSeq = 0;
 async function route() {
   closeSheet();
   let p = currentPath();
-  if (LEGACY[p]) { history.replaceState(null, "", MOUNT + LEGACY[p]); p = LEGACY[p]; }
+  if (LEGACY[p]) { history.replaceState(null, "", MOUNT + LEGACY[p]); p = currentPath(); }
   const seq = ++renderSeq;
   window.nwStarted = true;
   const view = $("#view");
@@ -915,13 +913,14 @@ const SKELETON = $("#view").innerHTML;
 /** Sections of a page as tabs on a phone, one at a time, so a page is a tap
  *  away instead of a long scroll. The strip is always the first thing under the
  *  title, so it never moves between pages; what all its tabs share (a month, a
- *  total) goes below it. From 960px every section shows and the strip is hidden.
+ *  total) goes below it. From 960px every section shows and the strip is hidden,
+ *  unless `wide`: a page too long for that keeps its strip.
  *  panes: [key, label, html]; empty html drops the tab. */
 const openTab = {};
-function tabs(id, panes, {cls = "", shared = ""} = {}) {
+function tabs(id, panes, {cls = "", shared = "", wide = false} = {}) {
   const list = panes.filter((p) => p[2]);
   const on = list.some((p) => p[0] === openTab[id]) ? openTab[id] : list[0][0];
-  return `<div class="tabs" role="tablist" data-tabs="${id}">${list.map(([k, label]) =>
+  return `<div class="tabs${wide ? " wide" : ""}" role="tablist" data-tabs="${id}">${list.map(([k, label]) =>
     `<button role="tab" id="tab-${id}-${k}" data-tab="${k}" aria-selected="${k === on}" aria-controls="pane-${id}-${k}">${esc(label)}</button>`).join("")}</div>${shared}
     <div class="panes ${cls}">${list.map(([k, , html]) =>
     `<div class="pane pane-${k}${k === on ? " on" : ""}" role="tabpanel" id="pane-${id}-${k}" aria-labelledby="tab-${id}-${k}">${html}</div>`).join("")}</div>`;
@@ -993,7 +992,7 @@ async function viewHome(view) {
   const stepColor = (g) => steps[Math.min(byShare.indexOf(g), 3)];
 
   const todo = [
-    due ? `<a class="item" href="${MOUNT}/refresh" data-link><span class="tile warn">${icon("upload")}</span>
+    due ? `<a class="item" href="${MOUNT}/accounts?filter=due" data-link><span class="tile warn">${icon("upload")}</span>
       <span class="body"><span class="title">${due} account${due > 1 ? "s" : ""} to update</span>
       <span class="sub">Send statements to Friday</span></span>${icon("chev", "chev")}</a>` : "",
     mism,
@@ -1102,6 +1101,28 @@ function wireTopCats(id) {
 
 /* ---------- Accounts ---------- */
 
+/** Accounts that need something, by what they need. */
+function dueList(q) {
+  const rows = store.networth.rows.filter((r) => r.action?.due && acctName(r).toLowerCase().includes(q))
+    .sort((a, b) => (b.fresh.days ?? 1e9) - (a.fresh.days ?? 1e9));
+  const statement = (r) => (r.action.reason || "").includes("statement");
+  const kinds = [
+    ["Statements to send", (r) => isStale(r) && r.source === "Actual" && statement(r)],
+    ["Accounts to reconcile", (r) => isStale(r) && r.source === "Actual" && !statement(r)],
+    ["Investments to update", (r) => isStale(r) && r.source !== "Actual"],
+    ["Reminded later", (r) => snoozed(r.key)],
+  ];
+  const item = (r) => `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
+    ${mark(r)}
+    <span class="body"><span class="title">${esc(acctName(r))}</span><span class="sub wrapok">${esc(r.action.reason || freshText(r))}</span></span>
+    <span class="trail">${amt(r.sgd)}</span>${icon("chev", "chev")}</a>`;
+  const lists = kinds.map(([title, fn]) => [title, rows.filter(fn)]).filter(([, l]) => l.length);
+  const mism = q ? "" : mismatchItem();
+  return (rows.some(isStale) ? `<p class="small muted" style="margin:14px 4px 0">Send the latest statement to Friday, or open an account for its steps.</p>`
+    : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>${q ? "No accounts match" : "Everything is up to date"}</b></section>`)
+    + lists.map(([title, l]) => `<section class="card flush"><div class="card-head"><h2>${title}</h2><span class="small muted">${l.length}</span></div>${l.map(item).join("")}</section>`).join("")
+    + (mism ? `<section class="card flush">${mism}</section>` : "");
+}
 async function viewAccounts(view) {
   setTitle("Accounts");
   const n = store.networth;
@@ -1113,8 +1134,9 @@ async function viewAccounts(view) {
   let q = "";
 
   const draw = () => {
+    $("#showOff").parentElement.hidden = filter === "due";
+    if (filter === "due") { $("#acctList").innerHTML = dueList(q); return; }
     const rows = n.rows.filter((r) => (showOff || r.counted) &&
-      (filter !== "due" || isStale(r)) &&
       (!q || r.name.toLowerCase().includes(q)));
     const groups = groupOrder().concat(Object.keys(n.groups).filter((g) => !groupOrder().includes(g)));
     const sections = groups.map((g) => {
@@ -1122,15 +1144,14 @@ async function viewAccounts(view) {
       if (!list.length) return "";
       const total = list.filter((r) => r.counted).reduce((a, r) => a + r.sgd, 0);
       // One group open at a time on a phone; all of them when looking for something.
-      const all = wide || q || filter === "due";
+      const all = wide || q;
       return `<details class="card flush group" data-g="${esc(g)}" ${all ? "open" : `name="acct"${g === openGroup ? " open" : ""}`}>
         <summary class="item">${groupMark(g)}<span class="body"><span class="title">${esc(groupName(g))}</span>
           <span class="sub">${groupStamp(list) || `${list.length} account${list.length > 1 ? "s" : ""}`}</span></span>
           <span class="trail">${amt(total)}</span>${icon("chev", "chev")}</summary>
         ${g === "Credit cards" ? cardStack(list) : list.map(accountItem).join("")}</details>`;
     }).join("");
-    const mism = filter === "due" ? mismatchItem() : "";
-    $("#acctList").innerHTML = (mism ? `<section class="card flush">${mism}</section>` : "") + (sections || `<div class="card empty-state"><div class="ok">${icon("tick")}</div><p>${filter === "due" ? "Every account is up to date." : "No accounts match."}</p></div>`);
+    $("#acctList").innerHTML = sections || `<div class="card empty-state"><p>No accounts match.</p></div>`;
     // Cards can only be placed once their group is open and has a size.
     $$("details.group").forEach((d) => { d.ontoggle = () => {
       if (d.open) { openGroup = d.dataset.g; bindStacks(d); } else if (openGroup === d.dataset.g) openGroup = null;
@@ -1138,7 +1159,7 @@ async function viewAccounts(view) {
   };
 
   view.innerHTML = `${banners()}
-    <div class="tabs keep" id="acctSeg">${[["all", "All"], ["due", "To update"]].map(([f, l]) => `<button data-f="${f}" aria-pressed="${f === filter}">${l}</button>`).join("")}</div>
+    <div class="tabs keep" id="acctSeg">${[["all", "All"], ["due", "To update" + (dueCount() ? " · " + dueCount() : "")]].map(([f, l]) => `<button data-f="${f}" aria-pressed="${f === filter}">${l}</button>`).join("")}</div>
     <div class="search">${icon("search")}<input id="acctQ" type="search" placeholder="Search accounts" aria-label="Search accounts"></div>
     <div id="acctList"></div>
     <label class="row small muted" style="margin:16px 4px;cursor:pointer"><input type="checkbox" id="showOff" ${showOff ? "checked" : ""}> Show mirrored accounts that are not counted</label>`;
@@ -1378,6 +1399,7 @@ function bindSettings(r) {
 /** One period's spending. A search or a chosen category looks through every
     kind of payment; otherwise the list keeps to one kind, so it adds up to
     that kind's total. */
+const KIND_LABELS = {variable: "Day-to-day", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
 const spendQuery = ({month = "", category = "", q = "", page = 1, show = "variable"} = {}) =>
   "/spending?" + new URLSearchParams({month, category, q, page, show: category || q ? "" : show});
 
@@ -1386,7 +1408,7 @@ async function viewSpending(view) {
   const params = new URLSearchParams(location.search);
   // month: "2026-12" for a month, "2026" for a year, "" for this month.
   const state = {month: params.get("month") || "", category: params.get("category") || "", q: "", page: 1, show: "variable"};
-  let lastMonth = "", shown = null;
+  let lastMonth = "", shown = null, groupsOpen = false, catOpen = false;
   if (state.category) openTab.spend = "tx";
   view.innerHTML = `<div id="spendBody"><section class="card"><div class="skeleton"></div><div class="skeleton" style="height:38px"></div></section></div>`;
   let searchTimer = null;
@@ -1502,9 +1524,10 @@ async function viewSpending(view) {
           ${Object.entries(sp.merged).map(([from, into]) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(from)} → <b>${esc(into)}</b></span>
             <button class="btn" data-unmerge="${esc(from)}" style="min-height:34px">Unmerge</button></div>`).join("")}` : ""}
           <div class="divider"></div>
-          <div class="card-head" style="margin-bottom:6px"><h2>How groups count</h2><a class="link" href="${MOUNT}/categories" data-link>All categories${icon("chev")}</a></div>
+          <details class="explain" id="groupKinds"${groupsOpen ? " open" : ""}><summary>Change how groups count</summary>
+          <p class="tiny muted">Applies to every category in the group. To change just one, tap it in the category list.</p>
           ${(sp.groups || []).map((g) => `<div class="row between wrap" style="padding:6px 0;gap:8px"><span class="small">${esc(g.name)}</span>
-            <div class="segmented" data-group="${esc(g.name)}">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"]].map(([v, l]) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
+            <div class="segmented" data-group="${esc(g.name)}">${["variable", "commitment", "investment"].map((v) => `<button data-kind="${v}" class="${g.kind === v ? "on" : ""}">${KIND_LABELS[v]}</button>`).join("")}</div></div>`).join("")}</details>
         </section>`],
         ["tx", "Payments", `<section class="card flush">
           <div class="card-head"><h2>${esc(listName)}</h2><span class="small muted">${sp.total_count} · ${money(sp.listed_total)}</span></div>
@@ -1513,39 +1536,40 @@ async function viewSpending(view) {
             ${!state.category && !state.q ? `<div class="chips wrap" role="group" aria-label="Kind of payment">${kinds.map(([k, l]) =>
               `<button class="chip-btn" data-show="${k}" aria-pressed="${k === state.show}">${l}</button>`).join("")}</div>` : ""}
             ${state.category ? `<div class="chips" style="margin-top:10px"><button class="chip-btn on" id="clearCat">${esc(catLabel)} ${icon("x").replace("<svg", '<svg width="12" height="12"')}</button></div>` : ""}
-            ${state.category && state.category !== "__uncategorised__" ? (() => {
+            ${state.category && state.category !== "__uncategorised__" ? `<details class="explain" id="catSet" style="margin-top:12px"${catOpen ? " open" : ""}><summary>Change how it counts</summary>` + (() => {
               const c = sp.categories.find((x) => x.name === state.category) ||
                 (sp.investment_categories || []).find((x) => x.name === state.category) ||
                 (sp.excluded_categories || []).find((x) => x.name === state.category);
               const others = [...new Set([...sp.categories, ...(sp.investment_categories || []), ...(sp.excluded_categories || [])]
                 .map((x) => x.name))].filter((x) => x !== state.category && !(sp.merged || {})[x]).sort();
               const k = c ? c.kind : "variable";
-              return `<div class="row between wrap" style="margin-top:12px;gap:8px"><span class="small"><b>Counts as</b>${c && c.kind_set ? "" : ` <span class="muted">(from its group ${esc(c ? c.group : "")})</span>`}</span>
-                <div class="segmented" id="catKind">${[["variable", "Variable"], ["commitment", "Commitment"], ["investment", "Investment"], ["excluded", "Not spending"]].map(([v, l]) => `<button data-kind="${v}" class="${k === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
-                ${c && c.kind_set ? `<button class="btn" id="catKindReset" style="margin-top:8px;min-height:34px">Use its group's setting</button>` : ""}
-                ${c && !Object.values(sp.merged || {}).includes(state.category) ? `<div class="row between wrap" style="margin-top:12px;gap:8px"><span class="small"><b>Merge into</b> <span class="muted">(same bill under another name)</span></span>
-                  <select class="search" id="catMerge" style="height:38px;max-width:220px"><option value="">Choose a category…</option>${others.map((o) => `<option>${esc(o)}</option>`).join("")}</select></div>` : ""}`;
-            })() : ""}
-            ${state.category && state.category !== "__uncategorised__" ? `<label class="row small" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="sharedCat" ${(sp.shared || []).includes(state.category) ? "checked" : ""}> Shared with housemates: count their repayments in the month of the bill</label>` : ""}
+              const gk = c && (sp.groups.find((g) => g.name === c.group) || {}).kind;
+              return `<label class="row between" style="margin-top:12px;gap:12px"><span class="small"><b>Counts as</b>${gk ? `<br><span class="muted">its group: ${KIND_LABELS[gk]}</span>` : ""}</span>
+                <select class="search" id="catKind" style="height:40px;width:220px">
+                  ${gk ? `<option value="" ${c.kind_set ? "" : "selected"}>Same as its group</option>` : ""}
+                  ${Object.entries(KIND_LABELS).map(([v, l]) => `<option value="${v}" ${(!gk || c.kind_set) && k === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+                ${c && !Object.values(sp.merged || {}).includes(state.category) ? `<label class="row between" style="margin-top:12px;gap:12px"><span class="small"><b>Merge into</b><br><span class="muted">same bill, other name</span></span>
+                  <select class="search" id="catMerge" style="height:40px;width:220px"><option value="">Choose a category…</option>${others.map((o) => `<option>${esc(o)}</option>`).join("")}</select></label>` : ""}`;
+            })() + `<label class="row small" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="sharedCat" ${(sp.shared || []).includes(state.category) ? "checked" : ""}> Shared with housemates: count their repayments in the month of the bill</label></details>` : ""}
           </div>
-          ${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
+          <div class="days">${Object.entries(byDate).map(([date, ts]) => `<div class="date-head">${esc(fmtDate(date, true))}</div>` + ts.map((t) => `<div class="item plain">
             <span class="body"><span class="title">${esc(t.payee || t.notes || "Transaction")}</span>
             <span class="sub">${t.kind === "uncategorised" ? '<span class="pill warn" style="padding:0 6px">No category</span>' : esc(t.category || "Investment")} · ${esc(t.account)}${t.month && t.month !== t.date.slice(0, 7) ? ` · counted in ${short(t.month)}` : ""}</span></span>
             <span class="trail"><span class="amount ${t.amount > 0 ? "pos" : ""}">${money(t.sgd, {dp: 2, sign: t.amount > 0})}</span>
-            ${t.currency !== "SGD" ? `<span class="sub">${money(t.amount, {dp: 2, cur: t.currency})}</span>` : ""}</span></div>`).join("")).join("") || `<p class="muted small" style="padding:0 20px 12px">No transactions match.</p>`}
+            ${t.currency !== "SGD" ? `<span class="sub">${money(t.amount, {dp: 2, cur: t.currency})}</span>` : ""}</span></div>`).join("")).join("") || `<p class="muted small" style="padding:0 20px 12px">No transactions match.</p>`}</div>
           ${sp.pages > 1 ? `<div class="pager"><button class="btn" id="pgPrev" ${sp.page <= 1 ? "disabled" : ""}>Newer</button><span class="small muted">Page ${sp.page} of ${sp.pages}</span><button class="btn" id="pgNext" ${sp.page >= sp.pages ? "disabled" : ""}>Older</button></div>` : ""}
         </section>`],
-      ], {cls: "two", shared: month})}`;
+      ], {cls: "two paged", shared: month, wide: true})}`;
     barChart($("#spendBars"), sp.trend.map((t) => ({label: MONTHS[+t.month.slice(5) - 1], value: t.spent, on: t.month === sp.month, month: t.month})),
       {label: "Day-to-day spending by month", onPick: (it) => { state.month = it.month; state.page = 1; load(); }});
     const setCatKind = async (kind) => {
       try {
         await postJSON("/settings", {action: "category_kind", name: state.category, kind});
-        toast(kind ? state.category + " counts as " + kind : state.category + " follows its group");
+        toast(kind ? state.category + " counts as " + KIND_LABELS[kind].toLowerCase() : state.category + " follows its group");
         load();
-      } catch (e) { toast(e.message); }
+      } catch (e) { toast(e.message); load(); }
     };
-    $$("#catKind button").forEach((b) => b.onclick = () => setCatKind(b.dataset.kind));
+    if ($("#catKind")) $("#catKind").onchange = (e) => setCatKind(e.target.value || null);
     const setMerge = async (name, into) => {
       try {
         await postJSON("/settings", {action: "category_merge", name, into});
@@ -1556,7 +1580,6 @@ async function viewSpending(view) {
     };
     if ($("#catMerge")) $("#catMerge").onchange = (e) => { if (e.target.value) setMerge(state.category, e.target.value); };
     $$("[data-unmerge]").forEach((b) => b.onclick = () => setMerge(b.dataset.unmerge, null));
-    if ($("#catKindReset")) $("#catKindReset").onclick = () => setCatKind(null);
     $$("[data-group] button").forEach((b) => b.onclick = async () => {
       const group = b.parentElement.dataset.group;
       try {
@@ -1565,6 +1588,8 @@ async function viewSpending(view) {
         load();
       } catch (e) { toast(e.message); }
     });
+    $("#groupKinds").ontoggle = (e) => { groupsOpen = e.target.open; };
+    if ($("#catSet")) $("#catSet").ontoggle = (e) => { catOpen = e.target.open; };
     $$("#perSeg button").forEach((b) => b.onclick = () => {
       if (b.dataset.per === per) return;
       state.month = b.dataset.per === "year" ? sp.month.slice(0, 4) : lastMonth.startsWith(sp.month) || !lastMonth ? lastMonth : sp.trend[sp.trend.length - 1].month;
@@ -1614,70 +1639,6 @@ async function viewPlan(view) {
       <ul class="small" style="margin:10px 0 0;padding-left:18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}`],
     ], {cls: "side"})}`;
   fillCombinedCalendar();
-}
-
-/* ---------- Categories ---------- */
-
-const KIND_LABELS = {variable: "Variable", commitment: "Commitment", investment: "Investment", excluded: "Not spending"};
-async function viewCategories(view) {
-  setTitle("Categories", "/more");
-  view.innerHTML = SKELETON;
-  let data;
-  try { data = await getJSON("/categories"); } catch (e) {
-    view.innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load categories (${esc(e.message)}).</div></div>`;
-    return;
-  }
-  const cats = data.categories;
-  const targets = cats.filter((c) => !c.merged_into).map((c) => c.name).sort((a, b) => a.localeCompare(b));
-  const row = (c) => `<details class="catrow" data-name="${esc(c.name)}">
-    <summary class="item plain"><span class="body"><span class="title">${esc(c.name)}${c.shared ? ' <span class="pill accent" style="padding:1px 7px">shared</span>' : ""}</span>
-      <span class="sub">${c.merged_into ? `Counted as <b>${esc(c.merged_into)}</b>` : esc(KIND_LABELS[c.kind] || c.kind) + (c.kind_set ? "" : " (from group)")}${c.merged_from.length ? " · includes " + esc(c.merged_from.join(", ")) : ""} · ${esc(c.currencies.join(" + "))}</span></span>
-      <span class="trail">${amt(c.spent_12m)}<span class="sub">12 months</span></span></summary>
-    <div class="catctl">
-      <label class="small"><b>Counts as</b>
-        <select class="search" data-kind-of="${esc(c.name)}">
-          <option value="" ${c.kind_set ? "" : "selected"}>Same as group (${esc(KIND_LABELS[c.group_kind])})</option>
-          ${Object.entries(KIND_LABELS).map(([v, l]) => `<option value="${v}" ${c.kind_set && c.kind === v ? "selected" : ""}>${l}</option>`).join("")}
-        </select></label>
-      ${c.merged_from.length ? "" : `<label class="small"><b>Merge into</b>
-        <select class="search" data-merge-of="${esc(c.name)}">
-          <option value="">Not merged</option>
-          ${targets.filter((t) => t !== c.name).map((t) => `<option ${c.merged_into === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
-        </select></label>`}
-      <label class="row small" style="cursor:pointer;gap:8px"><input type="checkbox" data-shared-of="${esc(c.name)}" ${c.shared ? "checked" : ""}> Shared with housemates</label>
-    </div></details>`;
-  const groups = [...new Set(cats.map((c) => c.group))];
-  view.innerHTML = `<section class="card">
-      <p class="small muted" style="margin:0">How each category counts in Spending and Insights. Tap a category to change it. Changes are saved for everyone and need the editing key. To move an <b>account</b> to another group, open it in <a class="link" href="${MOUNT}/accounts" data-link>Accounts</a> and use its Account settings.</p>
-    </section>
-    ${groups.map((g) => {
-      const gk = (data.groups.find((x) => x.name === g) || {}).kind;
-      return `<section class="card flush"><div class="group-head"><span>${esc(g || "No group")}</span>
-        ${g ? `<select class="search mini" data-group-kind="${esc(g)}" aria-label="How ${esc(g)} counts">${["variable", "commitment", "investment"].map((v) => `<option value="${v}" ${gk === v ? "selected" : ""}>${KIND_LABELS[v]}</option>`).join("")}</select>` : ""}</div>
-        ${cats.filter((c) => c.group === g).map(row).join("")}</section>`;
-    }).join("")}`;
-  const done = async (body, msg) => {
-    try {
-      await postJSON("/settings", body);
-      toast(msg);
-      store.networth = null; store.summary = null;
-      const open = [...$$("details.catrow[open]", view)].map((d) => d.dataset.name);
-      await viewCategories(view);
-      open.forEach((n) => { const d = $$("details.catrow", view).find((x) => x.dataset.name === n); if (d) d.open = true; });
-    } catch (e) { toast(e.message); viewCategories(view); }
-  };
-  $$("[data-kind-of]", view).forEach((s) => s.onchange = () => done(
-    {action: "category_kind", name: s.dataset.kindOf, kind: s.value || null},
-    s.value ? s.dataset.kindOf + " counts as " + KIND_LABELS[s.value].toLowerCase() : s.dataset.kindOf + " follows its group"));
-  $$("[data-merge-of]", view).forEach((s) => s.onchange = () => done(
-    {action: "category_merge", name: s.dataset.mergeOf, into: s.value || null},
-    s.value ? s.dataset.mergeOf + " is counted as " + s.value : s.dataset.mergeOf + " is its own category again"));
-  $$("[data-shared-of]", view).forEach((b) => b.onchange = () => done(
-    {action: "shared_category", name: b.dataset.sharedOf, shared: b.checked},
-    b.checked ? b.dataset.sharedOf + " is shared" : b.dataset.sharedOf + " is yours alone"));
-  $$("[data-group-kind]", view).forEach((s) => s.onchange = () => done(
-    {action: "group_kind", group: s.dataset.groupKind, kind: s.value},
-    s.dataset.groupKind + " counts as " + KIND_LABELS[s.value].toLowerCase()));
 }
 
 /* ---------- Insights ---------- */
@@ -1779,15 +1740,12 @@ async function viewInsights(view) {
 
 async function viewMore(view) {
   setTitle("More");
-  const due = dueCount();
-  const item = (p, ic, title, sub, badge) => `<a class="item" href="${MOUNT}${p}" data-link><span class="tile">${icon(ic)}</span>
-    <span class="body"><span class="title">${title}</span><span class="sub wrapok">${sub}</span></span>${badge ? `<span class="badge">${badge}</span>` : ""}${icon("chev", "chev")}</a>`;
+  const item = (p, ic, title, sub) => `<a class="item" href="${MOUNT}${p}" data-link><span class="tile">${icon(ic)}</span>
+    <span class="body"><span class="title">${title}</span><span class="sub wrapok">${sub}</span></span>${icon("chev", "chev")}</a>`;
   view.innerHTML = `<section class="card flush">
-    ${item("/refresh", "upload", "To update", due ? due + (due === 1 ? " account needs" : " accounts need") + " a fresh statement or price" : "Everything is up to date", due)}
     ${item("/investments", "trend", "Investments", "Portfolios, holdings and the S&amp;P 500")}
     ${item("/dividends", "bank", "Dividends", "Expected payouts, ex-dates and forecast")}
-    ${item("/cost-basis", "trend", "Cost basis", "Effective cost and lifetime profit per holding")}
-    ${item("/categories", "spending", "Categories", "How each category counts, merges, shared costs")}
+    ${item("/cost-basis", "trend", "Cost basis", "What each holding really cost you, and its profit")}
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
   </section>
@@ -1795,34 +1753,6 @@ async function viewMore(view) {
 }
 
 /* ---------- To update ---------- */
-
-async function viewRefresh(view) {
-  setTitle("To update", "/more");
-  const rows = store.networth.rows.filter((r) => r.action?.due);
-  const active = rows.filter((r) => !snoozed(r.key));
-  const later = rows.filter((r) => snoozed(r.key));
-  const kinds = [
-    ["Statements to send", (r) => r.source === "Actual" && (r.action.reason || "").includes("statement")],
-    ["Accounts to reconcile", (r) => r.source === "Actual" && !(r.action.reason || "").includes("statement")],
-    ["Investments to update", (r) => r.source !== "Actual"],
-  ];
-  const order = (a, b) => (b.fresh.days ?? 1e9) - (a.fresh.days ?? 1e9);
-  const item = (r) => `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
-    ${mark(r)}
-    <span class="body"><span class="title">${esc(r.name)}</span><span class="sub" style="white-space:normal">${esc(r.action.reason || freshText(r))}</span></span>
-    <span class="trail">${amt(r.sgd)}</span>${icon("chev", "chev")}</a>`;
-  const mism = mismatchItem();
-  const mismCard = mism ? `<h3 class="section-title">Copies that don't match</h3><section class="card flush">${mism}</section>` : "";
-  view.innerHTML = active.length ? `
-    <section class="card"><div class="row">${icon("info")}<div class="small ink2">Most updates mean sending Friday the latest statement (or letting the eStatement email arrive). Friday then reconciles the account in Actual. Open an account for its exact steps.</div></div></section>
-    ${kinds.map(([title, fn]) => {
-      const list = active.filter(fn).sort(order);
-      return list.length ? `<h3 class="section-title">${title} · ${list.length}</h3><section class="card flush">${list.map(item).join("")}</section>` : "";
-    }).join("")}
-    ${mismCard}
-    ${later.length ? `<h3 class="section-title">Reminded later · ${later.length}</h3><section class="card flush">${later.map(item).join("")}</section>` : ""}`
-    : `<section class="card empty-state"><div class="ok">${icon("tick")}</div><b>Everything is up to date</b><p class="small">Every account has a recent statement or price.</p>${later.length ? `<p class="small">${later.length} hidden for now.</p>` : ""}</section>${mismCard}`;
-}
 
 /* ---------- Investments ---------- */
 
@@ -2081,35 +2011,24 @@ async function viewCostBasis(view) {
   if (!cb.available) { view.innerHTML = `<section class="card empty-state">${esc(cb.reason || "No cost data yet.")}</section>`; return; }
   const cls = (v) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
   const stat = (label, v, cur, sub) => `<div class="stat"><div class="label">${label}</div><div class="value big ${cls(v)}">${mhtml(v, {cur, sign: true})}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div>`;
-  const gstat = (label, v, cur) => `<div class="cb-gs"><span class="cb-k">${label}</span><span class="cb-gv ${cls(v)}">${mhtml(v, {cur, sign: true})}</span></div>`;
-  const tile = (h, cur) => {
-    const cell = (k, v, vcls = "") => `<span class="cb-cell"><span class="cb-k">${k}</span><span class="cb-v ${vcls}">${v}</span></span>`;
+  const cell = (k, v, vcls = "") => `<span class="cb-cell"><span class="cb-k">${k}</span><span class="cb-v ${vcls}">${v}</span></span>`;
+  const holding = (h, cur) => {
+    const price = (v) => mhtml(v, {cur, dp: 2}), extra = (v) => v ? price(v) : "–";
+    const profit = (v) => [mhtml(Math.round(v), {cur, sign: true}), cls(Math.round(v))];
     const pct = (h.pct_vs_eff >= 0 ? "+" : "") + (h.pct_vs_eff * 100).toFixed(1) + "%";
-    const ret = h.all_cash_out
-      ? `<span class="pill good">All cash out</span>`
-      : `<span class="cb-ret"><b class="${cls(h.pct_vs_eff)}">${pct}</b><i>vs eff</i></span>`;
-    const reentered = h.run_start && h.run_start !== h.first_buy
-      ? `<span class="pill accent cb-tag">Re-entered ${MONTHS[parseDate(h.run_start).getMonth()]} ${parseDate(h.run_start).getFullYear()}</span>` : "";
-    const realized = Math.round(h.realized), unrealized = Math.round(h.unrealized);
-    const extraVal = (v) => v ? mhtml(v, {cur, dp: 2}) : '<span class="muted">–</span>';
-    return `<div class="stat cb-tile" title="${esc(h.name)}">
-      <div class="cb-top"><span class="cb-ticker">${esc(h.ticker || h.name)}</span>${ret}</div>
-      <div class="cb-cells">
-        ${cell("Eff", mhtml(h.effective_cost, {cur, dp: 2}))}
-        ${cell("Price", mhtml(h.price, {cur, dp: 2}))}
-        ${cell("Avg", mhtml(h.avg_cost, {cur, dp: 2}))}
+    const again = h.run_start && h.run_start !== h.first_buy ? ` · bought again ${fmtMonth(h.run_start.slice(0, 7))}` : "";
+    return `<details class="cb-row"><summary class="item plain">
+        <span class="body"><span class="title">${esc(h.ticker || h.name)}</span>
+          <span class="sub wrapok"><span class="nowrap">Net cost ${price(h.effective_cost)}</span> · <span class="nowrap">now ${price(h.price)}</span></span></span>
+        <span class="trail">${h.all_cash_out ? `<span class="pos">All cash out</span>` : `<span class="${cls(h.pct_vs_eff)}">${pct}</span>`}</span>${icon("chev", "chev")}</summary>
+      <div class="cb-more"><div class="cb-cells">
+        ${cell("Average paid", price(h.avg_cost))}
         ${cell("Shares", esc(String(+h.shares.toFixed(4))))}
-      </div>
-      <div class="cb-cells cb-pnl">
-        ${cell("Realized", mhtml(realized, {cur, sign: true}), cls(realized))}
-        ${cell("Unrealized", mhtml(unrealized, {cur, sign: true}), cls(unrealized))}
-      </div>
-      <div class="cb-cells cb-extra">
-        ${cell("Dividends", extraVal(h.dividends))}
-        ${cell("Premiums", extraVal(h.premiums))}
-      </div>
-      <div class="cb-foot">${reentered}<span>${esc(sinceLabel(h.first_buy))}</span></div>
-    </div>`;
+        ${cell("Profit if sold now", ...profit(h.unrealized))}
+        ${cell("Profit taken so far", ...profit(h.realized))}
+        ${cell("Dividends", extra(h.dividends))}
+        ${cell("Option premiums", extra(h.premiums))}
+      </div><p class="tiny muted">${h.ticker && h.name !== h.ticker ? esc(h.name) + " · " : ""}${esc(sinceLabel(h.first_buy))}${again}</p></div></details>`;
   };
   const rates = Object.entries(cb.rates || {}).filter(([c]) => c !== "SGD").map(([c, r]) => `${c} ${(+r).toFixed(4)}`).join(" · ");
   const missing = (cb.sgd.missing || []).length
@@ -2118,29 +2037,25 @@ async function viewCostBasis(view) {
     <section class="card">
       <div class="card-head"><h2>All currencies in SGD</h2><span class="small muted">today's rates</span></div>
       <div class="stats tiles cb-sgd-stats">
-        ${stat("Total lifetime P&amp;L", cb.sgd.total)}
-        ${stat("Unrealized", cb.sgd.unrealized)}
-        ${stat("Lifetime realized", cb.sgd.realized, undefined, "incl. closed positions")}
+        ${stat("Total profit", cb.sgd.total)}
+        ${stat("If sold now", cb.sgd.unrealized)}
+        ${stat("Taken so far", cb.sgd.realized, undefined, "incl. closed positions")}
       </div>
       ${missing}
-      <details class="explain" style="margin-top:10px"><summary>Rates &amp; method</summary>
-        <p class="tiny muted" style="margin:0">At today's rates (${esc(rates || "SGD only")}), an approximation. Prices from Portfolio Performance; updated with every portfolio sync.</p>
-        <p class="tiny muted" style="margin:6px 0 0">Effective cost = (buys incl. fees − sales − dividends − option premiums + taxes) ÷ shares held; below 0 means all cash is out. Avg cost is the moving average incl. fees (sales don't change it). Each holding in its own currency.</p>
+      <details class="explain" style="margin-top:10px"><summary>What these mean</summary>
+        <p class="tiny muted"><b>Net cost</b> is what a share still costs you after the cash it gave back: buys and fees, less sales, dividends and option premiums, divided by the shares you hold. Below 0, you have all your money back. The percentage compares today's price with it.</p>
+        <p class="tiny muted"><b>Average paid</b> is the average buying price with fees; sales and dividends do not change it.</p>
+        <p class="tiny muted">Each holding is in its own currency. The totals use today's rates (${esc(rates || "SGD only")}), so they are approximate.</p>
       </details>
     </section>
     ${(cb.warnings || []).length ? `<div class="notice warn">${icon("alert")}<div><b>Data warnings</b><br>${cb.warnings.map(esc).join("<br>")}</div></div>` : ""}
-    ${cb.groups.map((g) => `
-      <section class="card">
-        <div class="card-head cb-cur-head">
-          <div class="cb-cur-title"><h2>${esc(g.currency)}</h2>${g.closed_realized ? `<span class="cb-closed">incl. ${esc(money(g.closed_realized, {cur: g.currency, sign: true}))} from closed positions</span>` : ""}</div>
-          <div class="cb-gstats">
-            ${gstat("Total lifetime P&amp;L", g.total, g.currency)}
-            ${gstat("Unrealized", g.unrealized, g.currency)}
-            ${gstat("Lifetime realized", g.realized, g.currency)}
-          </div>
-        </div>
-        ${g.holdings.length ? `<div class="cb-holdings">${g.holdings.map((h) => tile(h, g.currency)).join("")}</div>` : `<p class="small muted" style="margin:4px 2px 0">Only closed positions.</p>`}
-      </section>`).join("")}`;
+    <div class="cb-groups">${cb.groups.map((g) => `
+      <section class="card flush">
+        <div class="card-head"><div><h2>${esc(g.currency)}</h2>
+          <div class="small muted">${g.holdings.length ? `<span class="nowrap">${mhtml(g.unrealized, {cur: g.currency, sign: true})} if sold now</span> · <span class="nowrap">${mhtml(g.realized, {cur: g.currency, sign: true})} taken</span>${g.closed_realized ? `<br>incl. ${mhtml(g.closed_realized, {cur: g.currency, sign: true})} from closed positions` : ""}` : "Closed positions only"}</div></div>
+          <span class="strong ${cls(g.total)}">${mhtml(g.total, {cur: g.currency, sign: true})}</span></div>
+        ${g.holdings.map((h) => holding(h, g.currency)).join("")}
+      </section>`).join("")}</div>`;
 }
 
 async function viewInvestments(view) {
@@ -2161,8 +2076,8 @@ async function viewInvestments(view) {
   const ppCash = total - securities;
   const divYtdNative = Object.entries(n.dividends_ytd || {})
     .filter(([, v]) => v).map(([c, v]) => money(v, {cur: c, dp: 2})).join(" · ");
-  view.innerHTML = `
-    <section class="card"><div class="hero-label">Held in Portfolio Performance</div>
+  view.innerHTML = tabs("inv", [
+    ["main", "Overview", `<section class="card"><div class="hero-label">Held in Portfolio Performance</div>
       <div class="hero-value">${mhtml(total)}</div>
       <div class="small muted">${mhtml(securities)} in holdings${ppCash > 0.5 ? ` · ${mhtml(ppCash)} cash in PP accounts (incl. CPF recorded there)` : ""}</div>
       <div class="stats tiles" style="margin-top:14px">
@@ -2175,10 +2090,10 @@ async function viewInvestments(view) {
     <section class="card"><div class="card-head"><h2>Against the S&amp;P 500</h2>
       <div class="segmented" id="bSeg"><button data-p="YTD">YTD</button><button data-p="1Y" class="on">1Y</button><button data-p="All">All</button></div></div>
       <div class="legend"><span><i style="background:var(--accent)"></i>Your investment return</span><span><i style="background:var(--ink-3)"></i>S&amp;P 500 (in SGD)</span></div>
-      <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>
-    <section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>
-    <h3 class="section-title">Portfolios and accounts</h3>
-    <section class="card flush">${ports.map(accountItem).join("")}</section>`;
+      <div class="chart" id="bChart"><div class="skeleton"></div></div><div id="bNote" class="small muted"></div></section>`],
+    ["ports", "Accounts", `<section class="card flush"><div class="card-head"><h2>Portfolios and accounts</h2></div>${ports.map(accountItem).join("")}</section>`],
+    ["div", "Dividends", `<section class="card"><div class="card-head"><h2>Dividend forecast</h2><a class="link" href="${MOUNT}/dividends" data-link>Details${icon("chev")}</a></div><div id="divBody"><div class="skeleton"></div></div></section>`],
+  ], {cls: "side"});
   const drawB = async (p) => {
     try {
       const b = await getJSON("/benchmark?period=" + p);

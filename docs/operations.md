@@ -142,7 +142,8 @@ Actual Budget (via actual-api) and Portfolio Performance (via
 portfolio-tracker `pp-status`) in SGD, with each account's data age: last
 reconciled date for Actual, oldest price or last transaction for Portfolio
 Performance. Screens: Home, Accounts (and each account), Spending, Plan,
-More, To update, Investments, Data & checks, Settings; the front end lives
+Insights, and under More the investments, dividends, cost basis, checks and
+settings pages; the front end lives
 in `modules/hermes/webui/networth/` (bottom tabs on a phone, a sidebar on
 wider screens). On a phone each screen shows one section at a time, picked
 from a tab strip that is always first under the title. The app opens from
@@ -196,7 +197,7 @@ authenticated POST endpoints — `/api/forecast` (the two `forecast` keys
 only) and `/api/settings` (account/category/shared-cost/emergency-fund
 settings). Both need the edit key. CPF sub-accounts (Ordinary / Special / MediSave /
 Investment) are mapped in config `cpf_accounts`; the live OA/IA keys are
-filled in from board issue #76. The "To update" list shows each account
+filled in from board issue #76. Accounts has a tab ("to update") that shows each account
 that needs updating, why (age, or a card statement
 that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web

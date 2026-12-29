@@ -214,8 +214,16 @@ test('a tab strip opens one section, drops empty ones and remembers the choice',
   assert.equal((html.match(/ on"/g) || []).length, 1);
 });
 
+test('links to removed pages open the page that took over', () => {
+  const at = [], context = {MOUNT: '/networth', location: {pathname: '/networth/refresh'}};
+  context.history = {replaceState: (a, b, to) => { at.push(to); context.location.pathname = to.split('?')[0]; }};
+  const code = part('const LEGACY =', 'let renderSeq') + part('  let p = currentPath();', '  const seq =');
+  vm.runInNewContext(code + '\nthis.p = p;', context);
+  assert.deepEqual([at[0], context.p], ['/networth/accounts?filter=due', '/accounts']);
+});
+
 test('every page starts with the tab strip', () => {
-  for (const [view, next] of [['Home', 'const noteItems'], ['Accounts', 'function acctLabel'], ['Plan', 'async function viewCategories'], ['Insights', 'async function viewMore']]) {
+  for (const [view, next] of [['Home', 'const noteItems'], ['Accounts', 'function acctLabel'], ['Plan', 'async function viewInsights'], ['Insights', 'async function viewMore']]) {
     const body = part(`async function view${view}(`, next);
     assert.match(body, /view\.innerHTML = `\$\{banners\(\)\}\s*(\$\{tabs\(|<div class="tabs)/, view);
   }
