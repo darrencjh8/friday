@@ -765,6 +765,11 @@ export class ToolRegistry {
                 // byte-identical to before.
                 const portfolioComponent = args.type === "DeliveryInbound"
                     ? (args._portfolio_id || "") : "";
+                // A trade dropped by a refused push is not in the file any more,
+                // so entering it again is not a duplicate.
+                for (const id of this._ppBridge.takeDroppedInserts?.() ?? []) {
+                    this._dedup?.removeByCorrelationId(id);
+                }
                 if (this._dedup && this._dedup.check(
                     args.date, amountCents, args.account_id,
                     args.security_id || "", args.type, sharesComponent,

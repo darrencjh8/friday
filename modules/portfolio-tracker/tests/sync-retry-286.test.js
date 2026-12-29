@@ -20,6 +20,7 @@
  * at base getAccessToken ignores the injected delays and sleeps
  * 2000ms+4000ms, so it takes ~6s and fails the <1000ms bound.
  */
+import { createHash } from "node:crypto";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockExistsSync, mockReadFileSync, mockWriteFileSync, mockMkdirSync, mockRenameSync } =
@@ -81,7 +82,12 @@ describe("sync.retry.286", () => {
         vi.resetModules();
         vi.clearAllMocks();
         mockExistsSync.mockReturnValue(true);
-        mockReadFileSync.mockReturnValue("fake-refresh-token");
+        // The .base file holds the hash of what mockDownload() serves.
+        mockReadFileSync.mockImplementation((p) =>
+            p.endsWith(".base")
+                ? createHash("sha256").update("<portfolio />").digest("hex")
+                : "fake-refresh-token",
+        );
         for (const k of [FLEX_TOKEN, FLEX_QUERY, "ONEDRIVE_REFRESH_TOKEN_PATH", "ONEDRIVE_CLIENT_ID", "PP_XML_PATH"]) {
             savedEnv[k] = process.env[k];
         }
@@ -225,6 +231,7 @@ describe("sync.retry.286", () => {
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/Portfolio.portfolio"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: true,
                     json: async () => ({ name: "Portfolio.portfolio" }),
@@ -361,10 +368,12 @@ describe("sync.retry.286", () => {
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/Portfolio.portfolio"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockRejectedValueOnce(transientFetchFailure())
                 .mockResolvedValueOnce(
                     mockGraphItem("https://dl.example.com/Portfolio.portfolio"),
                 )
+                .mockResolvedValueOnce(mockDownload())
                 .mockResolvedValueOnce({
                     ok: true,
                     json: async () => ({ name: "Portfolio.portfolio" }),
@@ -373,7 +382,7 @@ describe("sync.retry.286", () => {
                 retryDelays: [10, 20],
             });
             expect(res.success).toBe(true);
-            expect(global.fetch).toHaveBeenCalledTimes(5);
+            expect(global.fetch).toHaveBeenCalledTimes(7);
         },
     );
 

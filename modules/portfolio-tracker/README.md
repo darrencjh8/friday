@@ -100,6 +100,8 @@ docker run -v $(pwd)/.env:/app/.env:ro \
 
 OneDrive sync is handled by `pp-pull` and `pp-push` tools (Microsoft Graph API via `src/onedrive.js`), not a separate `onedrive-sync` container. These tools no longer require the Java bridge — the bridge lazy-initializes when the XML file is first downloaded.
 
+`pp-push` uploads only over the version it downloaded. `pp-pull` stores a hash of that version in `Portfolio.portfolio.base`, and a push downloads the current OneDrive file and compares it first. If the file changed in between (for example, saved in Portfolio Performance during a sync), nothing is uploaded, the tracker's version is kept as `Portfolio.portfolio.conflict-<time>` in the same folder, and the push reports an error with `conflict: true`. The next pull takes the OneDrive version; the next sync imports the IBKR trades again, and anything entered by hand has to be entered again. This does not protect the other direction: Portfolio Performance does not notice changes on disk, so saving from a window opened before a sync still overwrites what the sync wrote.
+
 ## Telegram Commands
 
 These commands are delivered by Hermes Agent, which calls this module's MCP tools; the module itself has no Telegram integration.
@@ -250,7 +252,9 @@ Limitations:
   later pull overwrites the local file, a retry returns
   `{ status: "duplicate" }` and the delivery is lost. Do not retry blindly
   after a failed push — verify with `querySecurity` / the transactions dump
-  first. The same applies to a correction: a retried update re-applies its
+  first. A push refused with `conflict: true` is the exception: its inserts
+  are taken out of the journal, unless the tracker restarted in between.
+  The same applies to a correction: a retried update re-applies its
   values (no duplicate pre-check), so verify first.
 
 ## Testing

@@ -3,6 +3,7 @@
  * Ported 1:1 from src/onedrive_download.py and src/onedrive_upload.py
  */
 
+import { createHash } from "crypto";
 import { readFileSync, writeFileSync, existsSync, renameSync } from "fs";
 
 const TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
@@ -112,6 +113,78 @@ function describeError(e) {
     return e.cause?.message ? `${e.message} (${e.cause.message})` : e.message;
 }
 
+const sha256 = (content) => createHash("sha256").update(content).digest("hex");
+
+/**
+ * Hash of the OneDrive version the local file was last in step with. It is a
+ * file next to the Portfolio file, so it survives a container restart.
+ */
+const baseFile = (localPath) => `${localPath}.base`;
+
+/** Fetch the Portfolio file as it is in OneDrive now, and where to replace it. */
+async function downloadRemote(token) {
+    // Step 1: find the shared folder (it may be a shortcut)
+    const itemResp = await fetch(
+        "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
+        {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(10000),
+        },
+    );
+    if (!itemResp.ok)
+        throw new Error(
+            `Could not resolve the OneDrive folder: HTTP ${itemResp.status}`,
+        );
+    const item = await itemResp.json();
+    const remote = item.remoteItem;
+
+    let downloadUrl;
+    let eTag;
+    let uploadUrl =
+        "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio/Portfolio.portfolio:/content";
+    if (remote) {
+        // Shared folder from another drive
+        const driveId = remote.parentReference.driveId;
+        const folderId = remote.id;
+        uploadUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}:/Portfolio.portfolio:/content`;
+        const childrenUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}/children?select=name,eTag,@microsoft.graph.downloadUrl`;
+        const childrenResp = await fetch(childrenUrl, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(30000),
+        });
+        if (!childrenResp.ok)
+            throw new Error(
+                `List shared folder failed: HTTP ${childrenResp.status}`,
+            );
+        const children = await childrenResp.json();
+
+        for (const child of children.value || []) {
+            if (child.name === "Portfolio.portfolio") {
+                downloadUrl = child["@microsoft.graph.downloadUrl"];
+                eTag = child.eTag;
+                break;
+            }
+        }
+    } else {
+        // Direct file in user's drive
+        downloadUrl = item["@microsoft.graph.downloadUrl"];
+        eTag = item.eTag;
+    }
+
+    if (!downloadUrl) {
+        throw new Error("Portfolio.portfolio not found in shared folder");
+    }
+
+    // Step 2: Download via pre-signed URL (no auth needed)
+    const dlResp = await fetch(downloadUrl, {
+        signal: AbortSignal.timeout(60000),
+    });
+    if (!dlResp.ok)
+        throw new Error(`Download failed: HTTP ${dlResp.status}`);
+
+    return { content: Buffer.from(await dlResp.arrayBuffer()), eTag, uploadUrl };
+}
+
 /**
  * Download latest Portfolio.portfolio from OneDrive.
  * Transient failures are retried (default 30s, then 60s, 90s per leg).
@@ -131,62 +204,7 @@ export async function pullFromOneDrive(
     try {
         const token = await getAccessToken(retry);
 
-        const content = await withRetry(async () => {
-            // Step 1: Resolve Portfolio shortcut/folder
-            const itemResp = await fetch(
-                "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
-                {
-                    headers: { Authorization: `Bearer ${token}` },
-                    signal: AbortSignal.timeout(10000),
-                },
-            );
-            if (!itemResp.ok)
-                throw new Error(
-                    `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
-                );
-            const item = await itemResp.json();
-            const remote = item.remoteItem;
-
-            let downloadUrl;
-            if (remote) {
-                // Shared folder from another drive
-                const driveId = remote.parentReference.driveId;
-                const folderId = remote.id;
-                const childrenUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}/children?select=name,@microsoft.graph.downloadUrl`;
-                const childrenResp = await fetch(childrenUrl, {
-                    headers: { Authorization: `Bearer ${token}` },
-                    signal: AbortSignal.timeout(30000),
-                });
-                if (!childrenResp.ok)
-                    throw new Error(
-                        `List shared folder failed: HTTP ${childrenResp.status}`,
-                    );
-                const children = await childrenResp.json();
-
-                for (const child of children.value || []) {
-                    if (child.name === "Portfolio.portfolio") {
-                        downloadUrl = child["@microsoft.graph.downloadUrl"];
-                        break;
-                    }
-                }
-            } else {
-                // Direct file in user's drive
-                downloadUrl = item["@microsoft.graph.downloadUrl"];
-            }
-
-            if (!downloadUrl) {
-                throw new Error("Portfolio.portfolio not found in shared folder");
-            }
-
-            // Step 2: Download via pre-signed URL (no auth needed)
-            const dlResp = await fetch(downloadUrl, {
-                signal: AbortSignal.timeout(60000),
-            });
-            if (!dlResp.ok)
-                throw new Error(`Download failed: HTTP ${dlResp.status}`);
-
-            return Buffer.from(await dlResp.arrayBuffer());
-        }, retry);
+        const { content } = await withRetry(() => downloadRemote(token), retry);
 
         // Ensure parent directory exists
         const { dirname } = await import("path");
@@ -198,6 +216,7 @@ export async function pullFromOneDrive(
         const tmpPath = `${ppXmlPath}.tmp`;
         writeFileSync(tmpPath, content);
         renameSync(tmpPath, ppXmlPath);
+        writeFileSync(baseFile(ppXmlPath), sha256(content));
         return { success: true, path: ppXmlPath };
     } catch (e) {
         return { success: false, error: describeError(e) };
@@ -205,11 +224,14 @@ export async function pullFromOneDrive(
 }
 
 /**
- * Upload Portfolio.portfolio to OneDrive.
- * Transient failures are retried (default 30s, then 60s, 90s per leg); the
- * PUT is a full-file replace, so a retry is safe.
+ * Upload the portfolio file to OneDrive, but only over the version it was
+ * downloaded from. If the OneDrive file changed since (saved in Portfolio
+ * Performance during a sync), nothing is uploaded: the local version is kept
+ * as a .conflict-<time> copy and the result has conflict: true.
+ * Transient failures are retried (default 30s, then 60s, 90s per leg). Every
+ * attempt compares again, so an upload whose reply was lost counts as done.
  * @param {string} localPath - Local file path to upload
- * @returns {Promise<{success: boolean, path?: string, error?: string}>}
+ * @returns {Promise<{success: boolean, path?: string, error?: string, conflict?: boolean}>}
  */
 export async function pushToOneDrive(
     localPath,
@@ -229,54 +251,63 @@ export async function pushToOneDrive(
             throw new Error(`Local file not found: ${localPath}`);
         }
         const content = readFileSync(localPath);
+        const localHash = sha256(content);
+        const base = existsSync(baseFile(localPath))
+            ? readFileSync(baseFile(localPath), "utf8")
+            : null;
 
-        return await withRetry(async () => {
-            // Resolve remote folder (handles shortcut/shared folders)
-            const itemResp = await fetch(
-                "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio",
+        // Resolves to null when OneDrive answers 412: the item changed between
+        // the download and the upload, so the caller has to compare again.
+        const compareAndUpload = async () => {
+            const remote = await downloadRemote(token);
+            const remoteHash = sha256(remote.content);
+            if (remoteHash === localHash) return { success: true };
+            if (remoteHash !== base) return { success: false, conflict: true };
+
+            const headers = {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "text/plain",
+            };
+            if (remote.eTag) headers["If-Match"] = remote.eTag;
+            const resp = await fetch(
+                `${remote.uploadUrl}?@microsoft.graph.conflictBehavior=replace`,
                 {
-                    headers: { Authorization: `Bearer ${token}` },
-                    signal: AbortSignal.timeout(10000),
+                    method: "PUT",
+                    headers,
+                    body: content,
+                    signal: AbortSignal.timeout(30000),
                 },
             );
-            if (!itemResp.ok)
+            if (resp.status === 412) return null;
+            if (!resp.ok) {
+                const errText = await resp.text();
                 throw new Error(
-                    `Resolve Portfolio folder failed: HTTP ${itemResp.status}`,
-                );
-            const item = await itemResp.json();
-            const remote = item.remoteItem;
-
-            let uploadUrl;
-            if (remote) {
-                const driveId = remote.parentReference.driveId;
-                const folderId = remote.id;
-                uploadUrl = `https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folderId}:/Portfolio.portfolio:/content`;
-            } else {
-                uploadUrl =
-                    "https://graph.microsoft.com/v1.0/me/drive/root:/Portfolio/Portfolio.portfolio:/content";
-            }
-            uploadUrl += "?@microsoft.graph.conflictBehavior=replace";
-
-            const uploadResp = await fetch(uploadUrl, {
-                method: "PUT",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                    "Content-Type": "text/plain",
-                },
-                body: content,
-                signal: AbortSignal.timeout(30000),
-            });
-
-            if (!uploadResp.ok) {
-                const errText = await uploadResp.text();
-                throw new Error(
-                    `Upload failed: HTTP ${uploadResp.status}: ${errText.slice(0, 200)}`,
+                    `Upload failed: HTTP ${resp.status}: ${errText.slice(0, 200)}`,
                 );
             }
+            return { success: true };
+        };
 
-            const result = await uploadResp.json();
-            return { success: true, path: result.name || "Portfolio.portfolio" };
-        }, retry);
+        const result = await withRetry(
+            async () => (await compareAndUpload()) ?? (await compareAndUpload()),
+            retry,
+        );
+        if (!result) {
+            throw new Error("Upload failed: HTTP 412: OneDrive says the file keeps changing");
+        }
+        if (result.conflict) {
+            const copy = `${localPath}.conflict-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+            writeFileSync(copy, content);
+            return {
+                ...result,
+                error:
+                    "Portfolio file changed in OneDrive since the last download, nothing uploaded; " +
+                    `the tracker's version is kept in ${copy}. The next pull takes the OneDrive version: ` +
+                    "a sync imports IBKR trades again, but anything entered by hand must be entered again",
+            };
+        }
+        writeFileSync(baseFile(localPath), localHash);
+        return { success: true, path: "Portfolio.portfolio" };
     } catch (e) {
         return { success: false, error: describeError(e) };
     }
