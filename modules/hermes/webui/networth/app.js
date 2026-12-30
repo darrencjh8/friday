@@ -1,6 +1,7 @@
 /* Net worth app — single-page front end (no dependencies).
-   Screens: Home, Accounts (+ account), Spending, Plan, More,
-   To update, Investments, Data & checks, Settings. */
+   Screens (tab labels): "Home"; "Accounts" (+ account); "Spending";
+   "Calendar"; "More"; "To update"; "Investments"; "Data & checks";
+   "Settings". */
 "use strict";
 
 const MOUNT = window.MOUNT || "";

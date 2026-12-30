@@ -2,7 +2,8 @@
 
 ## What We're Building
 
-Add MCP server to portfolio-tracker module. Phase 1 exposes **15 MCP tools** in 3 groups.
+Add MCP server to portfolio-tracker module. The MCP server exposes **15 MCP tools** (sync, OneDrive auth, OneDrive IO,
+portfolio data and memory; registry: `modules/portfolio-tracker/src/mcp-server.js`).
 IBKR flex import is folded into `portfolio_sync` — pulled from IBKR Flex Web Service, not a standalone MCP tool.
 
 ## Files Already Changed
@@ -23,7 +24,7 @@ IBKR flex import is folded into `portfolio_sync` — pulled from IBKR Flex Web S
 - `exchangeCodeForToken(redirectUri)` — exchanges auth code for refresh token, saves to disk
 
 **`src/mcp-server.js`** (NEW)
-- MCP Streamable HTTP server with 12 tools following expense-tracker pattern
+- MCP Streamable HTTP server with 15 tools following expense-tracker pattern
 - `POST/GET/DELETE /mcp` transport (StreamableHTTPServerTransport, per-session)
 
 **`src/index.js`**
@@ -64,6 +65,15 @@ java -jar target/pp-cli.jar import \
 | OneDrive Auth | `portfolio_onedrive_status` | Checks `ONEDRIVE_REFRESH_TOKEN_PATH` file exists |
 | OneDrive IO | `portfolio_onedrive_pull` | Thin wrapper over `pullFromOneDrive()` |
 | OneDrive IO | `portfolio_onedrive_push` | Thin wrapper over `pushToOneDrive()` |
+| Portfolio Data | `portfolio_insert_transaction` | Pull → insert transaction via Java CLI → push |
+| Portfolio Data | `portfolio_correct_delivery` | Pull → correct a provisional delivery via Java CLI → push |
+| Portfolio Data | `portfolio_delete_cash_transaction` | Pull → delete one dividend, tax, fee or interest entry via Java CLI → push; refused when the expected date or amount differs |
+| Portfolio Data | `portfolio_create_account` | Pull → create a deposit or securities account → push; idempotent by name |
+| Portfolio Data | `portfolio_get_all` | All portfolio accounts, securities and holdings |
+| Portfolio Data | `portfolio_query_security` | Security by ticker, ISIN or name, with shares, price, market value and cost basis |
+| Portfolio Data | `portfolio_taxonomy` | Taxonomy breakdown with per-cell children (liquid/illiquid split) |
+| Memory | `portfolio_search_memory` | Search legacy security/account notes (read-only; never returns credentials) |
+| Memory | `portfolio_learn_fact` | Propose a fact for the finance wiki, queued for the owner's review |
 
 **Removed from v1.0.0:** `portfolio_ibkr_flex` standalone tool. IBKR flex is now pulled from IBKR Flex Web Service inside `portfolio_sync`.
 
