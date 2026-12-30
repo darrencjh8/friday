@@ -16,16 +16,19 @@ spec.loader.exec_module(triage)
 
 
 class PrunedRowCronHealthTest(unittest.TestCase):
-    def _health(self, last_run_at):
+    def _health(self, last_run_at, last_error=None):
         now = dt.datetime(2026, 10, 9, 2, 0, tzinfo=dt.timezone.utc)
+        job = {
+            "id": "job-weekly", "name": "weekly-job", "enabled": True,
+            "schedule": {"kind": "cron", "expr": "30 2 * * 0"},
+            "last_status": "error", "last_run_at": last_run_at,
+            "next_run_at": "2026-10-11T18:30:00+00:00",
+        }
+        if last_error is not None:
+            job["last_error"] = last_error
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "jobs.json").write_text(json.dumps({"jobs": [{
-                "id": "job-weekly", "name": "weekly-job", "enabled": True,
-                "schedule": {"kind": "cron", "expr": "30 2 * * 0"},
-                "last_status": "error", "last_run_at": last_run_at,
-                "next_run_at": "2026-10-11T18:30:00+00:00",
-            }]}), encoding="utf-8")
+            (root / "jobs.json").write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
             (root / "ticker_heartbeat").write_text(str(now.timestamp()), encoding="utf-8")
             db = sqlite3.connect(root / "executions.db")
             db.execute("CREATE TABLE executions (job_id TEXT, status TEXT, claimed_at TEXT, finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT)")
@@ -48,6 +51,23 @@ class PrunedRowCronHealthTest(unittest.TestCase):
         self.assertEqual(result["finding_count"], 1)
         self.assertEqual(result["findings"][0]["kind"], "metadata_failed")
         self.assertIn("error", result["findings"][0]["detail"])
+
+    def test_pruned_row_with_last_error_reports_execution_failed(self):
+        # jobs.json keeps last_error after the execution row is pruned, so the
+        # pruned branch must surface it as execution_failed (same kind/detail
+        # as the row-present path, friday-os#674/#582), not metadata_failed.
+        last_error = "incomplete: the source comparisons were not completed"
+        result = self._health("2026-10-04T18:31:00+00:00", last_error=last_error)
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "execution_failed")
+        self.assertEqual(result["findings"][0]["detail"], last_error)
+
+    def test_pruned_row_with_empty_last_error_reports_metadata_failed(self):
+        result = self._health("2026-10-04T18:31:00+00:00", last_error="")
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(result["finding_count"], 1)
+        self.assertEqual(result["findings"][0]["kind"], "metadata_failed")
 
     def test_missing_row_within_ledger_horizon_is_execution_failed(self):
         result = self._health("2026-10-08T18:31:00+00:00")
