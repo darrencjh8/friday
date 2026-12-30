@@ -347,6 +347,25 @@ mcp_servers:
                 - update_task
             resources: false
             prompts: false
+    # Nett, the net worth app: reads the accounts kept there and proposes
+    # transactions, which count only once the customer saves them in the app.
+    # Authorize once with `hermes mcp login nett`; the tokens live on the volume.
+    # Its server sleeps when unused. The default check every 3 minutes would keep
+    # it awake and cost money, so this one checks once a day.
+    nett:
+        url: https://nett.fridayos.fyi/mcp
+        auth: oauth
+        keepalive_interval: 86400
+        supports_parallel_tool_calls: false
+        tools:
+            include:
+                - get_accounts
+                - get_proposals
+                - get_summary
+                - get_transactions
+                - propose_transactions
+            resources: false
+            prompts: false
 # The hosted connectors for the same apps stay off: Google is reached only through
 # Google's own servers above.
 tools:
