@@ -276,6 +276,21 @@ class ReminderScriptTests(unittest.TestCase):
     def card_items(self):
         return {i["title"]: i for i in json.loads(self.snapshot.read_text())["items"] if i["key"].startswith("card-claim-")}
 
+    def test_notion_row_says_when_the_loan_is_already_paid(self):
+        # friday-os#24: the agent's code tool has no budget setting, so its own paid check could not run.
+        due = TODAY + datetime.timedelta(days=3)
+        rows = [{"Name": "bank-a", "Status": "active", "Action": due.isoformat()}]
+        line = f"- bank-a [active]: Action {due.isoformat()}"
+        with mock.patch.object(self.job.tasks, "paid_accounts", lambda: [("bank-a", "loan-a")]):
+            for paid in [*json.loads("[true, false, null]"), LookupError("loan-a")]:
+                with self.subTest(paid=paid), mock.patch.object(self.job.tasks, "paid_into", side_effect=[paid]) as check:
+                    out = self.job.notion_report(rows, TODAY, 60)[1]
+                    check.assert_called_once_with("loan-a", due, TODAY)
+                    self.assertTrue(out.startswith(line))
+                    self.assertEqual(f"payment for {due.isoformat()} is already in Actual (loan-a)" in out, paid is True)
+        with mock.patch.object(self.job.tasks, "paid_accounts", side_effect=OSError("no page")):
+            self.assertEqual(self.job.notion_report(rows, TODAY, 60)[1], line)
+
     def test_card_claim_date_becomes_a_task_at_the_claim_lead_time(self):
         rows = [self.card("Example Miles", "2027-05-01")]
         task = ("Claim rewards: Example Miles", "2027-05-01")

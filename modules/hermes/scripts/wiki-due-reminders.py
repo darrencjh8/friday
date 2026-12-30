@@ -273,16 +273,30 @@ def charge_report(text, today, charges, state_path=None):
             *reported, *(check or ["- nothing left to check"])]
 
 
+def paid_note(name, dates, today):
+    """Say when this cycle's payment is already in Actual. Checked here because the agent's
+    code tool runs without the budget setting, so the helper's own check cannot tell there."""
+    try:
+        account = tasks.wiki_paid_account("-".join(re.findall(r"[a-z0-9]+", str(name).lower())))
+        paid = [d for d in dates if account and tasks.paid_into(account, datetime.date.fromisoformat(d), today)]
+        if paid:
+            return f"; the payment for {', '.join(paid)} is already in Actual ({account}): no payment reminder for it"
+    except Exception:  # noqa: BLE001 - not known: the row stays as it is and the helper decides
+        pass
+    return ""
+
+
 def notion_report(rows_, today, days):
     """Account rows in Notion with a date from a week ago to the longest lead time ahead."""
     first, last = (today - datetime.timedelta(days=MISSED_DAYS)).isoformat(), (today + datetime.timedelta(days=days)).isoformat()
     lines = []
     for row in rows_:
         dates = {k: str(v.get("start") if isinstance(v, dict) else v)[:10] for k, v in row.items() if k != "id"}
-        dates = [f"{k} {v}" for k, v in dates.items() if re.fullmatch(r"\d{4}-\d\d-\d\d", v) and first <= v <= last]
+        dates = {k: v for k, v in dates.items() if re.fullmatch(r"\d{4}-\d\d-\d\d", v) and first <= v <= last}
         if dates:
             todo = " ".join(str(row.get("TODO") or "").split())[:160]
-            lines.append(f"- {row.get('Name')} [{row.get('Status')}]: {', '.join(dates)}" + (f"; to do: {todo}" if todo else ""))
+            lines.append(f"- {row.get('Name')} [{row.get('Status')}]: {', '.join(f'{k} {v}' for k, v in dates.items())}"
+                         + (f"; to do: {todo}" if todo else "") + paid_note(row.get("Name"), dates.values(), today))
     return [f"Notion rows dated {first} to {last}:", *(sorted(lines) or ["- none"])]
 
 
