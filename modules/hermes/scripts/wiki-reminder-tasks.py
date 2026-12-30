@@ -132,7 +132,7 @@ def _snapshot_module():
 
 
 def paid_into(account, due, current):
-    """True when Actual shows money into `account` this cycle, False when not,
+    """True when Actual shows a transfer into `account` this cycle, False when not,
     None when Actual cannot tell (the reminder is then created as before).
     LookupError when Actual has no account by that name.
 
@@ -150,8 +150,9 @@ def paid_into(account, due, current):
         return None
     if not ids:
         raise LookupError(account)
+    # a payment is moved from another own account: cashback and balance corrections are not.
     # an uncleared row made by a schedule is a forecast, not evidence of a payment
-    return any(t.get("account") in ids and (t.get("amount") or 0) > 0
+    return any(t.get("account") in ids and (t.get("amount") or 0) > 0 and t.get("transfer_id")
                and (t.get("cleared") or not t.get("schedule"))
                and (t.get("date") or "") <= current.isoformat() for t in txns)
 
