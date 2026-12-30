@@ -4,6 +4,10 @@
 # only way in (actual.fridayos.fyi, behind the Cloudflare login).
 app = "flyio-frosty-glitter-5667"
 primary_region = "sin"
+# 256 MB keeps the monthly bill below the amount Fly waives. Actual and the
+# tunnel peaked at 174 MB of about 205 MB usable (December 2026), so swap
+# covers short spikes. If it restarts from lack of memory, go back to 512.
+swap_size_mb = 512
 
 [build]
   dockerfile = "Dockerfile"
@@ -19,4 +23,4 @@ primary_region = "sin"
 [[vm]]
   cpu_kind = "shared"
   cpus = 1
-  memory_mb = 512
+  memory_mb = 256
