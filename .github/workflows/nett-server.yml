@@ -1,0 +1,94 @@
+# Tests and deploys Nett's server here in friday (public repo, free minutes)
+# instead of nett (private repo, limited minutes).
+#
+# - Pull request: gh workflow run nett-server.yml -f ref=<PR head SHA>
+# - After a merge: gh workflow run nett-server.yml -f deploy=true
+#
+# Backups and invitations stay in nett: this repo's logs and artifacts are
+# public, and those hold customers' data and sign-in links.
+#
+# Stored value (environment darren-prod):
+#   NETT_FLY_API_TOKEN  Fly.io deploy token for the app nett-fridayos only
+name: Nett server
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit SHA of nett to test"
+        type: string
+        default: "main"
+      deploy:
+        description: "Test main (ref is ignored), then deploy it to Fly.io"
+        type: boolean
+        default: false
+
+run-name: "Nett server: ${{ inputs.deploy && 'deploy main' || inputs.ref }}"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    environment: darren-prod # holds the key that mints the read token
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.source.outputs.commit }}
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Mint a nett read token
+        id: read_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: nett
+          permission-contents: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        id: source
+        with:
+          repository: darrencjh8/nett
+          ref: ${{ inputs.deploy && 'main' || inputs.ref }}
+          token: ${{ steps.read_token.outputs.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm test
+        env:
+          CHROME: /usr/bin/google-chrome
+
+  deploy:
+    needs: test
+    if: inputs.deploy
+    environment: darren-prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: nett-deploy
+    steps:
+      - name: Mint a nett read token
+        id: read_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: nett
+          permission-contents: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: darrencjh8/nett
+          ref: ${{ needs.test.outputs.sha }}
+          token: ${{ steps.read_token.outputs.token }}
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
+      - run: flyctl deploy --remote-only --ha=false
+        working-directory: server
+        env:
+          FLY_API_TOKEN: ${{ secrets.NETT_FLY_API_TOKEN }}

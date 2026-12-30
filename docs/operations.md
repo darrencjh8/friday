@@ -44,6 +44,7 @@ Other workflows:
 - `.github/workflows/recover-codex-router-auth.yml` — manual recovery for a codex-router account slot.
 - `.github/workflows/migrate-hermes.yml` — manual, one-off copy of `/home/runner/data/hermes` between the server and the laptop for the Hermes cutover (`to-laptop`) or its rollback (`to-server`); `dry_run` (default) only fills the receiving side's stage while hermes runs, so the real run's downtime covers just the final changes. See the Rollback subsection above.
 - `.github/workflows/codex-router-ci.yml` — runs the separate `darrencjh8/codex-router` unit suite against a named, reviewed commit SHA. It fires on `workflow_dispatch` with a `router_ref` input, or on a `codex-router-ci` `repository_dispatch` from that repository.
+- `.github/workflows/nett-server.yml` — tests the private `darrencjh8/nett` server at a named commit (`workflow_dispatch` with `ref`), or tests its `main` and deploys it to Fly.io (`deploy=true`). Its backups and invitations run in `nett`, because this repository's logs and artifacts are public.
 - `.github/workflows/secrets-scan.yml` and `.gitleaks.toml` — secret scanning.
 
 ## Ports
