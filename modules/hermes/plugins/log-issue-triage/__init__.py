@@ -445,10 +445,18 @@ def _cron_health(args):
                 # so a sparse job's row is pruned within days of its run. A last run
                 # older than the oldest retained claim explains the absence; report
                 # the metadata status like the row-present path below instead of
-                # claiming a record that should exist is missing.
+                # claiming a record that should exist is missing. jobs.json still
+                # carries last_error after pruning, so surface it as the
+                # execution_failed detail (same kind/detail as the row-present
+                # path) rather than the generic metadata status; metadata_failed
+                # stays for a job with no recorded error text (friday-os#674).
                 last_run = _parse_time(job.get("last_run_at"))
                 if last_run and oldest_claimed and last_run < oldest_claimed:
-                    findings.append(_cron_finding(job_id, job_name, "metadata_failed", f"job metadata reports status {job['last_status']}", now, schedule=job.get("schedule")))
+                    last_error = job.get("last_error")
+                    if last_error:
+                        findings.append(_cron_finding(job_id, job_name, "execution_failed", last_error, now, schedule=job.get("schedule")))
+                    else:
+                        findings.append(_cron_finding(job_id, job_name, "metadata_failed", f"job metadata reports status {job['last_status']}", now, schedule=job.get("schedule")))
                 else:
                     findings.append(_cron_finding(job_id, job_name, "execution_failed", "job metadata reports a non-success status without a matching execution record", now, schedule=job.get("schedule")))
             continue
