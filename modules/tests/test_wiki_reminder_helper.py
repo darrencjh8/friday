@@ -487,7 +487,7 @@ class PaidCheckTests(unittest.TestCase):
 
     def test_a_scheduled_payment_that_has_not_cleared_is_not_paid(self):
         due, today = datetime.date(2026, 11, 21), datetime.date(2026, 11, 20)
-        row = {"account": "acc-a", "amount": 50000, "date": "2026-11-17", "schedule": "s"}
+        row = {"account": "acc-a", "amount": 50000, "date": "2026-11-17", "schedule": "s", "transfer_id": "t"}
         with mock.patch.dict("os.environ", {"ACTUAL_PRIMARY_BUDGET_FILE": "b"}):
             for cleared, paid in ((False, False), (True, True)):
                 module, _ = self.actual([{**row, "cleared": cleared}])
@@ -504,10 +504,19 @@ class PaidCheckTests(unittest.TestCase):
         module._snapshot_module = lambda: fake
         return module, fake
 
+    def test_cashback_or_a_correction_is_not_a_payment(self):
+        # only money moved from another own account pays the bill (friday-os#24)
+        due, today = datetime.date(2026, 11, 20), datetime.date(2026, 11, 18)
+        row = {"account": "acc-a", "amount": 50000, "date": "2026-11-17", "schedule": None, "cleared": True}
+        with mock.patch.dict("os.environ", {"ACTUAL_PRIMARY_BUDGET_FILE": "b"}):
+            for transfer in (None, "t"):
+                module, _ = self.actual([{**row, "transfer_id": transfer}])
+                self.assertEqual(module.paid_into("Loan A", due, today), transfer is not None)
+
     def test_paid_into_counts_money_in_this_cycle_only(self):
         due, today = datetime.date(2026, 11, 21), datetime.date(2026, 11, 21)
         with mock.patch.dict("os.environ", {"ACTUAL_PRIMARY_BUDGET_FILE": "b"}):
-            module, fake = self.actual([{"account": "acc-a", "amount": 50000, "date": "2026-11-17"}])
+            module, fake = self.actual([{"account": "acc-a", "amount": 50000, "date": "2026-11-17", "transfer_id": "t"}])
             self.assertTrue(module.paid_into("Loan A", due, today))
             since = "since_date=2026-11-01"
             self.assertIn(since, fake.http_json.call_args[0][0])
