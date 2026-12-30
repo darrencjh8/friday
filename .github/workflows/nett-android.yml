@@ -1,4 +1,4 @@
-# Builds the Android app of Nett from friday-os (private) and signs it, as hermes-dots-release.yml does for Dots.
+# Builds the Android app of Nett from nett (private) and signs it, as hermes-dots-release.yml does for Dots.
 # The APK and latest.json go to updates.fridayos.fyi/android/nett/, where the app updates itself.
 # As with Dots, the APK is an artifact of this public repo for a day on its way there.
 #
@@ -8,8 +8,7 @@
 # Without them the app is only built. Nett's key is its own, never the Dots key.
 #
 # The version code is this workflow's run number, so each build installs over the last one.
-# Nett will move to its own repository; what moves is listed in friday-os,
-# playbooks/networth-product/PLAN.md, "Moving to its own repository".
+# It runs here and not in nett because GitHub's minutes are free in a public repo.
 name: Nett app for Android
 
 on:
@@ -28,19 +27,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Mint a friday-os read token
+      - name: Mint a nett read token
         id: read_token
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: friday-os
+          repositories: nett
           permission-contents: read
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: darrencjh8/friday-os
+          repository: darrencjh8/nett
           token: ${{ steps.read_token.outputs.token }}
           persist-credentials: false
 
@@ -62,7 +61,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add aarch64-linux-android
-          bash playbooks/networth-product/android-trial/build.sh aarch64
+          bash app/build.sh aarch64
 
       - name: Sign
         id: sign
