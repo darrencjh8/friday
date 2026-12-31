@@ -361,9 +361,13 @@ mcp_servers:
             include:
                 - get_accounts
                 - get_proposals
+                - get_rules
+                - get_statement_to_read
                 - get_summary
                 - get_transactions
                 - propose_transactions
+                - send_statement_lines
+                - suggest_rule
             resources: false
             prompts: false
 # The hosted connectors for the same apps stay off: Google is reached only through
