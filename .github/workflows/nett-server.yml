@@ -63,6 +63,10 @@ jobs:
       - run: npm test
         env:
           CHROME: /usr/bin/google-chrome
+      # Runs against the server above and a real Actual server. Older commits do not have this folder.
+      - if: hashFiles('bridge/package.json') != ''
+        working-directory: bridge
+        run: npm ci && npm audit --omit=dev --audit-level=high && npm test
 
   deploy:
     needs: test
