@@ -371,6 +371,17 @@ function isSafeIntegerAmount(value) {
     return /^-?\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value));
 }
 
+/**
+ * The calendar day in Singapore, `offset` days from today. The container runs
+ * on UTC, whose day is still yesterday until 08:00 SGT, so a UTC "today" hid
+ * every row booked that morning.
+ */
+function singaporeDay(offset = 0) {
+    return new Date(Date.now() + 8 * 3600000 + offset * 86400000)
+        .toISOString()
+        .slice(0, 10);
+}
+
 function buildTransaction(body) {
     const {
         account,
@@ -385,7 +396,7 @@ function buildTransaction(body) {
     } = body || {};
     const txn = {
         account: account || account_id,
-        date: date || new Date().toISOString().slice(0, 10),
+        date: date || singaporeDay(),
         // Coerce here so a numeric string reaches addTransactions as a number
         // for a transfer counterpart, and so the response reports the same
         // number whether it echoes the request or the persisted row. `|| 0`
@@ -552,7 +563,7 @@ app.get("/categories", async (req, res) => {
 app.get("/budget-month", async (req, res) => {
     try {
         // The month is request-shaped, so it is settled before the lock.
-        const month = req.query.month || new Date().toISOString().slice(0, 7);
+        const month = req.query.month || singaporeDay().slice(0, 7);
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
             return res.status(400).json({ error: "month must be YYYY-MM" });
         }
@@ -656,7 +667,7 @@ app.get("/accounts/balance/:id", async (req, res) => {
         if (!req.params.id || req.params.id.trim() === "") {
             return res.status(400).json({ error: "Account id is required" });
         }
-        let cutoff = undefined;
+        let cutoff = new Date(singaporeDay());
         if (req.query.cutoff) {
             const d = new Date(req.query.cutoff);
             if (isNaN(d.getTime())) {
@@ -891,7 +902,7 @@ app.get("/transactions/:id", async (req, res) => {
                 await actual.getTransactions(
                     undefined,
                     "1970-01-01",
-                    new Date().toISOString().slice(0, 10),
+                    singaporeDay(),
                 )
             ).find((transaction) => transaction.id === req.params.id),
         );
@@ -942,9 +953,7 @@ app.post("/transactions/link-transfer", async (req, res) => {
             // all-history lookup, but include the Singapore calendar day through
             // its end. UTC "today" excluded a 00:36 SGT #598 pair for a third of
             // the clock and made the route return 404 before either link write.
-            const singaporeTomorrow = new Date(
-                Date.now() + 8 * 3600000 + 86400000,
-            ).toISOString().slice(0, 10);
+            const singaporeTomorrow = singaporeDay(1);
             const [rows, payees, accounts] = await Promise.all([
                 actual.getTransactions(undefined, "1970-01-01", singaporeTomorrow),
                 actual.getPayees(),
@@ -1102,7 +1111,7 @@ app.post("/transactions/link-transfer", async (req, res) => {
 app.get("/transactions", async (req, res) => {
     try {
         const { account_id, cleared, since_date, until_date } = req.query;
-        const today = new Date().toISOString().slice(0, 10);
+        const today = singaporeDay();
         const start = since_date || "2020-01-01";
         const end = until_date || today;
         const txns = await withBudget(req, async () => {

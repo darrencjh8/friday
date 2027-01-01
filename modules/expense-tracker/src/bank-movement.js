@@ -264,7 +264,9 @@ export function parseBankMovement(text, { senderBank = null, receivedAt } = {}) 
   // A flattened OCBC body runs a numeric reference straight into the footer
   // ("1234567890123456If you have any queries, ..."), so it ends at its digits.
   const reference = field(body, ["Reference number", "Transaction Ref", "Reference"])
-    .replace(/^(\d{6,})(?=[A-Z][a-z]).*$/, "$1");
+    .replace(/^(\d{6,})(?=[A-Z][a-z]).*$/, "$1")
+    // An empty reference leaves only that footer.
+    .replace(/^(?:For assistance at any time|If you have any queries)\b.*$/i, "");
 
   // Bank card-payment alert — no "Amount :" label.
   //   "RM200.00 was paid at TNG-EWALLET ECOM 3-EC using your Main Account on 2/9/2026, 12:46 AM (GMT+8)."
@@ -812,10 +814,28 @@ function resolveMappedAccount(evidence, mappings) {
   return unique.length === 1 ? unique[0] : null;
 }
 
+/**
+ * The one account meant by a bank's name alone: the only open account there, or
+ * else the one called exactly "<Bank> Bank", so that opening an investment
+ * account beside it does not make every alert from that bank ambiguous.
+ */
+export function mainAccountAtBank(bank, accounts) {
+  const atBank = accounts.filter((a) => !a.closed && bankFromText(a.name) === bank);
+  if (atBank.length === 1) return atBank[0];
+  const plain = atBank.filter((a) => a.name.trim().toLowerCase() === `${bank} bank`.toLowerCase());
+  return plain.length === 1 ? plain[0] : null;
+}
+
 function resolveAccountByBank(evidence, accounts) {
   if (!evidence?.bank) return null;
-  const matches = accounts.filter((a) => !a.closed && bankFromText(a.name) === evidence.bank);
-  return matches.length === 1 ? matches[0] : null;
+  const atBank = accounts.filter((a) => !a.closed && bankFromText(a.name) === evidence.bank);
+  if (atBank.length === 1) return atBank[0];
+  // Digits that matched nothing, or the name of another account at the bank,
+  // say it is not simply the main one.
+  if (evidence.suffix) return null;
+  const named = evidence.name ? matchAccountByName(evidence.name, atBank) : null;
+  if (named?.matched) return atBank.find((a) => a.id === named.id);
+  return mainAccountAtBank(evidence.bank, atBank);
 }
 
 export function resolveMovementAccounts(movement, accounts, payees, mappings = { suffix: new Map(), recipient: new Map() }) {

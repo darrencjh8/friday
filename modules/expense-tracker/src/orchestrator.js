@@ -22,6 +22,7 @@ import {
     cents,
     suffix,
     bankFromText,
+    mainAccountAtBank,
     exactReference,
 } from "./bank-movement.js";
 import {
@@ -398,7 +399,7 @@ export function ownNameNote(output) {
         const way = Number(output.amount_cents) < 0 ? "to" : "from";
         return ` as a transfer ${way} ${far}, linked to the matching leg already booked there`;
     }
-    return " as Misc: a transfer in your own name, and I couldn't tell which of your accounts is the other side";
+    return " as Misc: a transfer in your own name, and I couldn't tell which of your accounts is the other side. Tell me which one and I'll link it";
 }
 
 function normalizeIdentityName(value) {
@@ -972,6 +973,11 @@ export class AgentOrchestrator {
             return this._executePhase3(phase1);
         }
 
+        // A held transfer has its own message, with the amount and the reason.
+        if (!phase1.account_id && phase1._hold_unresolved_transfer) {
+            return this._executePhase3(phase1);
+        }
+
         if (!phase1.account_id) {
             logger.warn({
                 event: "phase1_no_account",
@@ -1518,6 +1524,55 @@ export class AgentOrchestrator {
         // Misc with no category instead of held (it used to be held under #569 /
         // #585 / #592). The purpose varies, so no payee or category is guessed,
         // and the notification says why. A stranger's name still holds below.
+        if (ownNameUnresolved && movement.direction === "outgoing") {
+            const { posted, usual } = await this._ownTransferHistory({ movement, source, budgetId, date });
+            if (posted) {
+                const far = (ctx?.payees || []).find((p) => p.id === posted.payee)?.name || "your other account";
+                return {
+                    merchant: "Own transfer",
+                    amount_cents: -Math.abs(movement.amount_cents),
+                    date,
+                    currency: movement.currency,
+                    account_id: source.id,
+                    account_name: source.name,
+                    budget_id: budgetId,
+                    action: "skip",
+                    payee_name: "",
+                    category_id: null,
+                    raw_description: "Own transfer",
+                    raw_merchant_descriptor: "",
+                    notes: "",
+                    reasoning: "Own transfer already booked by its schedule",
+                    notify_message: "",
+                    _skip_message: `${bookableAmountPrefix(movement.amount_cents, movement.currency)}from ${source.name} to ${far} on ${date} was already in Actual from its schedule, so nothing was added.`,
+                    _structured_movement: true,
+                };
+            }
+            // Two things name the far account: it owes exactly this amount, or
+            // this amount always went there. They must not disagree.
+            const payees = ctx?.payees || [];
+            const usualId = payees.find((p) => p.id === usual?.payee)?.transfer_acct;
+            const named = accounts.filter(
+                (a) =>
+                    !a.closed &&
+                    a.id !== source.id &&
+                    (a.id === usualId || a.balance === -Math.abs(movement.amount_cents)),
+            );
+            const payee = named.length === 1
+                ? payees.find((p) => p.transfer_acct === named[0].id)
+                : null;
+            if (payee) {
+                const output = this._ownTransferOutput(movement, {
+                    from: source, to: named[0], payee, budgetId, date, suffixMappings,
+                    reasoning: named[0].id === usualId
+                        ? "Own-name transfer of an amount that always goes to this account"
+                        : "Own-name transfer of exactly what this account owes",
+                });
+                // A transfer off budget (a loan) keeps the category it had.
+                if (named[0].id === usualId) output.category_id = usual.category || null;
+                return output;
+            }
+        }
         if (ownNameUnresolved) {
             const incoming = movement.direction === "incoming";
             const namedParty = incoming
@@ -2103,9 +2158,9 @@ export class AgentOrchestrator {
                 // A booked leg is authoritative: an unusable source holds
                 // rather than falling back, or the pair is booked twice.
                 funding = accounts.find((a) => a.id === leg.source_account_id && !a.closed) || null;
-            } else if (cashAccounts.length === 1) {
-                // (b) the holder's only open cash account at this bank
-                funding = cashAccounts[0];
+            } else {
+                // (b) the holder's only, or main, open cash account at this bank
+                funding = mainAccountAtBank(bank, cashAccounts);
             }
         }
         if (!card || !cardPayee || !funding || funding.id === card.id) {
@@ -2130,22 +2185,31 @@ export class AgentOrchestrator {
                 _hold_cause: "destination_unresolved",
             };
         }
+        return this._ownTransferOutput(movement, {
+            from: funding, to: card, payee: cardPayee, budgetId, date, suffixMappings,
+            reasoning: "Deterministic card repayment to the holder's own card",
+        });
+    }
+
+    /** A debit booked as a transfer into another of the holder's own accounts. */
+    _ownTransferOutput(movement, { from, to, payee, budgetId, date, suffixMappings, reasoning }) {
+        const amount = Math.abs(movement.amount_cents);
         return {
-            merchant: card.name,
+            merchant: to.name,
             amount_cents: -amount,
             date,
             currency: movement.currency,
-            account_id: funding.id,
-            account_name: funding.name,
+            account_id: from.id,
+            account_name: from.name,
             budget_id: budgetId,
             action: "insert",
-            payee_name: card.name,
-            payee_id: cardPayee.id,
+            payee_name: to.name,
+            payee_id: payee.id,
             category_id: null,
-            raw_description: `Transfer to ${card.name}`,
+            raw_description: `Transfer to ${to.name}`,
             raw_merchant_descriptor: "",
             notes: "",
-            reasoning: "Deterministic card repayment to the holder's own card",
+            reasoning,
             notify_message: "",
             _suffix_mappings: suffixMappings,
             _structured_movement: true,
@@ -2153,13 +2217,43 @@ export class AgentOrchestrator {
             _card_repayment: true,
             _transfer: {
                 budget_id: budgetId,
-                source_account_id: funding.id,
-                destination_account_id: card.id,
+                source_account_id: from.id,
+                destination_account_id: to.id,
                 currency: movement.currency,
                 amount_cents: amount,
                 occurred_at: movement.occurred_at,
-                payee_id: cardPayee.id,
+                payee_id: payee.id,
             },
+        };
+    }
+
+    /**
+     * Looks up what the budget already holds for an own-name debit from `source`.
+     * `posted`: the row a schedule booked for it. Only a schedule's own linked
+     * row counts: two equal transfers made by hand are two transfers.
+     * `usual`: the last linked transfer of this amount, when every one of the
+     * past months went to the same account, so a monthly transfer the owner
+     * explained once is not asked about again.
+     */
+    async _ownTransferHistory({ movement, source, budgetId, date }) {
+        const DAY = 86400000;
+        const paid = Date.parse(`${date}T00:00:00Z`);
+        const rows = await this._tools.executeTool("fetch_recent_transactions", {
+            budget_id: budgetId,
+            account_id: source.id,
+            days: Math.max(Math.ceil((Date.now() - paid) / DAY), 0) + 100,
+        });
+        const same = (Array.isArray(rows) ? rows : []).filter(
+            (row) =>
+                row.account === source.id &&
+                row.amount === -Math.abs(movement.amount_cents) &&
+                row.transfer_id,
+        );
+        const at = (row) => Date.parse(`${String(row.date).slice(0, 10)}T00:00:00Z`);
+        const before = same.filter((row) => at(row) < paid).sort((a, b) => at(b) - at(a));
+        return {
+            posted: same.find((row) => row.schedule && Math.abs(at(row) - paid) <= 3 * DAY) || null,
+            usual: new Set(before.map((row) => row.payee)).size === 1 ? before[0] : null,
         };
     }
 
@@ -3946,6 +4040,9 @@ export class AgentOrchestrator {
         const { action } = llmOutput;
 
         if (action === "skip") {
+            if (!silent && llmOutput._skip_message) {
+                await this._tools.executeTool("notify_user", { message: llmOutput._skip_message });
+            }
             if (!silent) await this._tools.executeTool("mark_email_read", {});
             await this._tools.executeTool("log_decision", {
                 action: "skipped",
@@ -4380,8 +4477,12 @@ export class AgentOrchestrator {
                     : "";
                 const offer = await this._jevOffer(llmOutput, payeeName);
                 const surplus = await this._surplusSchedule(llmOutput, { booked: true });
+                const [from, to] = cents > 0 ? [displayPayee, acct] : [acct, displayPayee];
+                const what = llmOutput._is_transfer
+                    ? `moved from ${from} to ${to} on ${dt}, logged as a transfer`
+                    : `at ${displayPayee} via ${acct} on ${dt}${cat}, logged${ownNameNote(llmOutput)}`;
                 const notified = await this._tools.executeTool("notify_user", {
-                    message: `${amountPrefix}at ${displayPayee} via ${acct} on ${dt}${cat}, logged${ownNameNote(llmOutput)}${surplus}${offer.text}`,
+                    message: `${amountPrefix}${what}${surplus}${offer.text}`,
                 });
                 if (!notified) {
                     // An offer the user was never told about must not linger.
