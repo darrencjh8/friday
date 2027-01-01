@@ -333,6 +333,8 @@ printf '# Index\n' > "$fake_root/home/wiki/index.md"
 printf 'banks content\n' > "$fake_root/home/wiki/entities/accounts/banks-cards.md"
 printf 'routing content\n' > "$fake_root/home/wiki/concepts/llm-routing.md"
 printf 'snapshot\n' > "$fake_root/home/wiki/raw/articles/snap.md"
+mkdir -p "$fake_root/tracking"
+printf '{"suggestions": []}\n' > "$fake_root/tracking/suggestions.json"
 
 MEMORY_REPO_URL="https://example.com/owner/repo" \
 MEMORY_SRC_DIR="$topic_src" \
@@ -341,6 +343,8 @@ HERMES_DATA_DIR="$fake_root" \
 PATH="$TMPDIR/expense-stubbin:$PATH" \
     bash "$backup_script" >/dev/null 2>&1 || true
 
+[ -f "$wiki_clone/tracking/suggestions.json" ] && ok "trackers and suggestions copied" \
+    || nope "tracking backup" "suggestions.json missing from $wiki_clone/tracking"
 [ -f "$wiki_clone/wiki/SCHEMA.md" ] && ok "wiki/SCHEMA.md copied" \
     || nope "wiki backup" "SCHEMA.md missing from $wiki_clone/wiki"
 [ -f "$wiki_clone/wiki/entities/accounts/banks-cards.md" ] && ok "wiki nested entity copied" \

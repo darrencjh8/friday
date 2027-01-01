@@ -522,6 +522,32 @@ def _tracker_action(frame: dict[str, Any]) -> None:
         logger.warning("[dots] tracker action failed: %s", out)
 
 
+# What a press of Start says to the agent. The card's own words stay in the store and are read there as
+# data: they may come from a mail, so they never travel as the owner's message.
+_SUGGESTION_START = (
+    "I pressed Start on suggestion `{}` in the Dots app. Do what its card offers, by the trackers skill "
+    "(When he starts a suggestion)."
+)
+
+
+def _suggestions() -> Optional[list[dict[str, Any]]]:
+    """What the agent offers to do (friday's `tracker suggestions`); None when it cannot be read."""
+    ok, out = _run_cli(["tracker", "suggestions"])
+    if not ok:
+        logger.debug("[dots] suggestion listing failed: %s", out)
+        return None
+    return json.loads(out)
+
+
+def _suggestion_action(card_id: str, action: str) -> Optional[dict[str, Any]]:
+    """The card after `action`, or None when it was refused (already answered, expired, unreadable)."""
+    ok, out = _run_cli(["tracker", "suggestion", card_id, action])
+    if not ok:
+        logger.warning("[dots] suggestion action failed: %s", out)
+        return None
+    return json.loads(out)
+
+
 def _home(frame: dict[str, Any]) -> dict[str, Any]:
     """Friday desktop's smart-home switches, straight to friday's `home` CLI, no agent turn.
 
@@ -1549,6 +1575,8 @@ class DotsAdapter(BasePlatformAdapter):
         elif kind == "tracker_action":
             await asyncio.to_thread(_tracker_action, frame)
             await self._push(await self._activity_snapshot(), ws)
+        elif kind == "suggestion_action":
+            await self._on_suggestion(frame, ws)
         elif kind == "stop":
             chat = self._chat_of(frame)
             if not await self._cancel_room(chat):  # a debate stops as a whole, its current speaker included
@@ -2412,7 +2440,8 @@ class DotsAdapter(BasePlatformAdapter):
                 "prompt": str(j.get("prompt") or "")[:400],
             } for j in jobs]
         return {"type": "activity_snapshot", "crons": await asyncio.to_thread(crons),
-                "trackers": await asyncio.to_thread(_trackers), "turn": self._turns.get(OWNER),
+                "trackers": await asyncio.to_thread(_trackers),
+                "suggestions": await asyncio.to_thread(_suggestions), "turn": self._turns.get(OWNER),
                 "state": self._activity_of(OWNER), "turns": self._turns, "browser": self._browser_task is not None}
 
     async def _usage_loop(self) -> None:
@@ -2488,6 +2517,33 @@ class DotsAdapter(BasePlatformAdapter):
             "reaction": emoji or "", "user_id": OWNER, "item_user_id": "hermes", "channel_id": OWNER,
             "message_ts": message_id, "event_ts": str(time.time()), "raw_event": frame,
         })
+
+    async def _on_suggestion(self, frame: dict[str, Any], ws: "web.WebSocketResponse") -> None:
+        """{"id", "action"}: the owner starts, postpones or dismisses a suggestion. Answers
+        ``suggestion_result`` (``error``: ``busy``, ``gone`` or null), then the activity view."""
+        card_id, action = str(frame.get("id") or ""), str(frame.get("action") or "")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", card_id) or action not in ("start", "later", "dismiss"):
+            return
+        # A message sent mid-turn only steers the running turn, so the card stays and can be pressed again.
+        busy = action == "start" and self._activity_of(OWNER) != "idle"
+        card = None if busy else await asyncio.to_thread(_suggestion_action, card_id, action)
+        error = "busy" if busy else "gone" if card is None else None
+        await self._push({"type": "suggestion_result", "id": card_id, "action": action, "error": error}, ws)
+        if card is not None and action == "start":
+            event = self._history.add({
+                "type": "message", "id": uuid.uuid4().hex, "role": "user", "text": f"Start: {card['title']}",
+                "ts": _now_ms(), "final": True, "chat": OWNER})
+            for client in list(self._clients):
+                await self._push(event, client)
+            try:
+                await self.handle_message(MessageEvent(
+                    text=_SUGGESTION_START.format(card_id), message_type=MessageType.TEXT,
+                    source=self._source(OWNER, event["id"]), message_id=event["id"],
+                    timestamp=datetime.now(tz=UTC), channel_prompt=self._channel_prompt(OWNER)))
+            except Exception:
+                await asyncio.to_thread(_suggestion_action, card_id, "reopen")
+                raise
+        await self._push(await self._activity_snapshot(), ws)
 
     async def _on_approval(self, frame: dict[str, Any]) -> None:
         approval_id, choice = str(frame.get("approval_id", "")), str(frame.get("choice", "deny"))

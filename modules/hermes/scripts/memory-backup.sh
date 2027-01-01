@@ -198,6 +198,10 @@ if [ -f "$MNEMOSYNE_DIR/mnemosyne.db" ]; then
     unset _mnemo_dest _mnemo_due
 fi
 
+# ---- Trackers and suggestions backup ----
+mkdir -p "$CLONE_DIR/tracking"
+cp "$DATA_DIR"/tracking/*.json "$CLONE_DIR/tracking/" 2>/dev/null || true
+
 # ---- Cron jobs backup ----
 mkdir -p "$CLONE_DIR/cron"
 if [ -f "$DATA_DIR/cron/jobs.json" ]; then
