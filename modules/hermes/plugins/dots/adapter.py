@@ -222,6 +222,24 @@ def _language(value: Any) -> str:
     return code if code in LANGUAGES else DEFAULT_LANGUAGE
 
 
+# The main dot's look as the phone chose it in the app (wire ids, like the web-pairing payload):
+# announced in ``hello`` and in ``look`` frames, relayed to web/desktop so they draw the same
+# mascot. Any value outside these sets makes the whole look invalid (callers keep the previous one).
+LOOK_SPECIES = ("galet", "nuage", "pave", "nova")
+LOOK_PALETTES = ("tangerine", "bubblegum", "sky", "lime", "sun", "grape", "pastel-brown")
+LOOK_ACCESSORIES = ("winged_cap", "none")
+
+
+def _clean_look(value: Any) -> Optional[dict[str, str]]:
+    """A validated ``{species, palette, accessory}`` look, or ``None`` when anything is off."""
+    if not isinstance(value, dict):
+        return None
+    species, palette, accessory = value.get("species"), value.get("palette"), value.get("accessory")
+    if species not in LOOK_SPECIES or palette not in LOOK_PALETTES or accessory not in LOOK_ACCESSORIES:
+        return None
+    return {"species": species, "palette": palette, "accessory": accessory}
+
+
 def _text(lang: str, key: str, **args: Any) -> str:
     return _TEXTS.get(lang, _TEXTS[DEFAULT_LANGUAGE])[key].format(**args)
 TAKEOVER_TIMEOUT_S = 15 * 60
@@ -1110,6 +1128,16 @@ class DotsAdapter(BasePlatformAdapter):
             self._lang = _language(self._lang_file.read_text(encoding="utf-8"))
         except OSError:
             self._lang = DEFAULT_LANGUAGE
+        # The phone's announced look (see _clean_look): kept on disk like the language, so a browser
+        # or Friday desktop opening before the phone reconnects still draws the mascot set in the app.
+        self._look_file = home / "app_look"
+        self._look: Optional[dict[str, str]] = None
+        try:
+            self._look = _clean_look(json.loads(self._look_file.read_text(encoding="utf-8")))
+        except OSError:
+            pass  # No look announced yet.
+        except ValueError:
+            logger.debug("[dots] saved app look is unreadable, ignored")
         creds = _extra_or_secret(extra, "fcm_credentials", "DOTS_FCM_CREDENTIALS", "") or str(home / "fcm-service-account.json")
         self._push_sender = _Push(Path(creds).expanduser(), home / "push_tokens.json")
         self._web_tokens = _WebTokens(home / "web_tokens.json")
@@ -1395,6 +1423,8 @@ class DotsAdapter(BasePlatformAdapter):
                 self._set_language(frame["lang"])
             if frame.get("push_token") and self._clients[ws].get("web") is None:
                 self._push_sender.register(str(frame["push_token"]))
+            if frame.get("look") is not None and self._clients[ws].get("web") is None:
+                self._set_look(frame.get("look"))
             last_seq = int(frame.get("last_seq") or 0)
             if last_seq > 0:
                 history, reset = self._history.since(last_seq)
@@ -1405,7 +1435,7 @@ class DotsAdapter(BasePlatformAdapter):
             await self._push({
                 "type": "welcome", "agent": self._agent_name, "agent_id": self._agent_id, "seq": self._history.seq, "activity": activities.get(OWNER, "idle"),
                 "activities": activities, "speakers": speakers, "history": history, "reset": reset, "has_more": has_more,
-                "dots": self._dots_payload(), "commands": _slash_commands(),
+                "dots": self._dots_payload(), "commands": _slash_commands(), "look": self._look,
             }, ws)
             # Friday patch: a card answered elsewhere (its notification, another device) is updated in
             # place, so the replay skips it and an app that already has it would keep asking. The
@@ -1495,6 +1525,11 @@ class DotsAdapter(BasePlatformAdapter):
             resolve_gateway_clarify(str(frame.get("clarify_id", "")), str(frame.get("response", "")))
         elif kind == "presence":
             self._clients[ws]["foreground"] = bool(frame.get("foreground"))
+        elif kind == "look":
+            # Only the phone announces the look (a browser's clients carry a web session id); relay a
+            # real change to every other app, which redraws its mascot from the look frame.
+            if self._clients[ws].get("web") is None and self._set_look(frame.get("look")):
+                await self._push_others({"type": "look", "look": self._look}, ws)
         elif kind == "push_token":
             if self._clients[ws].get("web") is None:  # FCM tokens are the phone's business
                 self._push_sender.register(str(frame.get("token") or ""))
@@ -1624,6 +1659,18 @@ class DotsAdapter(BasePlatformAdapter):
             self._lang_file.write_text(lang, encoding="utf-8")
         except OSError as exc:
             logger.debug("[%s] app language not saved: %s", self.name, exc)
+
+    def _set_look(self, value: Any) -> bool:
+        """Store the phone's announced look; True when it actually changed (so callers relay it)."""
+        look = _clean_look(value)
+        if look is None or look == self._look:
+            return False
+        self._look = look
+        try:
+            self._look_file.write_text(json.dumps(look), encoding="utf-8")
+        except OSError as exc:
+            logger.debug("[%s] app look not saved: %s", self.name, exc)
+        return True
 
     def _t(self, key: str, **args: Any) -> str:
         return _text(self._lang, key, **args)

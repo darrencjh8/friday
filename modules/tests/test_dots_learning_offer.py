@@ -93,6 +93,7 @@ class LearningOfferCardTest(unittest.TestCase):
         self.adapter._agent_name = self.adapter._agent_id = "friday"
         self.adapter._public_activities = lambda: ({}, {})
         self.adapter._dots_payload = lambda: []
+        self.adapter._look = None
         with patch.object(self.mod, "_slash_commands", lambda: []):
             asyncio.run(self.adapter._on_frame({"type": "hello", "last_seq": last_seq}, ws))
         return sent
