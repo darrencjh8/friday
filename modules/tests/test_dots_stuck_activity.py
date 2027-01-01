@@ -1,10 +1,12 @@
 """The apps stop showing Friday at work once her turn is over.
 
-Two ways left them on "Thinking…" with nothing running, until her next turn:
+Three ways left them on "Thinking…" with nothing running, until her next turn:
 
 - Hermes stops its typing refresh only after ``on_processing_complete``, so a last
   ``send_typing`` can land on a chat that just went idle;
-- a restart in the middle of a tool left that tool "running" in the history.
+- a restart in the middle of a tool left that tool "running" in the history;
+- a tool called by a script has no id, so its end is never reported; outside a turn
+  nothing closed it.
 
 Run: python3 -m unittest modules/tests/test_dots_stuck_activity.py
 """
@@ -96,6 +98,31 @@ class TestStuckActivity(unittest.TestCase):
         a._tool_started = {"mine": 0.0}
         a._close_cut_off_tools()
         self.assertEqual([a._history.get(t)["state"] for t in ("cut", "mine", "old")], ["error", "running", "done"])
+
+    def _start_tool(self, call_id):
+        asyncio.run(self.adapter.tool_started(call_id, "web_search", {}, "owner"))
+        frame = json.loads(self.ws.sent[-1])
+        return frame["id"], self.adapter._history.get(frame["id"])["state"]
+
+    def test_a_script_call_outside_a_turn_is_never_left_running(self):
+        a = self._prepare()
+        _, state = self._start_tool("")
+        self.assertEqual(state, "done")
+        self.assertEqual(a._tool_started, {})
+
+    def test_a_script_call_in_a_turn_runs_until_the_turn_ends(self):
+        a = self._prepare()
+        asyncio.run(a.on_processing_start(self._event()))
+        tool, state = self._start_tool("")
+        self.assertEqual(state, "running")
+        asyncio.run(a.on_processing_complete(self._event(), None))
+        self.assertEqual(a._history.get(tool)["state"], "done")
+
+    def test_a_call_with_an_id_outside_a_turn_runs_until_it_ends(self):
+        a = self._prepare()
+        self.assertEqual(self._start_tool("call-1"), ("call-1", "running"))
+        asyncio.run(a.tool_finished("call-1", failed=False))
+        self.assertEqual(a._history.get("call-1")["state"], "done")
 
 
 if __name__ == "__main__":

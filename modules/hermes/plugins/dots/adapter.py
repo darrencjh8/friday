@@ -2674,10 +2674,14 @@ class DotsAdapter(BasePlatformAdapter):
     async def tool_started(self, call_id: str, name: str, args: Any, chat: str = OWNER) -> None:
         kind, label, detail = _describe_tool(name, args, self._lang)
         event_id = call_id or uuid.uuid4().hex
-        self._tool_started[event_id] = time.monotonic()
+        # Friday patch: a call made by a script has no id, so its end is never reported: the turn closes it.
+        # Outside a turn nothing would, and the apps would show her at work, so it is stored as done.
+        running = bool(call_id or self._open_turns.get(chat))
+        if running:
+            self._tool_started[event_id] = time.monotonic()
         event = self._history.add({
             "type": "tool", "id": event_id, "turn": self._turns.get(chat), "chat": chat, "name": name, "kind": kind,
-            "label": label, "detail": detail, "state": "running", "ts": _now_ms(),
+            "label": label, "detail": detail, "state": "running" if running else "done", "ts": _now_ms(),
         })
         await self._push(event)
 
