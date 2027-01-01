@@ -6,14 +6,14 @@ const path = require('node:path');
 
 const src = fs.readFileSync(path.join(__dirname, '../hermes/webui/networth/app.js'), 'utf8');
 const breakdownAt = src.indexOf('function annualBillsBreakdown(');
-const fn = src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('/* ---------- Cost basis'));
+const fn = src.match(/^const fromNett = .*\nconst CADENCES = .*$/m)[0] + '\n' + src.slice(breakdownAt >= 0 ? breakdownAt : src.indexOf('function annualBillsTotal('), src.indexOf('/* ---------- Cost basis'));
 
-async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}) {
+async function render(data, plan = {bills: [], next_pay_day: '2027-01-01'}, networth = {}) {
   const elements = {combinedCal: {innerHTML: 'skeleton'}, divVsBills: {innerHTML: 'skeleton'}};
   const arrows = [{}, {}];
   const context = {
     fetchDividends: async () => data, document: {getElementById: id => elements[id]},
-    store: {summary: {plan}},
+    store: {summary: {plan}, networth},
     esc: x => String(x), icon: () => '', mhtml: x => String(x), money: x => String(x),
     fmtDate: x => x || '', fmtMonth: x => x, amt: x => String(x),
     daysUntil: x => x ? (Date.parse(x) - Date.parse('2026-12-01')) / 86400000 : NaN,
@@ -364,7 +364,7 @@ test('dividend forecast bars reveal their amount on tap (mobile has no hover)', 
       return sel.includes('.on') ? this.bars.filter((b) => b.classList.contains('on')) : this.bars;
     }};
   const context = {
-    fetchDividends: async () => ({available: true, expected_12m_sgd: 300, as_of: '2026-12-01',
+    fromNett: () => false, fetchDividends: async () => ({available: true, expected_12m_sgd: 300, as_of: '2026-12-01',
       monthly: [{month: '2026-12', amount_sgd: 100}, {month: '2027-01', amount_sgd: 200}],
       holdings: []}),
     document: {getElementById: () => el},
@@ -400,4 +400,15 @@ test('a paid date leaves the calendar and a closing statement is not worded as a
   assert.doesNotMatch(html, /Cover/);
   assert.match(html, /Statement closes 2026-12-04/);
   assert.match(html, /55<span class="sub">so far<\/span>/);
+});
+
+test("figures from Nett's own server speak of payment days, and name every cadence", async () => {
+  const data = {available: true, expected_12m_sgd: 100, holdings: [{ticker: 'TEST', currency: 'SGD', payments: [{date: '2026-12-31', amount_native: 100, amount_sgd: 100}]}]};
+  const plan = {next_pay_day: '2027-01-01', bills: ['weekly', 'once', 'annual'].map((cadence) => ({kind: 'monthly', amount: 10, name: 'Bill', due: '2026-12-10', cadence}))};
+  const nett = await render(data, plan, {home_currency: 'SGD'}), all = nett.divVsBills.innerHTML + nett.combinedCal.innerHTML;
+  assert.match(all, /Dividends by 2027-01-01/);
+  assert.match(all, /Dividend expected/);
+  assert.doesNotMatch(all, /ex-date|US tax/i);
+  assert.match((await render(data, plan)).combinedCal.innerHTML, /Dividend ex-date/);
+  for (const text of ['Weekly', 'Once', 'Yearly']) assert.ok(all.includes(text), text);
 });
