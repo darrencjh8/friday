@@ -4,14 +4,18 @@ name: PII text scan (JEV)
 # scripts/jev-pii-scan.py. Default mode comments a deduped warning naming
 # types/locations only (never values: these logs are public). In-place
 # redaction waits for JEV_PII_ENFORCE=1 after a labelled eval (#475).
-# pull_request_target uses the default-branch checkout only, so the
-# executed script is always the trusted base version; PR code never runs.
+# The checkout is always the default branch, so the executed script is the
+# trusted base version and a PR's own code never runs.
+# PRs use pull_request: since 2026-12-02 GitHub refuses pull_request_target in
+# public repositories, and every such run died at startup without scanning.
+# Fork and Dependabot PRs get no secrets and a read-only token, so they are
+# skipped instead of failing.
 on:
     issues:
         types: [opened, edited]
     issue_comment:
         types: [created, edited]
-    pull_request_target:
+    pull_request:
         types: [opened, edited]
     pull_request_review:
         types: [submitted, edited]
@@ -29,6 +33,10 @@ concurrency:
 
 jobs:
     scan:
+        if: >-
+            github.event_name != 'pull_request' ||
+            (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.login != 'dependabot[bot]')
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
@@ -55,7 +63,7 @@ jobs:
                   case "$EVENT_NAME" in
                     issues) KIND=issue; OID="$ISSUE_NUMBER" ;;
                     issue_comment) KIND=issue-comment; OID="$COMMENT_ID" ;;
-                    pull_request_target) KIND=pr; OID="$PR_NUMBER" ;;
+                    pull_request) KIND=pr; OID="$PR_NUMBER" ;;
                     pull_request_review) KIND=pr-review; OID="$REVIEW_ID"; PR="$PR_NUMBER" ;;
                     pull_request_review_comment) KIND=pr-review-comment; OID="$COMMENT_ID"; PR="$PR_NUMBER" ;;
                   esac
