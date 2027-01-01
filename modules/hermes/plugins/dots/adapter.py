@@ -822,6 +822,13 @@ class _History:
             " AND json_extract(data, '$.resolved') IS NOT NULL ORDER BY seq DESC LIMIT 50", (seq,)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def running_tools(self) -> list[str]:
+        """Friday patch: ids of the tools still stored as running."""
+        rows = self._db.execute(
+            "SELECT id FROM events WHERE json_extract(data, '$.type') = 'tool'"
+            " AND json_extract(data, '$.state') = 'running'").fetchall()
+        return [r[0] for r in rows]
+
     def page(self, chat: str, before: Optional[int], limit: int) -> tuple[list[dict[str, Any]], bool]:
         """``limit`` events of one chat before ``before`` (newest page when None), oldest first, plus has_more."""
         bound = before if before is not None else self.seq + 1
@@ -1189,6 +1196,7 @@ class DotsAdapter(BasePlatformAdapter):
         self._approvals: dict[str, str] = {}  # approval_id -> session_key
         self._turns: dict[str, str] = {}  # chat -> id of the user message being answered
         self._tool_started: dict[str, float] = {}  # tool event id -> monotonic start
+        self._open_turns: dict[str, set[Any]] = {}  # Friday patch: chat -> turns started, not complete
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         home = get_hermes_home() / "platforms" / "dots"
         # Language of the phone, from the last ``hello``: kept on disk so that a push sent after a
@@ -1246,6 +1254,7 @@ class DotsAdapter(BasePlatformAdapter):
             self._runner = None
             return False
         self._loop = asyncio.get_running_loop()
+        self._close_cut_off_tools()
         self._mark_connected()
         self._wire_plugin_handlers(None)
         _set_live_adapter(self)
@@ -2606,7 +2615,9 @@ class DotsAdapter(BasePlatformAdapter):
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         # Le gateway rafraîchit la frappe toutes les 2 s : « réfléchit » tant que rien n'est écrit.
         chat = self._known(chat_id)
-        if self._activity_of(chat) == "idle":
+        # Friday patch: Hermes stops its typing refresh after on_processing_complete, so a last one can
+        # land here once the turn is over. Nothing would ever set that "thinking" back to idle.
+        if self._activity_of(chat) == "idle" and self._open_turns.get(chat):
             await self._set_activity(chat, "thinking")
 
     async def stop_typing(self, chat_id: str) -> None:
@@ -2616,6 +2627,7 @@ class DotsAdapter(BasePlatformAdapter):
 
     async def on_processing_start(self, event: MessageEvent) -> None:
         chat = self._known(event.source.chat_id if event.source else None)
+        self._open_turns.setdefault(chat, set()).add(event.message_id or id(event))
         # Room turns are synthetic messages: their turn stays the owner's question, nothing to mark read.
         if event.message_id and event.message_id not in self._room_waiters:
             self._log_timing(chat, "agent started")
@@ -2626,6 +2638,7 @@ class DotsAdapter(BasePlatformAdapter):
     async def on_processing_complete(self, event: MessageEvent, outcome) -> None:
         await super().on_processing_complete(event, outcome)
         chat = self._known(event.source.chat_id if event.source else None)
+        self._open_turns.get(chat, set()).discard(event.message_id or id(event))
         waiter = self._room_waiters.get(event.message_id or "")
         if waiter is not None and not waiter.done():
             waiter.set_result(None)
@@ -2640,6 +2653,13 @@ class DotsAdapter(BasePlatformAdapter):
         self._voice_turns.discard(event.message_id or "")
         if event.message_id and self._turns.get(chat) == event.message_id:
             self._turns.pop(chat, None)
+
+    def _close_cut_off_tools(self) -> None:
+        """Friday patch: a restart in the middle of a tool left it "running" for good, and the apps showed
+        Friday at work ever after. Only what this process started can still be running."""
+        for event_id in self._history.running_tools():
+            if event_id not in self._tool_started:
+                self._history.update(event_id, state="error")
 
     # -- Tool trail (fed by the pre/post_tool_call hooks, from the agent thread) -----------------
 
@@ -2823,7 +2843,9 @@ class DotsAdapter(BasePlatformAdapter):
             return SendResult(success=False, error="Unknown message")
         chat = self._known(chat_id)
         # A room speaker's last edit is not the end of the debate: its room keeps "typing" until the next one.
-        await self._set_activity(chat, "idle" if finalize and not self._room_parts(chat) else "typing")
+        # Friday patch: an edit that lands after the turn is over changes the text, not the activity.
+        if self._open_turns.get(chat):
+            await self._set_activity(chat, "idle" if finalize and not self._room_parts(chat) else "typing")
         await self._push({"type": "edit", "id": message_id, "text": content[:MAX_MESSAGE_LENGTH], "final": finalize})
         self._log_timing(chat, "reply finished" if finalize else "first reply sent", reply=not finalize, done=finalize)
         return SendResult(success=True, message_id=message_id)
