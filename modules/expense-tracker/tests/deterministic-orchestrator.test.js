@@ -3311,7 +3311,8 @@ describe("3-phase entry points", () => {
       expect(executeCalls.some((c) => c.name === "insert_transaction")).toBe(
         false,
       );
-      expect(executeCalls.some((c) => c.name === "notify_user")).toBe(false);
+      // A second payment of the same amount must not vanish in silence.
+      expect(executeCalls.find((c) => c.name === "notify_user").args.message).toMatch(/already in Actual.*second payment/);
     });
   });
 

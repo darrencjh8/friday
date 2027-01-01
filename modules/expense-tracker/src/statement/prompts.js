@@ -64,10 +64,13 @@ RULES:
         Never correct a row that has a transfer_id.
       → reconcile_transaction(ab_txn_id, "Statement [period]")
    c. If NO match:
-      → First, call check_statement_duplicate(date, amount_cents, account_id).
-        This checks if ANY transaction with the same date+amount+account exists,
-        regardless of payee name. If it returns True → already recorded, skip.
-      → If check_statement_duplicate returns False → call insert_transaction() with:
+      → First, call check_statement_duplicate(date, amount_cents, account_id, budget_id).
+        It lists the rows with this amount around this date. One row stands for
+        one line: two payments of the same amount on the same or the next day
+        are ordinary. The line is already recorded only when a listed row fits it
+        and is not taken by another line of this statement or, as its notes
+        show, by an earlier statement. Then skip the line.
+      → If no such row is left → call insert_transaction() with:
         notes="OUTLIER | Statement [period]"
         category_id and payee from the fetch_categories/fetch_payees results.
         NEVER invent new payee names — only use payees returned by fetch_payees().

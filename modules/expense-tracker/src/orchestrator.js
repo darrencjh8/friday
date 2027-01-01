@@ -4160,12 +4160,12 @@ export class AgentOrchestrator {
             if (isDuplicate) {
                 if (!silent) {
                     await this._tools.executeTool("mark_email_read", {});
+                    // Said every time: an alert that is dropped in silence and
+                    // was a second payment is only missed at the next statement.
                     const surplus = await this._surplusSchedule(llmOutput);
-                    if (surplus) {
-                        await this._tools.executeTool("notify_user", {
-                            message: `${bookableAmountPrefix(llmOutput.amount_cents, llmOutput.currency)}at ${llmOutput.merchant || payeeName} on ${llmOutput.date || "today"} was already in Actual.${surplus}`,
-                        });
-                    }
+                    await this._tools.executeTool("notify_user", {
+                        message: `${bookableAmountPrefix(llmOutput.amount_cents, llmOutput.currency)}at ${llmOutput.merchant || payeeName} on ${llmOutput.date || "today"} was already in Actual, so it was not added. If it was a second payment, tell me.${surplus}`,
+                    });
                 }
                 await this._tools.executeTool("log_decision", {
                     action: "duplicate",
@@ -4352,6 +4352,14 @@ export class AgentOrchestrator {
                     const refused = new Error(inserted.error);
                     if (inserted.code) refused.code = inserted.code;
                     throw refused;
+                }
+                // An order's row is left out: the bank's own alert for it follows.
+                if (inserted?.id && !llmOutput._order_refs) {
+                    try {
+                        await this._tools.executeTool("record_order_ref", { refs: [`alert-row:${inserted.id}`] });
+                    } catch (error) {
+                        logger.error({ event: "record_alert_row_failed", error: error.message });
+                    }
                 }
                 if (llmOutput._order_refs?.length) {
                     // The row exists now. A failure here must not turn a booked

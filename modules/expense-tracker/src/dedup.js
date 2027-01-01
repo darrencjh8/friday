@@ -166,25 +166,6 @@ export class DedupJournal {
         return !!this._stmtCheck.get(hash);
     }
 
-    /** Check by date±1d + amount + account match (ignoring payee).
-     *  Tolerates ±1 day to handle bank posting lag. */
-    checkExact(date, amountCents, accountId) {
-        const d = new Date(date + "T00:00:00Z");
-        const before = new Date(d);
-        before.setUTCDate(before.getUTCDate() - 1);
-        const after = new Date(d);
-        after.setUTCDate(after.getUTCDate() + 1);
-        const since = before.toISOString().slice(0, 10);
-        const until = after.toISOString().slice(0, 10);
-
-        const row = this._db
-            .prepare(
-                "SELECT 1 FROM dedup WHERE date >= ? AND date <= ? AND amount_cents = ? AND account_id = ? LIMIT 1",
-            )
-            .get(since, until, amountCents, accountId);
-        return !!row;
-    }
-
     /** True when any of these order references was already booked. */
     hasOrderRef(refs) {
         const stmt = this._db.prepare("SELECT 1 FROM order_refs WHERE ref = ? LIMIT 1");
