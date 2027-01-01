@@ -52,6 +52,10 @@ updates.fridayos.fyi/desktop/ (hermes-dots-desktop.yml's publish-updates job), n
 the retired dots-web container): the phone deposits credentials encrypted for the app's key, the app
 reads them once; deposits live 120 s at most, in memory, and are capped.
 
+Taken from hermes-dots #302 and #304: an `intent` frame with `agents` also routes a request to Muse, Claude or
+Google, by the rules on the wiki page `concepts/default-agent-routing.md` (one `- **Agent:** rule` per line).
+Without the page or without a rule for an agent, that agent is never picked.
+
 Taken from hermes-dots #286: `activity_snapshot` carries `trackers` (what the `tracker` CLI lists), and a
 `tracker_action` frame confirms, drops or ticks one. The app's Tracking page draws them.
 

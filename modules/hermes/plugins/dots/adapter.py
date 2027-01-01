@@ -352,23 +352,60 @@ INTENT_MIN_CONFIDENCE = 0.65
 INTENT_MIN_MARGIN = 0.3
 
 
-def _intent_question(apps: list[str]) -> dict[str, Any]:
-    criteria: dict[str, Any] = {name: None for name in apps}
+# Which agent a request goes to by default (Friday, Muse, Claude or Google) is the owner's preference, so
+# it lives in a wiki page read at every request (no-hardcode, friday-os#93), never in this code.
+ROUTING_PAGE = "concepts/default-agent-routing.md"
+INTENT_MUSE = "ASK MUSE"
+INTENT_GOOGLE = "ASK GOOGLE"
+INTENT_CLAUDE = "ASK CLAUDE"
+_ROUTING_RULE = re.compile(r"^\s*[-*]\s+\*\*(.+?):?\*\*:?\s*(.+?)\s*$")
+
+
+def _routing_rules() -> dict[str, str]:
+    """{"friday" | "muse" | "claude" | "google": rule} from the wiki page's "- **Agent:** rule" lines; {} without it."""
+    path = Path(os.environ.get("WIKI_PATH") or "/opt/data/home/wiki") / ROUTING_PAGE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    rules: dict[str, str] = {}
+    for line in lines:
+        m = _ROUTING_RULE.match(line)
+        label = m.group(1).lower() if m else ""
+        agent = next((a for a, words in (("friday", ("friday", "hermes")), ("muse", ("muse",)),
+                                           ("claude", ("claude",)), ("google", ("google",)))
+                      if any(w in label for w in words)), None)
+        if agent and agent not in rules:
+            rules[agent] = m.group(2)[:500]
+    return rules
+
+
+def _intent_question(apps: list[str], rules: Optional[dict[str, str]] = None, typed: bool = False) -> dict[str, Any]:
+    rules = rules or {}
+    agents = {INTENT_MUSE: rules.get("muse"), INTENT_CLAUDE: rules.get("claude"), INTENT_GOOGLE: rules.get("google")}
+    agents = {name: rule for name, rule in agents.items() if rule}
+    friday = f" Route it here when: {rules['friday']}" if agents and rules.get("friday") else ""
+    criteria: dict[str, Any] = {} if typed else {name: None for name in apps}
     criteria[INTENT_ASK] = ("not a request to open a program: a question, a task, a reminder, a message to send, "
-                            "or anything else for the assistant to answer or do")
-    criteria[INTENT_MISSING] = "a request to open a program, but none of the listed apps is that program"
-    criteria[INTENT_SLEEP] = "the user wants the computer put to sleep / turned off"
-    return {"intent": {
-        "type": "choice",
-        "instructions": (
+                            "or anything else for the assistant to answer or do." + friday)
+    if not typed:
+        criteria[INTENT_MISSING] = "a request to open a program, but none of the listed apps is that program"
+        criteria[INTENT_SLEEP] = "the user wants the computer put to sleep / turned off"
+    for name, rule in agents.items():
+        criteria[name] = f"not a request to open a program, and for this assistant: {rule}"
+    pick = (f" Pick the assistant by the criteria of {', '.join([INTENT_ASK, *agents])}; when unsure, {INTENT_ASK}."
+            if agents else "")
+    if typed:
+        instructions = "Someone typed this request into their assistant's search bar." + pick
+    else:
+        instructions = (
             "Someone spoke this sentence to the assistant on their Windows PC. If they want a program on the PC "
             "opened, started, launched or brought up, including by what it does (\"I want to listen to music\" "
             "for a music app), answer the listed app that is that program. If they want a program opened but "
             f"none of the listed apps is it, answer {INTENT_MISSING}. If they want the computer put to sleep "
-            f"or turned off, answer {INTENT_SLEEP}. Anything else is {INTENT_ASK}."
-        ),
-        "criteria": criteria,
-    }}
+            f"or turned off, answer {INTENT_SLEEP}. Anything else is {INTENT_ASK}" + (" or another assistant." + pick if agents else ".")
+        )
+    return {"intent": {"type": "choice", "instructions": instructions, "criteria": criteria}}
 
 
 def _intent_apps(apps: Any) -> list[str]:
@@ -380,16 +417,21 @@ def _intent_apps(apps: Any) -> list[str]:
     return names[:INTENT_MAX_APPS]
 
 
-def _jev_intent(text: str, apps: list[str], key: str) -> dict[str, Any]:
-    """Jev's pick for a spoken request: {"app": name} | {"missing": True} | {"ask": True} | {"system": "sleep"}.
+def _jev_intent(text: str, apps: list[str], key: str, rules: Optional[dict[str, str]] = None,
+                typed: bool = False) -> dict[str, Any]:
+    """Jev's pick for a request: {"app": name} | {"missing": True} | {"ask": True} | {"system": "sleep"}
+    | {"agent": "muse" | "claude" | "google"}. A typed request (Spotlight's search box) is only routed between the
+    agents; `rules` are _routing_rules(), and without a rule for an agent besides Friday there is nothing to pick.
 
     A weak or unusable answer is "ask": Friday is the safe default. Blocking (urllib); run it
     in a thread.
     """
     if not key or not text:
         return {"ask": True, "reason": "unavailable"}
-    body = json.dumps({"model": JEV_MODEL, "state": f"Spoken request: {text[:500]}",
-                       "questions": _intent_question(apps)}).encode()
+    if typed and not any((rules or {}).get(a) for a in ("muse", "claude", "google")):
+        return {"ask": True, "reason": "no routing rules"}
+    body = json.dumps({"model": JEV_MODEL, "state": f"{'Typed' if typed else 'Spoken'} request: {text[:500]}",
+                       "questions": _intent_question(apps, rules, typed)}).encode()
     request = urllib.request.Request(os.environ.get("JEV_ENDPOINT") or JEV_ENDPOINT, data=body,
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     try:
@@ -408,6 +450,8 @@ def _jev_intent(text: str, apps: list[str], key: str) -> dict[str, Any]:
         return {"missing": True}
     if choice == INTENT_SLEEP:
         return {"system": "sleep"}
+    if choice in (INTENT_MUSE, INTENT_CLAUDE, INTENT_GOOGLE) and (rules or {}).get(choice.split()[-1].lower()):
+        return {"agent": choice.split()[-1].lower()}
     if choice in apps:
         return {"app": choice}
     return {"ask": True}
@@ -1664,10 +1708,13 @@ class DotsAdapter(BasePlatformAdapter):
         await self._push_dots()
 
     async def _on_intent(self, frame: dict[str, Any], ws: "web.WebSocketResponse") -> None:
-        """Friday desktop asks whether a spoken sentence opens one of its apps (see _jev_intent)."""
+        """Friday desktop asks whether a spoken sentence opens one of its apps, or which agent a request
+        goes to by default (`agents`; `typed` for the search box). See _jev_intent."""
         text = str(frame.get("text") or "").strip()
         started = time.monotonic()
-        result = await asyncio.to_thread(_jev_intent, text, _intent_apps(frame.get("apps")), os.environ.get("JEV_API_KEY", ""))
+        rules = _routing_rules() if frame.get("agents") else {}
+        result = await asyncio.to_thread(_jev_intent, text, _intent_apps(frame.get("apps")), os.environ.get("JEV_API_KEY", ""),
+                                         rules, bool(frame.get("typed")))
         logger.info("[dots] timing: intent answered %s by Jev in %d ms", next(iter(result), "?"), (time.monotonic() - started) * 1000)
         await self._push({"type": "intent", "id": str(frame.get("id") or ""), **result}, ws)
 
