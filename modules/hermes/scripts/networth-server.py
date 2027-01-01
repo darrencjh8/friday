@@ -1806,7 +1806,8 @@ _CURRENCY = {"sgd": "SGD", "myr": "MYR", "rm": "MYR"}
 _HANDLING = ("manual-pay", "auto-charge-no-action", "auto-charge-watch",
              "auto-charge-record", "not-mine")
 _BILL_COLUMNS = ("id", "name", "amount", "currency", "cadence", "due",
-                 "payer", "handling", "group", "notes")
+                 "payer", "handling", "group", "notes", "actual")
+_FROM_ACTUAL = "actual"  # an amount or due cell saying this is read from there
 _ENDS_RE = re.compile(r"\bends (\d{4}-\d{2}-\d{2})\b", re.I)
 _OWN_SHARE_RE = re.compile(
     r"own share\s+(?:rm|s\$|\$)?\s*([\d][\d,]*(?:\.\d+)?)", re.I)
@@ -1865,8 +1866,82 @@ def parse_confirmed_separate(text):
     return confirmed
 
 
-def parse_structured_bills(text, today, skip=(), include_collect=False):
+def outgoing_charges(currency, txns, accounts, payees):
+    """Money out of one Actual budget, as plain rows with the names filled in.
+
+    An uncleared row made by a schedule is a forecast, not evidence of a
+    charge, so it is left out.
+    """
+    names = {a["id"]: a.get("name") or "" for a in accounts}
+    return [{"date": t["date"], "amount": -t["amount"] / 100,
+             "currency": currency, "account": names.get(t["account"], ""),
+             "text": "%s %s" % (payees.get(t.get("payee")) or "",
+                                t.get("notes") or ""),
+             "scheduled": bool(t.get("schedule"))}
+            for t in txns
+            if t["amount"] < 0 and (t.get("cleared") or not t.get("schedule"))]
+
+
+def planned_payments(currency, schedules, payees):
+    """Active outgoing schedules of one Actual budget as plain rows."""
+    out = []
+    for s in schedules:
+        rule = s.get("date")
+        start = rule.get("start") if isinstance(rule, dict) else rule
+        if (s.get("completed") or not isinstance(s.get("amount"), (int, float))
+                or s["amount"] >= 0 or not start):
+            continue
+        out.append({"date": start, "amount": -s["amount"] / 100,
+                    "currency": currency,
+                    "text": "%s %s" % (s.get("name") or "",
+                                       payees.get(s.get("payee")) or "")})
+    return out
+
+
+def fetch_schedules(config):
+    """planned_payments of every budget; raises when Actual cannot be read."""
+    out = []
+    for b in config.get("budgets") or []:
+        q = urllib.parse.quote(b["id"])
+        out += planned_payments(
+            b.get("currency", "SGD"),
+            _get_json("%s/schedules?budget_id=%s" % (ACTUAL_URL, q)),
+            {p["id"]: p.get("name") or "" for p in _get_json(
+                "%s/payees?budget_id=%s" % (ACTUAL_URL, q))})
+    return out
+
+
+def bill_in_actual(words, currency, today, charges, schedules):
+    """The record of one bill in Actual: its last charge or its schedule.
+
+    A charge that no schedule made came by email or by hand, and counts over
+    a schedule. None when nothing matches, or when several schedules do and
+    there is no such charge: picking one would be a guess.
+    """
+    low = words.lower()
+
+    def mine(rows):
+        return [r for r in rows
+                if r["currency"] == currency and low in r["text"].lower()]
+
+    paid = [c for c in mine(charges) if c["date"] <= today.isoformat()]
+    last = max(paid, key=lambda c: c["date"], default=None)
+    planned = mine(schedules)
+    if last and not last["scheduled"]:
+        return last
+    if planned:
+        return planned[0] if len(planned) == 1 else None
+    return last
+
+
+def parse_structured_bills(text, today, skip=(), include_collect=False,
+                           actual=None):
     """Bills from the structured ## Bills table of a wiki page.
+
+    An amount or due cell that says `actual` is read from Actual Budget: the
+    row's `actual` column holds the words to find there, and `actual` is a
+    (charges, schedules) pair from outgoing_charges and planned_payments.
+    An empty amount still means that the bill varies.
 
     Returns (bills, errors): one dict per kept row, one error string per
     dropped row or defaulted handling value. Only tables under ## Bills
@@ -1924,7 +1999,23 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
         if any(s in bid or s in name.lower()
                or s in cell("notes").lower() for s in skip_low):
             continue
-        amount_cell = cell("amount")
+        amount_cell, due_cell = cell("amount"), cell("due")
+        currency = _CURRENCY.get(cell("currency").lower())
+        words = cell("actual").strip("`")
+        if _FROM_ACTUAL in (amount_cell.lower(), due_cell.lower()):
+            record = (bill_in_actual(words, currency, today, *actual)
+                      if words and actual else None)
+            if record is None:
+                errors.append(
+                    "bill %r: %s" % (bid, (
+                        "its `actual` column is empty" if not words
+                        else "Actual could not be read" if not actual
+                        else "no single match for %r in Actual" % words)))
+                continue
+            if amount_cell.lower() == _FROM_ACTUAL:
+                amount_cell = "%.2f" % record["amount"]
+            if due_cell.lower() == _FROM_ACTUAL:
+                due_cell = record["date"]
         amount = None
         if amount_cell:
             if not _PLAIN_AMOUNT_RE.match(amount_cell):
@@ -1932,7 +2023,6 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
                               % (bid, amount_cell))
                 continue
             amount = float(amount_cell.replace(",", ""))
-        currency = _CURRENCY.get(cell("currency").lower())
         if amount is not None and currency is None:
             errors.append("bill %r has an amount but no explicit currency"
                           % bid)
@@ -1943,10 +2033,10 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
                           % (bid, cell("cadence")))
             continue
         try:
-            anchor = dt.date.fromisoformat(cell("due"))
+            anchor = dt.date.fromisoformat(due_cell)
         except ValueError:
             errors.append("bill %r has unparseable due date %r"
-                          % (bid, cell("due")))
+                          % (bid, due_cell))
             continue
         step = {"monthly": 1, "quarterly": 3, "annual": 12}[cadence]
         due = anchor
@@ -1991,6 +2081,7 @@ def parse_structured_bills(text, today, skip=(), include_collect=False):
             "group": cell("group").strip() or "Other",
             "shared_repaid": "shared-repaid" in notes.lower(),
             "own_share": own_share,
+            "actual": words,
             "notes": notes}
         if own_share:
             bill["amount_gross_native"] = gross
@@ -2064,7 +2155,7 @@ def month_end_networth(rows, details, labels, pp_history, exclude, rates):
 
 def build_model(config, actual_data, pp_status, today, errors=(),
                 wiki_text=None, wiki_mirrors_text=None, ecb=None,
-                wiki_cards_text=None, statement_ends=None):
+                wiki_cards_text=None, statement_ends=None, schedules=None):
     """Combine both sources into (overview model, per-account details).
 
     actual_data: [(budget, currency, accounts, transactions, payees,
@@ -2074,6 +2165,7 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     rates overlay the merged rates and model["fx_as_of"] is the ECB
     reference date, else model["fx_as_of"] is None.
     statement_ends: {account id: date} from statement_ends(), or None.
+    schedules: planned payments from fetch_schedules(), or None when unread.
     """
     fresh_days = int(config.get("fresh_days", 30))
     stale_days = int(config.get("stale_days", 90))
@@ -2268,7 +2360,11 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     if wiki_text:
         try:
             wiki_bills, bill_errors = parse_structured_bills(
-                wiki_text, today, config.get("bill_skip") or ())
+                wiki_text, today, config.get("bill_skip") or (),
+                actual=None if schedules is None else (
+                    [c for entry in actual_data for c in outgoing_charges(
+                        entry[1], entry[3], entry[2], entry[4])],
+                    schedules))
         except Exception:  # noqa: BLE001 - bills are optional
             errors.append("Could not read bills from the wiki page.")
     confirmed = (parse_confirmed_separate(wiki_text) if wiki_text else ())
@@ -3985,13 +4081,21 @@ def _rebuild_locked(now, raw, pull_pp):
             wiki_cards_text = f.read()
     except OSError:
         wiki_cards_text = None
+    schedules = None
+    if re.search(r"\|\s*actual\s*\|", wiki_text or "", re.I):
+        try:
+            schedules = fetch_schedules(config)
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            errors.append("Actual schedules unavailable: %s"
+                          % type(exc).__name__)
     model, details = build_model(config, actual_data, pp,
                                  today_local(), errors, wiki_text,
                                  wiki_mirrors_text=wiki_mirrors_text,
                                  ecb=get_ecb_rates(today_local()),
                                  wiki_cards_text=wiki_cards_text,
                                  statement_ends=statement_ends(
-                                     STATEMENT_DB, today_local()))
+                                     STATEMENT_DB, today_local()),
+                                 schedules=schedules)
     attach_art(model["rows"])
     model["bill_errors"] += missing_wiki_data(wiki_text, wiki_cards_text,
                                               model["plan"])

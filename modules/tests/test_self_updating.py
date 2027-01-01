@@ -227,11 +227,60 @@ class ReminderScriptTests(unittest.TestCase):
         feed = {"accounts": [{"id": "a", "name": "blue card"}], "payees": [{"id": "p", "name": "gym"}],
                 "transactions": [{**row, "schedule": "s", "cleared": False}, {**row, "schedule": "s", "cleared": True},
                                  {**row, "schedule": None, "cleared": False}, {**row, "amount": 9000},
-                                 {**row, "date": "2026-01-01"}]}
+                                 ],
+                "schedules": [{"name": "Gym", "payee": "p", "amount": -9000, "completed": False,
+                               "date": {"start": "2026-01-10", "frequency": "monthly"}},
+                              {"name": "Old", "payee": "p", "amount": -100, "completed": True, "date": "2026-01-10"},
+                              {"name": "Pay", "payee": "p", "amount": 100, "completed": False, "date": "2026-01-10"}]}
         with mock.patch.object(self.job.networth, "load_config", return_value={"budgets": [{"id": "B", "currency": "SGD"}]}), \
                 mock.patch.object(self.job.networth, "_get_json", side_effect=lambda url: feed[url.split("/")[-1].split("?")[0]]):
-            found = self.job.transactions(datetime.date(2026, 3, 1))
+            found, planned = self.job.actual_records()
         self.assertEqual([(c["amount"], c["account"]) for c in found], [(90.0, "blue card")] * 2)
+        self.assertEqual([c["scheduled"] for c in found], [True, False])
+        self.assertEqual(planned, [{"date": "2026-01-10", "amount": 90.0, "currency": "SGD", "text": "Gym gym"}])
+
+    LIVE_TEXT = ("## Bills\n| id | name | amount | currency | cadence | due | payer | handling | group | notes | actual |\n"
+                 "|---|---|---|---|---|---|---|---|---|---|---|\n"
+                 "| gym | club | actual | SGD | monthly | actual | blue card | auto-charge-watch | Other | | Gym Co |\n")
+
+    def live(self, *paid, planned=(), today=TODAY):
+        keys = ("date", "amount", "currency", "text", "scheduled")
+        charges = [{**dict(zip(keys, row)), "account": "blue card"} for row in paid]
+        plans = [dict(zip(keys, row)) for row in planned]
+        return self.job.networth.parse_structured_bills(self.LIVE_TEXT, today, actual=(charges, plans))
+
+    def test_a_bill_reads_its_amount_and_date_from_actual(self):
+        plan = ("2025-01-20", 90.0, "SGD", "gym co")
+        by_email = ("2026-03-11", 95.0, "SGD", "GYM CO pte", False)
+        for paid, planned, expected in (
+                ([by_email], [], (95.0, "2026-04-11")),
+                ([], [plan], (90.0, "2026-03-20")),
+                ([by_email], [plan], (95.0, "2026-04-11")),  # an email counts over a schedule
+                ([(*by_email[:4], True)], [plan], (90.0, "2026-03-20")),
+                ([("2026-02-11", 80.0, "SGD", "gym co", False), by_email], [], (95.0, "2026-04-11"))):
+            bills, errors = self.live(*paid, planned=planned)
+            self.assertEqual((errors, bills[0]["amount_native"], bills[0]["due"]), ([], *expected))
+
+    def test_a_bill_actual_cannot_settle_is_reported_not_guessed(self):
+        plan = ("2025-01-20", 90.0, "SGD", "gym co")
+        for paid, planned in (([], []), ([], [plan, plan]), ([("2026-03-11", 95.0, "MYR", "gym co", False)], []),
+                              ([("2026-03-19", 95.0, "SGD", "gym co", False)], [])):
+            bills, errors = self.live(*paid, planned=planned)
+            self.assertEqual((bills, len(errors)), ([], 1))
+            self.assertIn("gym", errors[0])
+        bills, errors = self.job.networth.parse_structured_bills(self.LIVE_TEXT, TODAY)
+        self.assertEqual((bills, errors), ([], ["bill 'gym': Actual could not be read"]))
+
+    def test_a_new_charge_is_compared_with_the_one_before(self):
+        def report(amount):
+            keys = ("date", "amount", "currency", "account", "text", "scheduled")
+            rows = [("2026-02-10", 90.0, "SGD", "blue card", "gym co", False)]
+            rows += [("2026-03-11", amount, "SGD", "another card", "gym co", False)] if amount else []
+            return "\n".join(self.job.charge_report(self.LIVE_TEXT, TODAY, [dict(zip(keys, row)) for row in rows]))
+
+        self.assertIn("posted: gym (2026-03-11 SGD 85.00", report(85.0))  # a small change is no question
+        self.assertIn("CHECK gym: due 2026-03-10, expected SGD 90.0", report(140.0))
+        self.assertIn("CHECK gym: due 2026-03-10, expected SGD 90.0", report(None))
 
     def test_notion_rows_in_the_window(self):
         rows = [{"id": "1", "Name": "bank-a", "Status": "active", "Action": {"start": "2026-04-01"}, "TODO": "call\nthem"},
