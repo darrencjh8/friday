@@ -359,12 +359,17 @@ function shareToFriday(text) {
 function plainAmt(v, cur) {
   return cur + " " + (+v).toLocaleString("en-SG", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
+/* The app can get these figures from Nett's own server, which says what the home currency is. Its dividends
+   are on the day the money is expected, not the ex-date, and the tax is what was taken last time. */
+const fromNett = () => !!store.networth?.home_currency;
+const CADENCES = {weekly: "Weekly", monthly: "Monthly", quarterly: "Every 3 months", once: "Once", other: "Repeats"};
 function acctFacts(r) {
   if (!r) return "missing from the latest data";
   const vals = Object.entries(r.values || {}).map(([c, v]) => plainAmt(v, c)).join(" + ");
   if (r.source === "Actual") {
     return `${r.name} (\`${r.key}\`): Actual, ${r.budget} budget${r.offbudget ? ", off-budget" : ""}, ${vals}; last reconciled ${r.reconciled || "never"}, last transaction ${r.last_activity || "none"}${r.counted ? ", counted" : ", not counted"}`;
   }
+  if (r.source === "Nett") return `${r.name} (\`${r.key}\`): Nett, ${vals}${r.counted ? ", counted" : ", not counted"}`;
   return `${r.name} (\`${r.key}\`): Portfolio Performance ${r.kind === "portfolio" ? "portfolio" : "account"}, ${vals}; ${r.price_date ? "prices as of " + r.price_date : "last transaction " + (r.last_activity || "none")}${r.counted ? ", counted" : ", not counted"}`;
 }
 function expectedOf(x) {
@@ -423,7 +428,7 @@ function askFriday(r) {
     ? `Please help me reconcile ${r.name} in Actual. The balance in the app today is S$… (I will send a screenshot).`
     : r.source === "Actual"
       ? `Please reconcile ${r.name} in Actual${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}. I am sending the statement now.`
-      : `Please update ${r.name} in Portfolio Performance${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}.`;
+      : `Please update ${r.name} in ${r.source === "Nett" ? "Nett" : "Portfolio Performance"}${a.reason ? " (" + a.reason.replace(/\.$/, "") + ")" : ""}.`;
   shareToFriday(text);
 }
 
@@ -1191,7 +1196,7 @@ async function viewAccounts(view) {
 function acctLabel(k) {
   const m = store.networth.rows.find((x) => x.key === k);
   if (!m) return k.replace(/^[^:]+:(?:[^:]+:)?/, "");
-  return m.name + " (" + (m.source === "Actual" ? m.currency + " budget" : "PP") + ")";
+  return m.name + " (" + (m.source === "Actual" ? m.currency + " budget" : m.source === "Nett" ? "Nett" : "PP") + ")";
 }
 function mirrorText(r) {
   const m = r.mirror;
@@ -1242,7 +1247,7 @@ async function viewAccount(view, key) {
   const r = n.rows.find((x) => x.key === key);
   if (!r) { setTitle("Account", "/accounts"); view.innerHTML = `<div class="card empty-state">This account is not in the latest data.</div>`; return; }
   setTitle(acctName(r), "/accounts");
-  const src = r.source === "Actual" ? `Actual · ${r.currency} budget` : "Portfolio Performance";
+  const src = r.source === "Actual" ? `Actual · ${r.currency} budget` : r.source === "Nett" ? "Nett" : "Portfolio Performance";
   view.innerHTML = `
     <section class="card${r.group === "Credit cards" ? " with-face" : ""}">${r.group === "Credit cards" ? face(r) : ""}<div>
       <div class="row between"><div class="hero-label">${esc(groupName(r.group))} · ${esc(src)}</div>${stamp(r)}</div>
@@ -1652,7 +1657,7 @@ async function viewPlan(view) {
       <p class="foot">Bills charged to a card are left out here. They are paid with that card's bill.</p>
     </section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
-      <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. Ask Friday to check the wiki's recurring payments page.</div>
+      <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. ${fromNett() ? "Say under Bills in Accounts in Nett whether they are." : "Ask Friday to check the wiki's recurring payments page."}</div>
       <ul class="small" style="margin:10px 0 0;padding-left:18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}`],
     ], {cls: "side"})}`;
   fillCombinedCalendar();
@@ -1790,12 +1795,12 @@ async function fillDividendNotice() {
   const when = days === 0 ? "today" : days === 1 ? "tomorrow" : "in " + days + " days";
   if ($(".empty-state", el)) el.innerHTML = "";
   el.insertAdjacentHTML("beforeend", `<a class="item" href="${MOUNT}/investments?tab=div" data-link><span class="tile">${icon("trend")}</span>
-    <span class="body"><span class="title">${esc(next.ticker)} goes ex-dividend ${when}</span>
+    <span class="body"><span class="title">${esc(next.ticker)} ${fromNett() ? "pays a dividend" : "goes ex-dividend"} ${when}</span>
     <span class="sub">Expected ${esc(money(next.next_amount_native, {cur: next.currency}))}${esc(dividendTaxNote(next.payments[0]))}</span></span>${icon("chev", "chev")}</a>`);
 }
 
 function dividendTaxNote(p) {
-  return p && p.withholding_pct ? ` after ${p.withholding_pct}% US tax` : "";
+  return p && p.withholding_pct ? ` after ${p.withholding_pct}%${fromNett() ? "" : " US"} tax` : "";
 }
 
 async function fillDividendCard() {
@@ -1839,7 +1844,7 @@ async function fillDividendCard() {
     ${d.monthly && d.monthly.length ? `<div class="div-bars">${bars}</div>` : ""}
     <div class="divider"></div>
     ${rows}
-    <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after withholding tax (US listings: 30% taken at source). The amounts beside the dates are single payouts. Dates are ex-dates — announced where known, otherwise repeating last cycle. Foreign amounts at today's rates.</p></details>`;
+    <details class="explain"><summary>About these amounts</summary><p class="foot">The right-hand total is every expected payout from today through the next 12 months added up, in S$ after ${fromNett() ? "the tax taken last time" : "withholding tax (US listings: 30% taken at source)"}. The amounts beside the dates are single payouts. ${fromNett() ? "Dates are last year's payment days, a year on." : "Dates are ex-dates — announced where known, otherwise repeating last cycle."} Foreign amounts at today's rates.</p></details>`;
   // Tapping a bar reveals its amount; the title attribute only helps on hover.
   $$(".div-bar", el).forEach((b) => b.addEventListener("click", () => {
     const was = b.classList.contains("on");
@@ -1921,10 +1926,10 @@ async function fillCombinedCalendar() {
       ? Math.round(100 * d.expected_12m_sgd / annualBills) : null;
     vsCard.innerHTML = `<div class="card-head"><h2>Dividends vs bills</h2></div>
     <div class="stats tiles">
-      <div class="stat"><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after US tax</div></div>
+      <div class="stat"><div class="label">Expected · 12 mo</div><div class="value big">${mhtml(d.expected_12m_sgd)}</div><div class="tiny muted">${d.fx_incomplete ? "Incomplete — missing exchange rates · " : ""}after ${fromNett() ? "" : "US "}tax</div></div>
       <div class="stat"><div class="label">Bills covered</div><div class="value big">${coverage == null ? "–" : coverage + "%"}</div><div class="tiny muted">of a year's known bills</div></div>
       <div class="stat"><div class="label">Bills a year</div><div class="value big">${mhtml(annualBills)}</div><div class="tiny muted">about ${amt(annualBills / 12)} a month · incl. rent share</div></div>
-      <div class="stat"><div class="label">${plan.next_pay_day ? `Ex-dates by ${esc(fmtDate(plan.next_pay_day))}` : "Ex-dates by payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}cash arrives later` : "Payday unavailable"}</div></div>
+      <div class="stat"><div class="label">${fromNett() ? "Dividends" : "Ex-dates"} by ${plan.next_pay_day ? esc(fmtDate(plan.next_pay_day)) : "payday"}</div><div class="value big">${plan.next_pay_day ? esc(money(dueKnown, {dp: 2})) : "–"}</div><div class="tiny muted">${plan.next_pay_day ? `${dueIncomplete ? "plus missing-rate amounts · " : ""}${fromNett() ? "as paid last year" : "cash arrives later"}` : "Payday unavailable"}</div></div>
     </div>
     ${annualBillsDetails(plan)}`;
   } else if (vsCard) vsCard.hidden = true;
@@ -1937,7 +1942,7 @@ async function fillCombinedCalendar() {
     if (b.handling === "not-mine") continue;
     const kindText = b.kind === "loan" ? (b.overdue ? '<span class="neg">Loan payoff overdue</span>' : "Loan payoff")
       : b.kind === "card" ? "Statement closes"
-      : b.cadence === "quarterly" ? "Every 3 months" : b.cadence === "monthly" ? "Monthly" : "Yearly";
+      : b.kind === "later" ? "Pay later" : CADENCES[b.cadence] || "Yearly";
     const dates = (b.occurrences && b.occurrences.length ? b.occurrences : [b.due])
       .filter((dt) => dt !== b.paid_due && inWindow(dt, b.overdue));
     for (const dt of dates) events.push({date: dt, title: esc(b.name || "Bill"),
@@ -1959,7 +1964,7 @@ async function fillCombinedCalendar() {
     const title = `${esc(h.name || h.ticker)} · ${esc(h.ticker)}`;
     const where = esc((h.portfolios || []).join(", ") || "—");
     events.push({date, title,
-      sub: `${where} · Dividend ex-date${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}${soonText(date)}`,
+      sub: `${where} · ${fromNett() ? "Dividend expected" : "Dividend ex-date"}${p.announced ? " · announced" : ""}${esc(dividendTaxNote(p))}${soonText(date)}`,
       trail});
     if (p.pay_date && inWindow(p.pay_date, false))
       events.push({date: p.pay_date, title,
@@ -1988,7 +1993,7 @@ async function fillCombinedCalendar() {
       <div class="label">${esc(fmtMonth(months[i], true))}</div>
       <button class="icon-btn" ${i < months.length - 1 ? "" : "disabled"} aria-label="Next month">${icon("right")}</button></div>`
     + byMonth[months[i]].map(item).join("")
-    + (pays.length ? `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend. Cash arrives on the green payment date once the company has announced it; until then only the ex-date is shown. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>` : "");
+    + (pays.length && !fromNett() ? `<details class="explain" style="padding:0 20px 12px"><summary>About ex-dates and tax</summary><p class="foot">Dates are ex-dates — buy before this date to receive the dividend. Cash arrives on the green payment date once the company has announced it; until then only the ex-date is shown. US amounts are after 30% withholding tax. Schedules refresh automatically (at most once a day, when you open the app) and follow your latest Portfolio Performance holdings.</p></details>` : "");
     const [prev, next] = $$(".month-switch button", calEl);
     prev.onclick = () => show(i - 1);
     next.onclick = () => show(i + 1);
@@ -2085,7 +2090,7 @@ async function viewInvestments(view) {
       <div class="small muted">${mhtml(securities)} in holdings${ppCash > 0.5 ? ` · ${mhtml(ppCash)} cash in PP accounts (incl. CPF recorded there)` : ""}</div>
       <div class="stats tiles" style="margin-top:14px">
         <div class="stat"><div class="label">Return ${esc(n.dividends_ytd_year || "")} YTD</div><div class="value big" id="ytdRet">–</div><div class="tiny muted">time-weighted, excl. retirement</div></div>
-        <div class="stat"><div class="label">Dividends received YTD</div><div class="value big">${mhtml(n.dividends_ytd_sgd)}</div><div class="tiny muted">${esc(divYtdNative || (n.dividends_ytd_sgd == null ? "rate missing" : "none recorded"))}</div></div>
+        <div class="stat"><div class="label">Dividends received YTD</div><div class="value big">${mhtml(n.dividends_ytd_sgd)}</div><div class="tiny muted">${esc(divYtdNative || (n.dividends_ytd_sgd != null ? "none recorded" : fromNett() ? "not known" : "rate missing"))}</div></div>
       </div>
       <div class="composition" style="margin-top:14px">${curs.map(([c, v], i) => `<span style="width:${100 * v / total}%;background:${stepColor(i)}"></span>`).join("")}</div>
       <div class="legend" style="margin-top:8px">${curs.map(([c, v], i) => `<span><i style="background:${stepColor(i)}"></i>${esc(c)} ${Math.round(100 * v / total)}%</span>`).join("")}</div>
@@ -2143,7 +2148,8 @@ async function viewChecks(view) {
   view.innerHTML = `${banners()}
     <section class="card flush"><div class="card-head"><h2>Sources</h2><span class="small muted">read ${esc(fmtStamp(n.generated_at))}</span></div>
       ${src("Actual Budget", rows.filter((r) => r.source === "Actual"))}
-      ${src("Portfolio Performance", rows.filter((r) => r.source !== "Actual"))}</section>
+      ${src("Portfolio Performance", rows.filter((r) => r.source !== "Actual" && r.source !== "Nett"))}
+      ${rows.some((r) => r.source === "Nett") ? src("Nett", rows.filter((r) => r.source === "Nett")) : ""}</section>
     ${n.checks.length ? `${restChecks.length ? `<h3 class="section-title">Cross-checks</h3>
     <section class="card flush">${restChecks.map(checkRow).join("")}</section>` : ""}${expectedChecks.length ? `<h3 class="section-title">Expected drift (FX / market movement)</h3>
     <section class="card flush">${expectedChecks.map(checkRow).join("")}</section>` : ""}
