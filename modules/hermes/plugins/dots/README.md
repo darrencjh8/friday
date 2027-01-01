@@ -55,6 +55,10 @@ reads them once; deposits live 120 s at most, in memory, and are capped.
 Taken from hermes-dots #286: `activity_snapshot` carries `trackers` (what the `tracker` CLI lists), and a
 `tracker_action` frame confirms, drops or ticks one. The app's Tracking page draws them.
 
+Taken from hermes-dots (`tests/test_look_sync.py` there): the phone announces its mascot and colour (`look`, in `hello`
+and as a frame); the last valid one is kept in `app_look`, sent in `welcome` and relayed to the other apps, so
+Friday for Windows uses the colour set in the phone app. Only the phone may announce one.
+
 It stays dormant until `DOTS_BIND` is set. There is no token: Cloudflare lets through dots.fridayos.fyi only a
 device holding a client certificate that dots-link issued, and the tunnel is the only way in from outside this host.
 A socket opened from inside the container (the agent's own tools) is refused. Browsers are refused unless
