@@ -10,6 +10,7 @@
 import OpenAI from "openai";
 import { getPhase1Prompt, getCategoryPickerPrompt, getMovementExtractorPrompt } from "./prompts.js";
 import { extractEmailContent } from "./extractors.js";
+import { findOverlappingSchedule } from "./schedule-overlap.js";
 import { composeNotes } from "./transaction-notes.js";
 import {
     identityMappingsFromFacts,
@@ -714,6 +715,37 @@ export class AgentOrchestrator {
         this._llm = new LLMClient(config);
         this._llmOutageTries = new Map();
         this._tools = tools;
+    }
+
+    /**
+     * The email counts, not the schedule: when Actual also has a schedule for
+     * this payment, ask the owner to delete it. Never deletes anything, and a
+     * schedule list that cannot be read only means no question this time.
+     */
+    async _surplusSchedule(llmOutput, { booked = false } = {}) {
+        if (llmOutput._transfer || llmOutput._is_transfer) return "";
+        if (!(Number(llmOutput.amount_cents) < 0)) return "";
+        try {
+            const found = findOverlappingSchedule(
+                await this._tools.executeTool("fetch_schedules", {
+                    budget_id: llmOutput.budget_id || "",
+                }),
+                llmOutput,
+            );
+            // Once per due date: a receipt and a bank alert can both report it.
+            const key = found && `${found.id}:${found.next_date}`;
+            if (!found || this._askedSchedules?.has(key)) return "";
+            (this._askedSchedules ??= new Set()).add(key);
+            const effect = !found.posted
+                ? `will book it again on ${found.next_date}`
+                : booked
+                  ? "may have booked it too, so check for a second row"
+                  : `will keep booking it, next on ${found.next_date}`;
+            return ` Actual's schedule "${found.name}" ${effect}. This payment comes by email, so the schedule is not needed: please delete it in Actual.`;
+        } catch (error) {
+            logger.warn({ event: "surplus_schedule_check_failed", error: error.message });
+            return "";
+        }
     }
 
     get tools() {
@@ -4029,8 +4061,15 @@ export class AgentOrchestrator {
                 }));
 
             if (isDuplicate) {
-                if (!silent)
+                if (!silent) {
                     await this._tools.executeTool("mark_email_read", {});
+                    const surplus = await this._surplusSchedule(llmOutput);
+                    if (surplus) {
+                        await this._tools.executeTool("notify_user", {
+                            message: `${bookableAmountPrefix(llmOutput.amount_cents, llmOutput.currency)}at ${llmOutput.merchant || payeeName} on ${llmOutput.date || "today"} was already in Actual.${surplus}`,
+                        });
+                    }
+                }
                 await this._tools.executeTool("log_decision", {
                     action: "duplicate",
                     reasoning: llmOutput.reasoning || "",
@@ -4340,8 +4379,9 @@ export class AgentOrchestrator {
                     ? ` → ${llmOutput.category_name}`
                     : "";
                 const offer = await this._jevOffer(llmOutput, payeeName);
+                const surplus = await this._surplusSchedule(llmOutput, { booked: true });
                 const notified = await this._tools.executeTool("notify_user", {
-                    message: `${amountPrefix}at ${displayPayee} via ${acct} on ${dt}${cat}, logged${ownNameNote(llmOutput)}${offer.text}`,
+                    message: `${amountPrefix}at ${displayPayee} via ${acct} on ${dt}${cat}, logged${ownNameNote(llmOutput)}${surplus}${offer.text}`,
                 });
                 if (!notified) {
                     // An offer the user was never told about must not linger.
