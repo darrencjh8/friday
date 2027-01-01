@@ -848,7 +848,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
             senderBank: "Ryt",
             receivedAt: "2026-09-18T00:00:00.000Z",
             accounts: [
-                { id: "ryt-bank", name: "Ryt Bank", closed: false },
+                { id: "ryt-bank", name: "Ryt Current", closed: false },
                 { id: "ryt-savings", name: "Ryt Savings", closed: false },
             ],
         });
@@ -937,7 +937,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
             senderBank: "Ryt",
             receivedAt: "2026-10-01T02:03:00.000Z",
             accounts: [
-                { id: "ryt-bank", name: "Ryt Bank", closed: false },
+                { id: "ryt-bank", name: "Ryt Current", closed: false },
                 { id: "ryt-savings", name: "Ryt Savings", closed: false },
             ],
         });

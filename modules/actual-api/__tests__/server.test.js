@@ -313,6 +313,21 @@ describe("Route handlers", () => {
         ]);
     });
 
+    test("GET /transactions ends on the Singapore day before 08:00 SGT", async () => {
+        // 01:00 on 2 January in Singapore is still 1 January in UTC.
+        jest.useFakeTimers().setSystemTime(new Date("2027-01-01T17:00:00.000Z"));
+        try {
+            actual.getTransactions.mockResolvedValue([]);
+            await findHandler("get", "/transactions")(
+                mockReq({ query: { account_id: "acc1" } }),
+                mockRes(),
+            );
+            expect(actual.getTransactions).toHaveBeenLastCalledWith("acc1", "2020-01-01", "2027-01-02");
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test("GET /transactions returns all when cleared is not 'false'", async () => {
         actual.getTransactions.mockResolvedValue([
             { id: "1", cleared: false, amount: 100 },
@@ -1938,11 +1953,17 @@ describe("GET /accounts/balance/:id", () => {
         const handler = findHandler("get", "/accounts/balance/:id");
         const res = mockRes();
 
-        await handler(mockReq({ params: { id: "acc-1" } }), res);
+        // 01:00 on 2 January in Singapore: that day's rows count.
+        jest.useFakeTimers().setSystemTime(new Date("2027-01-01T17:00:00.000Z"));
+        try {
+            await handler(mockReq({ params: { id: "acc-1" } }), res);
+        } finally {
+            jest.useRealTimers();
+        }
 
         expect(actual.getAccountBalance).toHaveBeenCalledWith(
             "acc-1",
-            undefined,
+            new Date("2027-01-02"),
         );
         expect(res.json).toHaveBeenCalledWith({ id: "acc-1", balance: 50000 });
     });

@@ -161,14 +161,25 @@ describe("orchestrator: Trust card repayment books as a transfer", () => {
 
     it("holds when no leg is booked and the Trust cash account is not unique", async () => {
         const accounts = [
-            ...BASE_ACCOUNTS,
+            { id: "t-bank-1", name: "Trust Current", closed: false },
+            BASE_ACCOUNTS[1],
             { id: "t-bank-2", name: "Trust Savings", closed: false },
         ];
-        const facts = [...BASE_FACTS, { text: "Trust Savings is a bank account", score: 1 }];
+        const facts = [...BASE_FACTS, { text: "Trust Current is a bank account", score: 1 }, { text: "Trust Savings is a bank account", score: 1 }];
         const { phase2 } = await orchestrate(BODY, { accounts, facts });
         expect(phase2._hold_unresolved_transfer).toBe(true);
         expect(phase2._hold_cause).toBe("destination_unresolved");
         expect(phase2._is_transfer).toBeFalsy();
+    });
+
+    it("books from Trust Bank when other Trust accounts sit beside it", async () => {
+        const accounts = [...BASE_ACCOUNTS, { id: "t-invest", name: "Trust Invest", closed: false }];
+        const facts = [...BASE_FACTS, { text: "Trust Invest is a bank account", score: 1 }];
+        const { phase2, calls } = await orchestrate(BODY, { accounts, facts });
+        expect(phase2._hold_unresolved_transfer).toBeFalsy();
+        expect(phase2._transfer).toMatchObject({ source_account_id: TRUST_BANK, destination_account_id: TRUST_CARD });
+        expect(calls.find((c) => c.name === "notify_user").args.message)
+            .toBe("S$1.00 moved from Trust Bank to Trust Card on 2026-09-16, logged as a transfer");
     });
 
     it("holds when two Trust cards exist", async () => {
