@@ -10,7 +10,6 @@ vi.mock("../src/dedup.js", () => ({
     DedupJournal: vi.fn(function () {
         this.record = vi.fn();
         this.checkDuplicate = vi.fn(() => false);
-        this.checkExact = vi.fn(() => false);
         this.close = vi.fn();
     }),
 }));

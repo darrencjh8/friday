@@ -821,7 +821,7 @@ const TOOLS = [
   {
     name: "check_statement_duplicate",
     description:
-      "Check if a transaction with the same date, amount, and account already exists (ignoring payee).",
+      "List the rows in Actual with this amount on this account around this date. One row stands for one payment, so judge by payee, date and notes whether one of them is this line.",
     schema: {
       type: "object",
       properties: {
@@ -1948,37 +1948,38 @@ export class ToolRegistry {
     ) {
       return true;
     }
-    return this._check_ab_duplicate(date, amount, account_id, budget_id);
-  }
-
-  async _check_ab_duplicate(date, amount_cents, account_id, budget_id = "") {
     try {
-      // Expand to ±1 day to handle bank posting lag;
-      // query all transactions regardless of cleared status.
-      // A schedule posts on its due date while the bank can charge days later
-      // (a weekend month-end), so a schedule's own row gets ±3 days.
-      const day = (offset) => {
-        const d = new Date(date + "T00:00:00Z");
-        d.setUTCDate(d.getUTCDate() + offset);
-        return d.toISOString().slice(0, 10);
-      };
-      const since = day(-1);
-      const until = day(1);
-
-      const transactions = await this._get("/transactions", budget_id, {
-        since_date: day(-3),
-        until_date: day(3),
-        account_id: account_id,
-      });
-      if (!Array.isArray(transactions)) return false;
-      return transactions.some(
-        (tx) =>
-          tx.amount === amount_cents &&
-          (tx.schedule || (tx.date >= since && tx.date <= until)),
-      );
+      // Two payments of one amount on neighbouring days are ordinary (a daily
+      // fare, two bills of RM10), so a row that another alert booked is that
+      // alert's money. Only the payee can tell, and the journal above did.
+      // A row typed by hand or posted by a schedule may be this payment.
+      const rows = await this._rowsLike(date, amount, account_id, budget_id);
+      return rows.some((r) => !this._dedup.hasOrderRef([`alert-row:${r.id}`]));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Rows that may be this payment: the same amount on the account within a day
+   * (bank posting lag), cleared or not. A schedule posts on its due date while
+   * the bank can charge days later (a weekend month-end), so its own row gets
+   * three days. Throws when they cannot be read.
+   */
+  async _rowsLike(date, amount_cents, account_id, budget_id = "") {
+    const rows = await this._get("/transactions", budget_id, {
+      since_date: shiftIsoDay(date, -3),
+      until_date: shiftIsoDay(date, 3),
+      account_id,
+    });
+    if (!Array.isArray(rows)) throw new Error("transactions unavailable");
+    const since = shiftIsoDay(date, -1);
+    const until = shiftIsoDay(date, 1);
+    return rows.filter(
+      (r) =>
+        r.amount === amount_cents &&
+        (r.schedule || (r.date >= since && r.date <= until)),
+    );
   }
 
   // ── PDF extraction ────────────────────────────────────────────
@@ -2336,11 +2337,21 @@ export class ToolRegistry {
     account_id,
     budget_id = "",
   }) {
-    // Check local dedup first, then AB API
-    if (this._dedup.checkExact(date, amount_cents, account_id)) {
-      return true;
+    let rows;
+    try {
+      rows = await this._rowsLike(date, normalizeAmountCents(amount_cents), account_id, budget_id);
+    } catch (error) {
+      return { error: `Could not read Actual: ${error.message}. Do not insert this line.` };
     }
-    return this._check_ab_duplicate(date, amount_cents, account_id, budget_id);
+    if (rows.length === 0) return { rows: [] };
+    // The names only help to judge: without them the rows still count.
+    const payees = await this._get("/payees", budget_id).catch(() => []);
+    const name = (id) => (Array.isArray(payees) && payees.find((p) => p.id === id)?.name) || null;
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, date: r.date, payee: name(r.payee), notes: r.notes || "", cleared: !!r.cleared,
+      })),
+    };
   }
 
   // ── Merchant resolution tools ─────────────────────────────────

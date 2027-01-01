@@ -94,8 +94,8 @@ describe("a payment that comes by email and is also scheduled", () => {
         expect(told().filter((m) => /please delete/.test(m))).toHaveLength(1);
     });
 
-    it("stays quiet about a duplicate without a schedule, and books when the list cannot be read", async () => {
-        expect((await book({ duplicate: true, schedules: [] })).told()).toHaveLength(0);
+    it("names no schedule for a duplicate without one, and books when the list cannot be read", async () => {
+        expect((await book({ duplicate: true, schedules: [] })).told()).toEqual([expect.not.stringMatching(/schedule/)]);
         const { calls, told } = await book({ schedules: new Error("down") });
         expect(calls.some((c) => c.name === "insert_transaction")).toBe(true);
         expect(told()[0]).not.toMatch(/schedule/);
