@@ -24,9 +24,11 @@ import {
     bankFromText,
     mainAccountAtBank,
     exactReference,
+    localDay,
 } from "./bank-movement.js";
 import {
     accountAliases,
+    stopwords as accountStopwords,
     accountTokens,
     canonicalSuffixFact,
     matchAccountByName,
@@ -389,8 +391,11 @@ function matchCategory(categories, name, { exact = false } = {}) {
 }
 
 /** Normalize a holder name for equality without turning a partial match into one. */
-/** The why for an own-name row booked as Misc (owner ruling); "" otherwise. */
+/** The why for a row booked as Misc because its other side is unclear (owner ruling); "" otherwise. */
 export function ownNameNote(output) {
+    if (output?._other_side_unclear) {
+        return " as Misc: I couldn't tell who or which of your accounts is the other side. Tell me and I'll correct it";
+    }
     if (!output?._own_name_misc) return "";
     // Linked to the other leg after booking: the far account is known now, so
     // saying it is unknown would ask the user a question already answered.
@@ -1326,7 +1331,7 @@ export class AgentOrchestrator {
         const suffixMappings = allowSuffixLearning
             ? this._collectSuffixMappings(movement, resolved, accounts, mappings)
             : [];
-        const date = movement.occurred_at?.slice(0, 10);
+        const date = localDay(movement.occurred_at);
         // Trust-style card repayment (issue #576): the alert names neither
         // account, so the destination is the sender bank's ONLY open credit card
         // and the funding side is a booked journal leg, else the bank's only
@@ -1358,8 +1363,9 @@ export class AgentOrchestrator {
                     amount_cents: -Math.abs(movement.amount_cents),
                     date,
                     currency: movement.currency,
-                    account_id: destination.id,
-                    account_name: destination.name,
+                    // The account it left is unknown, so there is none to book on.
+                    account_id: "",
+                    account_name: "",
                     budget_id: budgetId,
                     action: "insert",
                     payee_name: "Misc",
@@ -1523,55 +1529,12 @@ export class AgentOrchestrator {
         // own-name movement whose other side no account identifies is booked as
         // Misc with no category instead of held (it used to be held under #569 /
         // #585 / #592). The purpose varies, so no payee or category is guessed,
-        // and the notification says why. A stranger's name still holds below.
+        // and the notification says why. A stranger's name is asked about below.
         if (ownNameUnresolved && movement.direction === "outgoing") {
-            const { posted, usual } = await this._ownTransferHistory({ movement, source, budgetId, date });
-            if (posted) {
-                const far = (ctx?.payees || []).find((p) => p.id === posted.payee)?.name || "your other account";
-                return {
-                    merchant: "Own transfer",
-                    amount_cents: -Math.abs(movement.amount_cents),
-                    date,
-                    currency: movement.currency,
-                    account_id: source.id,
-                    account_name: source.name,
-                    budget_id: budgetId,
-                    action: "skip",
-                    payee_name: "",
-                    category_id: null,
-                    raw_description: "Own transfer",
-                    raw_merchant_descriptor: "",
-                    notes: "",
-                    reasoning: "Own transfer already booked by its schedule",
-                    notify_message: "",
-                    _skip_message: `${bookableAmountPrefix(movement.amount_cents, movement.currency)}from ${source.name} to ${far} on ${date} was already in Actual from its schedule, so nothing was added.`,
-                    _structured_movement: true,
-                };
-            }
-            // Two things name the far account: it owes exactly this amount, or
-            // this amount always went there. They must not disagree.
-            const payees = ctx?.payees || [];
-            const usualId = payees.find((p) => p.id === usual?.payee)?.transfer_acct;
-            const named = accounts.filter(
-                (a) =>
-                    !a.closed &&
-                    a.id !== source.id &&
-                    (a.id === usualId || a.balance === -Math.abs(movement.amount_cents)),
-            );
-            const payee = named.length === 1
-                ? payees.find((p) => p.transfer_acct === named[0].id)
-                : null;
-            if (payee) {
-                const output = this._ownTransferOutput(movement, {
-                    from: source, to: named[0], payee, budgetId, date, suffixMappings,
-                    reasoning: named[0].id === usualId
-                        ? "Own-name transfer of an amount that always goes to this account"
-                        : "Own-name transfer of exactly what this account owes",
-                });
-                // A transfer off budget (a loan) keeps the category it had.
-                if (named[0].id === usualId) output.category_id = usual.category || null;
-                return output;
-            }
+            const known = await this._fromTransferHistory(movement, {
+                source, accounts, payees: ctx?.payees || [], budgetId, date, suffixMappings,
+            });
+            if (known) return known;
         }
         if (ownNameUnresolved) {
             const incoming = movement.direction === "incoming";
@@ -1895,6 +1858,10 @@ export class AgentOrchestrator {
                 ? rememberedPayee(await this._personEntityFacts(), named)
                 : null;
             if (unverifiedDestination && !destinationIsCardProduct && !ownerPayee) {
+                const known = await this._fromTransferHistory(movement, {
+                    source, accounts, payees: ctx?.payees || [], budgetId, date, suffixMappings, named,
+                });
+                if (known) return known;
                 return {
                     merchant: named || "Bank transfer",
                     amount_cents: -Math.abs(movement.amount_cents),
@@ -2228,6 +2195,67 @@ export class AgentOrchestrator {
     }
 
     /**
+     * What the budget itself says about an outgoing transfer whose far account
+     * the alert does not settle: already booked by its schedule, or the one
+     * account this amount always went to. Null when it says nothing.
+     * `named` limits the far account to those sharing a word with that name.
+     */
+    async _fromTransferHistory(movement, { source, accounts, payees, budgetId, date, suffixMappings, named: written }) {
+        const plain = accountStopwords();
+        const words = written ? accountTokens(written).filter((w) => !plain.includes(w)) : null;
+        const fits = (a) => !words || accountTokens(a?.name).some((w) => words.includes(w));
+        const { posted, usual } = await this._ownTransferHistory({ movement, source, budgetId, date });
+        const farPayee = payees.find((p) => p.id === posted?.payee);
+        if (posted && fits(farPayee)) {
+            const far = farPayee?.name || "your other account";
+            return {
+                merchant: "Own transfer",
+                amount_cents: -Math.abs(movement.amount_cents),
+                date,
+                currency: movement.currency,
+                account_id: source.id,
+                account_name: source.name,
+                budget_id: budgetId,
+                action: "skip",
+                payee_name: "",
+                category_id: null,
+                raw_description: "Own transfer",
+                raw_merchant_descriptor: "",
+                notes: "",
+                reasoning: "Own transfer already booked by its schedule",
+                notify_message: "",
+                _skip_message: `${bookableAmountPrefix(movement.amount_cents, movement.currency)}from ${source.name} to ${far} on ${date} was already in Actual from its schedule, so nothing was added.`,
+                _structured_movement: true,
+            };
+        }
+        // Two things name the far account: it owes exactly this amount, or
+        // this amount always went there. They must not disagree.
+        const usualId = payees.find((p) => p.id === usual?.payee)?.transfer_acct;
+        const named = accounts.filter(
+            (a) =>
+                !a.closed &&
+                a.id !== source.id &&
+                fits(a) &&
+                (a.id === usualId || a.balance === -Math.abs(movement.amount_cents)),
+        );
+        const payee = named.length === 1
+            ? payees.find((p) => p.transfer_acct === named[0].id)
+            : null;
+        if (payee) {
+            const output = this._ownTransferOutput(movement, {
+                from: source, to: named[0], payee, budgetId, date, suffixMappings,
+                reasoning: named[0].id === usualId
+                    ? "Own-name transfer of an amount that always goes to this account"
+                    : "Own-name transfer of exactly what this account owes",
+            });
+            // A transfer off budget (a loan) keeps the category it had.
+            if (named[0].id === usualId) output.category_id = usual.category || null;
+            return output;
+        }
+        return null;
+    }
+
+    /**
      * Looks up what the budget already holds for an own-name debit from `source`.
      * `posted`: the row a schedule booked for it. Only a schedule's own linked
      * row counts: two equal transfers made by hand are two transfers.
@@ -2354,7 +2382,11 @@ export class AgentOrchestrator {
             const currency = String(parsed?.currency || "").toUpperCase();
             const direction = parsed?.direction === "incoming" ? "incoming" : "outgoing";
             if (!Number.isFinite(amount) || !["SGD", "MYR"].includes(currency)) return null;
-            const occurredAt = parsed?.occurred_at ? new Date(parsed.occurred_at).toISOString() : "";
+            // A time without a zone is the bank's local time, not the container's.
+            const stated = String(parsed?.occurred_at || "").trim();
+            const occurredAt = stated
+                ? new Date(/T[\d:.]+$/.test(stated) ? `${stated}+08:00` : stated).toISOString()
+                : "";
             const from = String(parsed?.from_account || "").trim();
             const to = String(parsed?.to_account || "").trim();
             if (!occurredAt || (!from && !to)) return null;
@@ -2732,11 +2764,12 @@ export class AgentOrchestrator {
                 // MUST run before validation so the corrected date is checked.
                 const receivedClock = receivedAt ? new Date(receivedAt) : new Date();
                 const reference = Number.isNaN(receivedClock.getTime()) ? new Date() : receivedClock;
-                const today = reference.toISOString().slice(0, 10);
+                const today = localDay(reference);
                 if (
                     output.date &&
                     output.date !== today &&
-                    !this._emailBodyHasDate(emailText)
+                    !this._emailBodyHasDate(emailText) &&
+                    !this._emailStatesDay(emailText, output.date, reference)
                 ) {
                     logger.info({
                         event: "date_fallback",
@@ -4055,6 +4088,32 @@ export class AgentOrchestrator {
             };
         }
 
+        // Owner ruling: money that moved on a known account is booked even when
+        // the other side is unclear, as Misc with no category and a question. A
+        // held row left the balance wrong until the next statement. Only a row
+        // with no account of its own, or no amount, is still held below.
+        if (
+            action === "insert" &&
+            (llmOutput._hold_unresolved_paynow || llmOutput._hold_unresolved_transfer) &&
+            llmOutput.account_id &&
+            bookableAmountCents(llmOutput.amount_cents)
+        ) {
+            const credit = Number(llmOutput.amount_cents) > 0;
+            return this._executePhase3Core({
+                ...llmOutput,
+                payee_name: "Misc",
+                payee_id: undefined,
+                category_id: null,
+                _hold_unresolved_paynow: undefined,
+                _hold_unresolved_transfer: undefined,
+                _is_transfer: undefined,
+                _transfer: undefined,
+                _other_side_unclear: true,
+                // A credit is compared with the schedules due, like any other.
+                _structured_movement: credit || llmOutput._structured_movement,
+            }, { silent });
+        }
+
         if (action === "insert") {
             // Issue #561: a PayNow credit whose sender resolves to no own
             // account must never be booked as an uncategorised positive inflow
@@ -4252,7 +4311,7 @@ export class AgentOrchestrator {
                     transfer: llmOutput._transfer,
                     bookedAccountId: accountId,
                     amountCents: llmOutput.amount_cents,
-                    date: llmOutput.date || new Date().toISOString().slice(0, 10),
+                    date: llmOutput.date || localDay(new Date()),
                     budgetId: llmOutput.budget_id || "",
                 });
                 if (existingFarSide.hold) {
@@ -4322,7 +4381,7 @@ export class AgentOrchestrator {
                 const inserted = await this._tools.executeTool("insert_transaction", {
                     account_id: accountId,
                     date:
-                        llmOutput.date || new Date().toISOString().slice(0, 10),
+                        llmOutput.date || localDay(new Date()),
                     amount_cents: llmOutput.amount_cents,
                     imported_description: payeeName,
                     category_id: categoryId,
@@ -4694,6 +4753,14 @@ export class AgentOrchestrator {
         } catch (e) {
             logger.warn({ event: "suffix_learn_failed", error: e.message });
         }
+    }
+
+    /** True when the text gives this day without its year ("15 DEC 05:49") and it is close to `reference`. */
+    _emailStatesDay(emailText, date, reference) {
+        const at = new Date(`${date}T00:00:00Z`);
+        if (!(Math.abs(reference - at) < 15 * 86400000)) return false;
+        const month = at.toLocaleString("en", { month: "short", timeZone: "UTC" });
+        return new RegExp(`\\b0?${at.getUTCDate()}\\s+${month}`, "i").test(emailText);
     }
 
     /**

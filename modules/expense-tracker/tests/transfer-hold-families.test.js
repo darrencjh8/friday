@@ -265,8 +265,8 @@ describe("Ryt scheduled transfer completion", () => {
 
 // ── 4. A card-product destination with no alias must fail closed ──
 
-describe("a card-product destination that cannot be linked is held, not spent", () => {
-    it("holds uid 1025 when memory has no Citi Reward alias", async () => {
+describe("a card-product destination that cannot be linked is asked about, not spent", () => {
+    it("books uid 1025 as Misc and asks when memory has no Citi Reward alias", async () => {
         // The production alias is what makes this row bookable. Without it the
         // destination is an unlinkable card product, so the row must hold —
         // falling through here posts the repayment as spend.
@@ -279,13 +279,10 @@ describe("a card-product destination that cannot be linked is held, not spent", 
         expect(phase2).toBeTruthy();
         expect(phase2._hold_unresolved_transfer).toBe(true);
         expect(phase2._hold_cause).toBe("destination_unresolved");
-        // The destination-refusal family renders the DESTINATION story, not the
-        // person one or the source-ambiguous one — one cause per held row.
         const text = calls.find((c) => c.name === "notify_user")?.args?.message || "";
-        expect(text).toMatch(/transfer destination/i);
-        expect(text).not.toMatch(/which of your accounts it left/);
-        expect(text).not.toMatch(/could not verify/);
-        expect(calls.some((c) => c.name === "insert_transaction")).toBe(false);
+        expect(text).toMatch(/logged as Misc: I couldn't tell who or which of your accounts/);
+        // No category, so a repayment is never counted as spend.
+        expect(calls.find((c) => c.name === "insert_transaction").args).toMatchObject({ imported_description: "Misc", category_id: undefined, payee_id: undefined });
     });
 });
 

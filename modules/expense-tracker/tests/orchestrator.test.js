@@ -2135,6 +2135,19 @@ describe("dispatchEmail statement routing", () => {
 // Transfer detection in _resolvePhase2
 // ==========================================================================
 
+/** A credit whose sender is unclear is booked as Misc with a question (owner ruling). */
+async function expectBookedAndAsked(orch, tools, p2) {
+    tools.executeTool.mockClear();
+    tools.executeTool.mockImplementation(async (name) =>
+        name === "check_duplicate" || name === "check_schedule_collision" ? false
+            : name === "insert_transaction" ? { id: "tx-1" } : true);
+    expect((await orch._executePhase3Core(p2, { silent: false })).action).toBe("inserted");
+    expect(tools.executeTool).toHaveBeenCalledWith("insert_transaction",
+        expect.objectContaining({ amount_cents: p2.amount_cents, imported_description: "Misc", category_id: undefined, payee_id: undefined }));
+    expect(tools.executeTool).toHaveBeenCalledWith("notify_user",
+        expect.objectContaining({ message: expect.stringContaining("couldn't tell who or which of your accounts") }));
+}
+
 describe("_resolvePhase2 transfer detection", () => {
     it("detects transfer when payee matches an account name", async () => {
         const config = makeConfig();
@@ -2668,7 +2681,7 @@ describe("_resolvePhase2 transfer detection", () => {
     // held, never booked as an uncategorised positive inflow (income). The
     // deterministic parser already declines it; the LLM path still fell through
     // to a Misc insert.
-    it("holds an unresolved PayNow credit instead of booking it as income (#561)", async () => {
+    it("books an unresolved PayNow credit as Misc and asks (#561, owner ruling)", async () => {
         const config = makeConfig({ USER_NAME: "there" });
         const tools = makeTools({
             executeTool: vi.fn(async (name) => {
@@ -2701,16 +2714,10 @@ describe("_resolvePhase2 transfer detection", () => {
         expect(p2._is_transfer).toBeUndefined();
         expect(p2._hold_unresolved_paynow).toBe(true);
 
-        const result = await orch._executePhase3Core(p2, { silent: false });
-
-        expect(result.action).toBe("notified");
-        expect(tools.executeTool).not.toHaveBeenCalledWith(
-            "insert_transaction",
-            expect.anything(),
-        );
+        await expectBookedAndAsked(orch, tools, p2);
     });
 
-    it("holds a self-identity PayNow credit with no transfer payee (#561)", async () => {
+    it("books a self-identity PayNow credit with no transfer payee as Misc and asks (#561, owner ruling)", async () => {
         const config = makeConfig({ USER_NAME: "there" });
         const tools = makeTools({
             executeTool: vi.fn(async (name) => {
@@ -2746,17 +2753,10 @@ describe("_resolvePhase2 transfer detection", () => {
         expect(p2.payee_name).toBe("Trust Bank");
         expect(p2.payee_source).toBe("self_identity");
         expect(p2.category_id).toBeNull();
-        // No transfer payee exists, so the credit cannot be reserved and must be
-        // held rather than booked as an uncategorised inflow.
+        // No transfer payee exists, so the credit cannot be reserved.
         expect(p2._hold_unresolved_paynow).toBe(true);
 
-        const result = await orch._executePhase3Core(p2, { silent: false });
-
-        expect(result.action).toBe("notified");
-        expect(tools.executeTool).not.toHaveBeenCalledWith(
-            "insert_transaction",
-            expect.anything(),
-        );
+        await expectBookedAndAsked(orch, tools, p2);
     });
 
     // Issue #574, real redacted alert (2026-09-15, S$1.00): the counterparty
@@ -2873,7 +2873,7 @@ describe("_resolvePhase2 transfer detection", () => {
     // Review round 1 on #574: an unrelated OUTGOING leg of the same amount on
     // the credited account is not the credit's counterparty, so the credit must
     // still be held and surfaced.
-    it("still holds a credit when only an outgoing leg of the same amount exists (#574)", async () => {
+    it("asks about a credit when only an outgoing leg of the same amount exists (#574)", async () => {
         const config = makeConfig({ USER_NAME: "there" });
         const dbPath = join(
             tmpdir(),
@@ -2928,15 +2928,7 @@ describe("_resolvePhase2 transfer detection", () => {
             expect(p2._hold_unresolved_paynow).toBe(true);
             expect(p2._is_transfer).toBeUndefined();
 
-            const result = await orch._executePhase3Core(p2, { silent: false });
-
-            expect(result.action).toBe("notified");
-            expect(tools.executeTool).toHaveBeenCalledWith(
-                "notify_user",
-                expect.objectContaining({
-                    message: expect.stringContaining("could not be matched"),
-                }),
-            );
+            await expectBookedAndAsked(orch, tools, p2);
         } finally {
             journal.close();
             try {
@@ -2945,7 +2937,7 @@ describe("_resolvePhase2 transfer detection", () => {
         }
     });
 
-    it("still holds a person-name credit whose journal leg is a different day (#574)", async () => {
+    it("asks about a person-name credit whose journal leg is a different day (#574)", async () => {
         const config = makeConfig({ USER_NAME: "there" });
         const dbPath = join(
             tmpdir(),
@@ -2999,15 +2991,7 @@ describe("_resolvePhase2 transfer detection", () => {
 
             expect(p2._hold_unresolved_paynow).toBe(true);
 
-            const result = await orch._executePhase3Core(p2, { silent: false });
-
-            expect(result.action).toBe("notified");
-            expect(tools.executeTool).toHaveBeenCalledWith(
-                "notify_user",
-                expect.objectContaining({
-                    message: expect.stringContaining("could not be matched"),
-                }),
-            );
+            await expectBookedAndAsked(orch, tools, p2);
         } finally {
             journal.close();
             try {

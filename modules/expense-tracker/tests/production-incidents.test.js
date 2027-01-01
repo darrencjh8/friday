@@ -252,6 +252,14 @@ Reference :
     });
 });
 
+/** Booked on its own account as Misc with no category, and the owner is asked. */
+function expectAsked({ result, calls }) {
+    expect(result.action).toBe("inserted");
+    expect(calls.find((c) => c.name === "insert_transaction").args)
+        .toMatchObject({ account_id: "ryt-bank", imported_description: "Misc", category_id: undefined });
+    expect(calls.find((c) => c.name === "notify_user").args.message).toMatch(/logged as Misc: I couldn't tell who/);
+}
+
 describe("hold behaviour for person-name movements (#584 / #585)", () => {
     /** Orchestrator over a single Ryt/OCBC account and no matching payee. */
     async function orchestrate(body, { senderBank, receivedAt, accounts, payees = [], extraFacts = [], legalFact = "Legal name: ACCOUNT HOLDER", listFacts = [], linkCandidates = {} }) {
@@ -569,7 +577,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
         expect(llm).not.toHaveBeenCalled();
         expect(phase2).toMatchObject({
             payee_name: "Misc",
-            account_id: "sc-bonus",
+            account_id: "",
             _hold_unresolved_transfer: true,
         });
         expect(phase2.category_id ?? null).toBe(null);
@@ -741,10 +749,10 @@ To: ACCOUNT HOLDER SC A/C ending 2555
         });
     });
 
-    it("HOLDS a sent payment to an unlisted person-shaped business descriptor (#654)", async () => {
+    it("asks about a sent payment to an unlisted person-shaped business descriptor (#654)", async () => {
         // This pin was "must book" until #654 and is AMENDED, not deleted: a
         // transfer whose counterparty is an unremembered person-shaped name is
-        // now held for the user instead of being posted as spend. `ACME
+        // now booked as Misc with a question, never as spend. `ACME
         // CONSULTANCY` is person-shaped (two alphabetic tokens, no NON_PERSON
         // keyword, no digits), so it takes the same path as a real person name.
         // Disclosed in the plan's Behaviour change #1 and the PR body.
@@ -769,8 +777,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
             _hold_unresolved_transfer: true,
         });
         expect(phase2.category_id ?? null).toBe(null);
-        expect(result.action).toBe("notified");
-        expect(calls.some((c) => c.name === "insert_transaction")).toBe(false);
+        expectAsked({ result, calls });
     });
 
     it("books the real uid 919 body delivered inside its template as own-name Misc (#585, owner ruling)", async () => {
@@ -784,10 +791,10 @@ To: ACCOUNT HOLDER SC A/C ending 2555
     });
 
     // ── #654 pins ───────────────────────────────────────────────────────────
-    // A person transfer is held in BOTH directions, and the held row names the
+    // A person transfer is a question in BOTH directions, and its row names the
     // actual counterparty, not the destination-account field.
 
-    it("holds a `paid ... to <person>` transfer: the `paid` verb is not a merchant-only form (#654)", async () => {
+    it("asks about a `paid ... to <person>` transfer: the `paid` verb is not a merchant-only form (#654)", async () => {
         // The Ryt sentence grammar accepts `received|sent|paid`, and the
         // `person_transfer` gate excluded `paid`, so this form booked as spend.
         const body = RYT_FRAME(
@@ -805,8 +812,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
             _hold_unresolved_transfer: true,
             _hold_cause: "person_identity_unverified",
         });
-        expect(result.action).toBe("notified");
-        expect(calls.some((c) => c.name === "insert_transaction")).toBe(false);
+        expectAsked({ result, calls });
     });
 
     it("still BOOKS `was paid at <merchant>`: that branch carries no person flag (#654)", async () => {
@@ -870,17 +876,17 @@ To: ACCOUNT HOLDER SC A/C ending 2555
         expect(calls.some((c) => c.name === "insert_transaction")).toBe(true);
     });
 
-    // Both outcomes of the incoming leg: an unreleased person credit holds, and
+    // Both outcomes of the incoming leg: an unreleased person credit is a question, and
     // a released one books through the incoming person arm with its payee.
-    it("HOLDS an incoming person credit when no fact releases it (#654)", async () => {
-        const { phase2, calls } = await orchestrate(RYT_RECEIVED_FROM_PERSON, {
+    it("asks about an incoming person credit when no fact releases it (#654)", async () => {
+        const { phase2, result, calls } = await orchestrate(RYT_RECEIVED_FROM_PERSON, {
             senderBank: "Ryt",
             receivedAt: "2026-09-18T00:00:00.000Z",
             accounts: rytAccounts,
         });
 
         expect(phase2._hold_cause).toBe("person_identity_unverified");
-        expect(calls.some((c) => c.name === "insert_transaction")).toBe(false);
+        expectAsked({ result, calls });
     });
 
     it("BOOKS that incoming credit with the payee once a `maps to ... payee` fact releases it (#654)", async () => {
@@ -926,7 +932,7 @@ To: ACCOUNT HOLDER SC A/C ending 2555
             accounts: rytAccounts,
         });
         const personText = personHold.calls.find((c) => c.name === "notify_user")?.args?.message || "";
-        expect(personText).toMatch(/transfer to "LEE WEI LING"/);
+        expect(personText).toMatch(/at LEE WEI LING .*logged as Misc: I couldn't tell who/);
         expect(personText).not.toMatch(/destination/i);
         // A held email is marked read, so it does not re-notify on every poll.
         expect(personHold.calls.some((c) => c.name === "mark_email_read")).toBe(true);

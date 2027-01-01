@@ -101,7 +101,7 @@ describe("booking person transfers the owner named", () => {
         expect(searched(calls)).toBe(false);
     });
 
-    it("still holds that DBS transfer when no row names the descriptor", async () => {
+    it("books that DBS transfer as Misc and asks when no row names the descriptor", async () => {
         const { phase2, calls } = await orchestrate(DBS_FAST_FOOTER, {
             senderBank: "DBS",
             receivedAt: "2026-09-20T16:29:00Z",
@@ -110,7 +110,8 @@ describe("booking person transfers the owner named", () => {
             listFacts: dbsFacts,
         });
         expect(phase2._hold_cause).toBe("destination_unresolved");
-        expect(insertOf(calls)).toBeUndefined();
+        expect(insertOf(calls)).toMatchObject({ imported_description: "Misc", category_id: undefined, payee_id: undefined });
+        expect(calls.find((c) => c.name === "notify_user").args.message).toMatch(/logged as Misc: I couldn't tell who/);
     });
 
     const ocbcAccounts = [{ id: "ocbc-360", name: "OCBC 360", closed: false }];
@@ -130,7 +131,7 @@ describe("booking person transfers the owner named", () => {
         expect(searched(calls)).toBe(false);
     });
 
-    it("holds a PayNow to an unremembered mobile recipient as an unverified person", async () => {
+    it("books a PayNow to an unremembered mobile recipient as Misc and asks", async () => {
         const { phase2, calls } = await orchestrate(OCBC_PAYNOW_MOBILE, {
             senderBank: "OCBC",
             receivedAt: "2026-10-17T05:10:00Z",
@@ -139,7 +140,8 @@ describe("booking person transfers the owner named", () => {
             listFacts: ocbcFacts,
         });
         expect(phase2._hold_cause).toBe("person_identity_unverified");
-        expect(insertOf(calls)).toBeUndefined();
+        expect(insertOf(calls)).toMatchObject({ imported_description: "Misc", category_id: undefined, payee_id: undefined });
+        expect(calls.find((c) => c.name === "notify_user").args.message).toMatch(/logged as Misc: I couldn't tell who/);
         expect(searched(calls)).toBe(false);
     });
 

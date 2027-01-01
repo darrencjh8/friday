@@ -31,7 +31,7 @@ const RYT_OTHER_PERSON = RYT_SCHEDULED_PERSON.replace(
     "LEE WEI LING",
 );
 
-describe("Ryt scheduled transfer to a person is held, not spent", () => {
+describe("Ryt scheduled transfer to a person is asked about, not spent", () => {
     it("marks a person counterparty as a person transfer", () => {
         const movement = parseBankMovement(RYT_SCHEDULED_PERSON, {
             senderBank: "Ryt",
@@ -44,7 +44,7 @@ describe("Ryt scheduled transfer to a person is held, not spent", () => {
         expect(movement.merchant_display_name).toBe("ACCOUNT HOLDER");
     });
 
-    it("holds a transfer to the holder when no legal-name fact is recalled", async () => {
+    it("asks about a transfer to the holder when no legal-name fact is recalled", async () => {
         const { AgentOrchestrator } = await import("../src/orchestrator.js");
         // Memory returns NO legal-name fact. This is the state the branch's
         // safety property silently depends on.
@@ -56,11 +56,12 @@ describe("Ryt scheduled transfer to a person is held, not spent", () => {
         );
 
         expect(hold).toBe(true);
-        expect(inserted).toBe(false);
-        expect(result.action).toBe("notified");
+        // Booked as Misc with no category and a question (owner ruling).
+        expect(inserted).toBe(true);
+        expect(result.action).toBe("inserted");
     });
 
-    it("holds a transfer to a person who is not the holder", async () => {
+    it("asks about a transfer to a person who is not the holder", async () => {
         const { AgentOrchestrator } = await import("../src/orchestrator.js");
         // Legal-name fact IS present — proving the hold cannot be reached by
         // any counterparty other than the holder.
@@ -77,8 +78,9 @@ describe("Ryt scheduled transfer to a person is held, not spent", () => {
         );
 
         expect(hold).toBe(true);
-        expect(inserted).toBe(false);
-        expect(result.action).toBe("notified");
+        // Booked as Misc with no category and a question (owner ruling).
+        expect(inserted).toBe(true);
+        expect(result.action).toBe("inserted");
     });
 });
 

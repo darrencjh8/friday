@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentOrchestrator } from "../src/orchestrator.js";
-import { mainAccountAtBank, parseBankMovement, resolveMovementAccounts } from "../src/bank-movement.js";
+import { localDay, mainAccountAtBank, parseBankMovement, resolveMovementAccounts } from "../src/bank-movement.js";
 import { OWN_LEGAL_NAME_FACT, OWN_LEGAL_NAME_UPPER } from "./helpers/own-name.js";
 
 const account = (id, name, extra = {}) => ({ id, name, closed: false, balance: 0, ...extra });
@@ -13,7 +13,7 @@ const ACCOUNTS = [
 const sent = (amount) =>
     `You've sent RM${amount} to ${OWN_LEGAL_NAME_UPPER} on 1/12/2026, 3:52 AM (GMT+8) using your Main Account.`;
 
-async function run(body, { accounts = ACCOUNTS, rows = [] } = {}) {
+async function run(body, { accounts = ACCOUNTS, rows = [], bank = "Ryt", at = "2026-11-30T19:52:00.000Z", llm } = {}) {
     const calls = [];
     const payees = accounts.map((a) => ({ id: `p-${a.id}`, name: a.name, transfer_acct: a.id }));
     const tools = {
@@ -38,8 +38,8 @@ async function run(body, { accounts = ACCOUNTS, rows = [] } = {}) {
         primaryBudgetFile: "budget-sgd", secondaryBudgetFile: "budget-myr",
         llmProvider: "deepseek", llmApiKey: "test", deepseekApiKey: "test",
     }, tools);
-    orch._llm.chat = vi.fn();
-    const phase1 = await orch._runPhase1(body, { senderBank: "Ryt", receivedAt: "2026-11-30T19:52:00.000Z" });
+    orch._llm.chat = vi.fn(async () => ({ content: JSON.stringify(llm) }));
+    const phase1 = await orch._runPhase1(body, { senderBank: bank, receivedAt: at });
     const out = phase1.action === "skip" ? phase1 : await orch._resolvePhase2(phase1);
     await orch._executePhase3(out);
     return {
@@ -149,5 +149,40 @@ describe("a held transfer whose account is unknown", () => {
         await orch.processEmail("uid-1", "From: a@example.com\r\nSubject: Transfer\r\n\r\nYour transfer", null, "a@example.com", "Transfer");
         expect(messages).toHaveLength(1);
         expect(messages[0]).toMatch(/^Held: MYR 30 transfer to "JANE TAN" was not booked/);
+    });
+});
+
+describe("a transfer to an account the alert names but nothing identifies", () => {
+    const own = [account("ocbc", "OCBC 360"), account("loan", "Beta Flexi Loan"), account("invest", "Beta Invest"), account("other", "Gamma One")];
+    const body = "We have received your request to make the following transfer: Date of Transfer : 1 Feb 2027 Time of Transfer : 12.05 AM SGT Amount : SGD 900.00 From your account : 360 Account (-869001) To account : Alex Beta (-408151) at Beta Bank";
+    const go = (rows) => run(body, { accounts: own, rows, bank: "OCBC", at: "2027-01-31T16:05:00.000Z" });
+    const row = (id, date, extra) => ({ id, account: "ocbc", amount: -90000, date, transfer_id: `${id}-far`, payee: "p-loan", category: "debt", ...extra });
+
+    it("goes where that amount always went at that bank", async () => {
+        const { inserted } = await go([row("a", "2026-12-01"), row("b", "2027-01-01")]);
+        expect(inserted).toEqual([expect.objectContaining({ date: "2027-02-01", payee_id: "p-loan", category_id: "debt" })]);
+    });
+
+    it("is left to its schedule when that already posted it", async () => {
+        const { inserted, messages } = await go([row("s", "2027-02-01", { schedule: "s1" })]);
+        expect(inserted).toEqual([]);
+        expect(messages[0]).toMatch(/already in Actual from its schedule/);
+    });
+
+    it("is booked as Misc with a question when it is new, or the amount went elsewhere", async () => {
+        for (const rows of [[], [row("a", "2027-01-01", { payee: "p-other" })]]) {
+            const { inserted, messages } = await go(rows);
+            expect(inserted).toEqual([expect.objectContaining({ account_id: "ocbc", imported_description: "Misc", category_id: undefined })]);
+            expect(messages[0]).toMatch(/logged as Misc: I couldn't tell who or which of your accounts/);
+        }
+    });
+});
+
+describe("the day of an alert", () => {
+    it("is the bank's day, also before 08:00 when UTC is still in the month before", () => {
+        expect(localDay("2027-01-31T21:28:00.000Z")).toBe("2027-02-01");
+        expect(localDay("2027-02-01T00:05:00+08:00")).toBe("2027-02-01");
+        expect(localDay("2027-02-01")).toBe("2027-02-01");
+        expect(localDay("")).toBeUndefined();
     });
 });

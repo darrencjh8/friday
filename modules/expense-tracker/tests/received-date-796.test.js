@@ -72,6 +72,20 @@ describe("Phase 1 date is anchored to the email's received time (#796)", () => {
     expect(orch._llm.chat).toHaveBeenCalledTimes(1);
   });
 
+  it("before 08:00 the received day is the bank's, not the UTC day before", async () => {
+    const result = await orchestrator("2026-09-01")._runPhase1(NO_DATE_BODY, { receivedAt: "2026-09-30T21:28:35.000Z" });
+    expect(result.date).toBe("2026-10-01");
+  });
+
+  it("keeps the day the alert states without a year, also when it arrives after midnight", async () => {
+    const body = NO_DATE_BODY.replace("Cafe.", "Cafe. Date & Time: 30 SEP 23:58 (SGT)");
+    const at = { receivedAt: "2026-09-30T16:01:00.000Z" };
+    expect((await orchestrator("2026-09-30")._runPhase1(body, at)).date).toBe("2026-09-30");
+    // A day the alert does not state, or a wrong year, is not kept.
+    expect((await orchestrator("2026-09-29")._runPhase1(body, at)).date).toBe("2026-10-01");
+    expect((await orchestrator("2025-09-30")._runPhase1(body, at)).date).toBe("2026-10-01");
+  });
+
   it("without a received time the fallback stays the processing day", async () => {
     const result = await orchestrator("2026-09-01")._runPhase1(NO_DATE_BODY, {});
     expect(result.date).toBe("2026-10-12");

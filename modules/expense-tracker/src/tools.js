@@ -10,6 +10,7 @@ import Database from "better-sqlite3";
 import { simpleParser } from "mailparser";
 import { DedupJournal } from "./dedup.js";
 import { isBookableAmountCents } from "./amounts.js";
+import { localDay } from "./bank-movement.js";
 import { extractPdfFromBuffer, extractEmailContent } from "./extractors.js";
 import { factNamesMerchant } from "./memory.js";
 import { rememberedClosedAccounts } from "./suffix-facts.js";
@@ -1702,7 +1703,7 @@ export class ToolRegistry {
     // deposit. The caller warns the user instead.
     if (reservation.status === "reserved") {
         try {
-            const date = new Date(args.occurred_at).toISOString().slice(0, 10);
+            const date = localDay(args.occurred_at);
             const [rows, payees] = await Promise.all([
                 this._get("/transactions", args.budget_id, {
                     since_date: date,
@@ -1739,7 +1740,7 @@ export class ToolRegistry {
     // trade-off against a duplicate pair.
     if (reservation.status === "reserved") {
         try {
-            const date = new Date(args.occurred_at).toISOString().slice(0, 10);
+            const date = localDay(args.occurred_at);
             const rows = await this._get("/transactions", args.budget_id, {
                 since_date: date,
                 until_date: date,
@@ -1764,7 +1765,7 @@ export class ToolRegistry {
     // A timeout may occur after Actual committed. Reconcile the exact source
     // account, amount, date, and transfer payee before allowing another insert.
     try {
-      const date = new Date(args.occurred_at).toISOString().slice(0, 10);
+      const date = localDay(args.occurred_at);
       const transactions = await this._get("/transactions", args.budget_id, {
         since_date: date,
         until_date: date,

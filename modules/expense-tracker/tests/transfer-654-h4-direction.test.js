@@ -120,14 +120,14 @@ describe("H4 - extractor-route person flag keys on the other party, not on `to_a
         expect(out.merchant).toBe("WEI LING");
     });
 
-    it("marks a held incoming credit read, so it does not re-notify on every poll", async () => {
+    it("books an unclear incoming credit and marks it read, so it does not re-notify on every poll", async () => {
         const { orch, calls } = orchestratorFor(payload("incoming", "LEE WEI LING", "Main Account"));
         const phase2 = await orch._llmExtractMovement("email", "Ryt", "2026-09-19T02:58:00.000Z");
 
         await orch._executePhase3(phase2);
 
         expect(calls).toContain("mark_email_read");
-        expect(calls).not.toContain("insert_transaction");
+        expect(calls).toContain("insert_transaction");
     });
 });
 
