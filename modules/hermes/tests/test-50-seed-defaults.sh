@@ -885,7 +885,7 @@ checks = {
     "audit_artifact": "audit" in prompt.lower(),
     # The pre-run script captures outside the wiki, so wiki writes stay board-only.
     "source_script": j.get("script") == "wiki-finance-sources.py",
-    "no_uncounted_tools": "Do not fetch the same data again through transaction tools" in prompt,
+    "actual_is_read_live_only": "Actual Budget is not a source of this audit" in prompt and "SGD and MYR Actual budgets" not in prompt,
     "memory_file_by_file": "its own read_file call" in prompt,
     "board_only": "Do not write to either wiki" in prompt and "agent:hermes" in prompt,
     # A copied live value is stale within days (friday-os #429, #430).

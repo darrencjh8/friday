@@ -60,10 +60,12 @@ def full_read(today):
 
 
 def main():
-    os.umask(0o077)  # balances and transactions: readable by the agent only
+    os.umask(0o077)  # private figures: readable by the agent only
     snapshot.RAW = os.path.join(snapshot.HOME, "cache", "wiki-finance-refresh")
     snapshot.record = record
     code = snapshot.main([])
+    for old in glob.glob(os.path.join(snapshot.RAW, "*actual-*")):  # copies of Actual from before it was only read live
+        os.remove(old)
     # an unchanged source keeps its old file in use, so drop only older captures of the same source
     for name in {os.path.basename(p).split("-20")[0] for p in glob.glob(os.path.join(snapshot.RAW, "*-20*.md"))}:
         for old in sorted(glob.glob(os.path.join(snapshot.RAW, f"{name}-20*.md")), key=os.path.getmtime)[:-KEEP]:

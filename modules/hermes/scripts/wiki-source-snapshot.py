@@ -8,8 +8,10 @@ byte-identical to its latest snapshot is not written again; the report names
 the snapshot it still matches. stdout is the report the cron injects into the
 job prompt.
 
-Nothing here writes to a source: Actual and Notion are only queried, and the
-portfolio is read through portfolio_get_all/portfolio_taxonomy/
+Actual Budget is not a source here: it is read live when it is needed, and a
+capture of it would only be a second record that goes stale.
+
+Nothing here writes to a source: Notion is only queried, and the portfolio is read through portfolio_get_all/portfolio_taxonomy/
 portfolio_onedrive_status (never portfolio_sync).
 """
 
@@ -20,14 +22,12 @@ import json
 import os
 import re
 import sys
-import urllib.parse
 import urllib.request
 
 WIKI = os.environ.get("WIKI_PATH", "/opt/data/home/wiki")
 RAW = os.path.join(WIKI, "raw", "articles")
 HOME = os.environ.get("HERMES_HOME", "/opt/data")
 SGT = datetime.timezone(datetime.timedelta(hours=8))
-TXN_DAYS = 8
 NOTION_SOURCE_NAMES = ("notion-accounts", "notion-insurance-plans")
 
 
@@ -79,34 +79,6 @@ def mcp_call(base, tool, args=None):
         return json.loads(text)
     except ValueError:
         return text
-
-
-ACTUAL_MCP_URL = os.environ.get("ACTUAL_MCP_URL", "http://expense-tracker:8080/mcp")
-ACTUAL_API_URL = os.environ.get("ACTUAL_API_URL", "http://actual-api:3000")
-
-
-def actual(budget):
-    ctx = mcp_call(ACTUAL_MCP_URL, "fetch_context", {"budget_id": budget})
-    if not isinstance(ctx, dict) or "accounts" not in ctx:
-        raise RuntimeError(f"fetch_context returned no accounts: {str(ctx)[:200]}")
-    payees = {p.get("id"): p.get("name") for p in ctx.get("payees") or []}
-    accounts = {a.get("id"): a.get("name") for a in ctx["accounts"]}
-    since = (datetime.date.today() - datetime.timedelta(days=TXN_DAYS)).isoformat()
-    q = urllib.parse.urlencode({"budget_id": budget, "since_date": since})
-    txns, _ = http_json(f"{ACTUAL_API_URL}/transactions?{q}")
-    data = {
-        "accounts": [{k: a.get(k) for k in ("name", "balance", "offbudget", "closed")} for a in ctx["accounts"]],
-        "transactions": [{
-            "date": t.get("date"), "account": accounts.get(t.get("account"), t.get("account")),
-            "amount": t.get("amount"), "payee": payees.get(t.get("payee"), t.get("payee")),
-            "notes": t.get("notes"), "cleared": t.get("cleared"), "transfer": bool(t.get("transfer_id")),
-        } for t in sorted(txns, key=lambda t: (t.get("date") or "", t.get("id") or ""))],
-    }
-    meta = {"source_url": f"expense-tracker fetch_context + actual-api /transactions ({budget})",
-            "window": f"balances current; transactions {since}..today", "accounts": len(data["accounts"]),
-            "transactions": len(data["transactions"]), "has_more": False,
-            "completeness": "complete for window (actual-api /transactions returns every row, no paging or cap)"}
-    return data, meta
 
 
 def notion_key():
@@ -238,10 +210,6 @@ def main(argv=None):
     os.makedirs(RAW, exist_ok=True)
     now = datetime.datetime.now(SGT)
     sources = {
-        # The budget names are the expense tracker's own ACTUAL_*_BUDGET_FILE values.
-        # A missing one is reported as that source's error, never guessed.
-        "actual-sgd": lambda: actual(os.environ["ACTUAL_PRIMARY_BUDGET_FILE"]),
-        "actual-myr": lambda: actual(os.environ["ACTUAL_SECONDARY_BUDGET_FILE"]),
         **{name: (lambda name=name: notion(notion_sources()[name])) for name in NOTION_SOURCE_NAMES},
         "portfolio-tracker": portfolio,
         "codex-router-status": codex_router,

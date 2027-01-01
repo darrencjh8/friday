@@ -45,7 +45,7 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         return self.data, {"source_url": "test", "rows": 1}
 
     def test_snapshot_passes_the_wiki_lint_hash_and_card_rules(self) -> None:
-        result = self.mod.record("actual-sgd", self.fetch, self.now)
+        result = self.mod.record("notion-accounts", self.fetch, self.now)
 
         self.assertEqual(result["status"], "changed")
         text = Path(self.mod.WIKI, result["file"]).read_text()
@@ -59,35 +59,35 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertEqual(CARD_RE.findall(body), [])
 
     def test_snapshot_is_markdown_because_it_carries_frontmatter(self) -> None:
-        result = self.mod.record("actual-sgd", self.fetch, self.now)
+        result = self.mod.record("notion-accounts", self.fetch, self.now)
 
-        self.assertTrue(result["file"].endswith("actual-sgd-2026-10-12.md"), result["file"])
+        self.assertTrue(result["file"].endswith("notion-accounts-2026-10-12.md"), result["file"])
 
     def test_a_legacy_json_snapshot_still_counts_as_unchanged(self) -> None:
-        first = self.mod.record("actual-sgd", self.fetch, self.now)
+        first = self.mod.record("notion-accounts", self.fetch, self.now)
         legacy = Path(self.mod.WIKI, first["file"]).with_suffix(".json")
         Path(self.mod.WIKI, first["file"]).rename(legacy)
 
-        second = self.mod.record("actual-sgd", self.fetch, self.now + datetime.timedelta(days=7))
+        second = self.mod.record("notion-accounts", self.fetch, self.now + datetime.timedelta(days=7))
 
         self.assertEqual(second["status"], "unchanged")
         self.assertEqual(second["file"], os.path.relpath(legacy, self.mod.WIKI))
 
     def test_unchanged_data_writes_no_new_file(self) -> None:
-        first = self.mod.record("actual-sgd", self.fetch, self.now)
+        first = self.mod.record("notion-accounts", self.fetch, self.now)
         later = self.now + datetime.timedelta(days=7)
 
-        second = self.mod.record("actual-sgd", self.fetch, later)
+        second = self.mod.record("notion-accounts", self.fetch, later)
 
         self.assertEqual(second["status"], "unchanged")
         self.assertEqual(second["file"], first["file"])
         self.assertEqual(len(os.listdir(self.mod.RAW)), 1)
 
     def test_changed_data_same_day_gets_its_own_file(self) -> None:
-        first = self.mod.record("actual-sgd", self.fetch, self.now)
+        first = self.mod.record("notion-accounts", self.fetch, self.now)
         self.data = {**self.data, "balance": 1}
 
-        second = self.mod.record("actual-sgd", self.fetch, self.now + datetime.timedelta(minutes=5))
+        second = self.mod.record("notion-accounts", self.fetch, self.now + datetime.timedelta(minutes=5))
 
         self.assertEqual(second["status"], "changed")
         self.assertNotEqual(second["file"], first["file"])
@@ -95,12 +95,12 @@ class WikiSourceSnapshotTest(unittest.TestCase):
 
     def test_a_failing_source_is_reported_not_raised(self) -> None:
         def broken():
-            raise ConnectionError("actual-api down")
+            raise ConnectionError("source down")
 
-        result = self.mod.record("actual-sgd", broken, self.now)
+        result = self.mod.record("notion-accounts", broken, self.now)
 
         self.assertEqual(result["status"], "error")
-        self.assertIn("actual-api down", result["detail"])
+        self.assertIn("source down", result["detail"])
         self.assertEqual(os.listdir(self.mod.RAW), [])
 
     def test_notion_projection_drops_private_columns(self) -> None:
@@ -122,7 +122,6 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         calls = []
         self.mod.notion = lambda ds: (calls.append(ds) or ([{"id": "r1", "Action date": {"start": "2026-11-20", "end": None}}],
                                                          {"source_url": "notion", "rows": 1}))
-        self.mod.actual = lambda budget: self.fail("actual must not run")
         self.mod.portfolio = lambda: self.fail("portfolio must not run")
         self.mod.codex_router = lambda: self.fail("codex-router must not run")
         from unittest import mock
@@ -131,25 +130,7 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.assertEqual(calls, ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"])
         out = "\n".join(str(c.args[0]) for c in printed.call_args_list)
         self.assertIn('"source": "notion-accounts"', out)
-        self.assertNotIn("actual-sgd", out)
-
-    def test_budget_names_come_from_the_actual_budget_env(self) -> None:
-        # The names are the same ACTUAL_*_BUDGET_FILE values the expense tracker uses.
-        from unittest import mock
-        seen = []
-        self.mod.actual = lambda budget: (seen.append(budget) or ({}, {"source_url": "test"}))
-        env = {"ACTUAL_PRIMARY_BUDGET_FILE": "Test SGD", "ACTUAL_SECONDARY_BUDGET_FILE": "Test MYR"}
-        with mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
-            self.assertEqual(self.mod.main(["--only", "actual-sgd", "--only", "actual-myr"]), 0)
-        self.assertEqual(seen, ["Test SGD", "Test MYR"])
-
-    def test_source_with_an_unset_budget_env_is_reported_not_guessed(self) -> None:
-        from unittest import mock
-        self.mod.actual = lambda budget: self.fail("must not query a guessed budget")
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("builtins.print") as printed:
-            self.mod.main(["--only", "actual-sgd"])
-        out = "\n".join(str(c.args[0]) for c in printed.call_args_list)
-        self.assertIn("ACTUAL_PRIMARY_BUDGET_FILE", out)
+        self.assertNotIn("portfolio-tracker", out)
 
     def test_only_rejects_an_unknown_source(self) -> None:
         with self.assertRaises(SystemExit):
@@ -171,24 +152,28 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.addCleanup(os.umask, os.umask(0o022))
         snap.WIKI, snap.HOME = self.mod.WIKI, home.name
-        snap.actual = snap.notion = lambda _: (list(rows), {"has_more": False})
+        snap.notion = lambda _: (list(rows), {"has_more": False})
         snap.portfolio = lambda: ({}, {})
         snap.codex_router = lambda: (_ for _ in ()).throw(ConnectionError("down"))
-        env = {"ACTUAL_PRIMARY_BUDGET_FILE": "Test SGD", "ACTUAL_SECONDARY_BUDGET_FILE": "Test MYR"}
+        os.makedirs(os.path.join(home.name, "cache", "wiki-finance-refresh"))
+        for left in ("actual-sgd-2026-12-28.md", "changes-actual-sgd.diff"):
+            Path(home.name, "cache", "wiki-finance-refresh", left).write_text("an old copy")
         for run in range(4):
             rows.append(run)
             out = io.StringIO()
-            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out):
                 self.assertEqual(weekly.main(), 0)
         found = {r["source"]: r for r in map(json.loads, out.getvalue().splitlines()[2:-1])}
         self.assertEqual(os.listdir(self.mod.RAW), [])
-        self.assertTrue(found["actual-sgd"]["file"].startswith(home.name))
-        self.assertEqual(os.stat(found["actual-sgd"]["file"]).st_mode & 0o077, 0)
+        # Actual is read live only: no copy is made, and the ones from before are gone
+        self.assertEqual([f for f in [*found, *os.listdir(snap.RAW)] if "actual" in f], [])
+        self.assertTrue(found["notion-accounts"]["file"].startswith(home.name))
+        self.assertEqual(os.stat(found["notion-accounts"]["file"]).st_mode & 0o077, 0)
         self.assertEqual((found["portfolio-tracker"]["status"], found["codex-router-status"]["status"]), ("unchanged", "error"))
         self.assertTrue(os.path.exists(found["portfolio-tracker"]["file"]))
-        self.assertEqual(len([f for f in os.listdir(snap.RAW) if f.startswith("actual-sgd")]), 2)
-        self.assertTrue(os.path.exists(found["actual-sgd"]["changes"]))
-        self.assertEqual(os.stat(found["actual-sgd"]["changes"]).st_mode & 0o077, 0)
+        self.assertEqual(len([f for f in os.listdir(snap.RAW) if f.startswith("notion-accounts")]), 2)
+        self.assertTrue(os.path.exists(found["notion-accounts"]["changes"]))
+        self.assertEqual(os.stat(found["notion-accounts"]["changes"]).st_mode & 0o077, 0)
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["status"], "ok")
 
     def test_weekly_run_compares_each_changed_source_itself(self) -> None:
@@ -199,10 +184,10 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         weekly = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(weekly)
         with mock.patch.object(weekly.snapshot, "RAW", self.mod.RAW), mock.patch.object(weekly.snapshot, "WIKI", "/none"):
-            first = weekly.record("actual-sgd", self.fetch, self.now)
-            same = weekly.record("actual-sgd", self.fetch, self.now)
+            first = weekly.record("notion-accounts", self.fetch, self.now)
+            same = weekly.record("notion-accounts", self.fetch, self.now)
             self.data = {**self.data, "balance": 1}
-            second = weekly.record("actual-sgd", self.fetch, self.now + datetime.timedelta(days=7))
+            second = weekly.record("notion-accounts", self.fetch, self.now + datetime.timedelta(days=7))
 
         self.assertNotIn("changes", first)
         self.assertNotIn("changes", same)
@@ -249,17 +234,6 @@ class WikiSourceSnapshotTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no wiki pages"):
             weekly.full_read(datetime.date(2027, 1, 4))
 
-    def test_actual_meta_marks_the_transaction_window_complete(self) -> None:
-        # actual-api /transactions returns every row in the window (no paging, no cap),
-        # so the meta must not read as possibly truncated (an "incomplete" digest).
-        self.mod.mcp_call = lambda *a, **k: {"accounts": [], "payees": []}
-        self.mod.http_json = lambda *a, **k: ([], {})
-
-        _, meta = self.mod.actual("Test SGD")
-
-        self.assertIs(meta["has_more"], False)
-        self.assertIn("complete", meta["completeness"])
-        self.assertNotIn("unpaged", str(meta))
 
 
 if __name__ == "__main__":
