@@ -56,6 +56,12 @@ RULES:
 6. For EACH actual statement line item:
    a. Compare against uncleared AB transactions.
    b. If a MATCH is found (same amount, same date ±2d, similar merchant):
+      → A row with payee Misc, or with no category, was only provisional: same
+        amount and date are enough to match it. If the statement line names the
+        merchant, correct that row first with update_transaction (existing payee
+        and category). If it names only a person, or nothing you recognise, do
+        not guess: keep the row as it is and list it in notify_user as open.
+        Never correct a row that has a transfer_id.
       → reconcile_transaction(ab_txn_id, "Statement [period]")
    c. If NO match:
       → First, call check_statement_duplicate(date, amount_cents, account_id).
@@ -68,7 +74,8 @@ RULES:
 7. After ALL line items are processed:
    → record_statement(...) — log to prevent double-processing.
    → notify_user(...) — send a summary ONLY when the user has something to
-     look at: outliers inserted, or line items you could not match or book.
+     look at: outliers inserted, provisional rows corrected or still open, or
+     line items you could not match or book.
      When every line reconciled, there were no line items, or the statement
      was already processed, do NOT call notify_user.
    → mark_email_read() — always mark the email as read.
