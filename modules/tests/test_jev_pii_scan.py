@@ -536,7 +536,14 @@ class JevPiiScanTest(unittest.TestCase):
         path = os.path.join(ROOT, ".github/workflows/pii-text-scan.yml")
         self.assertTrue(os.path.isfile(path))
         text = open(path).read()
-        self.assertIn("pull_request_target", text)
+        # GitHub refuses pull_request_target in public repositories, so a run
+        # on that event dies at startup and the PR text is never scanned.
+        self.assertNotIn("pull_request_target:", text)
+        self.assertIn("    pull_request:\n        types: [opened, edited]", text)
+        self.assertIn("pull_request) KIND=pr;", text)
+        # Secrets and a write token exist only for same-repository PRs.
+        self.assertIn("head.repo.full_name == github.repository", text)
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", text)
         self.assertIn("jev-pii-scan.py github", text)
         self.assertIn("concurrency:", text)
 
