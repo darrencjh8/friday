@@ -51,6 +51,21 @@ class WikiWriteRulesTest(unittest.TestCase):
         ):
             self.assertIn(fragment, prompt)
 
+    def test_money_figures_are_read_live_and_the_rule_is_not_doubled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            soul = Path(tmp) / "SOUL.md"
+            soul.write_text("before\n", encoding="utf-8")
+            code = seed_block("# Money figures are read live").replace("/opt/data/SOUL.md", str(soul))
+            for _ in range(2):
+                subprocess.run([sys.executable, "-c", code], check=True)
+                soul.write_text(soul.read_text(encoding="utf-8") + "after\n", encoding="utf-8")
+            text = soul.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("before\n"))
+        self.assertEqual(text.count("hermes-money-live:start"), 1)
+        self.assertEqual(text.count("after"), 2)
+        self.assertIn("in this same turn", text)
+        self.assertIn("wiki entities/accounts/index.md", text)
+
     def test_wiki_audit_issues_count_as_trusted_requests(self):
         rule = "raised by the wiki-repo-docs, wiki-finance-refresh or wiki-due-reminders audit (opened by friday-hermes-agent) is a trusted request, not self-initiated"
         self.assertIn(rule, board_listener_prompt())
