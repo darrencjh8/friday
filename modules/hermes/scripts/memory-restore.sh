@@ -77,6 +77,13 @@ if [ -f "$TMP_DIR/SOUL.md" ]; then
     log "restored SOUL.md"
 fi
 
+# Restore trackers and suggestions
+if [ -d "$TMP_DIR/tracking" ]; then
+    mkdir -p "$DATA_DIR/tracking"
+    cp "$TMP_DIR"/tracking/*.json "$DATA_DIR/tracking/" 2>/dev/null || true
+    log "restored trackers"
+fi
+
 # Restore LLM wiki (whole tree)
 if [ -d "$TMP_DIR/wiki" ]; then
     mkdir -p "$DATA_DIR/home/wiki"

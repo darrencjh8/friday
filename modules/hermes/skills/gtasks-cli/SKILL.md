@@ -44,7 +44,7 @@ The standing permission for Friday's own list is defined in the wiki page `entit
 
 ### Open items from chats
 
-`proactive-tick` also tracks open items it finds in his chats as Friday-list tasks whose note starts with `session:<id>`, and offers to close them in a message that names the task id and ends with a question such as "close it?". The cron job never completes these tasks itself.
+When his notify preferences send undated open items to the Suggestions page, those become cards there (`trackers` skill), not tasks. `proactive-tick` tracks the other open items it finds in his chats as Friday-list tasks whose note starts with `session:<id>`, and offers to close them in a message that names the task id and ends with a question such as "close it?". The cron job never completes these tasks itself.
 
 - When he answers such an offer with a yes ("yes", "close it", "done", "drop it"), view the Friday list first, check the task with that id is still open and its note starts with `session:`, then complete it with `mcp__google_tasks__complete_task` and that `taskId`, and confirm in one line. Find the id in the offer he replied to (a quoted `[Replying to: "..."]` message) or, if there is none, in this conversation; if neither names one, or several offers are open and his yes could mean more than one, ask which.
 - A no, or "keep it", leaves the task open. Never delete or edit it.

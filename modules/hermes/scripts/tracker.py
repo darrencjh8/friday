@@ -11,6 +11,17 @@ gateway plugin). The app draws it; proactive-tick raises steps from it.
   tracker step <id> <step> open|done|dropped [--evidence TEXT]
   tracker told <id> <step>              he was just told about this step
 
+Suggestions are what Friday offers to do herself. They live in suggestions.json beside the
+trackers and wait on the app's Suggestions page until he answers:
+
+  tracker suggest < suggestion.json     file one card (refused when full, or offered before)
+  tracker suggestions [--all]           waiting cards as JSON (--all adds the answered ones)
+  tracker suggestion <id> start|later|dismiss|done|reopen
+  tracker suggestions-told              he was just told that new cards are waiting
+  tracker suggestions-asked <area>      he was just asked whether to stop ideas in this area
+
+A filed card never changes: Start is his yes to exactly the words he read.
+
 `put` always adds a tracker as `proposed` (only the user's yes makes it active), keeps
 steps it does not mention, and never reopens anything he closed.
 """
@@ -31,6 +42,17 @@ MAX_STEPS = 20
 MAX_INPUT = 65536
 TEXT = {"title": 120, "kind": 40, "summary": 400}
 STEP_TEXT = {"title": 120, "detail": 400, "evidence": 300}
+AREAS = ("trips", "money", "home", "work", "personal", "other")
+CARD_TEXT = {"title": 80, "offer": 300, "why": 160, "source": 80}
+MAX_WAITING = 8
+MAX_NEW_A_DAY = 2
+CARD_DAYS = 14
+LATER_DAYS = 7
+ASK_AFTER = 3  # dismissals in one area within ASK_DAYS
+ASK_DAYS = 30
+CARD_ACTIONS = {  # action -> (status it applies to, new status)
+    "start": ("waiting", "started"), "later": ("waiting", "later"), "dismiss": ("waiting", "dismissed"),
+    "done": ("started", "done"), "reopen": ("started", "waiting")}
 
 
 def today():
@@ -125,17 +147,128 @@ def due_steps(trackers, day):
             yield tracker, step
 
 
-def change(edit):
-    os.makedirs(os.path.dirname(PATH), exist_ok=True)
-    with open(PATH + ".lock", "w") as lock:
+def suggestions_path():
+    return os.path.join(os.path.dirname(PATH), "suggestions.json")
+
+
+def load_suggestions():
+    """{"suggestions": [...], "asked": {area: day}}"""
+    try:
+        with open(suggestions_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+            return {"suggestions": data["suggestions"], "asked": data["asked"]}
+    except FileNotFoundError:
+        return {"suggestions": [], "asked": {}}
+
+
+def _since(card, days):
+    return (datetime.date.fromisoformat(card["since"]) + datetime.timedelta(days=days)).isoformat()
+
+
+def settle(cards, day):
+    """Bring each card's status up to `day`: a postponed one comes back, an old one expires."""
+    for card in cards:
+        if card["status"] == "later" and card["until"] <= day.isoformat():
+            card.update(status="waiting", since=card.pop("until"))
+        if card["status"] in ("waiting", "later"):
+            last = card.get("expires") or (_since(card, CARD_DAYS) if card["status"] == "waiting" else None)
+            if last and last < day.isoformat():
+                card["status"] = "expired"
+    return cards
+
+
+def _same(title):
+    return re.sub(r"\W+", " ", title.lower()).strip()
+
+
+def suggest(cards, data, day):
+    if not isinstance(data, dict):
+        raise ValueError("expected one suggestion object")
+    card_id = _slug(data.get("id"), "id")
+    fields = _fields({k: v for k, v in data.items() if k != "url"}, CARD_TEXT, ("expires",))
+    for key in ("title", "offer", "why"):
+        if not fields.get(key):
+            raise ValueError(f"a suggestion needs {key}")
+        if len(" ".join(str(data[key]).split())) > CARD_TEXT[key]:  # cut words would be words he agreed to unread
+            raise ValueError(f"{key} is longer than {CARD_TEXT[key]} characters")
+    if data.get("area") not in AREAS:
+        raise ValueError("area must be one of " + ", ".join(AREAS))
+    if fields.get("expires", "9") < day.isoformat():
+        raise ValueError("expires is in the past")
+    before = next((c for c in cards if c["id"] == card_id or _same(c["title"]) == _same(fields["title"])), None)
+    if before:
+        raise ValueError(f"already suggested as {before['id']} ({before['status']}); do not offer it again")
+    if sum(c["status"] in ("waiting", "later") for c in cards) >= MAX_WAITING:
+        raise ValueError(f"full: {MAX_WAITING} suggestions already wait for him")
+    if sum(c["created"] == day.isoformat() for c in cards) >= MAX_NEW_A_DAY:
+        raise ValueError(f"full for today: at most {MAX_NEW_A_DAY} new suggestions a day")
+    card = {"id": card_id, "area": data["area"], **fields, "status": "waiting",
+            "created": day.isoformat(), "since": day.isoformat()}
+    cards.append(card)
+    return card
+
+
+def answer(cards, card_id, action, day):
+    card = find(cards, card_id, "suggestion")
+    needed, status = CARD_ACTIONS[action]
+    if card["status"] != needed:
+        raise ValueError(f"{card_id} is {card['status']}, not {needed}")
+    card.update(status=status, answered=day.isoformat())
+    if action == "later":
+        card["until"] = (day + datetime.timedelta(days=LATER_DAYS)).isoformat()
+    if action == "reopen":
+        card["since"] = day.isoformat()
+    return card
+
+
+def areas_to_ask(store, day):
+    """Areas where he dismissed ASK_AFTER cards in ASK_DAYS days, not counting any from before she last asked."""
+    start = (day - datetime.timedelta(days=ASK_DAYS)).isoformat()
+    return [area for area in AREAS if sum(
+        c["area"] == area and c["status"] == "dismissed" and c["answered"] >= start
+        and c["answered"] > store["asked"].get(area, "") for c in store["suggestions"]) >= ASK_AFTER]
+
+
+def suggestions_summary(day):
+    """What the cron jobs see: what he was already offered, and the room left for new cards."""
+    store = load_suggestions()
+    cards = settle(store["suggestions"], day)
+    open_cards = sum(c["status"] in ("waiting", "later") for c in cards)
+    room = max(0, min(MAX_WAITING - open_cards, MAX_NEW_A_DAY - sum(c["created"] == day.isoformat() for c in cards)))
+    lines = [f"room for new cards today: {room}",
+             f"waiting, not told yet: {sum(c['status'] == 'waiting' and not c.get('told') for c in cards)}"]
+    lines += [f"ask once whether to stop ideas about: {area}" for area in areas_to_ask(store, day)]
+    lines += [f"- {c['id']} [{c['area']}] {c['status']}: {c['title']}" for c in cards]
+    return "\n".join(lines)
+
+
+def _store(path, edit):
+    """Run edit() under the lock; it returns (what to save, the result)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        data, result = edit()
+        with open(path + ".tmp", "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    return result
+
+
+def change(edit):
+    def run():
         trackers = load()
         result = edit(trackers)
         result["updated"] = today().isoformat()
-        with open(PATH + ".tmp", "w", encoding="utf-8") as handle:
-            json.dump({"trackers": trackers}, handle, indent=2, ensure_ascii=False)
-        os.replace(PATH + ".tmp", PATH)
-    return result
+        return {"trackers": trackers}, result
+    return _store(PATH, run)
+
+
+def change_suggestions(edit):
+    def run():
+        store = load_suggestions()
+        settle(store["suggestions"], today())
+        return store, edit(store)
+    return _store(suggestions_path(), run)
 
 
 def main(argv=None):
@@ -154,7 +287,28 @@ def main(argv=None):
     told = sub.add_parser("told")
     told.add_argument("id")
     told.add_argument("step")
+    sub.add_parser("suggest", help="reads one suggestion as JSON from stdin")
+    sub.add_parser("suggestions").add_argument("--all", action="store_true")
+    card = sub.add_parser("suggestion")
+    card.add_argument("id")
+    card.add_argument("action", choices=CARD_ACTIONS)
+    sub.add_parser("suggestions-told")
+    sub.add_parser("suggestions-asked").add_argument("area", choices=AREAS)
     args = parser.parse_args(argv)
+
+    def edit_suggestions(store):
+        cards = store["suggestions"]
+        if args.cmd == "suggest":
+            return suggest(cards, json.loads(sys.stdin.read(MAX_INPUT)), today())
+        if args.cmd == "suggestion":
+            return answer(cards, args.id, args.action, today())
+        if args.cmd == "suggestions-asked":
+            store["asked"][args.area] = today().isoformat()
+            return store["asked"]
+        for item in cards:
+            if item["status"] == "waiting":
+                item["told"] = today().isoformat()
+        return {"ok": True}
 
     def edit(trackers):
         if args.cmd == "put":
@@ -175,6 +329,11 @@ def main(argv=None):
     try:
         if args.cmd == "list":
             result = [t for t in load() if args.all or t["status"] in ("proposed", "active")]
+        elif args.cmd == "suggestions":
+            cards = settle(load_suggestions()["suggestions"], today())
+            result = [c for c in cards if args.all or c["status"] == "waiting"]
+        elif args.cmd.startswith("suggest"):
+            result = change_suggestions(edit_suggestions)
         else:
             result = change(edit)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:

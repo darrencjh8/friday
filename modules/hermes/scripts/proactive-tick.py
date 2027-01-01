@@ -45,7 +45,8 @@ Sources:
   run, which also carries the `reported` log of what she already told the user.
 - trackers: open steps of the trackers (tracker.py) whose time has come, until he
   was told (`tracker told`), then again every few days while still open.
-When any source has something, the open Friday tasks and the user's notify
+When any source has something, the suggestions he was already offered (tracker.py),
+the open Friday tasks and the user's notify
 preferences (the Rules section of the wiki page concepts/notify-preferences.md,
 or, only while the page has no Rules, the old Mnemosyne notify/preferences
 slot — a read-only empty-section fallback that must never be written to and
@@ -559,6 +560,15 @@ def trackers_source(today, seen, cursors):
     return items
 
 
+def suggestions_context(today):
+    """What he was already offered and the room left; a broken store is reported, not hidden."""
+    try:
+        import tracker
+        return "## suggestions\n" + tracker.suggestions_summary(today)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return f"## suggestions\nALERT: suggestions failed: {error}"
+
+
 SOURCES = {"goals": goals_source, "patch": patch_source, "nightly": nightly_source, "mail": mail_source, "calendar": calendar_source,
            "tasks": tasks_source, "persona": persona_source, "followups": followups_source,
            "chats": chats_source, "networth-events": networth_events_source,
@@ -619,6 +629,7 @@ def main():
             soon = []  # the calendar source already reported the failure
         if soon:
             sections.append("## calendar (next 24 hours)\n" + "\n".join(event_line(e) for e in soon))
+    sections.append(suggestions_context(today))
     preferences = notify_preferences()
     if preferences:
         sections.append("## notify preferences\n" + preferences.strip())

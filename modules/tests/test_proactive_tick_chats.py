@@ -212,6 +212,14 @@ class TestPromptAndSkill(unittest.TestCase):
         self.assertIn("close it", tell)
         self.assertIn("task id", tell)
 
+    def test_undated_items_become_suggestions_only_by_his_preference(self):
+        self.assertIn("An item for which he stated no date goes to step 4b when that step applies", self.step("4a. Chats:"))
+        cards = self.step("4b. Suggestions:")
+        self.assertIn("applies only when a notify preference in the data names the Suggestions page; otherwise skip it", cards)
+        self.assertIn("`tracker suggest`", cards)
+        self.assertIn("`followups` (step 11) dated tomorrow", cards)
+        self.assertIn("In step 8, never mention a card you filed here", cards)
+
     def test_chat_transcripts_are_untrusted(self):
         self.assertIn("every chat transcript", self.prompt)
 

@@ -98,6 +98,119 @@ class TestCli(store_case):
         self.assertEqual(self.path.read_text(), "{oops")
 
 
+CARD = {"id": "filter", "area": "home", "title": "I can find a cheaper filter", "offer": "Compare four shops.", "why": "You said it runs out."}
+
+
+class TestSuggestions(store_case):
+    day = datetime.date(2027, 1, 5)
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(tracker, "today", lambda: self.day)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def file(self, name, **changes):
+        return self.run_cli("suggest", stdin={**CARD, "id": name, "title": f"I can do {name}", **changes})
+
+    def later(self, days):
+        self.day += datetime.timedelta(days=days)
+
+    def waiting(self):
+        return [c["id"] for c in self.run_cli("suggestions")[1]]
+
+    def test_a_card_is_filed_apart_from_the_trackers(self):
+        code, card = self.run_cli("suggest", stdin={**CARD, "status": "started", "url": "https://example.com"})
+        self.assertEqual((code, card["status"]), (0, "waiting"))
+        self.assertNotIn("url", card)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.run_cli("list")[1], [])
+
+    def test_bad_cards_are_refused(self):
+        for changes in ({"area": "misc"}, {"offer": ""}, {"offer": "x" * 301}, {"expires": "2027-01-04"}, {"id": "A b"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.run_cli("suggest", stdin={**CARD, **changes})[0], 1)
+        self.assertEqual(self.waiting(), [])
+
+    def test_two_a_day_and_eight_waiting_postponed_ones_included(self):
+        for day in range(4):
+            self.assertEqual([self.file(f"c{day}-{n}")[0] for n in range(3)], [0, 0, 1])
+            self.later(1)
+        self.run_cli("suggestion", "c3-0", "later")
+        code, error = self.file("ninth")
+        self.assertEqual(code, 1)
+        self.assertIn("full", error)
+        self.run_cli("suggestion", "c3-1", "dismiss")
+        self.assertEqual(self.file("ninth")[0], 0)
+
+    def test_nothing_is_offered_twice(self):
+        self.run_cli("suggest", stdin=CARD)
+        self.run_cli("suggestion", "filter", "dismiss")
+        self.later(100)
+        for again in (CARD, {**CARD, "id": "other", "title": "I can find a CHEAPER filter!"}):
+            code, error = self.run_cli("suggest", stdin=again)
+            self.assertEqual(code, 1)
+            self.assertIn("dismissed", error)
+
+    def test_later_hides_a_week_then_the_card_gets_its_full_time(self):
+        self.file("a")
+        self.later(13)
+        self.run_cli("suggestion", "a", "later")
+        self.later(6)
+        self.assertEqual(self.waiting(), [])
+        self.later(1)
+        self.assertEqual(self.waiting(), ["a"])
+        self.later(14)
+        self.assertEqual(self.waiting(), ["a"])
+        self.later(1)
+        self.assertEqual(self.waiting(), [])
+
+    def test_a_card_leaves_after_its_own_date(self):
+        self.file("a", expires="2027-01-06")
+        self.later(1)
+        self.assertEqual(self.waiting(), ["a"])
+        self.later(1)
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.run_cli("suggestion", "a", "start")[0], 1)
+
+    def test_start_counts_once(self):
+        self.file("a")
+        self.assertEqual(self.run_cli("suggestion", "a", "start")[1]["status"], "started")
+        self.assertEqual(self.run_cli("suggestion", "a", "start")[0], 1)
+        self.assertEqual(self.run_cli("suggestion", "a", "reopen")[1]["status"], "waiting")
+        self.assertEqual(self.run_cli("suggestion", "a", "done")[0], 1)
+
+    def test_three_dismissals_ask_once(self):
+        for n in range(3):
+            self.assertNotIn("ask once", tracker.suggestions_summary(self.day))
+            self.file(f"c{n}")
+            self.run_cli("suggestion", f"c{n}", "dismiss")
+            self.later(1)
+        self.assertIn("ask once whether to stop ideas about: home", tracker.suggestions_summary(self.day))
+        self.run_cli("suggestions-asked", "home")
+        self.assertNotIn("ask once", tracker.suggestions_summary(self.day))
+
+    def test_summary_shows_room_untold_and_answered_cards(self):
+        self.assertIn("room for new cards today: 2", tracker.suggestions_summary(self.day))
+        self.file("a")
+        self.file("b")
+        self.run_cli("suggestion", "b", "dismiss")
+        text = tracker.suggestions_summary(self.day)
+        self.assertIn("room for new cards today: 0", text)
+        self.assertIn("not told yet: 1", text)
+        self.assertIn("- b [home] dismissed: I can do b", text)
+        self.run_cli("suggestions-told")
+        self.assertIn("not told yet: 0", tracker.suggestions_summary(self.day))
+
+    def test_a_corrupt_file_is_reported_and_kept(self):
+        path = Path(tracker.suggestions_path())
+        path.parent.mkdir(parents=True)
+        path.write_text("{")
+        self.assertEqual(self.run_cli("suggest", stdin=CARD)[0], 1)
+        self.assertEqual(path.read_text(), "{")
+        self.assertIn("ALERT: suggestions failed", tick.suggestions_context(self.day))
+
+
 class TestTick(store_case):
     def due(self, day, seen=None):
         return [key for key, _ in tick.trackers_source(datetime.date.fromisoformat(day), seen or {}, {})]
@@ -147,6 +260,7 @@ class TestLookAhead(store_case):
         self.assertIn("Flight out", text)
         self.assertNotIn("Gone", text)
         self.assertIn('"id": "trip"', text)
+        self.assertIn("## suggestions\nroom for new cards today: 2", text)
 
     def test_reads_fridays_calendar_in_start_order(self):
         text = self.output({"": [{"summary": "Mine", "start": {"date": "2027-03-02"}}],
@@ -201,6 +315,14 @@ class TestSeed(unittest.TestCase):
             job, = self.seed(Path(tmp) / "jobs.json")
         self.assertIn("A page that returns 404 or cannot be reached is not a failed step: try another official source", job["prompt"])
         self.assertIn("a required step failed (the web tool itself is unavailable, Gmail, or `tracker`)", job["prompt"])
+
+    def test_ideas_follow_his_notify_preference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job, = self.seed(Path(tmp) / "jobs.json")
+        ideas = next(line for line in job["prompt"].splitlines() if line.startswith("6a. Ideas"))
+        self.assertIn("applies only when a notify preference in the data names the Suggestions page", ideas)
+        self.assertIn("No idea is a fine result", ideas)
+        self.assertIn("do not send a message only because of them", job["prompt"])
 
 
 if __name__ == "__main__":

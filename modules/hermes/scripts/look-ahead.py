@@ -69,6 +69,7 @@ def main():
         sections.append("## trackers\n" + json.dumps(trackers, ensure_ascii=False))
     if not sections:
         return 0
+    sections.append(tick.suggestions_context(datetime.datetime.now(tick.SGT).date()))
     preferences = tick.notify_preferences()
     if preferences:
         sections.append("## notify preferences\n" + preferences.strip())
