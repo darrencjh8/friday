@@ -1036,7 +1036,7 @@ async function viewHome(view) {
           <div><span>You have</span>${mhtml(s.have)}</div>
           <div><span>You owe</span>${mhtml(s.owe)}</div>
         </div>
-        ${monthly ? `<p class="foot wide-only">Month-end values; foreign currencies at today's rates.</p>` : daily.length < 8 ? `<p class="foot">The monthly history appears once Portfolio Performance sends it. Until then one point is added each day.</p>` : ""}
+        ${monthly ? `<p class="foot wide-only">Month-end values; foreign currencies at today's rates.</p>` : daily.length < 8 ? `<p class="foot">${fromNett() ? "One" : "The monthly history appears once Portfolio Performance sends it. Until then one"} point is added each day.</p>` : ""}
       </section>
       <section class="card flush todo"><div class="card-head wide-only"><h2>To do</h2></div>
         <div id="todoList">${todo.join("") || `<div class="empty-state"><div class="ok">${icon("tick")}</div><b>All up to date</b><span class="small">No accounts need updating and no bills are due in the next two weeks.</span></div>`}</div></section>`],
@@ -1769,7 +1769,7 @@ async function viewMore(view) {
     ${item("/checks", "shield", "Data &amp; checks", "Sources, exchange rates and cross-checks")}
     ${item("/settings", "sliders", "Settings", "Theme, hidden amounts, install")}
   </section>
-  <p class="tiny muted" style="margin:14px 4px">Data read ${esc(fmtStamp(store.networth.generated_at))}. Read-only: this app never changes Actual or Portfolio Performance.</p>`;
+  <p class="tiny muted" style="margin:14px 4px">Data read ${esc(fmtStamp(store.networth.generated_at))}.${fromNett() ? "" : " Read-only: this app never changes Actual or Portfolio Performance."}</p>`;
 }
 
 /* ---------- Investments ---------- */
@@ -2085,9 +2085,9 @@ async function viewInvestments(view) {
   const divYtdNative = Object.entries(n.dividends_ytd || {})
     .filter(([, v]) => v).map(([c, v]) => money(v, {cur: c, dp: 2})).join(" · ");
   view.innerHTML = tabs("inv", [
-    ["main", "Overview", `<section class="card"><div class="hero-label">Held in Portfolio Performance</div>
+    ["main", "Overview", `<section class="card"><div class="hero-label">${fromNett() ? "Investments and retirement" : "Held in Portfolio Performance"}</div>
       <div class="hero-value">${mhtml(total)}</div>
-      <div class="small muted">${mhtml(securities)} in holdings${ppCash > 0.5 ? ` · ${mhtml(ppCash)} cash in PP accounts (incl. CPF recorded there)` : ""}</div>
+      <div class="small muted">${mhtml(securities)} in holdings${ppCash > 0.5 ? ` · ${mhtml(ppCash)} ${fromNett() ? "in cash and other accounts" : "cash in PP accounts (incl. CPF recorded there)"}` : ""}</div>
       <div class="stats tiles" style="margin-top:14px">
         <div class="stat"><div class="label">Return ${esc(n.dividends_ytd_year || "")} YTD</div><div class="value big" id="ytdRet">–</div><div class="tiny muted">time-weighted, excl. retirement</div></div>
         <div class="stat"><div class="label">Dividends received YTD</div><div class="value big">${mhtml(n.dividends_ytd_sgd)}</div><div class="tiny muted">${esc(divYtdNative || (n.dividends_ytd_sgd != null ? "none recorded" : fromNett() ? "not known" : "rate missing"))}</div></div>
