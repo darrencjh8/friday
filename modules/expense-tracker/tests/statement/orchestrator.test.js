@@ -770,6 +770,19 @@ describe("STATEMENT_PROMPT", () => {
     expect(prompt).toContain("mark_email_read");
   });
 
+  it("corrects a provisional Misc row before clearing it, and never guesses", () => {
+    const step = STATEMENT_PROMPT.slice(
+      STATEMENT_PROMPT.indexOf("b. If a MATCH is found"),
+      STATEMENT_PROMPT.indexOf("c. If NO match"),
+    );
+    expect(step).toContain("payee Misc");
+    expect(step.indexOf("update_transaction")).toBeGreaterThan(-1);
+    expect(step.indexOf("update_transaction")).toBeLessThan(
+      step.indexOf("reconcile_transaction"),
+    );
+    expect(step).toContain("not guess");
+  });
+
   it("contains currency routing", () => {
     const prompt = STATEMENT_PROMPT;
     expect(prompt).toContain("SGD");
