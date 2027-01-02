@@ -155,7 +155,7 @@ describe("a held transfer whose account is unknown", () => {
 describe("a transfer to an account the alert names but nothing identifies", () => {
     const own = [account("ocbc", "OCBC 360"), account("loan", "Beta Flexi Loan"), account("invest", "Beta Invest"), account("other", "Gamma One")];
     const body = "We have received your request to make the following transfer: Date of Transfer : 1 Feb 2027 Time of Transfer : 12.05 AM SGT Amount : SGD 900.00 From your account : 360 Account (-869001) To account : Alex Beta (-408151) at Beta Bank";
-    const go = (rows) => run(body, { accounts: own, rows, bank: "OCBC", at: "2027-01-31T16:05:00.000Z" });
+    const go = (rows, accounts = own) => run(body, { accounts, rows, bank: "OCBC", at: "2027-01-31T16:05:00.000Z" });
     const row = (id, date, extra) => ({ id, account: "ocbc", amount: -90000, date, transfer_id: `${id}-far`, payee: "p-loan", category: "debt", ...extra });
 
     it("goes where that amount always went at that bank", async () => {
@@ -166,7 +166,17 @@ describe("a transfer to an account the alert names but nothing identifies", () =
     it("is left to its schedule when that already posted it", async () => {
         const { inserted, messages } = await go([row("s", "2027-02-01", { schedule: "s1" })]);
         expect(inserted).toEqual([]);
-        expect(messages[0]).toMatch(/already in Actual from its schedule/);
+        expect(messages[0]).toMatch(/already in Actual from its schedule.*If this was another payment to "Alex Beta.*", tell me/);
+    });
+
+    it("is not taken for an own transfer because an account owes that amount, or because it went there once", async () => {
+        const owes = own.map((a) => (a.id === "loan" ? { ...a, balance: -90000 } : a));
+        for (const [rows, accounts] of [[[], owes], [[row("a", "2027-01-01")], own], [[row("a", "2027-01-01")], owes], [[row("a", "2027-01-01"), row("b", "2027-01-01")], own]]) {
+            const { out, inserted, messages } = await go(rows, accounts);
+            expect(out._transfer).toBeUndefined();
+            expect(inserted).toEqual([expect.objectContaining({ account_id: "ocbc", imported_description: "Misc" })]);
+            expect(messages[0]).toMatch(/logged as Misc/);
+        }
     });
 
     it("is booked as Misc with a question when it is new, or the amount went elsewhere", async () => {
