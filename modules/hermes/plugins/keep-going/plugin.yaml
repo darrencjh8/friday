@@ -1,0 +1,5 @@
+name: keep-going
+version: 1.0.0
+description: "Lets Hermes put its own multi-step job under the built-in /goal check, so it is sent back in until the job is done or only the owner can go on."
+kind: backend
+author: friday
