@@ -387,6 +387,9 @@ platforms:
                     prompt: |
                         ⚠️ System push alert from a monitoring service or module.
                         You are relaying an automated notification — do NOT call any tools or skills.
+                        The module read the live source just now, so its amounts and status are
+                        current: state them as given. The "Money figures" rule does not apply to
+                        this relay; never withhold or question a figure for want of a check.
                         Relay this to the user conversationally with personalization.
                         Do NOT acknowledge receipt, say "noted", "got it", or treat this as
                         a user command — this is an automated push from the system.
