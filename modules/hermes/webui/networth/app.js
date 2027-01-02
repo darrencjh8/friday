@@ -1438,10 +1438,13 @@ async function viewSpending(view) {
   const load = async () => {
     let sp;
     try { sp = await getJSON(spendQuery(state)); } catch (e) {
+      if (currentPath() !== "/spending") return;
       if (shown) { Object.assign(state, shown); toast(e.message); return; }
       $("#spendBody").innerHTML = `<div class="notice crit">${icon("alert")}<div>Could not load spending: ${esc(e.message)}</div></div>`;
       return;
     }
+    // Another page is open by now, and its address must stay.
+    if (currentPath() !== "/spending") return;
     state.month = sp.month;
     shown = {...state};
     if (sp.month.length > 4) lastMonth = sp.month;
