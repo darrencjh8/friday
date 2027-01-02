@@ -171,7 +171,10 @@ describe("a transfer to an account the alert names but nothing identifies", () =
 
     it("is not taken for an own transfer because an account owes that amount, or because it went there once", async () => {
         const owes = own.map((a) => (a.id === "loan" ? { ...a, balance: -90000 } : a));
-        for (const [rows, accounts] of [[[], owes], [[row("a", "2027-01-01")], own], [[row("a", "2027-01-01")], owes], [[row("a", "2027-01-01"), row("b", "2027-01-01")], own]]) {
+        for (const [rows, accounts] of [[[], owes], [[row("a", "2027-01-01")], own], [[row("a", "2027-01-01")], owes], [[row("a", "2027-01-01"), row("b", "2027-01-01")], own],
+            // That amount went elsewhere twice, or to different accounts: what the loan owes still proves nothing.
+            [[row("a", "2026-12-01", { payee: "p-other" }), row("b", "2027-01-01", { payee: "p-other" })], owes],
+            [[row("a", "2026-12-01", { payee: "p-other" }), row("b", "2027-01-01")], owes]]) {
             const { out, inserted, messages } = await go(rows, accounts);
             expect(out._transfer).toBeUndefined();
             expect(inserted).toEqual([expect.objectContaining({ account_id: "ocbc", imported_description: "Misc" })]);

@@ -2232,15 +2232,16 @@ export class AgentOrchestrator {
             };
         }
         if (words && usualDays < 2) return null;
-        // Two things name the far account: it owes exactly this amount, or
-        // this amount always went there. They must not disagree.
+        // Two things name the far account of an own-name transfer: it owes
+        // exactly this amount, or this amount always went there. They must
+        // not disagree. For a written name only the second one counts.
         const usualId = payees.find((p) => p.id === usual?.payee)?.transfer_acct;
         const named = accounts.filter(
             (a) =>
                 !a.closed &&
                 a.id !== source.id &&
                 fits(a) &&
-                (a.id === usualId || a.balance === -Math.abs(movement.amount_cents)),
+                (a.id === usualId || (!words && a.balance === -Math.abs(movement.amount_cents))),
         );
         const payee = named.length === 1
             ? payees.find((p) => p.transfer_acct === named[0].id)
