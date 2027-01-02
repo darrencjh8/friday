@@ -1351,6 +1351,109 @@ class NewRoutesTests(unittest.TestCase):
             "action": "account", "key": "no-such", "group": "Cash"})
         self.assertEqual(status, 400)
 
+    def test_settings_get(self):
+        chosen = {
+            "groups": {"actual:Main:Bank": "Cash"},
+            "exclude": ["pp:Cash mirror"],
+            "retirement": {"cpf": ["actual:Main:CPF"]},
+            "cpf_accounts": {"oa": ["actual:Main:CPF"]},
+            "refresh_mode": {"actual:Main:Bank": "manual"},
+            "checked": {"actual:Main:Bank": "2026-03-01"},
+            "loan_instalments": {"actual:Main:Loan": 500},
+            "loan_ends": {"actual:Main:Loan": "2030-01-01"},
+            "funding_accounts": ["actual:Main:Bank"],
+            "mirrors": {"pp:Cash mirror": {"of": ["actual:Main:Bank"]}},
+            "shared_categories": ["Rent"],
+            "group_kinds": {"Essential": "commitment"},
+            "category_kinds": {"Food": "variable"},
+            "category_merge": {"Lunch": "Food"},
+            "emergency_months": 0,
+            "statement_day": {"actual:Main:Card": 25},
+            "pay_day": 25, "pay_from": "actual:Main:Bank"}
+        path = self.use_config({
+            **chosen,
+            "forecast": {"annual_contribution": 0, "expected_return": 0.04,
+                         "note": "not for the app"},
+            "budgets": [{"id": "Main", "currency": "SGD"}],
+            "wiki_bills": "/private/page.md", "app_links": {"k": "https://x"},
+            "a name from tomorrow": "secret"})
+        before = Path(path).read_bytes()
+        status, ctype, body = self.get("/api/settings")
+        self.assertEqual((status, ctype), (200, "application/json"))
+        self.assertEqual(json.loads(body), {
+            "settings": {**chosen, "forecast": {"annual_contribution": 0,
+                                                "expected_return": 0.04}},
+            "bills": [], "separate_bills": [], "card_fees": []})
+        self.assertEqual(Path(path).read_bytes(), before)
+        # The reminders proxy may keep the prefix, and nothing is set yet.
+        self.use_config({})
+        self.assertEqual(json.loads(self.get("/networth/api/settings")[2]),
+                         {"settings": {}, "bills": [], "separate_bills": [],
+                          "card_fees": []})
+        # Only for the addresses that may read the rest.
+        self.m.client_allowed = lambda *a: False
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.get("/api/settings")
+        self.assertEqual(err.exception.code, 403)
+
+    def test_settings_get_tells_what_the_wiki_says(self):
+        pages = tempfile.TemporaryDirectory()
+        self.addCleanup(pages.cleanup)
+        bills, cards = (os.path.join(pages.name, n) for n in ("b.md", "c.md"))
+        with open(bills, "w") as f:
+            f.write("""Pay day: 1st of the month.
+
+## Bills
+
+| id | name | amount | currency | cadence | due | payer | handling | group | notes | actual |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gym | Gym | 90 | SGD | monthly | 2025-12-31 | Card | manual-pay | Health | a private note; ends 2027-02-01 | |
+| suite | Suite | 540 | MYR | annual | 2026-11-06 | Card | not-mine | | own share RM90; shared-repaid | |
+| power | Power | actual | SGD | monthly | actual | Bank | manual-pay | | | grid |
+
+## Confirmed separate
+
+- Suite / Gym — confirmed separate 2026-01-01: two contracts
+""")
+        with open(cards, "w") as f:
+            f.write(CardFeeTests.PAGE)
+        self.use_config({"pay_day": 25, "wiki_bills": bills,
+                         "wiki_cards": cards})
+        self.m.HISTORY = os.path.join(pages.name, "history.json")
+        self.m.today_local = lambda: TODAY
+        self.m.get_ecb_rates = lambda today: ({"MYR": 0.3}, None)
+        self.m.fetch_schedules = lambda config: []
+        self.m.bill_in_actual = lambda *a: {"amount": 42.5,
+                                            "date": "2026-02-20"}
+        self.m._do_rebuild(time.time(), (actual_data(), PP_STATUS, []))
+        out = json.loads(self.get("/api/settings")[2])
+        self.assertEqual(out["settings"], {"pay_day": 1})
+        gym, suite, power = out["bills"]
+        self.assertEqual(gym, {
+            "id": "gym", "name": "Gym", "cadence": "monthly",
+            "due": "2026-03-31", "first_due": "2025-12-31",
+            "ends": "2027-02-01", "amount_native": 90.0, "currency": "SGD",
+            "amount_from_actual": False, "due_from_actual": False,
+            "actual": "", "payer": "Card", "handling": "manual-pay",
+            "group": "Health", "shared_repaid": False, "own_share": False})
+        self.assertEqual(
+            (suite["amount_native"], suite["amount_gross_native"],
+             suite["own_share"], suite["shared_repaid"], suite["ends"]),
+            (90.0, 540.0, True, True, None))
+        self.assertEqual(
+            (power["amount_from_actual"], power["due_from_actual"],
+             power["actual"], power["amount_native"], power["first_due"]),
+            (True, True, "grid", 42.5, "2026-02-20"))
+        self.assertEqual(out["separate_bills"], [["gym", "suite"]])
+        self.assertIn("Alpha Card annual fee",
+                      [f["name"] for f in out["card_fees"]])
+        # It is no account, and the other answers do not have it.
+        with self.assertRaises(urllib.error.HTTPError) as err:
+            self.get("/api/account?key=__settings__")
+        self.assertEqual(err.exception.code, 404)
+        self.assertNotIn("__settings__", self.m._cache["details"])
+        self.assertNotIn("first_due", self.m._cache["body"])
+
     def test_all_shell_routes_serve_html(self):
         for path in ("/", "/accounts", "/accounts/actual%3AMain%3ABank",
                      "/activity", "/plan", "/insights", "/refresh",

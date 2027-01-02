@@ -43,6 +43,8 @@ POST /api/forecast         save forecast assumptions (Bearer edit key: the
 POST /api/settings         change an account's group, counting or update
                            mode, a shared-cost category, or the emergency
                            fund months (same token)
+GET /api/settings          what the owner chose and wrote down: SETTINGS_READ
+                           of the config, the wiki's bills and card fees
 GET /api/account?key=K     one account: history, transactions or holdings
 GET /health                ok
 
@@ -1476,6 +1478,45 @@ def spending_options(config):
             "merge": config.get("category_merge") or {}}
 
 
+# The names of the config that are in the answer of GET /api/settings. The rest,
+# such as paths and addresses, stays here.
+SETTINGS_READ = (
+    "groups", "exclude", "retirement", "cpf_accounts", "refresh_mode",
+    "checked", "loan_instalments", "loan_ends", "funding_accounts", "mirrors",
+    "shared_categories", "group_kinds", "category_kinds", "category_merge",
+    "emergency_months", "statement_day", "pay_day", "pay_from")
+BILL_READ = (
+    "id", "name", "cadence", "due", "first_due", "ends", "amount_native",
+    "amount_gross_native", "currency", "amount_from_actual",
+    "due_from_actual", "actual", "payer", "handling", "group",
+    "shared_repaid", "own_share")
+
+
+def settings_projection(config, written):
+    """What the owner chose and wrote down, for an app that takes it over.
+
+    `written` is what build_model found in the wiki; its pay day wins over
+    the config's, as in the plan. A name that is not set is left out.
+    """
+    written = written or {}
+    settings = {k: config[k] for k in SETTINGS_READ
+                if config.get(k) is not None}
+    if written.get("pay_day"):
+        settings["pay_day"] = written["pay_day"]
+    forecast = config.get("forecast")
+    if isinstance(forecast, dict):
+        settings["forecast"] = {
+            k: forecast[k] for k in ("annual_contribution", "expected_return")
+            if forecast.get(k) is not None}
+    return {"settings": settings,
+            "bills": [{k: b[k] for k in BILL_READ if k in b}
+                      for b in written.get("bills") or ()],
+            # Names of bills that look alike and are two, in small letters.
+            "separate_bills": sorted(
+                sorted(pair) for pair in written.get("separate") or ()),
+            "card_fees": written.get("card_fees") or []}
+
+
 def spending_projection(ledger, budgets, rates, month, today,
                         category="", query="", page=1, months_back=12,
                         shared=(), kinds=None, category_kinds=None,
@@ -1944,7 +1985,9 @@ def parse_structured_bills(text, today, skip=(), include_collect=False,
     An empty amount still means that the bill varies.
 
     Returns (bills, errors): one dict per kept row, one error string per
-    dropped row or defaulted handling value. Only tables under ## Bills
+    dropped row or defaulted handling value. `due` is the next date, and
+    `first_due` the one the cell gives, from which the others are counted.
+    Only tables under ## Bills
     whose header carries id, name, amount, currency, cadence, due and
     payer are read; every other table is ignored. A bad row is dropped
     with an error and never takes the rest of the table with it. Rows
@@ -2000,9 +2043,11 @@ def parse_structured_bills(text, today, skip=(), include_collect=False,
                or s in cell("notes").lower() for s in skip_low):
             continue
         amount_cell, due_cell = cell("amount"), cell("due")
+        amount_there, due_there = (c.lower() == _FROM_ACTUAL
+                                   for c in (amount_cell, due_cell))
         currency = _CURRENCY.get(cell("currency").lower())
         words = cell("actual").strip("`")
-        if _FROM_ACTUAL in (amount_cell.lower(), due_cell.lower()):
+        if amount_there or due_there:
             record = (bill_in_actual(words, currency, today, *actual)
                       if words and actual else None)
             if record is None:
@@ -2012,9 +2057,9 @@ def parse_structured_bills(text, today, skip=(), include_collect=False,
                         else "Actual could not be read" if not actual
                         else "no single match for %r in Actual" % words)))
                 continue
-            if amount_cell.lower() == _FROM_ACTUAL:
+            if amount_there:
                 amount_cell = "%.2f" % record["amount"]
-            if due_cell.lower() == _FROM_ACTUAL:
+            if due_there:
                 due_cell = record["date"]
         amount = None
         if amount_cell:
@@ -2042,8 +2087,9 @@ def parse_structured_bills(text, today, skip=(), include_collect=False,
         due = anchor
         while due < today:
             due = _add_months(due, step, anchor.day)
-        ends = _ENDS_RE.search(cell("notes"))
-        ends = ends.group(1) if ends else "9999-12-31"
+        ends_on = _ENDS_RE.search(cell("notes"))
+        ends_on = ends_on.group(1) if ends_on else None
+        ends = ends_on or "9999-12-31"
         if due.isoformat() > ends:
             seen.add(bid)
             continue
@@ -2073,6 +2119,8 @@ def parse_structured_bills(text, today, skip=(), include_collect=False,
         bill = {
             "id": bid, "name": name, "cadence": cadence,
             "due": due.isoformat(), "approx_date": False,
+            "first_due": anchor.isoformat(), "ends": ends_on,
+            "amount_from_actual": amount_there, "due_from_actual": due_there,
             "next_due": following if following <= ends else None,
             "amount_native": amount, "currency": currency,
             "paid_by_cpf": "medisave" in payer.lower()
@@ -2383,6 +2431,9 @@ def build_model(config, actual_data, pp_status, today, errors=(),
     classify_account_transfers(ledger, rows)
     details["__spending__"] = {"ledger": ledger, "budgets": budgets,
                                "rates": rates}
+    details["__settings__"] = {"pay_day": wiki_pay_day, "bills": wiki_bills,
+                               "card_fees": card_fees,
+                               "separate": confirmed}
     model = {
         "as_of": today.isoformat(),
         "total": total,
@@ -3974,7 +4025,7 @@ def _write_detected_events(model, details, actual_data, pp_status,
 # --------------------------------------------------------------------------
 
 _cache = {"at": 0.0, "body": None, "details": {}, "spending": None,
-          "raw": None, "rebuilding": False}
+          "written": None, "raw": None, "rebuilding": False}
 _lock = threading.Lock()
 # Held while the sources are read, so requests arriving with no cache wait
 # for one read instead of each starting their own.
@@ -4100,6 +4151,7 @@ def _rebuild_locked(now, raw, pull_pp):
     model["bill_errors"] += missing_wiki_data(wiki_text, wiki_cards_text,
                                               model["plan"])
     spending = details.pop("__spending__", None)
+    written = details.pop("__settings__", None)
     try:
         history = record_snapshot(HISTORY, model)
     except OSError:
@@ -4116,7 +4168,7 @@ def _rebuild_locked(now, raw, pull_pp):
     body = json.dumps(model)
     with _lock:
         _cache.update(at=now, body=body, details=details,
-                      spending=spending, raw=raw)
+                      spending=spending, written=written, raw=raw)
     return body
 
 
@@ -5038,6 +5090,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif path == "/api/forecast":
                 model = _current_model_dict(self._refresh_flag(q))
                 self._json(forecast_projection(model, load_config(), _savings_per_year(model)))
+            elif path == "/api/settings":
+                _current_model_dict(self._refresh_flag(q))
+                self._json(settings_projection(load_config(),
+                                               _cache.get("written")))
             elif path == "/api/account":
                 key = q.get("key", [""])[0]
                 if not key:
