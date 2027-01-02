@@ -2198,13 +2198,16 @@ export class AgentOrchestrator {
      * What the budget itself says about an outgoing transfer whose far account
      * the alert does not settle: already booked by its schedule, or the one
      * account this amount always went to. Null when it says nothing.
-     * `named` limits the far account to those sharing a word with that name.
+     * `named` is the far side as the alert writes it, when that is not the
+     * holder's own name. It can be somebody else, often at the same bank, so
+     * the far account must share a word with it and the amount must have gone
+     * there on two earlier days. What an account owes proves nothing here.
      */
     async _fromTransferHistory(movement, { source, accounts, payees, budgetId, date, suffixMappings, named: written }) {
         const plain = accountStopwords();
         const words = written ? accountTokens(written).filter((w) => !plain.includes(w)) : null;
         const fits = (a) => !words || accountTokens(a?.name).some((w) => words.includes(w));
-        const { posted, usual } = await this._ownTransferHistory({ movement, source, budgetId, date });
+        const { posted, usual, usualDays } = await this._ownTransferHistory({ movement, source, budgetId, date });
         const farPayee = payees.find((p) => p.id === posted?.payee);
         if (posted && fits(farPayee)) {
             const far = farPayee?.name || "your other account";
@@ -2224,19 +2227,21 @@ export class AgentOrchestrator {
                 notes: "",
                 reasoning: "Own transfer already booked by its schedule",
                 notify_message: "",
-                _skip_message: `${bookableAmountPrefix(movement.amount_cents, movement.currency)}from ${source.name} to ${far} on ${date} was already in Actual from its schedule, so nothing was added.`,
+                _skip_message: `${bookableAmountPrefix(movement.amount_cents, movement.currency)}from ${source.name} to ${far} on ${date} was already in Actual from its schedule, so nothing was added.${words ? ` If this was another payment to "${written}", tell me and I'll add it.` : ""}`,
                 _structured_movement: true,
             };
         }
-        // Two things name the far account: it owes exactly this amount, or
-        // this amount always went there. They must not disagree.
+        if (words && usualDays < 2) return null;
+        // Two things name the far account of an own-name transfer: it owes
+        // exactly this amount, or this amount always went there. They must
+        // not disagree. For a written name only the second one counts.
         const usualId = payees.find((p) => p.id === usual?.payee)?.transfer_acct;
         const named = accounts.filter(
             (a) =>
                 !a.closed &&
                 a.id !== source.id &&
                 fits(a) &&
-                (a.id === usualId || a.balance === -Math.abs(movement.amount_cents)),
+                (a.id === usualId || (!words && a.balance === -Math.abs(movement.amount_cents))),
         );
         const payee = named.length === 1
             ? payees.find((p) => p.transfer_acct === named[0].id)
@@ -2282,6 +2287,7 @@ export class AgentOrchestrator {
         return {
             posted: same.find((row) => row.schedule && Math.abs(at(row) - paid) <= 3 * DAY) || null,
             usual: new Set(before.map((row) => row.payee)).size === 1 ? before[0] : null,
+            usualDays: new Set(before.map(at)).size,
         };
     }
 
