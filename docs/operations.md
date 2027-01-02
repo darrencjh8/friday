@@ -200,7 +200,9 @@ authenticated POST endpoints — `/api/forecast` (the two `forecast` keys
 only) and `/api/settings` (account/category/shared-cost/emergency-fund
 settings). Both need the edit key. CPF sub-accounts (Ordinary / Special / MediSave /
 Investment) are mapped in config `cpf_accounts`; the live OA/IA keys are
-filled in from board issue #76. Accounts has a tab ("to update") that shows each account
+filled in from board issue #76. `GET /api/settings` reads the settings back,
+by a fixed list of names and never the whole file, with the wiki's bills and
+card fees, so that Nett can take them over. Accounts has a tab ("to update") that shows each account
 that needs updating, why (age, or a card statement
 that has closed since the last reconcile), and the step to take; the
 primary action opens the Friday app (deep link, falling back to the web
