@@ -1234,7 +1234,7 @@ function mirrorNotice(r) {
   return `<div class="notice ${bad ? "warn" : "info"}">${icon(bad ? "alert" : "link")}<div>This is the counted copy. The same money is also recorded in:<ul style="margin:4px 0 0;padding-left:18px">${items}</ul></div></div>`;
 }
 function accountItem(r) {
-  const native = r.source === "Actual" && r.currency !== "SGD" ? `<span class="sub">${money(r.balance, {cur: r.currency})}</span>` : "";
+  const native = ["Actual", "Nett"].includes(r.source) && r.currency !== "SGD" ? `<span class="sub">${money(r.balance, {cur: r.currency})}</span>` : "";
   return `<a class="item" href="${MOUNT}/accounts/${enc(r.key)}" data-link>
     ${mark(r)}
     <span class="body"><span class="title">${esc(acctName(r))}${r.counted ? "" : ' <span class="pill" style="padding:0 6px">not counted</span>'}</span>
@@ -1657,7 +1657,7 @@ async function viewPlan(view) {
       <p class="foot">Bills charged to a card are left out here. They are paid with that card's bill.</p>
     </section>
     ${(plan.duplicates || []).length ? `<section class="card"><div class="card-head"><h2>Possible duplicate bills</h2></div>
-      <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. ${fromNett() ? "Say under Bills in Accounts in Nett whether they are." : "Ask Friday to check the wiki's recurring payments page."}</div>
+      <div class="small muted">These look like the same bill listed twice, so the totals above may count them twice. ${fromNett() ? "Say under Bills whether they are." : "Ask Friday to check the wiki's recurring payments page."}</div>
       <ul class="small" style="margin:10px 0 0;padding-left:18px">${plan.duplicates.map((d) => `<li>${esc(d.a)} and ${esc(d.b)} <span class="muted">(${esc(d.reasons.join(", "))})</span></li>`).join("")}</ul></section>` : ""}`],
     ], {cls: "side"})}`;
   fillCombinedCalendar();
