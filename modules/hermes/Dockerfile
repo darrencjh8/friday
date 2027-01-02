@@ -108,6 +108,8 @@ COPY plugins/mnemosyne-cron-readonly/ /opt/hermes/plugins/mnemosyne-cron-readonl
 COPY plugins/log-issue-triage/ /opt/hermes/plugins/log-issue-triage/
 COPY plugins/learning-commands/ /opt/hermes/plugins/learning-commands/
 COPY plugins/checkout-gate/ /opt/hermes/plugins/checkout-gate/
+# keep_going: Hermes puts its own multi-step job under the built-in /goal check.
+COPY plugins/keep-going/ /opt/hermes/plugins/keep-going/
 # One-tap resend for a request a restart interrupted (friday-os#119).
 COPY plugins/interrupted-resend/ /opt/hermes/plugins/interrupted-resend/
 # /replay_<id>_<tx|stmt|pf> for email-intake review requests (#783).
