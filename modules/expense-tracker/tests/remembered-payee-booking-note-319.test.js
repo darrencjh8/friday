@@ -120,7 +120,7 @@ describe("remembered payee booking note (#319)", () => {
         expect(heldNotices(calls)).toHaveLength(0);
     });
 
-    it("319-first-time-still-heads-up: an unknown recipient still holds with exactly one heads-up", async () => {
+    it("319-first-time-still-heads-up: an unknown recipient is booked as Misc with exactly one heads-up", async () => {
         const { phase2, calls } = await orchestrate(DBS_FAST_FOOTER, {
             senderBank: "DBS",
             receivedAt: "2026-09-20T16:29:00Z",
@@ -129,8 +129,8 @@ describe("remembered payee booking note (#319)", () => {
             listFacts: suffixFacts,
         });
         expect(phase2._hold_cause).toBe("destination_unresolved");
-        expect(insertOf(calls)).toBeUndefined();
-        expect(heldNotices(calls)).toHaveLength(1);
+        expect(insertOf(calls)).toMatchObject({ imported_description: "Misc", category_id: undefined, payee_id: undefined });
+        expect(calls.filter((c) => c.name === "notify_user")).toHaveLength(1);
     });
 
     it("319-destination-fact-resolves: a suffix fact makes the transfer resolve instead of holding", async () => {

@@ -46,6 +46,17 @@ function parseTime(raw) {
   return { hour, minute };
 }
 
+/**
+ * The calendar day on the banks' clock, UTC+8. Until 08:00 the UTC day is still
+ * the day before, and on the 1st that is another month.
+ */
+export function localDay(moment) {
+  const parts = moment ? receivedParts(moment) : null;
+  return parts
+    ? [String(parts.year), ...[parts.month, parts.day].map((n) => String(n).padStart(2, "0"))].join("-")
+    : undefined;
+}
+
 function receivedParts(receivedAt) {
   const date = new Date(receivedAt);
   if (Number.isNaN(date.getTime())) return null;
